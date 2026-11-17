@@ -2,7 +2,7 @@
 
 A compact client implementation of the Tor protocol, following the official
 specification (https://spec.torproject.org/). Windows x64, MSVC, OpenSSL 3.2.
-Capabilities today: directory bootstrap (consensus + microdescriptors,
+Capabilities: directory bootstrap (consensus + microdescriptors,
 signature-verified), TLS1.3 channels with the in-protocol handshake, circuits
 via ntor-v3 with EXTEND2, streams (BEGIN/CONNECTED/DATA/END), RESOLVE, a
 SOCKS5 front-end, and a three-hop path (guard/middle/exit) validated against
@@ -10,39 +10,40 @@ the real network.
 
 ## Build & test
 
-    scriptsuild.cmd                 :: VS env + CMake/Ninja (Debug x64)
+    scripts\build.cmd                 :: VS env + CMake/Ninja (Debug x64)
     ctest -L unit                     :: unit scenarios (no network)
     ctest -L integ                    :: mocknet end-to-end (localhost mesh)
-    scriptsun_live.ps1              :: live network scenario (needs internet)
-    scriptsci.ps1                    :: build + unit + integ + static gates
+    scripts\run_live.ps1              :: live network scenario (needs internet)
+    scripts\ci.ps1                    :: build + unit + integ + static gates
 
 ## Use
 
-    build	ormin.exe --socks 127.0.0.1:9150      :: serve SOCKS5 (curl -x, apps)
-    build	ormin.exe --fetch http://example.com/ :: one-shot GET through Tor
-    build	ormin.exe --resolve example.com        :: resolve via the exit
-    build	ormin.exe --build-only                 :: circuit only, then wait
+    build\tormin.exe --socks 127.0.0.1:9150      :: serve SOCKS5 (curl -x, apps)
+    build\tormin.exe --fetch http://example.com/ :: one-shot GET through Tor
+    build\tormin.exe --resolve example.com       :: resolve via the exit
+    build\tormin.exe --build-only                :: circuit only, then wait
     Flags: --timeout MS, --trace cells|wire, -q, -v
 
 ## Layout
 
     include/tormin/   public headers (Doxygen-documented)
-    src/              implementation (see docs/spec-map.md for the module map)
+    src/              implementation (docs/spec-map.md maps modules to spec)
     tests/            BDD scenarios: unit/, integ/, live/, fixtures/
-    tools/            auxiliary generators and diagnostics (not compiled in)
-    docs/             spec map, ADRs, doxygen config
+    tools/            generators and diagnostics (never compiled in)
+    docs/             spec map, decision records (ADRs), doxygen config
     third_party/      vendored OpenSSL 3.2 (libs + generated headers)
 
 ## Documentation
 
-    docs/spec-map.md            module ↔ specification anchors
-    docs/decisions/             ADRs (protocol corner cases with citations)
-    doxygen docs/doxygen/Doxyfile   → docs/api/html/
+    docs/spec-map.md                     module <-> specification anchors
+    docs/decisions/index.md              ADR-001..010 (protocol corner cases)
+    doxygen docs/doxygen/Doxyfile        -> docs/api/html/
 
 ## Security model & known limits
 
-Trust comes from signed directory documents, not TLS chains (like Tor
-itself): consensus signatures, microdescriptor digest binding, and the
-CERTS identity→signing→TLS-cert binding. Single circuit per process, guard
-rotation every run (no guard state yet), no onion services, padding,
-congestion control, or control port. See docs/decisions/ADR-010-scope.md.
+Trust comes from signed directory documents, not TLS chains (the same model
+Tor itself uses): consensus signature quorum, microdescriptor digest
+binding, and the CERTS identity -> signing -> TLS-cert binding (expiry
+checked). Single circuit per process; guards are resampled every run (no
+guard state yet); no onion services, padding, congestion control, or control
+port. See docs/decisions/ADR-010-scope.md.
