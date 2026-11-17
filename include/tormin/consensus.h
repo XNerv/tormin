@@ -15,7 +15,7 @@ typedef struct {
     int has_ed;
     char address[64];
     uint16_t orport;
-    uint8_t mdigest[32];          /* m-line (sha256 do microdesc) */
+    uint8_t mdigest[32];          /* m-line: SHA-256 digest of the microdescriptor */
     uint64_t bw;                  /* w-line, Kbit/s (0 = desconhecida) */
     uint64_t flagbits;            /* positional mask from known-flags */
     tm_port_range *accept; size_t n_accept;

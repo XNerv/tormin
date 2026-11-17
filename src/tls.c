@@ -100,7 +100,7 @@ int tm_tls_handshake(tm_tls *t) {
     int r = t->is_server ? SSL_accept(t->s) : SSL_connect(t->s);
     if (r == 1) {
         t->st = 0;
-        /* captura DER do peer */
+        /* capture the peer DER */
         X509 *pe = SSL_get_peer_certificate(t->s);
         if (pe) {
             unsigned char *d = NULL;

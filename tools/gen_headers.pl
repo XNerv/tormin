@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# gen_headers.pl — renderiza headers publicos do OpenSSL 3.2.3 sem rodar o Configure completo.
+# gen_headers.pl - renders OpenSSL 3.2.3 public headers without running Configure completo.
 use strict; use warnings;
 my ($src) = @ARGV or die "uso: gen_headers.pl <dir-fonte-openssl-3.2.3>\n";
 require OpenSSL::stackhash;

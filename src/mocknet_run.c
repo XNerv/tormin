@@ -1,5 +1,5 @@
 /* mocknet_run — threads: dir HTTP mock + relays mock + eco TCP.
-   Depend do backend de build: mocknet_backend.h (material + docs). */
+   Depends on the build backend: mocknet_backend.h (material + docs). */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif

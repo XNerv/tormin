@@ -53,7 +53,7 @@ int tm_http_get(const char *ip, uint16_t port, const char *path,
     if (tm_conn_connect_poll(&c) < 0) { tm_sock_close(c.fd); return -1; }
 
     char req[4096];   /* URLs de lote (microdesc b64×20) passam de 512 */
-    /* dirports do Tor sao minimalistas: GET + Host */
+    /* Tor dirports are minimal: GET + Host */
     int rl = snprintf(req, sizeof req,
         "GET %s HTTP/1.0\r\nHost: %s:%u\r\n\r\n", path, ip, port);
     int64_t deadline = tm_mono_ms() + timeout_ms;

@@ -25,7 +25,7 @@ int tm_ntor_client_finish(tm_ntor_cstate *st, const uint8_t *hdata, size_t hlen,
                           uint8_t keys[92]);
 
 /* Server (mock relay): processa hdata; produz resposta + keys.
-   id_digest_expected = SHA1(DER(K_rsa)) do relay (20B). */
+   id_digest_expected = the relay SHA1(DER(K_rsa)) digest (20B). */
 int tm_ntor_server_handle(const tm_ntor_keys *onion,
                           const uint8_t id_digest_expected[20],
                           const uint8_t *hdata, size_t hlen,

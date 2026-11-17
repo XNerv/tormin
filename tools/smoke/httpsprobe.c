@@ -1,4 +1,4 @@
-/* httpsprobe — tm_https_get num fallback real */
+/* httpsprobe - tm_https_get against a real fallback mirror */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif

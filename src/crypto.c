@@ -256,7 +256,7 @@ static int rsa_p1_verify(const uint8_t *pub_der, size_t dlen,
     EVP_PKEY_free(k);                       /* liberta rsa */
     if (rc == 0) return 0;
     /* Esquema legado Tor: PKCS1-type1 sobre o digest CRU (sem DigestInfo ASN.1).
-       Autoridades assinam assim (tor-gencert: RSA_private_encrypt(DIGEST_LEN,...)). */
+       Authorities sign that way (tor-gencert: RSA_private_encrypt(DIGEST_LEN,...)). */
     pp = pub_der;
     rsa = d2i_RSAPublicKey(NULL, &pp, (long)dlen);
     if (!rsa) return -1;

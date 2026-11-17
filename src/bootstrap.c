@@ -124,7 +124,7 @@ int tm_boot_load_consensus(tm_bootstrap *b, int timeout_ms, int *sigs_ok) {
         if (tm_consensus_parse(&b->cons, b->doc, b->doc_len)) return -1;
         int64_t now = time(NULL);
         if (now < b->cons.valid_after || now >= b->cons.valid_until) {
-            tm_log(TM_LOG_W, "consenso fora da janela de validade");
+            tm_log(TM_LOG_W, "consensus outside its validity window");
             tm_consensus_free(&b->cons);
             return -1;
         }

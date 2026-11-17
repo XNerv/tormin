@@ -6,7 +6,7 @@
 #include "tormin/microdesc.h"
 
 typedef struct {
-    char *doc;                    /* texto do consenso (assinado em cima dele) */
+    char *doc;                    /* consensus text (signed over this buffer) */
     size_t doc_len;
     tm_consensus cons;
     tm_authkeys keys;

@@ -289,7 +289,7 @@ tm_stream *tm_stream_open(tm_client *c, const char *host, uint16_t port, int tim
 if (pump_once(c, 20) < 0) break;
     }
     if (s->state != 1) {           /* no CONNECTED (END/timeout/down) */
-tm_log(TM_LOG_D, "stream_open falhou: estado=%d sid=%u", s->state, (unsigned)s->sid);
+tm_log(TM_LOG_D, "stream_open failed: state=%d sid=%u", s->state, (unsigned)s->sid);
 tm_stream_close(s); return NULL; }
     return s;
 }

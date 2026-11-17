@@ -6,7 +6,7 @@
 #include "tormin/crypto.h"
 #include "tormin/dirhttp.h"
 
-/* Lista das directory authorities V3 (fonte: auth_dirs.inc do tor 0.4.9.17,
+/* Directory authority list V3 (source: tor 0.4.9.17 auth_dirs.inc,
  * generated 2026-11-13). Refresh alongside tor releases. */
 /* ordem = responsividade medida daqui (tor26/dizum respondem ~300ms;
  * moria1:9231 often times out; faravahar unstable) */

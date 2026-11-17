@@ -46,8 +46,8 @@ typedef struct { uint16_t wire_type; const uint8_t *der; size_t len; } tm_cert_w
 int tm_certs_cell_build(tm_buf *out, const tm_cert_wire_item *items, int n);
 
 /* Validate a channel authentication chain from a CERTS cell:
-   cert tipo 4 (identity->signing) + tipo 5 (signing->hash do cert TLS).
-   tls_der = DER X.509 apresentado no TLS. expected_id_ed = identidade do consenso.
+   cert type 4 (identity->signing) + type 5 (signing->hash of the TLS cert).
+   tls_der = the X.509 DER presented at TLS level; expected_id_ed = consensus id.
    Fills out_signing_pub[32] with KP_relaysign_ed. */
 int tm_verify_relay_identity(const uint8_t *certs_body, size_t certs_len,
                              const uint8_t *tls_der, size_t tls_len,

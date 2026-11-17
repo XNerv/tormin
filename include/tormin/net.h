@@ -10,7 +10,7 @@ int  tm_net_init(void);                 /* WSAStartup idempotente */
 
 typedef struct { tm_sock fd; int connecting; uint32_t ip_be; uint16_t port; } tm_conn;
 int  tm_conn_connect_nb(tm_conn *c, const char *dotted_ip, uint16_t port);
-/* 0=ainda conectando, 1=ok, -1=falhou */
+/* 0 = still connecting, 1 = ok, -1 = failed */
 int  tm_conn_connect_poll(tm_conn *c);
 
 tm_sock tm_listen(const char *dotted_ip, uint16_t port, uint16_t *bound_port_out);

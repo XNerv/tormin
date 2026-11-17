@@ -1,4 +1,4 @@
-/* smoke.c — valida toolchain: headers+libs+DLLs do OpenSSL 3.2.3 via MSVC */
+/* smoke.c - toolchain sanity: OpenSSL 3.2.3 headers+libs+DLLs via MSVC */
 #include <stdio.h>
 #include <string.h>
 #include <openssl/ssl.h>

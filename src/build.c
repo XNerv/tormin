@@ -145,7 +145,7 @@ fail = 1; break;
     free(ms);
 }
 if (fail) {
-    tm_log(TM_LOG_D, "selecao falhou (tentativa)");
+    tm_log(TM_LOG_D, "path selection failed (attempt)");
     for (int i = 0; i < 3; i++) tm_microdesc_free(&md[i]);   /* not yet owned */
     if (tm_mono_ms() > deadline) return -1; continue;
 }
@@ -223,11 +223,11 @@ c->pack_window = c->deliv_window = TM_CIRC_WINDOW;   /* flow-control default */
 c->out_data = c->in_data = 0;
 memset(c->trig_fwd, 0, 20); memset(c->trig_bwd, 0, 20);
 if (extend_hop(c, 2, c->hops[1], &c->md[1])) {
-    tm_log(TM_LOG_D, "extend MIDDLE falhou (%s)", c->hops[1]->nick);
+    tm_log(TM_LOG_D, "extend to middle failed (%s)", c->hops[1]->nick);
     tm_client_destroy_circuit(c); continue;
 }
 if (extend_hop(c, 3, c->hops[2], &c->md[2])) {
-    tm_log(TM_LOG_D, "extend EXIT falhou (%s)", c->hops[2]->nick);
+    tm_log(TM_LOG_D, "extend to exit failed (%s)", c->hops[2]->nick);
     tm_client_destroy_circuit(c); continue;
 }
 tm_log(TM_LOG_N, "circuito: %s → %s → %s",

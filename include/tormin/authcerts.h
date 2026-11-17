@@ -14,7 +14,7 @@ typedef struct {
 extern const tm_authority tm_authorities[];
 extern const int tm_n_authorities;
 
-/* Fallback directory mirrors (lista embutida do Tor) */
+/* Fallback directory mirrors (list embedded from Tor releases) */
 typedef struct { const char *ip; uint16_t orport; uint8_t id[20]; } tm_fallback;
 extern const tm_fallback tm_fallback_dirs[];
 extern const int tm_n_fallbacks;

@@ -51,7 +51,7 @@ static int fetch_via_tor(tm_client *cl, const char *host, uint16_t port,
                       path, host);
     size_t n;
     if (tm_stream_write(st, req, (size_t)rl, &n, 20000)) {
-        fprintf(stderr, "write falhou\n"); tm_stream_close(st); return -1;
+        fprintf(stderr, "write failed\n"); tm_stream_close(st); return -1;
     }
     uint8_t buf[4096];
     size_t total = 0;
@@ -91,12 +91,12 @@ int main(int argc, char **argv) {
     tm_bootstrap boot;
     fprintf(stderr, "bootstrap: fetching authority key-certs...\n");
     if (tm_boot_init(&boot)) {
-        fprintf(stderr, "falha ao obter key-certificates\n"); return 1;
+        fprintf(stderr, "failed to fetch key-certificates\n"); return 1;
     }
     int sigs = 0;
     fprintf(stderr, "bootstrap: fetching consensus...\n");
     if (tm_boot_load_consensus(&boot, timeout, &sigs)) {
-        fprintf(stderr, "falha no consenso (sigs ok=%d)\n", sigs); return 1;
+        fprintf(stderr, "consensus failed (valid sigs=%d)\n", sigs); return 1;
     }
     fprintf(stderr, "consensus: %zu relays, %d valid signatures\n",
             boot.cons.n, sigs);
@@ -111,13 +111,13 @@ int main(int argc, char **argv) {
     }
     fprintf(stderr, "montando circuito 3-hop (guard→middle→exit)...\n");
     if (tm_client_build(cl, (uint16_t)want, timeout)) {
-        fprintf(stderr, "falha ao montar circuito\n"); return 1;
+        fprintf(stderr, "failed to build a circuit\n"); return 1;
     }
 
     int rc = 0;
     if (resolve_host) {
         uint8_t ip[4];
-        if (tm_client_resolve(cl, resolve_host, ip, 20000)) { fprintf(stderr, "resolve falhou\n"); rc = 1; }
+        if (tm_client_resolve(cl, resolve_host, ip, 20000)) { fprintf(stderr, "resolve failed\n"); rc = 1; }
         else printf("%u.%u.%u.%u\n", ip[0], ip[1], ip[2], ip[3]);
     } else if (fetch_url) {
         char h[256], p[512]; uint16_t pt;
@@ -132,7 +132,7 @@ int main(int argc, char **argv) {
         } else { strcpy(ipb, socks_ep); }
         uint16_t got = 0;
         tm_sock l = tm_listen(ipb, (uint16_t)sport, &got);
-        if (l == TM_SOCK_BAD) { fprintf(stderr, "listen %s:%d falhou\n", ipb, sport); return 1; }
+        if (l == TM_SOCK_BAD) { fprintf(stderr, "listen %s:%d failed\n", ipb, sport); return 1; }
         tm_socks *sk = tm_socks_new(cl);
         fprintf(stderr, "SOCKS5 on %s:%u (Ctrl-C to quit)\n", ipb, got);
         for (;;) {

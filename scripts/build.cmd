@@ -1,5 +1,5 @@
 @echo off
-rem build.cmd — ambiente MSVC x64 + CMake/Ninja do VS + ctest
+rem build.cmd - MSVC x64 + CMake/Ninja from VS + ctest
 setlocal
 set VS=C:\Program Files\Microsoft Visual Studio\2022\Community
 set CMAKE="%VS%\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"

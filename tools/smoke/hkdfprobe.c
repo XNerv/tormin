@@ -1,4 +1,4 @@
-/* hkdfprobe.c — HKDF completo (extract+expand) vs minhas constantes do RFC 5869 */
+/* hkdfprobe.c — HKDF completo (extract+expand) vs the RFC 5869 vectors */
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>

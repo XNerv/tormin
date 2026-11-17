@@ -119,13 +119,13 @@ size_t mocknet_microdesc(const mock_relay_keys *r, char *out, size_t cap, uint8_
 char *mocknet_consensus(const mocknet_material *mm, const size_t *md_len,
                         const uint8_t (*md_digest)[32], const uint16_t *ports,
                         size_t *out_len) {
-    char da[20], fu[20], vu[20];
-    iso_time(da, -3600); iso_time(fu, 3600); iso_time(vu, 7200);
+    char t_after[20], t_fresh[20], t_until[20];
+    iso_time(t_after, -3600); iso_time(t_fresh, 3600); iso_time(t_until, 7200);
     tm_buf c; tm_buf_init(&c);
     PUT(&c, "network-status-version 3 microdesc\n"
             "vote-status consensus\nconsensus-method 38\n");
     char line[256];
-    snprintf(line, sizeof line, "valid-after %s\nfresh-until %s\nvalid-until %s\n", da, fu, vu);
+    snprintf(line, sizeof line, "valid-after %s\nfresh-until %s\nvalid-until %s\n", t_after, t_fresh, t_until);
     PUT(&c, line);
     PUT(&c, "voting-delay 300 300\n"
             "known-flags Authority Exit Fast Guard HSDir Running Stable V2Dir Valid\n"

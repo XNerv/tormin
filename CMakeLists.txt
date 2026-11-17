@@ -25,7 +25,7 @@ else()
   set(TORMIN_EXE torminlib)
 endif()
 
-# DLLs ao lado dos binários (copy no diretório de build inteiro)
+# place the OpenSSL DLLs next to all build outputs
 file(GLOB TM_DLLS "${TM_OPENSSL_ROOT}/bin/*.dll")
 foreach(dll ${TM_DLLS})
   file(COPY ${dll} DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")

@@ -11,9 +11,9 @@ enum {
     TM_CH_ERR = -1,
     TM_CH_TLS = 0,          /* TLS handshake */
     TM_CH_VERSIONS_WAIT,
-    TM_CH_CERTS_WAIT,       /* cliente: esperando CERTS do responder */
+    TM_CH_CERTS_WAIT,       /* client: awaiting the responder CERTS */
     TM_CH_CHALLENGE_WAIT,
-    TM_CH_NETINFO_WAIT,     /* responder: esperando NETINFO do initiator */
+    TM_CH_NETINFO_WAIT,     /* responder: awaiting the initiator NETINFO */
     TM_CH_OPEN
 };
 
