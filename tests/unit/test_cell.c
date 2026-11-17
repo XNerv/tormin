@@ -2,69 +2,128 @@
 #include "tormin/cell.h"
 
 static void t_fixed(void) {
-    T_CASE("célula fixed (link v3/v4)");
-    tm_buf s; tm_buf_init(&s);
-    uint8_t body[100]; memset(body, 0xAB, sizeof body);
-    T_CHECK(tm_cell_write(&s, 0, 0x1234, TM_CMD_RELAY, body, 100) == 0);
-    T_EQINT(s.len, 2 + 1 + 509);
+    /* tor-spec/cell-packet-format.md#fixed-length-cell,
+     * tor-spec/preliminaries.md#msg-len, tor-spec/cell-packet-format.md#body-padding */
+    SCENARIO("a fixed-length cell carries a 509-byte body and a CircID as wide as its link version");
+
+    tm_buf s;
     tm_cell c;
-    T_EQINT(tm_cell_read(&s, 0, &c), 1);
-    T_EQINT(c.circid, 0x1234);
-    T_EQINT(c.cmd, TM_CMD_RELAY);
-    T_EQINT(c.body.len, 509);
-    T_EQBIN(c.body.b, body, 100);
-    for (int i = 100; i < 509; i++) if (c.body.b[i]) { T_CHECK(0); break; }
+    uint8_t body[100];
+
+    GIVEN("an empty stream buffer and a 100-byte body") {
+        tm_buf_init(&s);
+        memset(body, 0xAB, sizeof body);
+    }
+
+    WHEN("a RELAY cell for circuit 0x1234 is serialized on link protocol 3") {
+        T_CHECK(tm_cell_write(&s, 0, 0x1234, TM_CMD_RELAY, body, 100) == 0);
+        T_EQINT(s.len, 2 + 1 + 509);      /* CIRCID_LEN(v<4) + Command + CELL_BODY_LEN */
+    }
+
+    THEN("reading it consumes the whole cell and restores every field") {
+        T_EQINT(tm_cell_read(&s, 0, &c), 1);
+        T_EQINT(c.circid, 0x1234);
+        T_EQINT(c.cmd, TM_CMD_RELAY);
+        T_EQINT(c.body.len, 509);
+        T_EQBIN(c.body.b, body, 100);
+    }
+
+    AND("the rest of the body is zero padding") {
+        for (int i = 100; i < 509; i++) if (c.body.b[i]) { T_CHECK(0); break; }
+    }
+
     tm_cell_free(&c);
-    /* link v4: circid 4B */
-    tm_buf_free(&s); tm_buf_init(&s);
-    T_CHECK(tm_cell_write(&s, 1, 0xdeadbeef, TM_CMD_CREATE2, "x", 1) == 0);
-    T_EQINT(s.len, 4 + 1 + 509);
-    T_EQINT(tm_cell_read(&s, 1, &c), 1);
-    T_EQINT(c.circid, 0xdeadbeef);
-    T_EQINT(c.cmd, TM_CMD_CREATE2);
+
+    WHEN("a CREATE2 cell with a 4-byte CircID is serialized on link protocol 4") {
+        tm_buf_free(&s); tm_buf_init(&s);
+        T_CHECK(tm_cell_write(&s, 1, 0xdeadbeef, TM_CMD_CREATE2, "x", 1) == 0);
+        T_EQINT(s.len, 4 + 1 + 509);      /* CIRCID_LEN(v>=4) = 4 */
+    }
+
+    THEN("the reader takes the wide CircID form for that link version") {
+        T_EQINT(tm_cell_read(&s, 1, &c), 1);
+        T_EQINT(c.circid, 0xdeadbeef);
+        T_EQINT(c.cmd, TM_CMD_CREATE2);
+    }
+
     tm_cell_free(&c);
     tm_buf_free(&s);
 }
 
 static void t_varlen(void) {
-    T_CASE("célula varlen (CERTS) + VERSIONS especial");
-    tm_buf s; tm_buf_init(&s);
-    uint8_t body[300]; for (int i = 0; i < 300; i++) body[i] = (uint8_t)i;
-    T_CHECK(tm_cell_write(&s, 0, 0, TM_CMD_CERTS, body, 300) == 0);
-    T_EQINT(s.len, 2 + 1 + 2 + 300);
+    /* tor-spec/cell-packet-format.md#cell-packet-format (variable-length cells and
+     * the VERSIONS exception), tor-spec/negotiating-channels.md#VERSIONS-cells */
+    SCENARIO("variable-length cells state their length in the header and VERSIONS keeps a 2-byte CircID");
+
+    const char *vs = "\x02\x00\x03\x00\x04\x00\x05";   /* opaque bytes: the cell layer does not parse the list */
+    tm_buf s;
     tm_cell c;
-    T_EQINT(tm_cell_read(&s, 0, &c), 1);
-    T_EQINT(c.cmd, TM_CMD_CERTS);
-    T_EQINT(c.body.len, 300);
-    T_EQBIN(c.body.b, body, 300);
+    uint8_t body[300];
+
+    GIVEN("an empty stream buffer and a 300-byte body with distinct bytes") {
+        tm_buf_init(&s);
+        for (int i = 0; i < 300; i++) body[i] = (uint8_t)i;
+    }
+
+    WHEN("a CERTS cell is serialized: its command is >= 128, hence variable-length") {
+        T_CHECK(tm_cell_write(&s, 0, 0, TM_CMD_CERTS, body, 300) == 0);
+        T_EQINT(s.len, 2 + 1 + 2 + 300);  /* CircID + Command + Length + Body */
+    }
+
+    THEN("the Length field reports the body size and nothing is padded") {
+        T_EQINT(tm_cell_read(&s, 0, &c), 1);
+        T_EQINT(c.cmd, TM_CMD_CERTS);
+        T_EQINT(c.body.len, 300);
+        T_EQBIN(c.body.b, body, 300);
+    }
+
     tm_cell_free(&c);
     tm_buf_free(&s);
-    /* VERSIONS: v0 mesmo com link4? spec: sempre 2B circid */
-    tm_buf_init(&s);
-    const char *vs = "\x02\x00\x03\x00\x04\x00\x05"; /* lengths: 3 ver? corpo = LENS+VALUES */
-    T_CHECK(tm_cell_write(&s, 1, 0x8000, TM_CMD_VERSIONS, vs, 7) == 0);
-    T_EQINT(s.b[0], 0x80);   /* circid 2B */
-    T_EQINT(s.len, 2 + 1 + 2 + 7);
-    T_EQINT(tm_cell_read(&s, 1, &c), 1);
-    T_EQINT(c.cmd, TM_CMD_VERSIONS);
-    T_EQBIN(c.body.b, vs, 7);
+
+    WHEN("a VERSIONS cell is serialized on a link-4 channel") {
+        /* spec: VERSIONS is always sent as if v = 0, so its CircID stays 2 bytes */
+        tm_buf_init(&s);
+        T_CHECK(tm_cell_write(&s, 1, 0x8000, TM_CMD_VERSIONS, vs, 7) == 0);
+        T_EQINT(s.b[0], 0x80);            /* high byte of the truncated CircID */
+        T_EQINT(s.len, 2 + 1 + 2 + 7);
+    }
+
+    THEN("a link-4 reader still parses it as a variable-length cell") {
+        T_EQINT(tm_cell_read(&s, 1, &c), 1);
+        T_EQINT(c.cmd, TM_CMD_VERSIONS);
+        T_EQBIN(c.body.b, vs, 7);
+    }
+
     tm_cell_free(&c);
     tm_buf_free(&s);
 }
 
 static void t_partial(void) {
-    T_CASE("leitura parcial: 0 até completar");
-    tm_buf full, part; tm_buf_init(&full); tm_buf_init(&part);
-    T_CHECK(tm_cell_write(&full, 0, 7, TM_CMD_PADDING, NULL, 0) == 0);
+    /* tor-spec/cell-packet-format.md#cell-packet-format: cells may straddle records */
+    SCENARIO("an incomplete cell is never consumed before its last byte arrives");
+
+    tm_buf full, part;
     tm_cell c;
-    for (size_t i = 0; i < full.len; i++) {
-        tm_buf_putc(&part, full.b[i]);
-        int r = tm_cell_read(&part, 0, &c);
-        if (i + 1 < full.len) T_EQINT(r, 0);
-        else T_EQINT(r, 1);
-        if (r == 1) tm_cell_free(&c);
+
+    GIVEN("one serialized PADDING cell and an empty accumulation buffer") {
+        tm_buf_init(&full); tm_buf_init(&part);
+        T_CHECK(tm_cell_write(&full, 0, 7, TM_CMD_PADDING, NULL, 0) == 0);
     }
-    T_EQINT(part.len - part.off, 0);
+
+    WHEN("the bytes are handed to the reader one at a time") {
+        for (size_t i = 0; i < full.len; i++) {
+            tm_buf_putc(&part, full.b[i]);
+            int r = tm_cell_read(&part, 0, &c);
+            if (i + 1 < full.len) T_EQINT(r, 0);   /* incomplete: consume nothing */
+            else T_EQINT(r, 1);                    /* final byte completes the cell */
+            if (r == 1) tm_cell_free(&c);
+        }
+    }
+
+    THEN("the reader ends up with the whole cell consumed") {
+        T_EQINT(part.len - part.off, 0);
+    }
+
     tm_buf_free(&full); tm_buf_free(&part);
 }
 

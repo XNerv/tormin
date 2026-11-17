@@ -19,11 +19,19 @@ static int tm_t_skipped = 0;
 
 #define SCENARIO(name) do { tm_t_case = name; printf("-- %s\n", name); } while (0)
 #define T_CASE(name)   SCENARIO(name)        /* legacy alias */
-#define GIVEN(text)  STEP("Given", text)
-#define WHEN(text)   STEP("When",  text)
-#define THEN(text)   STEP("Then",  text)
-#define AND(text)    STEP("  And", text)
-#define STEP(kind, text) do { tm_t_checks++;     printf("   %s: %s\n", kind, text); } while (0)
+static void tm_step(const char *kind, const char *text) {
+    tm_t_checks++; printf("   %s: %s\n", kind, text);
+}
+#define TM_CAT2(a, b) a##b
+#define TM_CAT(a, b)  TM_CAT2(a, b)
+/* for-once trick: each step may own a block —  GIVEN("x") { setup; }  */
+#define STEP(kind, text) \
+    for (int TM_CAT(tm_step_, __LINE__) = (tm_step(kind, text), 1); \
+         TM_CAT(tm_step_, __LINE__); TM_CAT(tm_step_, __LINE__) = 0)
+#define GIVEN(text) STEP("Given", text)
+#define WHEN(text)  STEP("When",  text)
+#define THEN(text)  STEP("Then",  text)
+#define AND(text)   STEP("  And", text)
 
 #define T_CHECK(cond) do { tm_t_checks++; if (!(cond)) {     printf("   FAILED %s:%d in [%s]: %s\n", __FILE__, __LINE__, tm_t_case, #cond);     tm_t_fails++; } } while (0)
 #define T_EQBIN(a, b, n) do { tm_t_checks++; if (memcmp((a), (b), (n))) {     printf("   FAILED %s:%d in [%s]: bytes differ\n", __FILE__, __LINE__, tm_t_case);     const unsigned char *_a = (a), *_b = (b);     for (size_t _i = 0; _i < (size_t)(n); _i++) printf("   %02zx: %02x != %02x\n", _i, _a[_i], _b[_i]);     tm_t_fails++; } } while (0)
