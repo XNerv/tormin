@@ -97,6 +97,7 @@ int tm_consensus_parse(tm_consensus *c, const char *doc, size_t len) {
     if ((p = tm_find_line(doc, len, "valid-until", &linelen)))
         if (parse_netdoc_datetime(p + 12, &c->valid_until)) return -1;
     if (!(p = tm_find_line(doc, len, "known-flags", &linelen))) return -1;
+    if (linelen < 12) return -1;      /* bare keyword -> no payload; avoid size_t underflow */
     split_flags(c, p + 12, linelen - 12);
     /* relays: varrer linhas r/ */
     const char *q = doc, *end = doc + len;
@@ -106,9 +107,12 @@ int tm_consensus_parse(tm_consensus *c, const char *doc, size_t len) {
         if (ll >= 2 && q[0] == 'r' && q[1] == ' ') {
             /* consensus-method>=27: r Name IDdigest-b64(27) YYYY-MM-DD HH:MM:SS
                Address ORPort DirPort [V6ORPort [V6DirPort]] */
+            char line[160];
+            size_t lcp = ll < sizeof line - 1 ? ll : sizeof line - 1;
+            memcpy(line, q, lcp); line[lcp] = 0;  /* sscanf class includes \n: parse a line copy */
             char name[24], idb64[64], d1[16], d2[16], ip[64];
             int orp = 0, dirp = 0;
-            int got = sscanf(q + 2, "%23s %63s %15s %15s %63s %d %d",
+            int got = sscanf(line + 2, "%23s %63s %15s %15s %63s %d %d",
                              name, idb64, d1, d2, ip, &orp, &dirp);
             if (got >= 6) {
                 tm_cons_relay *r = push_relay(c);
@@ -155,7 +159,7 @@ int tm_consensus_parse(tm_consensus *c, const char *doc, size_t len) {
                 else if (d.len == 20) { /* método antigo sha1 → marca inválido p/ MVP */ }
                 tm_buf_free(&d);
             }
-        } else if (ll >= 2 && q[0] == 'i' && q[1] == 'd' && q[2] == ' ' && q[3] == 'e') {
+        } else if (ll >= 4 && q[0] == 'i' && q[1] == 'd' && q[2] == ' ' && q[3] == 'e') {
             /* id ed25519 b64 */
             tm_cons_relay *r = cur_relay(c);
             if (r) {
@@ -166,27 +170,29 @@ int tm_consensus_parse(tm_consensus *c, const char *doc, size_t len) {
                 if (d.len == 32) { memcpy(r->ed_pub, d.b, 32); r->has_ed = 1; }
                 tm_buf_free(&d);
             }
-        } else if ((q[0] == 'p') && (q[1] == ' ') && ll > 9 && !strncmp(q, "p accept", 8)) {
+        } else if (ll >= 2 && q[0] == 'p' && q[1] == ' ' && ll > 9 && !strncmp(q, "p accept", 8)) {
             tm_cons_relay *r = cur_relay(c);
             if (r) {
                 tm_port_range *prs; size_t np;
                 int prc = tm_parse_portlist(q + 9, &prs, &np);
                 if (!prc) {
-                    size_t old = r->n_accept;
-                    r->accept = realloc(r->accept, (old + np) * sizeof *r->accept);
-                    memcpy(r->accept + old, prs, np * sizeof *prs);
-                    r->n_accept += np; free(prs);
+                    if (np) {
+                        tm_port_range *tmp = realloc(r->accept, (r->n_accept + np) * sizeof *r->accept);
+                        if (tmp) { r->accept = tmp; memcpy(r->accept + r->n_accept, prs, np * sizeof *prs); r->n_accept += np; }
+                    }
+                    free(prs);
                 }
             }
-        } else if (ll > 9 && q[0] == 'p' && q[1] == ' ' && !strncmp(q, "p reject", 8)) {
+        } else if (ll >= 2 && q[0] == 'p' && q[1] == ' ' && ll > 9 && !strncmp(q, "p reject", 8)) {
             tm_cons_relay *r = cur_relay(c);
             if (r) {
                 tm_port_range *prs; size_t np;
                 if (!tm_parse_portlist(q + 9, &prs, &np)) {
-                    size_t old = r->n_reject;
-                    r->reject = realloc(r->reject, (old + np) * sizeof *r->reject);
-                    memcpy(r->reject + old, prs, np * sizeof *prs);
-                    r->n_reject += np; free(prs);
+                    if (np) {
+                        tm_port_range *tmp = realloc(r->reject, (r->n_reject + np) * sizeof *r->reject);
+                        if (tmp) { r->reject = tmp; memcpy(r->reject + r->n_reject, prs, np * sizeof *prs); r->n_reject += np; }
+                    }
+                    free(prs);
                 }
             }
         } else if (ll >= 20 && q[0] == 'd' && !strncmp(q, "directory-signature", 19)) {

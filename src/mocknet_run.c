@@ -190,7 +190,9 @@ static int do_extend(mcirc *K, const uint8_t *d, size_t dl) {
     uint8_t rsa_dig[20] = {0};
     char ip[64] = "127.0.0.1";
     for (int i = 0; i < nspec; i++) {
+        if (p + 2 > d + dl) return -1;                 /* LS header bound */
         uint8_t lt = p[0]; size_t ll = p[1]; p += 2;
+        if (p + ll > d + dl) return -1;                     /* LS payload bound */
         if (lt == 0x00 && ll == 6) {
             uint32_t a; memcpy(&a, p, 4);
             snprintf(ip, sizeof ip, "%u.%u.%u.%u", p[0], p[1], p[2], p[3]);
@@ -365,7 +367,11 @@ static void deliver_channel(m_relay *R, mchan *m) {
                         int xr = tm_chan_send_cell(m->ch, cell.circid, TM_CMD_CREATED2, out.b, out.len);
                         tm_buf_free(&out);
                     } else {
+                        /* create-created-cells: a relay that cannot complete the
+                         * handshake replies DESTROY (not silence) */
                         if (K) circ_free(K);
+                        uint8_t rz = 0;   /* reason NONE (tearing-down-circuits) */
+                        tm_chan_send_cell(m->ch, cell.circid, TM_CMD_DESTROY, &rz, 1);
                     }
                     tm_buf_free(&rep);
                 }
@@ -507,8 +513,8 @@ static m_relay *relay_init(m_relay *R, int idx, mocknet_material *mm, uint16_t p
                      R->keys->sg_seed, R->keys->sg_pub);
     tm_cert_wire_item items[2] = { {4, c4.b, c4.len}, {5, c5.b, c5.len} };
     tm_certs_cell_build(&certs, items, 2);
-    memcpy(R->certs, certs.b, certs.len);
-    R->certs_len = certs.len;
+    R->certs_len = certs.len < sizeof R->certs ? certs.len : sizeof R->certs;
+    memcpy(R->certs, certs.b, R->certs_len);
     tm_buf_free(&c4); tm_buf_free(&c5); tm_buf_free(&certs);
     return R;
 }

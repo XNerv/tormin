@@ -186,9 +186,9 @@ int tm_boot_fetch_mds(tm_bootstrap *b, const int *idx, int n, tm_microdesc *out)
     static uint8_t (*digs)[32];
     static int cap;
     if (n > cap) {
-        free(digs);
-        digs = malloc((size_t)n * 32); cap = n;
-        if (!digs) return -1;
+        uint8_t (*nd)[32] = realloc(digs, (size_t)n * 32);
+        if (!nd) return -1;          /* keep old digs/cap consistent */
+        digs = nd; cap = n;
     }
     int nd = 0;
     for (int i = 0; i < n; i++) {

@@ -37,16 +37,20 @@ int tm_microdesc_parse(tm_microdesc *md, const char *doc, size_t len) {
         } else if (ll >= 9 && !strncmp(p, "p accept ", 9)) {
             tm_port_range *prs; size_t np;
             if (!tm_parse_portlist(p + 9, &prs, &np)) {
-                md->accept = realloc(md->accept, (md->n_accept + np) * sizeof *md->accept);
-                memcpy(md->accept + md->n_accept, prs, np * sizeof *prs);
-                md->n_accept += np; free(prs);
+                if (np) {
+                    tm_port_range *tmp = realloc(md->accept, (md->n_accept + np) * sizeof *md->accept);
+                    if (tmp) { md->accept = tmp; memcpy(md->accept + md->n_accept, prs, np * sizeof *prs); md->n_accept += np; }
+                }
+                free(prs);
             }
         } else if (ll >= 9 && !strncmp(p, "p reject ", 9)) {
             tm_port_range *prs; size_t np;
             if (!tm_parse_portlist(p + 9, &prs, &np)) {
-                md->reject = realloc(md->reject, (md->n_reject + np) * sizeof *md->reject);
-                memcpy(md->reject + md->n_reject, prs, np * sizeof *prs);
-                md->n_reject += np; free(prs);
+                if (np) {
+                    tm_port_range *tmp = realloc(md->reject, (md->n_reject + np) * sizeof *md->reject);
+                    if (tmp) { md->reject = tmp; memcpy(md->reject + md->n_reject, prs, np * sizeof *prs); md->n_reject += np; }
+                }
+                free(prs);
             }
         }
         p += ll + 1;

@@ -62,9 +62,11 @@ int tm_socks_handle(tm_socks *s, tm_conn *cli, int timeout_ms) {
     int nm = hdr[1];
     if (nm <= 0) return -1;
     uint8_t meths[64];
-    if (rdn(cli, &rx, meths, (size_t)nm < 64 ? (size_t)nm : 64, timeout_ms)) return -1;
+    int scan = nm < (int)sizeof meths ? nm : (int)sizeof meths;
+    if (rdn(cli, &rx, meths, (size_t)scan, timeout_ms)) return -1;
+    for (int i = scan; i < nm; i++) { uint8_t d; if (rdn(cli, &rx, &d, 1, timeout_ms)) return -1; } /* drain */
     int has_noauth = 0;
-    for (int i = 0; i < nm; i++) if (meths[i] == 0) has_noauth = 1;
+    for (int i = 0; i < scan; i++) if (meths[i] == 0) has_noauth = 1;
     if (!has_noauth) return -1;
     uint8_t rep[2] = {5, 0};
     if (wr(cli, rep, 2)) return -1;
@@ -81,12 +83,12 @@ int tm_socks_handle(tm_socks *s, tm_conn *cli, int timeout_ms) {
         if (atyp != 3) return -1;
         uint8_t hl;
         if (rdn(cli, &rx, &hl, 1, timeout_ms)) return -1;
-        if (hl > 255) return -1;
+        if (hl == 0 || hl > 255) return -1;   /* host[256] bound; 0-name invalid */
         if (rdn(cli, &rx, host, hl, timeout_ms)) return -1;
         uint8_t ip4[4];
         int ok = tm_client_resolve(s->cl, host, ip4, 15000);
         if (ok || cmd == 0xF0) {
-            uint8_t r6[6 + 256]; size_t n;
+            uint8_t r6[4 + 1 + 255 + 4]; size_t n;   /* rep(4)|len(1)|name|addr(4) */
             if (cmd == 0xF1) {
                 memcpy(r6, "\x05\x00\x00\x03", 4); r6[4] = hl;
                 memcpy(r6 + 5, host, hl);

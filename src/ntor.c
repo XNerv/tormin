@@ -272,8 +272,10 @@ int tm_ntor3_server_handle(const tm_ntor_keys *onion, const uint8_t ID_expected[
                            tm_buf *reply_hdata, uint8_t keys[92]) {
     if (hlen < 129) return -1;
     const uint8_t *ID = hdata, *B = hdata + 32, *X = hdata + 64;
-    const uint8_t *msg = hdata + 96;
-    if (memcmp(B, onion->pub, 32)) return -1;        /* KEYID precisa ser nosso onion */
+    const uint8_t *msg = hdata + 96;                 /* CM ciphertext */
+    size_t cmlen = hlen - 128;
+    if (cmlen > 256) return -1;                      /* generous CM bound */
+    if (memcmp(B, onion->pub, 32)) return -1;        /* KEYID must be our onion key */
     if (memcmp(ID, ID_expected, 32)) return -1;
     tm_buf t; tagbuf(&t, T3_MSGKDF);
     uint8_t Xb[32];
@@ -295,13 +297,28 @@ int tm_ntor3_server_handle(const tm_ntor_keys *onion, const uint8_t ID_expected[
     tm_buf_free(&si);
     tm_buf body; tm_buf_init(&body);
     tm_buf_put(&body, ID, 32); tm_buf_put(&body, B, 32);
-    tm_buf_put(&body, X, 32); tm_buf_put(&body, msg, 1);
+    tm_buf_put(&body, X, 32); tm_buf_put(&body, msg, cmlen);
     uint8_t expmac[32];
     { tm_buf tg; tagbuf(&tg, T3_MSGMAC);
       if (mac3(ph + 32, &tg, body.b, body.len, expmac)) { tm_buf_free(&body); return -1; } }
+    /* MAC sits after MSG: hdata + (96 + cmlen) */
+    if (memcmp(expmac, hdata + 96 + cmlen, 32)) { tm_buf_free(&body); return -1; }
+    /* create-created-cells: the relay MUST check CM well-formedness: an
+     * N_EXTENSIONS byte followed by exactly N length-delimited entries that
+     * consume the whole CM */
+    { uint8_t cm[260];
+      if (tm_aes_ctr_oneshot(ph, cm, msg, cmlen)) { tm_buf_free(&body); return -1; }
+      if (cmlen < 1) { tm_buf_free(&body); return -1; }
+      size_t ne = cm[0], o = 1;
+      for (size_t e = 0; e < ne && o <= cmlen; e++) {
+          if (o + 2 > cmlen) { tm_buf_free(&body); return -1; }
+          size_t el = cm[o + 1]; o += 2;
+          if (o + el > cmlen) { tm_buf_free(&body); return -1; }
+          o += el;
+      }
+      if (o != cmlen) { tm_buf_free(&body); return -1; }
+    }
     tm_buf_free(&body);
-    if (memcmp(expmac, hdata + 97, 32)) return -1;   /* MAC vai após o MSG */
-    (void)msg;   /* CM não é inspecionado (esperado: [00]) */
 
     uint8_t y[32], Y[32];
     if (tm_x25519_keygen(y, Y)) return -1;

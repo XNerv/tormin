@@ -1,5 +1,6 @@
 #include <string.h>
 #include <stdlib.h>
+#include <time.h>
 #include "tormin/cert.h"
 #include "tormin/crypto.h"
 #include "tormin/util.h"
@@ -121,18 +122,30 @@ int tm_verify_relay_identity(const uint8_t *body, size_t len,
     const uint8_t *d4 = NULL, *d5 = NULL;
     size_t l4 = 0, l5 = 0;
     for (int i = 0; i < cnt; i++) {
-        if (items[i].cert_wire_type == 4 && !d4) { d4 = items[i].der.b; l4 = items[i].der.len; }
-        if (items[i].cert_wire_type == 5 && !d5) { d5 = items[i].der.b; l5 = items[i].der.len; }
+        /* negotiating-channels: at most ONE certificate per CertType */
+        if (items[i].cert_wire_type == 4) {
+            if (d4) goto done;
+            d4 = items[i].der.b; l4 = items[i].der.len;
+        } else if (items[i].cert_wire_type == 5) {
+            if (d5) goto done;
+            d5 = items[i].der.b; l5 = items[i].der.len;
+        }
     }
     if (!d4 || !d5) goto done;
     if (tm_torcert_parse(d4, l4, &c4)) goto done;
     if (c4.cert_type != TM_CERTTYPE_IDENTITY_V_SIGNING) goto done;
+    if (c4.key_type != TM_KEYTYPE_ED25519) goto done;    /* cert-spec CERT_KEY_TYPE */
     if (!c4.has_ext_ed_key) goto done;
     /* assinatura do cert4 pela identidade mestra; e a identidade mestra deve ser a esperada */
     if (tm_ed25519_verify(c4.ext_ed_key, d4, l4 - 64, c4.sig)) goto done;
     if (memcmp(c4.ext_ed_key, expected_id_ed, 32)) goto done;
     if (tm_torcert_parse(d5, l5, &c5)) goto done;
     if (c5.cert_type != TM_CERTTYPE_SIGNING_V_TLS_CERT) goto done;
+    if (c5.key_type != TM_KEYTYPE_SHA256_X509) goto done;
+    /* cert-spec: expires_hours is hours since the epoch; an expired
+     * certificate MUST NOT be accepted */
+    { uint32_t now_h = (uint32_t)(time(NULL) / 3600);
+      if (c4.expires_hours <= now_h || c5.expires_hours <= now_h) goto done; }
     if (tm_ed25519_verify(c4.certified, d5, l5 - 64, c5.sig)) goto done;
     /* certified key do cert5 = SHA-256 do DER do certificado TLS */
     uint8_t h[32];

@@ -12,10 +12,11 @@
 #include <openssl/err.h>
 
 void tm_rand(void *p, size_t n) {
-    if (RAND_bytes(p, (int)n) != 1) {
-        /* fallback: nunca deve ocorrer */
-        for (size_t i = 0; i < n; i++) ((uint8_t *)p)[i] = (uint8_t)(rand() & 0xff);
-    }
+    /* tor-spec preliminaries: all protocol randomness MUST come from a
+     * cryptographically secure PRNG; there is NO fallback path. */
+    if (RAND_bytes(p, (int)n) == 1) return;
+    if (RAND_bytes(p, (int)n) == 1) return;   /* one retry: transient reseed */
+    abort();                                  /* fail-stop: never weak keys */
 }
 
 static int digest_one(const EVP_MD *md, const void *m, size_t n, uint8_t *out, unsigned cap) {
@@ -163,12 +164,16 @@ int tm_x25519_keygen(uint8_t priv[32], uint8_t pub[32]) {
         if (c) EVP_PKEY_CTX_free(c); return -1;
     }
     EVP_PKEY_CTX_free(c);
-    size_t l = 32;
-    int rc = EVP_PKEY_get_raw_private_key(k, priv, &l);
-    l = 32;
-    rc |= EVP_PKEY_get_raw_public_key(k, pub, &l);
+    size_t l1 = 32, l2 = 32;
+    int r1 = EVP_PKEY_get_raw_private_key(k, priv, &l1);
+    int r2 = EVP_PKEY_get_raw_public_key(k, pub, &l2);
     EVP_PKEY_free(k);
-    return rc == 1 ? 0 : (rc == 2 ? 0 : -1);
+    /* both extractions must succeed with full 32-byte output; a partial
+     * success would leave uninitialized key material in use */
+    if (r1 == 1 && r2 == 1 && l1 == 32 && l2 == 32) return 0;
+    if (priv) memset(priv, 0, 32);
+    if (pub) memset(pub, 0, 32);
+    return -1;
 }
 
 int tm_x25519_scalarmult(uint8_t out[32], const uint8_t priv[32], const uint8_t pub[32]) {

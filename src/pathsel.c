@@ -9,17 +9,17 @@ int tm_same_subnet16(const tm_cons_relay *a, const tm_cons_relay *b) {
     /* prefixo da dotted-quad até o 2º ponto (=/16) */
     char ka[32] = {0}, kb[32] = {0};
     int dots = 0;
-    size_t j;
-    for (j = 0; a->address[j] && dots < 2; j++) {
+    size_t j, ia, ib;
+    for (j = 0, ia = 0; a->address[j] && dots < 2 && ia < sizeof ka - 1; j++) {
         if (a->address[j] == '.') dots++;
-        if (dots < 2) ka[strlen(ka)] = a->address[j];
+        if (dots < 2) ka[ia++] = a->address[j];
     }
     dots = 0;
-    for (j = 0; b->address[j] && dots < 2; j++) {
+    for (j = 0, ib = 0; b->address[j] && dots < 2 && ib < sizeof kb - 1; j++) {
         if (b->address[j] == '.') dots++;
-        if (dots < 2) kb[strlen(kb)] = b->address[j];
+        if (dots < 2) kb[ib++] = b->address[j];
     }
-    return strcmp(ka, kb) == 0;
+    return ia == ib && !memcmp(ka, kb, ia);
 }
 
 static int md_for(const tm_mdx *mds, int n, int idx) {
@@ -32,6 +32,9 @@ static int eligible(tm_consensus *c, size_t i, int role, uint16_t port,
     tm_cons_relay *r = &c->r[i];
     if (!tm_cons_flag(c, r, "Running") || !tm_cons_flag(c, r, "Valid")) return 0;
     if (!tm_cons_flag(c, r, "Fast")) return 0;
+    /* path-spec: relays flagged BadExit are believed unusable; MUST NOT be
+     * selected for any position of a normal circuit */
+    if (tm_cons_flag(c, r, "BadExit")) return 0;
     if (mds) {                     /* filtro refinado quando há cache de mds */
         int m = md_for(mds, n_mds, (int)i);
         if (m < 0 || !mds[m].md.has_ntor) return 0;
