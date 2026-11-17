@@ -1,0 +1,12 @@
+# ADR-010 — Scope: client-only MVP; deferred subsystems
+
+Status: accepted.
+In scope: directory bootstrap, channels, ntor/ntor-v3 circuits (3 hops),
+streams, RESOLVE, SOCKS5.
+Deferred (documented gaps with spec refs): link/circuit padding (incl.
+link 5), congestion control, guard persistence & vanguards, authenticated
+directory transport (HTTPS/diffs), onion services, ExtORPort, control
+port, HTTP CONNECT front-end. Each deferral is a tracked item in the
+roadmap of doc-mvp/12-execution-roadmap.md.
+Security note: no guard state means every process run samples fresh
+guards — fine for a client PoC, NOT recommended for production use.
