@@ -7,9 +7,9 @@
 #include "tormin/dirhttp.h"
 
 /* Lista das directory authorities V3 (fonte: auth_dirs.inc do tor 0.4.9.17,
-   gerada em 2026-11-13). Atualize junto com lançamentos do tor. */
+ * generated 2026-11-13). Refresh alongside tor releases. */
 /* ordem = responsividade medida daqui (tor26/dizum respondem ~300ms;
-   moria1:9231 costuma timeout; faravahar instável) */
+ * moria1:9231 often times out; faravahar unstable) */
 const tm_authority tm_authorities[] = {
     { "tor26",     "217.196.147.77",  80, {0x2F,0x3D,0xF9,0xCA,0x0E,0x5D,0x36,0xF2,0x68,0x5A,
                                           0x2D,0xA6,0x71,0x84,0xEB,0x8D,0xCB,0x8C,0xBA,0x8C} },
@@ -36,8 +36,8 @@ void tm_authkeys_free(tm_authkeys *a) {
     memset(a, 0, sizeof *a);
 }
 
-/* extrai objeto PEM-like: a partir de p (após o header BEGIN), decodifica
-   base64 até a linha END. Retorna fim do bloco ou NULL. */
+/* extract a PEM-like object: from p (after the BEGIN header) base64-decode
+ * until the END line. Returns the end of the block. */
 static const char *get_object(const char *p, const char *end, const char *end_marker,
                               tm_buf *out) {
     (void)end_marker;
@@ -61,7 +61,7 @@ int tm_authkeys_parse(tm_authkeys *a, const char *doc, size_t dlen) {
             tm_authkey *k = &a->keys[a->n];
             tm_buf_init(&k->id_der); tm_buf_init(&k->sign_der);
             const char *cert_start = p;
-            /* campos até dir-key-certification */
+            /* fields up to dir-key-certification */
             const char *cp = p;
             int done = 0;
             while (cp < end && !done) {
@@ -86,8 +86,8 @@ int tm_authkeys_parse(tm_authkeys *a, const char *doc, size_t dlen) {
                     cp = get_object(cp, end, 0, &k->sign_der);
                     continue;
                 } else if (cl >= 21 && !strncmp(cp, "dir-key-certification", 21)) {
-                    /* assinatura com identity key do início do cert até o NL após
-                       a keyword "dir-key-certification" (21 chars) */
+            /* signature by the identity key over the document from its start
+               through the NL after "dir-key-certification" */
                     size_t prefix = (size_t)((cp + 21) - cert_start) + 1; /* +NL */
                     const char *op = cp + cl + 1;
                     tm_buf sig; tm_buf_init(&sig);
@@ -159,7 +159,7 @@ int tm_authkeys_fetch(tm_authkeys *a) {
         }
         return -1;
     }
-    /* authorities servem view parcial do key-cache: faz UNION até quórum */
+    /* authorities serve partial views of the key cache: UNION until quorum */
     tm_authkeys_free(a);
     for (int t = 0; t < tm_n_authorities && a->n < tm_n_authorities; t++) {
         tm_buf body; tm_buf_init(&body);

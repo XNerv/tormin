@@ -43,7 +43,7 @@ typedef struct {
     mchan *up; uint32_t up_cid;
     tm_circuit *self;
     mchan *down; uint32_t down_cid;
-    int pending_ext;                 /* aguarda CREATED2 */
+    int pending_ext;                 /* waiting for CREATED2 */
     uint32_t in_data;                  /* flow-control: DATA cells delivered */
     tm_ntor_cstate ext_cs;
     int ext_cs_valid;
@@ -133,7 +133,7 @@ static mcirc *circ_find_down(m_relay *R, mchan *ch, uint32_t cid) {
     return NULL;
 }
 
-/* porta do relay alvo por ed (topologia da malha = próprios keys) */
+/* target relay port by ed (mesh topology comes from the key material) */
 static m_relay *relay_by_ed(const uint8_t ed[32]) {
     for (int i = 0; i < G->n_relays; i++)
         if (!memcmp(G->relays[i].keys->id_pub, ed, 32)) return &G->relays[i];
@@ -158,7 +158,7 @@ static int send_down(mcirc *K, int cmd_cell, const uint8_t *body, size_t len) {
     return tm_chan_send_cell(K->down->ch, K->down_cid, cmd_cell, body, len);
 }
 
-/* ---------- EXTEND2 (relay atua como cliente do próximo hop) ---------- */
+/* ---------- EXTEND2 (relay acts as client of the next hop) ---------- */
 
 static tm_tlsctx *mock_cli_ctx(void) {
     static tm_tlsctx *x;
@@ -217,10 +217,10 @@ static int do_extend(mcirc *K, const uint8_t *d, size_t dl) {
     const uint8_t *hdata = p;
 
     m_relay *T = relay_by_ed(ed);
-    if (!T) return -1;    /* só conhecemos os da malha */
+    if (!T) return -1;               /* we only know mesh members */
     K->down = chan_to(R, ip, port, ed);
     if (!K->down) return -1;
-    /* aguarda handshake do canal abaixo (bloqueante p/ mock) */
+    /* wait for the downstream channel handshake (blocking: mock) */
     int64_t t0 = tm_mono_ms();
     while (tm_chan_state(K->down->ch) != TM_CH_OPEN && tm_mono_ms() - t0 < 15000) {
         tm_chan_pump(K->down->ch);
@@ -229,9 +229,9 @@ static int do_extend(mcirc *K, const uint8_t *d, size_t dl) {
     if (tm_chan_state(K->down->ch) != TM_CH_OPEN) { chan_free(K->down); K->down = NULL; return -1; }
     K->down_cid = tm_chan_new_circid(K->down->ch);
     K->pending_ext = 1;
-    /* client ntor state p/ capturar keys depois (não usadas — transporte) */
+    /* ntor client state kept only for transport symmetry */
     (void)htype; (void)rsa_dig;
-    /* criar célula CREATE2 com HTYPE|HLEN|HDATA originais (transporte) */
+    /* CREATE2 with the ORIGINAL HTYPE|HLEN|HDATA (pure transport) */
     uint8_t cb[600];
     size_t off = (size_t)(hdata - d) - 4;
     if (hlen + 4 > sizeof cb) return -1;
@@ -240,7 +240,7 @@ static int do_extend(mcirc *K, const uint8_t *d, size_t dl) {
     return 0;
 }
 
-/* ---------- processamento de células relay reconhecidas ---------- */
+/* ---------- recognized relay cell processing ---------- */
 
 static mstream *stream_find(m_relay *R, mcirc *K, uint16_t sid) {
     for (int i = 0; i < MR_STREAMS; i++)
@@ -291,7 +291,7 @@ static int handle_relay_recognized(mcirc *K, const uint8_t *body) {
         u_long nb = 1; ioctlsocket(st->sock, FIONBIO, &nb);
         connect(st->sock, (struct sockaddr*)&sa, sizeof sa);
         st->circ = K;
-        /* assume ok; erros aparecem no primeiro read/write */
+        /* assume ok; errors surface on first read/write */
         uint8_t conn[8]; memset(conn, 0, sizeof conn);
         memcpy(conn, &sa.sin_addr, 4);          /* spec IPv4: ADDR(4)|TTL(4) */
         conn[7] = 60;
@@ -332,7 +332,7 @@ static int handle_relay_recognized(mcirc *K, const uint8_t *body) {
             rep[6] = 0; rep[7] = 0; rep[8] = 0; rep[9] = 5;  /* TTL 5 */
             send_back_up(K, TM_RELAY_RESOLVED, sid, rep, 10, 1);
         } else {
-            rep[0] = 0xF0; rep[1] = 0;                 /* erro transitório, len 0 */
+            rep[0] = 0xF0; rep[1] = 0;               /* transient error */
             send_back_up(K, TM_RELAY_RESOLVED, sid, rep, 2, 1);
         }
         return 0;
@@ -406,7 +406,7 @@ static void deliver_channel(m_relay *R, mchan *m) {
             if (!K) K = circ_find_down(R, m, cell.circid);
             if (!K) { /* circuito desconhecido */ }
             else if (K->up == m) {
-                /* célula vinda de cima */
+        /* cell coming from above (client side) */
                 uint8_t buf[TM_RELAY_BODY_LEN], plain[TM_RELAY_BODY_LEN];
                 memcpy(buf, cell.body.b, TM_RELAY_BODY_LEN);
                 int rec = 0;
@@ -414,13 +414,13 @@ static void deliver_channel(m_relay *R, mchan *m) {
                 if (rr == 1 && rec) {
                     handle_relay_recognized(K, plain);
                 } else if (rr == 0) {
-                    /* pass-through p/ relay abaixo (já sem nossa camada) */
+            /* pass-through down (already without our layer) */
                     if (K->down && K->down->ch && tm_chan_state(K->down->ch) == TM_CH_OPEN)
                         send_down(K, TM_CMD_RELAY, buf, TM_RELAY_BODY_LEN);
                 }
             } else {
                 /* vinda de baixo: recriptografar com nosso Kb (sem tocar no
-                   digest) e reencaminhar p/ cima */
+             * and re-forward up */
                 uint8_t buf[TM_RELAY_BODY_LEN];
                 memcpy(buf, cell.body.b, TM_RELAY_BODY_LEN);
                 if (tm_circuit_relay_send_back(K->self, buf, TM_RELAY_BODY_LEN, 0) == 0)
@@ -477,7 +477,7 @@ static mchan *accept_chans(m_relay *R) {
     m->con = cn;
     m->tls = tm_tls_new(R->srvctx, cn.fd, 1, NULL);
     m->ch = tm_chan_new_responder(m->tls, R->certs, R->certs_len);
-    /* other_addr do NETINFO: endereço do peer (a malha roda em loopback) */
+    /* NETINFO other_addr: the peer address (mesh runs on loopback) */
     tm_chan_set_peer_ipv4(m->ch, 0x7f000001u);
     m->is_server = 1;
     return m;
@@ -621,7 +621,7 @@ static DWORD WINAPI echo_thread(void *arg) {
     return 0;
 }
 
-/* ---------- API pública ---------- */
+/* ---------- public API ---------- */
 
 tm_mocknet *tm_mocknet_start(const tm_mockcfg *cfg) {
     tm_mocknet *m = tm_calloc(sizeof *m);
@@ -629,11 +629,11 @@ tm_mocknet *tm_mocknet_start(const tm_mockcfg *cfg) {
     G = m;
     m->n_relays = cfg && cfg->n_relays > 0 ? cfg->n_relays : 3;
     mocknet_build_material(&m->mm, m->n_relays);
-    /* sockets dos relays com portas dinâmicas */
+    /* relay sockets on dynamic ports */
     for (int i = 0; i < m->n_relays; i++) {
         relay_init(&m->relays[i], i, &m->mm, 0);
     }
-    /* docs p/ portas reais dos relays */
+    /* md documents for the final ORPorts */
     for (int i = 0; i < m->n_relays; i++) {
         m->ports[i] = m->relays[i].keys->orport;
         char md[2048]; uint8_t dg[32];

@@ -1,8 +1,7 @@
-﻿/* tormin — canal TLS + handshake in-protocolo (link 3/4)
- *
- * Espec: tor-spec/negotiating-channels.md, cell-packet-format.md.
- * Estados: TLS_WAIT → VERSIONS_WAIT → CERTS_WAIT → CHALLENGE_WAIT →
- *          NETINFO_WAIT → OPEN. */
+﻿/* tormin — TLS channel + in-protocol handshake (link 3/4).
+ * Spec: tor-spec/negotiating-channels.md, tor-spec/cell-packet-format.md.
+ * States: TLS_WAIT -> VERSIONS_WAIT -> CERTS_WAIT -> CHALLENGE_WAIT ->
+ *         NETINFO_WAIT -> OPEN. */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -25,8 +24,8 @@ struct tm_chan {
     int st;
     int link_ver;
     int link4;
-    tm_buf rx;        /* pós-TLS stream */
-    tm_buf outq;      /* células aguardando escrita */
+    tm_buf rx;        /* post-TLS byte stream */
+    tm_buf outq;      /* cells awaiting socket writes */
     uint8_t expected_ed[32];
     uint8_t challenge[32];
     uint8_t signing_pub[32];
@@ -88,9 +87,8 @@ static int parse_versions(const uint8_t *b, size_t n, int *best) {
 }
 
 static int send_netinfo(tm_chan *c) {
-    /* TIME(4) | OTHER_ADDR(family1+len1+addr) | N_MY(1)
-       other_addr = endereço do PEER: tor real fecha o canal se vier family=0
-       (channeltls.c: tor_addr_from_netinfo_addr == -1 → close). */
+    /* TIME(4) | OTHER_ADDR(family1+len1+addr) | N_MY(1). other_addr is the
+     * PEER address: relays close channels whose NETINFO leaves it zeroed. */
     uint8_t ni[12];
     int n;
     memset(ni, 0, sizeof ni);
@@ -113,12 +111,12 @@ static int send_netinfo(tm_chan *c) {
 }
 
 static int send_auth_challenge(tm_chan *c) {
-    /* AUTH_CHALLENGE: HASH(32) | LEGACY_ID(20) | METHODS(2) — servidor mock:
-       nada para autenticar (cliente não autentica; relay-relay fora do MVP). */
+    /* HASH(32) | LEGACY_ID(20) | METHODS(2): the mock server has nothing to
+     * authenticate (clients MUST NOT authenticate their own circuits). */
     uint8_t body[36];
     memset(body, 0, sizeof body);
     tm_rand(body, 32);
-    /* methods = 0 (só LinkAuth v1 implícito) */
+    /* methods = 0 (implicit LinkAuth v1 only) */
     return queue_cell_raw(c, 0, TM_CMD_AUTH_CHALLENGE, body, sizeof body);
 }
 
@@ -138,9 +136,9 @@ static int try_flush(tm_chan *c) {
 int tm_chan_pump(tm_chan *c) {
     if (c->st == TM_CH_ERR) return c->st;
 
-    /* re-tenta flush SEMPRE: um WANT_WRITE no meio do handshake deixaria
-       células (ex.: a nossa NETINFO/CREATE2) presas no outq para sempre —
-       o canal nunca fica established no relay e ele ignora tudo em silêncio */
+    /* ALWAYS retry the flush first: a mid-handshake WANT_WRITE would leave
+     * cells (e.g. our NETINFO/CREATE2) stuck in outq forever; the channel
+     * never becomes established at the relay, which ignores us in silence */
     if (c->outq.len > c->outq.off) try_flush(c);
 
     if (tm_tls_state(c->tls) != 0) {
@@ -158,7 +156,7 @@ int tm_chan_pump(tm_chan *c) {
     if (r == TM_TLS_ERR) { c->st = TM_CH_ERR; return c->st; }
 
     for (;;) {
-        if (c->st == TM_CH_OPEN) break;      /* células vão p/ tm_chan_next_cell */
+        if (c->st == TM_CH_OPEN) break;      /* cells: tm_chan_next_cell path */
         tm_cell cell;
         int link4_now = c->link_ver >= 4;
         int pr = tm_cell_read(&c->rx, link4_now, &cell);
@@ -181,7 +179,7 @@ int tm_chan_pump(tm_chan *c) {
                 send_auth_challenge(c);
                 send_netinfo(c);
                 c->netinfo_sent = 1;
-                c->st = TM_CH_NETINFO_WAIT;   /* aguarda NETINFO do initiator */
+                c->st = TM_CH_NETINFO_WAIT;   /* wait for the initiator NETINFO */
             } else {
                 c->st = TM_CH_CERTS_WAIT;
             }
@@ -197,13 +195,13 @@ int tm_chan_pump(tm_chan *c) {
             c->st = TM_CH_CHALLENGE_WAIT;
         } else if (c->st == TM_CH_CHALLENGE_WAIT) {
             if (cell.cmd == TM_CMD_AUTH_CHALLENGE) {
-                /* cliente NÃO autentica (spec: initiator sem identidade de
-                   relay MUST NOT enviar AUTHENTICATE) — ignora conteúdo */
+                /* the client does NOT authenticate: an initiator without a
+                   relay identity MUST NOT send AUTHENTICATE */
                 tm_cell_free(&cell);
             } else if (cell.cmd != TM_CMD_NETINFO) { tm_cell_free(&cell); c->st = TM_CH_ERR; return c->st; }
-            else { /* NETINFO sem challenge: segue */ tm_cell_free(&cell); }
+            else { /* NETINFO without challenge: proceed */ tm_cell_free(&cell); }
             if (!c->netinfo_sent) {
-                send_netinfo(c);                    /* cliente não autentica (spec) */
+                send_netinfo(c);                    /* clients never authenticate */
                 c->netinfo_sent = 1;
             }
             c->st = TM_CH_NETINFO_WAIT;
@@ -211,8 +209,8 @@ int tm_chan_pump(tm_chan *c) {
         } else if (c->st == TM_CH_NETINFO_WAIT) {
             if (cell.cmd != TM_CMD_NETINFO) { tm_cell_free(&cell); c->st = TM_CH_ERR; return c->st; }
             tm_cell_free(&cell);
-            c->st = TM_CH_OPEN;   /* iniciador: já enviou o seu; respondedor:
-                                     também (ambos enviaram e receberam) */
+            c->st = TM_CH_OPEN;   /* both roles have now sent and received
+                                     NETINFO */
         } else {
             tm_cell_free(&cell);
             break;

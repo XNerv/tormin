@@ -59,8 +59,8 @@ int tm_microdesc_parse(tm_microdesc *md, const char *doc, size_t len) {
     return 0;
 }
 
-/* URL p/ lista de digestes: /tor/micro/d/<B1>-<B2>... onde Bn é o digesto
-   em BASE64 sem '=' final (dir-spec general-use-http-urls) */
+/* URL for a digest list: /tor/micro/d/<B1>-<B2>... where Bn is the
+   digest in unpadded base64 (dir-spec/general-use-http-urls.md) */
 static void build_url(const uint8_t (*d)[32], int n, char *url, size_t cap) {
     size_t used = snprintf(url, cap, "/tor/micro/d/");
     for (int i = 0; i < n && used + 46 < cap; i++) {
@@ -104,7 +104,7 @@ int tm_microdesc_fetch(const uint8_t (*digests)[32], int n, tm_microdesc *out,
     if (!nm) { free(miss); return 0; }
     int done = 0;
     while (done < nm) {
-        /* URL máx ~1024 bytes no httpd do Tor → ≤20 digestos b64(43)+'-' por GET */
+        /* keep the URL short: at most 20 digests per GET */
         int batch = nm - done < 20 ? nm - done : 20;
         char url[64 * 44 + 32];
         uint8_t bd[20][32];
@@ -129,12 +129,12 @@ int tm_microdesc_fetch(const uint8_t (*digests)[32], int n, tm_microdesc *out,
             (void)hrc;
             if (hrc == 0) {
                 /* batch = docs concatenados sem separador (servidor ordena por
-                   digest!): fronteira = "onion-key" no início de linha */
+           boundary = "onion-key" at line start */
                 const char *p = (const char*)body.b, *end = p + body.len;
                 while (p < end && (size_t)(end - p) >= 9) {
                     while (p < end && (*p == '\r' || *p == '\n')) p++;
                     if (end - p < 9 || memcmp(p, "onion-key", 9))
-                        break;   /* não é início de doc aqui — abandona resto */
+                        break;   /* not a doc start: give up the rest */
                     const char *q = p + 9, *b2 = NULL;
                     while (q + 9 < end) {
                         if (q[-1] == '\n' && !memcmp(q, "onion-key", 9)) { b2 = q; break; }
@@ -170,7 +170,7 @@ int tm_microdesc_fetch(const uint8_t (*digests)[32], int n, tm_microdesc *out,
             tm_buf_free(&body);
         }
         if (!got) { free(miss); return -1; }
-        /* avança sobre misses preenchidos a partir da posição atual */
+        /* advance past any misses already filled in */
         while (done < nm && out[miss[done]].raw) done++;
     }
     free(miss);

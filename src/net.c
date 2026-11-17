@@ -154,6 +154,6 @@ int tm_sock_pending_data(tm_sock s, int timeout_ms) {
     fd_set r; FD_ZERO(&r); FD_SET((SOCKET)s, &r);
     struct timeval tv, *ptv = NULL;
     if (timeout_ms >= 0) { tv.tv_sec = timeout_ms / 1000; tv.tv_usec = (timeout_ms % 1000) * 1000; ptv = &tv; }
-    /* Windows: nfds deve ser 0 (handles não são pequenos inteiros) */
+    /* Windows: nfds must be 0 (handles are not small ints) */
     return select(0, &r, NULL, NULL, ptv);
 }

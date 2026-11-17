@@ -1,4 +1,4 @@
-/* tormin — sockets TCP não bloqueantes (winsock) */
+/* tormin — nonblocking TCP sockets (winsock) */
 #ifndef TORMIN_NET_H
 #define TORMIN_NET_H
 #include <stdint.h>

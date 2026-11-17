@@ -1,4 +1,4 @@
-/* mocknet_build — documentos sintéticos (consensus/chaves/microdescs) */
+/* mocknet_build - synthetic documents (consensus / key-certs / microdescs) */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -102,7 +102,7 @@ int mocknet_build_material(mocknet_material *mm, int n_relays) {
 /* microdesc p/ relay i; devolve digest */
 size_t mocknet_microdesc(const mock_relay_keys *r, char *out, size_t cap, uint8_t digest[32]) {
     tm_buf b; tm_buf_init(&b);
-    PUT(&b, "onion-key\n");        /* item introdutório obrigatório (spec) */
+    PUT(&b, "onion-key\n");        /* mandatory first item (spec) */
     tm_buf_put(&b, "ntor-onion-key ", 15); b64_nopad(&b, r->onion_pub, 32);
     tm_buf_put(&b, "\nid ed25519 ", 12); b64_nopad(&b, r->id_pub, 32);
     tm_buf_put(&b, "\nid rsa1024 ", 12); b64_nopad(&b, r->rsa_digest, 20);
@@ -158,8 +158,8 @@ char *mocknet_consensus(const mocknet_material *mm, const size_t *md_len,
         b64_nopad(&c, md_digest[i], 32);
         tm_buf_put(&c, "\n", 1);
     }
-    /* assinado = tudo até "directory-signature " (keyword + espaço; o token
-       "sha256" fica FORA do hash, conforme dir-spec) */
+    /* signed part = everything up to "directory-signature " (keyword + space;
+       the literal token "sha256" stays OUT of the hash, per dir-spec) */
     tm_buf_put(&c, "directory-signature ", 20);
     {
         uint8_t sig[1024];
@@ -213,7 +213,8 @@ char *mocknet_keys_all(const mocknet_material *mm, size_t *out_len) {
         tm_buf_put(&k, "dir-key-crosscert\n", 18);
         sig_obj(&k, sig, (size_t)r, "ID SIGNATURE");
     }
-    /* certification: identity assina desde o início até "dir-key-certification\n" */
+    /* certification: the identity key signs from the start through the
+       line "dir-key-certification" itself (netdoc canonical prefix) */
     {
         tm_buf_put(&k, "dir-key-certification\n", 22);
         uint8_t dig[20], sig[1024];

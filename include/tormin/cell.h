@@ -1,4 +1,4 @@
-/* tormin — framing de células (tor-spec cell-packet-format) */
+/* tormin — cell wire format (tor-spec/cell-packet-format.md) */
 #ifndef TORMIN_CELL_H
 #define TORMIN_CELL_H
 #include <stdint.h>
@@ -35,11 +35,11 @@ typedef struct {
 void tm_cell_init(tm_cell *c);
 void tm_cell_free(tm_cell *c);
 
-/* Lê 1 célula do stream acumulado. Retorna 1 (consumiu), 0 (precisa mais dados), -1 erro.
- * link4: CIRCID de 4 bytes (link protocol >= 4). */
+/* Read one cell from the accumulated stream. 1=consumed, 0=need more,
+ * link4 selects the 4-byte CIRCID form (link protocol >= 4). */
 int  tm_cell_read(tm_buf *stream, int link4, tm_cell *out);
 
-/* Serializa célula para stream. fixed: completa com zeros até 509. */
+/* Serialize a cell to the stream; fixed cells padded with zeros. */
 int  tm_cell_write(tm_buf *out, int link4, uint32_t circid, uint8_t cmd,
                    const void *body, size_t blen);
 

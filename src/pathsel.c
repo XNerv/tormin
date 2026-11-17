@@ -6,7 +6,7 @@
 static uint8_t u8rnd(void) { uint8_t b; tm_rand(&b, 1); return b; }
 
 int tm_same_subnet16(const tm_cons_relay *a, const tm_cons_relay *b) {
-    /* prefixo da dotted-quad até o 2º ponto (=/16) */
+    /* dotted-quad prefix up to the 2nd dot (== /16) */
     char ka[32] = {0}, kb[32] = {0};
     int dots = 0;
     size_t j, ia, ib;
@@ -35,7 +35,7 @@ static int eligible(tm_consensus *c, size_t i, int role, uint16_t port,
     /* path-spec: relays flagged BadExit are believed unusable; MUST NOT be
      * selected for any position of a normal circuit */
     if (tm_cons_flag(c, r, "BadExit")) return 0;
-    if (mds) {                     /* filtro refinado quando há cache de mds */
+    if (mds) {                     /* refined filter when mds are cached */
         int m = md_for(mds, n_mds, (int)i);
         if (m < 0 || !mds[m].md.has_ntor) return 0;
     }
@@ -43,9 +43,9 @@ static int eligible(tm_consensus *c, size_t i, int role, uint16_t port,
     case 0: /* guard */
         return tm_cons_flag(c, r, "Guard") && tm_cons_flag(c, r, "Stable")
             && tm_cons_flag(c, r, "V2Dir");
-    case 1: /* middle: não pode ser guard nem exit (preferência simples) */
+    case 1: /* middle: neither guard nor exit (simple preference) */
         return !tm_cons_flag(c, r, "Guard") && !tm_cons_flag(c, r, "Exit");
-    case 2: /* exit: política vive no microdescritor (flavor microdesc) */
+    case 2: /* exit: policy lives in microdescriptors (md flavour) */
         return tm_cons_flag(c, r, "Exit");
     }
     return 0;
@@ -63,14 +63,14 @@ static int pick_weighted(tm_consensus *c, int role, uint16_t port,
         int ok = eligible(c, i, role, port, mds, n_mds);
         for (int bb = 0; ok && bb < nbanned; bb++) if (banned[bb] == (int)i) ok = 0;
         if (ok && n_sub_ok) {
-            /* também não pode colidir subnets com os escolhidos */
+        /* must not collide subnets with already-chosen roles either */
         }
         if (ok) { tot += (c->r[i].bw ? c->r[i].bw : 1); }
         cum[i] = tot;
     }
     int res = -1;
     if (tot) {
-        /* sorteio com re-tentativas p/ colisão de /16 */
+/* weighted sampling with retries on /16 collisions */
         for (int attempt = 0; attempt < 32 && res < 0; attempt++) {
             uint8_t rb[4]; tm_rand(rb, 4);
             uint64_t r = ((uint64_t)rb[0] << 32 | (uint64_t)rb[1] << 24 |
@@ -85,7 +85,7 @@ static int pick_weighted(tm_consensus *c, int role, uint16_t port,
 
 static int is_loopback(const tm_cons_relay *r) { return !strncmp(r->address, "127.", 4); }
 
-/* papel 0=guard 1=middle 2=exit; retorna índice do relay ou -1 */
+/* role 0=guard 1=middle 2=exit; returns consensus index or -1 */
 int tm_path_pick_one(tm_consensus *cons, int role, uint16_t want_port,
                      const int *already, int n_already) {
     int ban[80]; int nb = 0;
@@ -95,7 +95,7 @@ int tm_path_pick_one(tm_consensus *cons, int role, uint16_t want_port,
         if (cand < 0) return -1;
         int coll = 0;
         for (int k = 0; k < nb; k++)
-            /* malha de teste em loopback: regra de /16 não se aplica lá */
+    /* loopback test mesh: the /16 rule does not apply there */
             if (!is_loopback(cons->r + cand) || !is_loopback(cons->r + ban[k]))
                 if (tm_same_subnet16(&cons->r[cand], &cons->r[ban[k]])) coll = 1;
         if (!coll) return cand;

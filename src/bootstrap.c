@@ -33,9 +33,9 @@ int tm_boot_init(tm_bootstrap *b) {
     return tm_authkeys_fetch(&b->keys);
 }
 
-/* fetch sequencial com deadline global: authorities em rate-limit costumam
-   responder 0 bytes até o timeout — rodada 1 em todas, rodada 2 nas que
-   faltam, depois fallback dirs via TLS. */
+/* sequential fetch with a global budget: rate-limited authorities often
+   answer 0 bytes until timeout - round 1 over all of them, round 2 over
+   the ones that failed, then fallback dirs over TLS. */
 static int fetch_parallel(tm_buf *out, const char *path, int budget_ms) {
     int64_t start = tm_mono_ms();
     int64_t deadline = start + budget_ms;
@@ -63,8 +63,8 @@ static int fetch_parallel(tm_buf *out, const char *path, int budget_ms) {
             Sleep((DWORD)nap);
         }
     }
-    /* fallback dirs (HTTPS nos ORPorts espelhados): tenta até 24 entradas
-     * a partir de um offset aleatório (privacidade: não sempre as mesmas) */
+    /* fallback dirs (HTTPS on mirrored ORPorts): try up to 24 entries
+     * from a random offset (privacy: not always the same ones) */
     {
         unsigned rot = 0; tm_rand(&rot, sizeof rot);
         for (int k = 0; k < 24 && k < tm_n_fallbacks && tm_mono_ms() < deadline; k++) {
@@ -114,7 +114,7 @@ int tm_boot_load_consensus(tm_bootstrap *b, int timeout_ms, int *sigs_ok) {
             free(b->doc); b->doc = NULL; b->doc_len = 0;
         } else tm_buf_free(&doc);
     }
-    /* 2) rede */
+    /* 2) network */
     {
         tm_buf doc; tm_buf_init(&doc);
         if (fetch_consensus(&doc, budget)) { tm_buf_free(&doc); return -1; }

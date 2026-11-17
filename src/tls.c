@@ -36,7 +36,7 @@ tm_tlsctx *tm_tls_client_ctx(void) {
     if (!x) return NULL;
     x->c = base_ctx(0);
     if (!x->c) { free(x); return NULL; }
-    SSL_CTX_set_verify(x->c, SSL_VERIFY_NONE, NULL); /* validação é in-protocolo */
+    SSL_CTX_set_verify(x->c, SSL_VERIFY_NONE, NULL); /* validated in-protocol */
     return x;
 }
 

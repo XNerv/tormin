@@ -1,4 +1,4 @@
-﻿/* tormin — bootstrap de diretório */
+/* tormin — directory bootstrap (authorities, consensus, microdescs) */
 #ifndef TORMIN_BOOTSTRAP_H
 #define TORMIN_BOOTSTRAP_H
 #include "tormin/consensus.h"
@@ -13,16 +13,16 @@ typedef struct {
     int loaded;
 } tm_bootstrap;
 
-/* override p/ testes de integração (mock dir em localhost) — ver dirhttp.h */
+/* override for integration tests (mock dir on localhost) — see dirhttp.h */
 int tm_boot_init(tm_bootstrap *b);            /* keys via fetch (ou override) */
 int tm_boot_load_consensus(tm_bootstrap *b, int timeout_ms, int *sigs_ok);
-/* baixa microdescs para os índices dados (arrays paralelos) */
+/* fetch microdescriptors for the given relay indices (parallel arrays) */
 int tm_boot_fetch_mds(tm_bootstrap *b, const int *idx, int n, tm_microdesc *out);
-/* um microdescritor pelo índice do relay no consenso */
+/* one microdescriptor by relay index */
 int tm_boot_fetch_one_md(tm_consensus *cons, int idx, tm_microdesc *out);
 void tm_boot_free(tm_bootstrap *b);
 
-/* docs sintéticos p/ mocknet */
+/* synthetic docs for the mocknet harness */
 int tm_boot_mock_install(tm_bootstrap *b, const char *consensus_doc, size_t clen,
                          const char *keys_doc, size_t klen);
 

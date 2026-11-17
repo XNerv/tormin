@@ -113,7 +113,7 @@ int tm_ntor_server_handle(const tm_ntor_keys *onion,
 /* ===================== ntor-v3 (HTYPE 0x0003) — tor-spec #ntor-v3 =====================
    H(s,t)=SHA3_256(ENCAP(t)|s)  MAC(k,msg,t)=SHA3_256(ENCAP(t)|ENCAP(k)|msg)
    KDF(s,t)=SHAKE256(ENCAP(t)|s)  ENC=AES256_CTR(iv=0)
-   VER vazio: CM/SM = [00] (lista de extensões com zero itens). */
+ * VER fixed; CM = [00] (an extension list with zero entries). */
 #define PROTOID3   "ntor3-curve25519-sha3_256-1"
 #define T3_MSGKDF  PROTOID3 ":kdf_phase1"
 #define T3_MSGMAC  PROTOID3 ":msg_mac"
@@ -149,7 +149,7 @@ static int mac3(const uint8_t k[32], const tm_buf *tag, const uint8_t *s, size_t
     tm_buf_free(&m);
     return rc;
 }
-/* monta uma string C p/ h3/mac3 sem ENCAP de corpo — só tag */
+/* build a plain C string buffer for h3/mac3: tag only, no ENCAP body */
 static void tagbuf(tm_buf *t, const char *s) {
     tm_buf_init(t);
     t->b = (uint8_t*)s; t->len = strlen(s);
@@ -226,7 +226,7 @@ int tm_ntor3_client_create_x(tm_ntor3_cstate *st, const uint8_t x[32], const uin
     return 0;
 }
 
-/* Variante p/ finish com VER/CM do vetor (smsg_l é o do reply) */
+/* variant used with vector VER/CM (smsg_l belongs to the reply) */
 int tm_ntor3_client_finish_x(tm_ntor3_cstate *st, const uint8_t *hdata, size_t hlen,
                              const uint8_t *ver, size_t verlen, uint8_t keys[92]) {
     if (hlen < 64) return -1;

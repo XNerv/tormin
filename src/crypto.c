@@ -84,7 +84,7 @@ int tm_hmac_sha256(const uint8_t *key, size_t klen, const void *m, size_t n, uin
 
 /* HKDF-Expand-SHA256: KDF da tor-spec (K_1 = HMAC(seed, m_expand|01);
    K_{i+1} = HMAC(seed, K_i|m_expand|INT8(i+1))). Implementado com o modo
-   EXPAND_ONLY do EVP_KDF HKDF do OpenSSL (mesma construção do RFC 5869). */
+ * HKDF Expand (the same construction as RFC 5869). */
 int tm_kdf_rfc5869(const uint8_t *key_seed, size_t klen,
                    const uint8_t *info, size_t ilen,
                    uint8_t *out, size_t outlen) {
@@ -139,7 +139,7 @@ tm_aes *tm_aes_ctr_new(const uint8_t key[16]) {
     return a;
 }
 int tm_aes128_ctr_cell(const uint8_t key16[16], const uint8_t *in, uint8_t *out, size_t n) {
-    /* spec preliminaries: stream cipher = AES-128-CTR, IV=0 por celula (fresh) */
+    /* spec preliminaries: AES-128-CTR one-shot with initial IV=0 */
     static const uint8_t iv[16] = {0};
     int len1 = 0, len2 = 0;
     EVP_CIPHER_CTX *c = EVP_CIPHER_CTX_new();
@@ -214,7 +214,7 @@ static EVP_PKEY *ed_from(const uint8_t *raw, size_t rawlen, int is_pub) {
 
 int tm_ed25519_sign(const uint8_t seed[32], const uint8_t pub[32],
                     const void *m, size_t n, uint8_t sig[64]) {
-    (void)pub; /* este build do OpenSSL só aceita o seed cru de 32B */
+    (void)pub; /* this OpenSSL build accepts the raw 32-byte seed */
     EVP_PKEY *k = ed_from(seed, 32, 0);
     if (!k) return -1;
     EVP_MD_CTX *mc = EVP_MD_CTX_new();

@@ -48,7 +48,7 @@ static int extend_hop(tm_client *c, int hop /*1-based*/, tm_cons_relay *target,
       tm_microdesc *tmd) {
     tm_ntor_cstate cs;
     tm_ntor3_cstate cs3;
-    int use3 = tmd->has_ed && !tmd->has_rsa_digest;   /* method≥37: só ed25519 */
+    int use3 = tmd->has_ed && !tmd->has_rsa_digest;   /* method>=37: ed only */
     tm_buf hd; tm_buf_init(&hd);
     if (use3 ? tm_ntor3_client_create(&cs3, tmd->ntor_onion, tmd->ed_pub, &hd)
      : tm_ntor_client_create(&cs, tmd->rsa_id_digest, tmd->ntor_onion, &hd)) {
@@ -73,7 +73,7 @@ tm_buf_free(&hd); return -1;
     tm_buf_free(&hd);
 
     c->ext2_done = 0;
-    int dest = hop - 1;    /* último hop atual (1-based p/ wrap) */
+    int dest = hop - 1;    /* current last hop (1-based for wrap) */
     int64_t ts0 = tm_mono_ms();
     tm_log(TM_LOG_D, "EXTEND2->%s %s:%u htype=%d hlen=%zu (dest=%d)",
            target->nick, target->address, target->orport,
@@ -105,9 +105,9 @@ tm_cons_relay *sel[3] = {0,0,0};
 tm_microdesc md[3]; memset(md, 0, sizeof md);
 int fail = 0;
 for (int role = 0; role < 3 && !fail; role++) {
-    /* 64 candidatos ponderados por role (sem md) e UMA busca em lote
-       por URL de digestos b64 — evita 1 conexão por candidato sob
-       rate-limit de directory */
+    /* 64 weighted candidates per role (no mds) and ONE batched search
+       per URL of b64 digests - avoids one connection per candidate
+       under directory rate limiting */
     int cand[64]; int nc = 0;
     int banacc[3], nb2 = 0;
     for (int k = 0; k < 3; k++) if (sel[k]) banacc[nb2++] = (int)(sel[k] - c->boot->cons.r);
@@ -133,7 +133,7 @@ if (role == 2 && ms[t].n_accept &&
 tc = t;
     }
     if (tc < 0) {
-tm_log(TM_LOG_D, "role %d: %d candidatos, nenhum md válido", role, nc);
+        tm_log(TM_LOG_D, "role %d: %d candidates, no valid md", role, nc);
 for (int t = 0; t < nc; t++) tm_microdesc_free(&ms[t]);
 free(ms);
 fail = 1; break;
@@ -149,7 +149,7 @@ if (fail) {
     for (int i = 0; i < 3; i++) tm_microdesc_free(&md[i]);   /* not yet owned */
     if (tm_mono_ms() > deadline) return -1; continue;
 }
-/* saneamento: mds transferidos para o cliente */
+    /* housekeeping: mds transfer to the client */
 c->hops[0] = sel[0]; c->hops[1] = sel[1]; c->hops[2] = sel[2];
 for (int i = 0; i < 3; i++) { tm_microdesc_free(&c->md[i]); c->md[i] = md[i]; }
 
@@ -160,7 +160,7 @@ if (open_channel(c, sel[0]->address, sel[0]->orport, c->md[0].ed_pub)) {
 c->circ = tm_circuit_new_client();
 c->circid = tm_chan_new_circid(c->chan);
 
-/* CREATE2 hop1 — ntor-v3 quando só há ed25519 (method 38) */
+    /* CREATE2 hop1 - ntor-v3 whenever only ed25519 exists (method 38) */
 tm_ntor_cstate cs; tm_ntor3_cstate cs3; int use3 = 0;
 tm_buf hd; tm_buf_init(&hd);
 use3 = c->md[0].has_ed && !c->md[0].has_rsa_digest;
@@ -178,7 +178,7 @@ if (tm_chan_send_cell(c->chan, c->circid, TM_CMD_CREATE2, cb.b, cb.len)) {
 }
 tm_buf_free(&cb);
 
-/* aguarda CREATED2 */
+    /* wait for CREATED2 */
 uint8_t keys[92]; int got = 0, bad = 0;
 int64_t t0 = tm_mono_ms();
 while (!got && !bad && tm_mono_ms() - t0 < 25000) {

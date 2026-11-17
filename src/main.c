@@ -16,19 +16,19 @@
 
 static void usage(void) {
     fprintf(stderr,
-        "uso: tormin [opções]\n"
-        "  --socks IP:PORT   servir SOCKS5 (padrão 127.0.0.1:9150)\n"
-        "  --fetch URL       GET http://host[:porta][/caminho] via Tor e imprimir\n"
-        "  --resolve HOST    imprimir IPv4 resolvido pelo exit via Tor\n"
-        "  --build-only      apenas bootstrap + circuito, depois DESROTROY\n"
-        "  --timeout MS      timeout global (ms, padrão 120000)\n"
-        "  --trace cells|wire   protocolo tracing (stderr, nivel debug)\n"
+        "usage: tormin [options]\n"
+        "  --socks IP:PORT   serve SOCKS5 (default 127.0.0.1:9150)\n"
+        "  --fetch URL       GET http://host[:port][/path] via Tor, print\n"
+        "  --resolve HOST    print IPv4 resolved by the exit via Tor\n"
+        "  --build-only      bootstrap + circuit, then stay alive\n"
+        "  --timeout MS      global timeout (ms, default 120000)\n"
+        "  --trace cells|wire   protocol tracing (stderr, debug level)\n"
         "  -q / -v           quiet / verbose\n");
 }
 
 static int parse_http_url(const char *url, char *host, size_t hcap,
                           uint16_t *port, char *path, size_t pcap) {
-    if (strncmp(url, "http://", 7)) { fprintf(stderr, "apenas http:// suportado\n"); return -1; }
+    if (strncmp(url, "http://", 7)) { fprintf(stderr, "only http:// supported\n"); return -1; }
     const char *p = url + 7;
     const char *sl = strchr(p, '/');
     const char *end = sl ? sl : p + strlen(p);
@@ -44,7 +44,7 @@ static int parse_http_url(const char *url, char *host, size_t hcap,
 static int fetch_via_tor(tm_client *cl, const char *host, uint16_t port,
                         const char *path) {
     tm_stream *st = tm_stream_open(cl, host, port, 30000);
-    if (!st) { fprintf(stderr, "falha ao abrir stream p/ %s:%u\n", host, port); return -1; }
+    if (!st) { fprintf(stderr, "failed to open stream to %s:%u\n", host, port); return -1; }
     char req[1024];
     int rl = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: %s\r\n"
                       "User-Agent: tormin-mvp\r\nConnection: close\r\n\r\n",
@@ -89,16 +89,16 @@ int main(int argc, char **argv) {
     WSADATA wd; WSAStartup(MAKEWORD(2, 2), &wd);
 
     tm_bootstrap boot;
-    fprintf(stderr, "bootstrap: baixando keys das authorities...\n");
+    fprintf(stderr, "bootstrap: fetching authority key-certs...\n");
     if (tm_boot_init(&boot)) {
         fprintf(stderr, "falha ao obter key-certificates\n"); return 1;
     }
     int sigs = 0;
-    fprintf(stderr, "bootstrap: baixando consenso...\n");
+    fprintf(stderr, "bootstrap: fetching consensus...\n");
     if (tm_boot_load_consensus(&boot, timeout, &sigs)) {
         fprintf(stderr, "falha no consenso (sigs ok=%d)\n", sigs); return 1;
     }
-    fprintf(stderr, "consenso: %zu relays, %d assinaturas válidas\n",
+    fprintf(stderr, "consensus: %zu relays, %d valid signatures\n",
             boot.cons.n, sigs);
 
     tm_client *cl = tm_client_new(&boot);
@@ -134,7 +134,7 @@ int main(int argc, char **argv) {
         tm_sock l = tm_listen(ipb, (uint16_t)sport, &got);
         if (l == TM_SOCK_BAD) { fprintf(stderr, "listen %s:%d falhou\n", ipb, sport); return 1; }
         tm_socks *sk = tm_socks_new(cl);
-        fprintf(stderr, "SOCKS5 em %s:%u (Ctrl-C p/ sair)\n", ipb, got);
+        fprintf(stderr, "SOCKS5 on %s:%u (Ctrl-C to quit)\n", ipb, got);
         for (;;) {
             if (tm_socks_serve_once(sk, l, 1000) < 0) { fprintf(stderr, "socks loop erro\n"); break; }
         }

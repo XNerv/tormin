@@ -6,20 +6,20 @@
 typedef struct {
     uint8_t kf[16];           /* Kf: client->hop */
     uint8_t kb[16];           /* Kb: hop->client */
-    /* AES-128-CTR: IV=0 INICIAL, contador ROLANTE por camada-direção —
-       avança 509B para cada célula que PASSA por este hop (nunca reset por
-       célula). Tor real: um crypto_cipher_t por camada. O "IV=0 por célula"
-       da rodada 6 estava errado (só coincidia na 1ª célula de cada camada —
-       por isso dest=1 passava e dest>=2 morria com DESTROY(11) na rede real).
-       Mock não pega isso: os dois lados usavam o mesmo estado errado. */
+    /* AES-128-CTR per (hop,direction) is a ROLLING keystream: the IV starts
+ * at zero but the counter advances 509 bytes for every cell CROSSING
+ * this hop; it is NEVER reset per cell (tor-spec/preliminaries.md:
+ * "with an IV of all 0 bytes" = initial IV; relay_crypto_tor1.c model).
+ * A per-cell reset only coincides on the first cell of each layer, so
+ * it self-tests green and fails at dest>=2 on the real network. */
     tm_aes *f_s;              /* stream Kf (forward: client->exit) */
     tm_aes *b_s;              /* stream Kb (backward: exit->client) */
-    tm_md  *d_send;           /* semeado Df — estado de envio do cliente p/ hop */
-    tm_md  *d_recv;           /* semeado Db — hop->client reconhecidas (no cliente);
-                                 no relay: checagem de células vindas do cliente
-                                 na verdade usa d_recv_fwd semeado com Df */
-    tm_md  *d_recv_fwd;       /* lado relay: checagem de fwd (semeado Df) */
-    tm_md  *d_bwd_send;       /* lado relay: carimba respostas (semeado Db) */
+    tm_md  *d_send;           /* Df seed: client-side send state for this hop */
+    tm_md  *d_recv;           /* Db seed: hop->client cells recognized here;
+                                 * at a relay: verifying cells from the
+                                 * client actually uses d_recv_fwd (Df) */
+    tm_md  *d_recv_fwd;       /* relay side: forward check (seeded Df) */
+    tm_md  *d_bwd_send;       /* relay side: stamps replies (seeded Db) */
     uint8_t id20[20];
 } hopsec;
 
@@ -111,7 +111,7 @@ int tm_circuit_digest_at(const tm_circuit *c, int hop, int dir, uint8_t out[20])
 void tm_circuit_set_down(tm_circuit *c, struct tm_circuit *d) { c->down = d; }
 struct tm_circuit *tm_circuit_get_down(tm_circuit *c) { return c->down; }
 
-/* carimba o digest (estado s) no corpo 509 e atualiza s com o corpo zerado */
+/* stamp digest (state s) into the 509-byte body; s advances on the zeroed body */
 static int stamp_digest(tm_md *s, uint8_t *body509) {
     memset(body509 + TM_RELAY_DIGEST_OFF, 0, 4);
     if (tm_md_update(s, body509, TM_RELAY_BODY_LEN)) return -1;
@@ -121,7 +121,7 @@ static int stamp_digest(tm_md *s, uint8_t *body509) {
     return 0;
 }
 
-/* verifica digest sem alterar s se não reconhecida; retorna 1 e avança s */
+/* verify digest WITHOUT touching s unless it matches; 1 => s advanced */
 static int check_digest(tm_md **s, const uint8_t *body509) {
     tm_md *st = tm_md_clone(*s);
     if (!st) return -1;
@@ -144,7 +144,7 @@ int tm_circuit_wrap(tm_circuit *c, int dest_hop, uint8_t cmd, uint16_t streamid,
     if (tm_relay_encode(body_out, cmd, streamid, data, dl)) return -1;
     uint8_t *body = body_out->b + before;      /* 509 a partir daqui */
     if (stamp_digest(c->hops[dest_hop - 1].d_send, body)) return -1;
-    /* camadas: Kf_dest ... Kf_1 (aplicar na ordem dest→1) */
+    /* layers: Kf_dest ... Kf_1 (apply in dest->1 order) */
     for (int i = dest_hop; i >= 1; i--)
         if (tm_aes_ctr_crypt(c->hops[i - 1].f_s, body, TM_RELAY_BODY_LEN, body)) return -1;
     return 0;
@@ -169,7 +169,7 @@ int tm_circuit_unwrap_back(tm_circuit *c, const uint8_t *body, size_t len,
             }
         }
     }
-    return 0; /* irreconhecível */
+    return 0; /* unrecognized */
 }
 
 /* ---------- lado relay ---------- */
@@ -178,7 +178,7 @@ int tm_circuit_relay_recv_fwd(tm_circuit *c, uint8_t *body, size_t len,
                               uint8_t *plain_out, int *recognized) {
     if (len != TM_RELAY_BODY_LEN) return -1;
     *recognized = 0;
-    /* descasca Kf_self (camada externa que o cliente pôs para nós) */
+    /* strip Kf_self (the outer layer the client put on for us) */
     if (tm_aes_ctr_crypt(c->hops[0].f_s, body, TM_RELAY_BODY_LEN, body)) return -1;
     uint8_t cmd; uint16_t sid; const uint8_t *d; size_t dl;
     int rec;
@@ -189,12 +189,12 @@ int tm_circuit_relay_recv_fwd(tm_circuit *c, uint8_t *body, size_t len,
             return 1;
         }
     }
-    /* pass-through: body já contém a célula sem nossa camada (pronta p/ encaminhar) */
+    /* pass-through: body already holds the cell without our layer */
     return 0;
 }
 
-/* envia p/ cima (direção cliente): só aplica nossa camada Kb (sem digest:
- * quem originou carimbou; quem verifica é o destino final) */
+/* send upward (toward the client): apply our Kb layer only (no digest:
+ * the originator stamped it; only the final destination verifies) */
 int tm_circuit_relay_send_back(tm_circuit *c, uint8_t *body, size_t len, int originated) {
     if (len != TM_RELAY_BODY_LEN) return -1;
     if (originated) {

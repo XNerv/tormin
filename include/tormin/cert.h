@@ -1,4 +1,4 @@
-/* tormin — certificados binários Tor (cert-spec) + CERTS cell */
+/* tormin — Tor binary certificates (cert-spec) + CERTS cells */
 #ifndef TORMIN_CERT_H
 #define TORMIN_CERT_H
 #include <stdint.h>
@@ -23,7 +23,7 @@ typedef struct {
     uint32_t expires_hours;       /* desde epoch */
     uint8_t  key_type;
     uint8_t  certified[32];
-    /* extensão signed-with-ed25519-key, se presente */
+ /* signed-with-ed25519-key extension, when present */
     int      has_ext_ed_key;
     uint8_t  ext_ed_key[32];
     const uint8_t *sig;           /* 64 bytes no interior do der */
@@ -32,7 +32,7 @@ typedef struct {
 int tm_torcert_parse(const uint8_t *der, size_t n, tm_torcert *out);
 /* verifica assinatura com signer_pub (usa ext_ed_key se signer NULL e presente) */
 int tm_torcert_verify(const uint8_t *der, size_t n, const uint8_t *signer_pub /*32*/);
-/* construir (testes/mocks): msg = campos antes da assinatura */
+/* build (tests/mocks): signed part = fields before the signature */
 int tm_torcert_build(tm_buf *out, uint8_t cert_type, uint8_t key_type,
                      const uint8_t certified[32], uint32_t expires_hours,
                      int add_ed_key_ext, const uint8_t ed_key[32],
@@ -45,7 +45,7 @@ void tm_cert_item_free(tm_cert_item *it);
 typedef struct { uint16_t wire_type; const uint8_t *der; size_t len; } tm_cert_wire_item;
 int tm_certs_cell_build(tm_buf *out, const tm_cert_wire_item *items, int n);
 
-/* Valida a cadeia de autenticação de canal de um relay:
+/* Validate a channel authentication chain from a CERTS cell:
    cert tipo 4 (identity->signing) + tipo 5 (signing->hash do cert TLS).
    tls_der = DER X.509 apresentado no TLS. expected_id_ed = identidade do consenso.
    Preenche out_signing_pub[32] com KP_relaysign_ed. */

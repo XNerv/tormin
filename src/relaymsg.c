@@ -16,7 +16,7 @@ int tm_relay_encode(tm_buf *out, uint8_t cmd, uint16_t streamid,
     if (dl) tm_buf_put(out, data, dl);
     size_t pad = TM_RELAY_BODY_LEN - TM_RELAY_HEADER_LEN - dl;
     if (pad) {
-        /* spec: 4 bytes zero + o restante aleatório */
+    /* spec: four zero bytes then random fill */
         size_t z = pad < 4 ? pad : 4;
         tm_buf_put(out, "\0\0\0\0", z);
         if (pad > z) {

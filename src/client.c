@@ -36,7 +36,7 @@ void tm_client_free(tm_client *c) {
     free(c);
 }
 
-/* ---------- recepção/despacho ---------- */
+/* ---------- receive / dispatch ---------- */
 
 static void flow_sendme_v1(tm_client *c);
 
@@ -100,7 +100,7 @@ return 1;
     case TM_RELAY_RESOLVED:
 /* remote-hostname-lookup: RESOLVED carries the RESOLVE's StreamID */
 if (sid != c->res_sid) return 1;
-/* spec: respostas Type(1)|Len(1)|Value|TTL(4), uma atrás da outra */
+    /* spec: answers Type(1)|Len(1)|Value|TTL(4), back to back */
 if (!c->res_done) {
     size_t o = 0; c->res_type = -2;      /* -2 = nenhuma resposta vista */
     while (o + 2 <= dl && c->res_type == -2) {
@@ -133,7 +133,7 @@ if (dl >= 3) {
             c->up = 0; return -1;
         }
     } else {
-        tm_log(TM_LOG_W, "SENDME versao %u nao reconhecida: derrubando circuito", ver);
+        tm_log(TM_LOG_W, "SENDME unknown version %u: tearing circuit down", ver);
         c->up = 0; return -1;
     }
 }
@@ -148,7 +148,7 @@ return 1;
     }
 }
 
-/* roda a máquina do canal; processa células até esgotar; retorna -1 erro */
+/* run the channel machine; drain cells; return -1 on hard errors */
 int pump_once(tm_client *c, int wait_ms) {
     if (!c->chan) return -1;
     tm_chan_pump(c->chan);
@@ -175,7 +175,7 @@ if (cell.cmd == TM_CMD_RELAY_EARLY) {
     if (cell.circid == c->circid) c->up = 0;
 } else if (cell.cmd == TM_CMD_VERSIONS || cell.cmd == TM_CMD_NETINFO ||
    cell.cmd == TM_CMD_CERTS || cell.cmd == TM_CMD_AUTH_CHALLENGE) {
-    /* handshake tardio: ignorável (já consumido pelo pump) */
+        /* late handshake cells: ignorable (already consumed) */
 }
 tm_cell_free(&cell);
     }
@@ -233,7 +233,7 @@ int send_relay(tm_client *c, int cmd, int dest_hop, uint16_t sid,
     return rc;
 }
 
-/* ---------- construção do circuito ---------- */
+/* ---------- stream API ---------- */
 
 
 
@@ -288,7 +288,7 @@ tm_stream *tm_stream_open(tm_client *c, const char *host, uint16_t port, int tim
     while (s->state == 0 && tm_mono_ms() - t0 < timeout_ms) {
 if (pump_once(c, 20) < 0) break;
     }
-    if (s->state != 1) {           /* sem CONNECTED (END/timeout/canal caído) */
+    if (s->state != 1) {           /* no CONNECTED (END/timeout/down) */
 tm_log(TM_LOG_D, "stream_open falhou: estado=%d sid=%u", s->state, (unsigned)s->sid);
 tm_stream_close(s); return NULL; }
     return s;

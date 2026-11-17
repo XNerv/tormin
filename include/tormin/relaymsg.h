@@ -1,4 +1,4 @@
-/* tormin — envelope de mensagens relay (tor-spec relay-cells) */
+/* tormin — relay message envelope (tor-spec/relay-cells.md) */
 #ifndef TORMIN_RELAYMSG_H
 #define TORMIN_RELAYMSG_H
 #include <stdint.h>
@@ -14,7 +14,7 @@
 #define TM_RELAY_BODY_LEN   509
 
 /* comandos */
-#define TM_RELAY_SENDME      5   /* spec relay-cells: 5 (não 0!) */
+#define TM_RELAY_SENDME      5   /* relay-cells table: 5 */
 #define TM_RELAY_BEGIN       1
 #define TM_RELAY_DATA        2
 #define TM_RELAY_END         3
@@ -50,7 +50,7 @@
 /* Monta corpo de 509 bytes com digest=0 e recognized=0. */
 int tm_relay_encode(tm_buf *out, uint8_t cmd, uint16_t streamid,
                     const void *data, size_t dl);
-/* Interpreta corpo de 509 (após decamada). recognized: campo !=0. */
+/* Interpret a 509-byte (post-peel) body. recognized: field nonzero. */
 int tm_relay_decode(const uint8_t *body, size_t len,
                     uint8_t *cmd, uint16_t *streamid,
                     const uint8_t **data, size_t *dl, int *recognized);

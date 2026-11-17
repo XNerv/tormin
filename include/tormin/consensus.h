@@ -7,7 +7,7 @@
 
 #define TM_CONS_MAX_RELAYS 12000
 
-/* bits de flag dinâmicos: posição na linha known-flags */
+/* dynamic flag bits: position within the known-flags line */
 typedef struct {
     char nick[24];
     uint8_t digest[20];           /* SHA1(DER K_rsa relay) (r-line, hex) */
@@ -17,7 +17,7 @@ typedef struct {
     uint16_t orport;
     uint8_t mdigest[32];          /* m-line (sha256 do microdesc) */
     uint64_t bw;                  /* w-line, Kbit/s (0 = desconhecida) */
-    uint64_t flagbits;            /* máscara posicional known-flags */
+    uint64_t flagbits;            /* positional mask from known-flags */
     tm_port_range *accept; size_t n_accept;
     tm_port_range *reject; size_t n_reject;
     int is_exitsit;               /* cache: permite 80 e 443 */
@@ -37,16 +37,16 @@ typedef struct {
         const uint8_t *sig; size_t sig_len;
     } sigs[32];
     int nsig;
-    size_t signed_prefix_len;      /* até "directory-signature" + 1 espaço */
+    size_t signed_prefix_len;      /* up to "directory-signature" + 1 space */
 } tm_consensus;
 
 void tm_consensus_init(tm_consensus *c);
 void tm_consensus_free(tm_consensus *c);
 int  tm_consensus_parse(tm_consensus *c, const char *doc, size_t len);
 int  tm_cons_flag(tm_consensus *c, const tm_cons_relay *r, const char *name);
-/* número de assinaturas válidas de authorities conhecidas */
+/* number of valid signatures from known authorities */
 int  tm_consensus_verify(tm_consensus *c, const tm_authkeys *keys);
-/* relay por dig ed25519 / por índice auxiliar */
+/* relay lookup by ed25519 identity / by index */
 tm_cons_relay *tm_consensus_find_ed(tm_consensus *c, const uint8_t ed[32]);
 int  tm_exit_allows(const tm_cons_relay *r, uint16_t port);
 

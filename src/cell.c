@@ -37,8 +37,8 @@ int tm_cell_read(tm_buf *s, int link4, tm_cell *out) {
         tm_cell_init(out);
         out->circid = cid; out->cmd = cmd;
         size_t blen = TM_CELL_BODY_LEN;
-        /* sem travar em células de lixo com corpo cheio de zeros: mantém 509;
-           decodificadores olham campos próprios */
+        /* do not stall on junk cells with an all-zero body: keep 509;
+           decoders look at their own fields */
         tm_buf_put(&out->body, p + cidlen + 1, blen);
     }
     tm_buf_consume(s, need);

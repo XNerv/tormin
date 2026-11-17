@@ -1,4 +1,4 @@
-﻿/* tormin — primitivas criptográficas (wrapper OpenSSL) */
+/* tormin — cryptographic primitives (OpenSSL wrapper) */
 #ifndef TORMIN_CRYPTO_H
 #define TORMIN_CRYPTO_H
 #include <stddef.h>
@@ -36,12 +36,12 @@ int tm_kdf_rfc5869(const uint8_t *key_seed, size_t klen,
                    const uint8_t *info, size_t ilen,
                    uint8_t *out, size_t outlen);
 
-/* MAC(k,m) = SHA3_256(htonll(len k) | k | m) — convenção p/ hspow/certs? NÃO:
-   certificados Tor usam assinaturas diretas. Mantido para EXTEND futuro. */
+/* MAC(k,m) = SHA3_256(htonll(len k) | k | m): tor-internal framing used by
+   some handshake extensions (certificates use plain ed25519 signatures). */
 int tm_mac_sha3(const uint8_t *key, size_t klen, const void *m, size_t n,
                 uint8_t out[32]);
 
-/* AES-CTR contínuo (keystream por célula) */
+/* AES-CTR continuous stream (one keystream per cell-crossing) */
 typedef struct tm_aes tm_aes;
 int     tm_aes_ctr_oneshot(const uint8_t key[32], uint8_t *out, const uint8_t *in, size_t n);
 tm_aes *tm_aes_ctr_new(const uint8_t key[16]);

@@ -1,4 +1,4 @@
-/* tormin — cliente de alto nível: circuito 3-hop + streams */
+/* tormin — high-level client: circuits + streams */
 #ifndef TORMIN_CLIENT_H
 #define TORMIN_CLIENT_H
 #include "tormin/bootstrap.h"
@@ -8,7 +8,7 @@ typedef struct tm_stream tm_stream;
 
 tm_client *tm_client_new(tm_bootstrap *boot);
 void       tm_client_free(tm_client *c);
-/* constrói circuito guard/middle/exit (3 hops, ntor). bloqueante com timeout */
+/* build a guard/middle/exit circuit (3 hops, ntor-v3). blocking w/ timeout */
 int        tm_client_build(tm_client *c, uint16_t want_port, int timeout_ms);
 int        tm_client_up(tm_client *c);
 void       tm_client_destroy_circuit(tm_client *c);
@@ -16,7 +16,7 @@ void       tm_client_destroy_circuit(tm_client *c);
 /* stream: host = IPv4 dotted OU hostname (resolvido pelo exit) */
 tm_stream *tm_stream_open(tm_client *c, const char *host, uint16_t port,
                           int timeout_ms);
-/* 0 ok; -1 fechada/erro. *n = 0 quando EOF remoto (END recebido) */
+/* 0 ok; -1 closed/error. *n == 0 on remote EOF (END received) */
 int tm_stream_read(tm_stream *s, void *buf, size_t cap, size_t *n, int timeout_ms);
 int tm_stream_write(tm_stream *s, const void *buf, size_t len, size_t *n, int timeout_ms);
 int tm_stream_eof(tm_stream *s);   /* 1 se END/EOF remoto */

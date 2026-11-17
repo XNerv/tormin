@@ -102,7 +102,7 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
     if (!(p = tm_find_line(doc, len, "known-flags", &linelen))) return -1;
     if (linelen < 12) return -1;      /* bare keyword -> no payload; avoid size_t underflow */
     split_flags(c, p + 12, linelen - 12);
-    /* relays: varrer linhas r/ */
+    /* relays: walk the r/ lines */
     const char *q = doc, *end = doc + len;
     while (q < end) {
         const char *nl = memchr(q, '\n', (size_t)(end - q));
@@ -159,7 +159,7 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
                 tm_buf d; tm_buf_init(&d);
                 tm_b64_dec(q + s, e - s, &d);
                 if (d.len == 32) memcpy(r->mdigest, d.b, 32);
-                else if (d.len == 20) { /* método antigo sha1 → marca inválido p/ MVP */ }
+            else if (d.len == 20) { /* legacy sha1 m-line: unsupported */ }
                 tm_buf_free(&d);
             }
         } else if (ll >= 4 && q[0] == 'i' && q[1] == 'd' && q[2] == ' ' && q[3] == 'e') {
@@ -200,8 +200,8 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
             }
         } else if (ll >= 20 && q[0] == 'd' && !strncmp(q, "directory-signature", 19)) {
             if (c->nsig < 32) {
-                /* hash do documento: até a keyword "directory-signature" + espaço
-                   (apenas a primeira ocorrência define o prefixo assinado) */
+            /* document hash: everything up to the FIRST occurrence of
+               the keyword "directory-signature" plus one space */
                 if (c->signed_prefix_len == 0)
                     c->signed_prefix_len = (size_t)(q - doc) + 19 + 1;
                 int sha256 = 0;
@@ -225,7 +225,7 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
                 memcpy(hx, q + s2, hlen);
                 if (tm_hex_dec(hx, 40, c->sigs[c->nsig].signing, 20) != 20) return -1;
                 c->sigs[c->nsig].sha256 = sha256;
-                /* objeto SIGNATURE nas linhas seguintes */
+                /* the SIGNATURE object lives on the following lines */
                 const char *cp = q + ll + 1;
                 int seen = 0;
                 tm_buf sig; tm_buf_init(&sig);
@@ -257,8 +257,8 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
 }
 
 int tm_exit_allows(const tm_cons_relay *r, uint16_t port) {
-    /* política: linhas p em ordem; último match vence (aprox: qualquer reject
-       → não; senão precisa de accept cobrindo) — MVP usa ordem agregada */
+/* p-line policy: any match in reject denies, otherwise an accept
+   entry must cover the port (aggregated order approximation) */
     if (r->n_reject && tm_portlist_allows(r->reject, r->n_reject, port)) return 0;
     if (r->n_accept) return tm_portlist_allows(r->accept, r->n_accept, port);
     return 0;

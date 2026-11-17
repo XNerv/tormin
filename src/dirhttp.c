@@ -20,7 +20,7 @@ static const uint8_t *dh_memmem(const uint8_t *h, size_t hl, const char *n, size
     return NULL;
 }
 
-/* parseia headers quando aparecerem \r\n\r\n */
+/* parse headers once the blank line shows up */
 static void http_headers(tm_buf *raw, size_t *hdr_end, int *content_len, int *st,
                          int *header_done, int assume_close_delimited) {
     if (*header_done) return;
@@ -97,8 +97,8 @@ int tm_http_get(const char *ip, uint16_t port, const char *path,
     return 0;
 }
 
-/* HTTPS simples p/ espelhos de fallback (ORPort serve TLS+HTTP).
-   Sem verificacao de cadeia: integridade vem dos documentos assinados. */
+/* plain HTTPS for mirrored fallbacks (ORPort speaks TLS+HTTP).
+   No chain verification: integrity comes from signed documents. */
 int tm_https_get(const char *ip, uint16_t port, const char *path,
                  tm_buf *body, int *status, int timeout_ms) {
     tm_conn c; memset(&c, 0, sizeof c);

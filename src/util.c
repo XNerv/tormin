@@ -33,7 +33,7 @@ int tm_buf_reserve(tm_buf *x, size_t extra) {
     x->b = nb; x->cap = cap; return 0;
 }
 int tm_buf_put(tm_buf *x, const void *p, size_t n) {
-    if (tm_buf_reserve(x, n + 1)) return -1;      /* +1: sentinela NUL p/ conveniência */
+    if (tm_buf_reserve(x, n + 1)) return -1;      /* +1: NUL sentinel */
     memcpy(x->b + x->len, p, n); x->len += n; x->b[x->len] = 0;
     return 0;
 }
@@ -120,7 +120,7 @@ int tm_b64_dec(const char *s, size_t slen, tm_buf *out) {
     for (size_t i = 0; i < slen; i++) {
         char c = s[i];
         if (c == '\n' || c == '\r' || c == ' ' || c == '\t') continue;
-        if (c == '=') break;                 /* resto é padding */
+        if (c == '=') break;   /* equals sign ends the payload */
         int v = b64v(c);
         if (v < 0) return -1;
         quad[nq++] = v;
@@ -211,7 +211,7 @@ int tm_parse_portlist(const char *s, tm_port_range **out, size_t *nout) {
     tm_port_range *r = tm_malloc(cap * sizeof *r);
     if (!r) return -1;
     const char *p = s;
-    /* aceita fatias não NUL-terminadas: \r\n também delimitam itens */
+    /* accepts non-NUL slices: CR/LF also delimit items */
     for (;;) {
         while (*p && (*p == ',' || *p == ' ' || *p == '\r' || *p == '\n')) p++;
         if (!*p) break;

@@ -120,7 +120,7 @@ static int tm_socks_serve(tm_socks *s, tm_conn *cli, int timeout_ms, tm_buf *rxp
     else if (atyp == 3) { uint8_t hl; if (rdn(cli, rxp, &hl, 1, timeout_ms)) return -1;
         if (rdn(cli, rxp, host, hl, timeout_ms)) return -1; }
     else if (atyp == 2) { uint8_t a[16]; if (rdn(cli, rxp, a, 16, timeout_ms)) return -1;
-        uint8_t f[2] = {5, 0x04}; wr(cli, f, 2); return 0; }   /* IPv6 não suportado p/ streams */
+        uint8_t f[2] = {5, 0x04}; wr(cli, f, 2); return 0; }   /* IPv6 not supported */
     else return -1;
     uint8_t pb[2];
     if (rdn(cli, rxp, pb, 2, timeout_ms)) return -1;
@@ -172,7 +172,7 @@ int tm_socks_serve_once(tm_socks *s, tm_sock listener, int timeout_ms) {
     tm_conn cli; memset(&cli, 0, sizeof cli); cli.fd = TM_SOCK_BAD;
     int r = tm_accept_nb(listener, &cli);
     if (r != 1) return r;
-    tm_socks_handle(s, &cli, 30000);   /* timeout de protocolo, não de poll */
+    tm_socks_handle(s, &cli, 30000);   /* protocol timeout, not poll */
     tm_sock_close(cli.fd);
     return 1;
 }

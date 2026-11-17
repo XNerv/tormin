@@ -1,4 +1,4 @@
-/* mocknet_backend — tipos/consts do gerador de documentos sintéticos */
+/* mocknet_backend — types/constants of the synthetic document generator */
 #ifndef MOCKNET_BACKEND_H
 #define MOCKNET_BACKEND_H
 #include <stdint.h>

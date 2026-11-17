@@ -2,7 +2,7 @@
 #define TM_TRACE_WIRE  2   /* log raw TLS record outcomes */
 extern int tm_trace;      /* default 0; set via --trace flags in the CLI */
 
-/* tormin — utilitários */
+/* tormin — utilities */
 #ifndef TORMIN_UTIL_H
 #define TORMIN_UTIL_H
 #include <stddef.h>
@@ -17,7 +17,7 @@ int   tm_buf_reserve(tm_buf *x, size_t extra);
 int   tm_buf_put(tm_buf *x, const void *p, size_t n);
 int   tm_buf_putc(tm_buf *x, uint8_t c);
 int   tm_buf_put_be(tm_buf *x, uint64_t v, int nbytes);
-void  tm_buf_consume(tm_buf *x, size_t n);          /* remove n bytes do início */
+void  tm_buf_consume(tm_buf *x, size_t n);          /* drop n prefix bytes */
 int   tm_buf_get(tm_buf *x, void *p, size_t n);      /* consome; 0 se insuficiente */
 int   tm_buf_get_be(tm_buf *x, uint64_t *v, int nbytes);
 
@@ -33,7 +33,7 @@ int   tm_b64_dec_wrapped(const char *s, size_t slen, tm_buf *out); /* linhas 64c
 int tm_memeq(const void *a, const void *b, size_t n);
 const void *tm_memmem(const void *hay, size_t hl, const char *needle, size_t nl);
 int64_t tm_now_ms(void);                              /* wall clock ms (epoch) */
-int64_t tm_mono_ms(void);                             /* monotônico */
+int64_t tm_mono_ms(void);                             /* monotonic clock */
 void    tm_log(int level, const char *fmt, ...);
 #define TM_LOG_E 0
 #define TM_LOG_W 1
@@ -41,7 +41,7 @@ void    tm_log(int level, const char *fmt, ...);
 #define TM_LOG_D 3
 extern int tm_log_level;
 
-/* parsing de linhas netdoc */
+/* netdoc line helpers */
 const char *tm_find_line(const char *doc, size_t doclen, const char *kw, size_t *linelen);
 
 /* splitting de portas "80,443,600-700" */
