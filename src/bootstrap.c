@@ -11,39 +11,6 @@
 #include "tormin/dirhttp.h"
 #include "tormin/util.h"
 
-/* ---- cache em disco (estado mínimo de diretório; mesmo papel do cache do tor) ---- */
-static void cache_dir(char *out, size_t cap) {
-    const char *e = getenv("TORMIN_CACHE");
-    if (e && *e) { snprintf(out, cap, "%s", e); }
-    else {
-        char tmp[MAX_PATH] = {0};
-        GetTempPathA(sizeof tmp, tmp);
-        snprintf(out, cap, "%stormin-cache", tmp);
-    }
-    _mkdir(out);
-}
-static void cache_file(char *out, size_t cap, const char *name) {
-    char dir[MAX_PATH]; cache_dir(dir, sizeof dir);
-    snprintf(out, cap, "%s\\%s", dir, name);
-}
-int tm_cache_put(const char *name, const void *b, size_t n) {
-    char p[MAX_PATH]; cache_file(p, sizeof p, name);
-    FILE *f = fopen(p, "wb");
-    if (!f) return -1;
-    fwrite(b, 1, n, f); fclose(f);
-    return 0;
-}
-int tm_cache_get(const char *name, tm_buf *out) {
-    char p[MAX_PATH]; cache_file(p, sizeof p, name);
-    FILE *f = fopen(p, "rb");
-    if (!f) return -1;
-    uint8_t b[8192];
-    size_t rd;
-    while ((rd = fread(b, 1, sizeof b, f)) > 0) tm_buf_put(out, b, rd);
-    fclose(f);
-    return out->len ? 0 : -1;
-}
-
 int tm_boot_init(tm_bootstrap *b) {
     memset(b, 0, sizeof *b);
     int novr; (void)tm_dir_get_overrides(&novr);

@@ -12,6 +12,7 @@
 #endif
 
 int tm_log_level = TM_LOG_N;
+int tm_trace = 0;
 
 void *tm_malloc(size_t n) { return malloc(n ? n : 1); }
 void *tm_calloc(size_t n) { return calloc(n ? n : 1, 1); }

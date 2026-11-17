@@ -26,8 +26,6 @@ void tm_boot_free(tm_bootstrap *b);
 int tm_boot_mock_install(tm_bootstrap *b, const char *consensus_doc, size_t clen,
                          const char *keys_doc, size_t klen);
 
-/* cache simples em disco (dir de estado do cliente) */
-int tm_cache_put(const char *name, const void *b, size_t n);
-int tm_cache_get(const char *name, tm_buf *out);
+#include "tormin/cache.h"   /* on-disk directory-document cache */
 
 #endif

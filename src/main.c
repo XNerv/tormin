@@ -22,6 +22,7 @@ static void usage(void) {
         "  --resolve HOST    imprimir IPv4 resolvido pelo exit via Tor\n"
         "  --build-only      apenas bootstrap + circuito, depois DESROTROY\n"
         "  --timeout MS      timeout global (ms, padrão 120000)\n"
+        "  --trace cells|wire   protocolo tracing (stderr, nivel debug)\n"
         "  -q / -v           quiet / verbose\n");
 }
 
@@ -75,6 +76,12 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--resolve")) resolve_host = argv[++i];
         else if (!strcmp(argv[i], "--build-only")) build_only = 1;
         else if (!strcmp(argv[i], "--timeout")) timeout = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--trace")) {
+            const char *w = (i + 1 < argc) ? argv[++i] : NULL;
+            if (w && !strcmp(w, "cells")) tm_trace |= TM_TRACE_CELLS;
+            else if (w && !strcmp(w, "wire")) tm_trace |= TM_TRACE_WIRE;
+            else { usage(); return 2; }
+        }
         else if (!strcmp(argv[i], "-q")) tm_log_level = 1;
         else if (!strcmp(argv[i], "-v")) tm_log_level = 3;
         else { usage(); return 2; }

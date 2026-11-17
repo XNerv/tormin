@@ -9,6 +9,7 @@
 #include "tormin/pathsel.h"
 #include "tormin/crypto.h"
 #include "tormin/util.h"
+#include "tormin/proto.h"
 #include "tormin/tls.h"
 
 struct tm_stream {
@@ -255,17 +256,9 @@ static int send_relay(tm_client *c, int cmd, int dest_hop, uint16_t sid,
     if (!c->up) return -1;
     tm_buf b; tm_buf_init(&b);
     if (tm_circuit_wrap(c->circ, dest_hop, (uint8_t)cmd, sid, data, dl, &b)) { tm_buf_free(&b); return -1; }
-    if (getenv("TORMIN_CELL")) {
-        FILE *fd = fopen("reldump.txt", "a");
-        if (fd) {
-            fprintf(fd, "cmd=%d dest=%d cid=%08x dl=%zu plain=", cmd, dest_hop, c->circid, dl);
-            for (size_t zi = 0; zi < dl && zi < 200; zi++) fprintf(fd, "%02x", ((const uint8_t*)data)[zi]);
-            fprintf(fd, "\n wire48=");
-            for (size_t zi = 0; zi < 48; zi++) fprintf(fd, "%02x", b.b[zi]);
-            fprintf(fd, "\n");
-            fclose(fd);
-        }
-    }
+    if (tm_trace & TM_TRACE_CELLS)
+        tm_log(TM_LOG_D, "cell out: cmd=%d dest=%d cid=%08x dl=%zu",
+               cmd, dest_hop, c->circid, dl);
     int rc = tm_chan_send_cell(c->chan, c->circid, early ? TM_CMD_RELAY_EARLY : TM_CMD_RELAY,
        b.b, b.len);
     tm_buf_free(&b);
@@ -312,19 +305,18 @@ static int extend_hop(tm_client *c, int hop /*1-based*/, tm_cons_relay *target,
 tm_buf_free(&hd); return -1;
     }
     tm_buf body; tm_buf_init(&body);
-    int nspec = getenv("TORMIN_NO_RSA") ? 2 : 3;
-    tm_buf_putc(&body, nspec);   /* [00]ipv4+port, [02]rsa-digest(r-line), [03]ed */
-    tm_buf_putc(&body, 0x00); tm_buf_putc(&body, 6);
+    /* link specifiers in spec-preferred order [00],[02],[03] —
+     * tor-spec/create-created-cells.md#EXTEND */
+    tm_buf_putc(&body, 3);
+    tm_buf_putc(&body, TOR_LS_IPV4); tm_buf_putc(&body, 6);
     uint32_t ipbe = 0; tm_ip4_parse(target->address, &ipbe);
     tm_buf_put(&body, &ipbe, 4);
     tm_buf_put_be(&body, target->orport, 2);
-    if (nspec == 3) {
-        tm_buf_putc(&body, 0x02); tm_buf_putc(&body, 20);
-        tm_buf_put(&body, target->digest, 20); /* FP da r-line = node_id */
-    }
-    tm_buf_putc(&body, 0x03); tm_buf_putc(&body, 32);
+    tm_buf_putc(&body, TOR_LS_DIGEST); tm_buf_putc(&body, 20);
+    tm_buf_put(&body, target->digest, 20);  /* r-line identity = SHA1(DER(rsa)) */
+    tm_buf_putc(&body, TOR_LS_ED25519); tm_buf_putc(&body, 32);
     tm_buf_put(&body, tmd->ed_pub, 32);
-    tm_buf_put_be(&body, use3 ? 0x0003 : 0x0002, 2);
+    tm_buf_put_be(&body, use3 ? TOR_HTYPE_NTOR_V3 : TOR_HTYPE_NTOR, 2);
     tm_buf_put_be(&body, hd.len, 2);
     tm_buf_put(&body, hd.b, hd.len);
     size_t hlen_saved = hd.len;
@@ -333,10 +325,11 @@ tm_buf_free(&hd); return -1;
     c->ext2_done = 0;
     int dest = hop - 1;    /* último hop atual (1-based p/ wrap) */
     int64_t ts0 = tm_mono_ms();
-    tm_log(TM_LOG_D, "EXTEND2->%s %s:%u ns=%d htype=%d hlen=%zu (dest=%d)",
-           target->nick, target->address, target->orport, nspec,
+    tm_log(TM_LOG_D, "EXTEND2->%s %s:%u htype=%d hlen=%zu (dest=%d)",
+           target->nick, target->address, target->orport,
            use3 ? 3 : 2, hlen_saved, dest);
-    int early = (getenv("TORMIN_LATE") && dest >= 2) ? 0 : 1;
+    /* relay-early.md: the first two EXTEND2 cells MUST ride RELAY_EARLY */
+    int early = 1;
     if (send_relay(c, TM_RELAY_EXTEND2, dest, 0, body.b, body.len, early)) { tm_buf_free(&body); return -1; }
     tm_buf_free(&body);
     int wr = wait_pred(c, &c->ext2_done, 30000);
@@ -369,26 +362,11 @@ int tm_client_up(tm_client *c) { return c->up && pump_once(c, 0) == 0; }
 
 int tm_client_build(tm_client *c, uint16_t want_port, int timeout_ms) {
     int64_t deadline = tm_mono_ms() + timeout_ms;
-    const char *onehop = getenv("TORMIN_ONEHOP");
-    int nroles = (onehop && *onehop) ? 1 : 3;
     for (int attempt = 0; attempt < 12; attempt++) {
 tm_cons_relay *sel[3] = {0,0,0};
 tm_microdesc md[3]; memset(md, 0, sizeof md);
 int fail = 0;
-for (int role = 0; role < nroles && !fail; role++) {
-    if (onehop && *onehop && role == 0) {
-        /* diag: força o relay com este IPv4 (ou nick) como hop-1 */
-        int idx = -1;
-        for (size_t i = 0; i < c->boot->cons.n; i++)
-            if (!strcmp(c->boot->cons.r[i].address, onehop) ||
-                !strcmp(c->boot->cons.r[i].nick, onehop)) { idx = (int)i; break; }
-        if (idx < 0) { tm_log(TM_LOG_D, "ONEHOP: relay %s não está no consenso", onehop); return -1; }
-        sel[0] = &c->boot->cons.r[idx];
-        tm_microdesc m0; memset(&m0, 0, sizeof m0);
-        if (tm_boot_fetch_one_md(&c->boot->cons, idx, &m0)) { fail = 1; break; }
-        tm_microdesc_free(&md[0]); md[0] = m0;
-        continue;
-    }
+for (int role = 0; role < 3 && !fail; role++) {
     /* 64 candidatos ponderados por role (sem md) e UMA busca em lote
        por URL de digestos b64 — evita 1 conexão por candidato sob
        rate-limit de directory */
@@ -400,8 +378,6 @@ int all[67]; int nall = 0;
 for (int k = 0; k < nb2 && nall < 67; k++) all[nall++] = banacc[k];
 for (int k = 0; k < nc && nall < 67; k++) all[nall++] = cand[k];
 int p = tm_path_pick_one(&c->boot->cons, role, want_port, all, nall);
-if (p < 0 && role == 2 && getenv("TORMIN_ANYHOP3"))
-    p = tm_path_pick_one(&c->boot->cons, 1, want_port, all, nall);
 if (p < 0) break;
 int dup = 0;
 for (int k = 0; k < nc; k++) if (cand[k] == p) dup = 1;
@@ -414,7 +390,7 @@ cand[nc++] = p;
     int tc = -1;
     for (int t = 0; t < nc && tc < 0; t++) {
 if (!ms[t].has_ntor || !ms[t].has_ed) continue;
-if (role == 2 && !getenv("TORMIN_ANYHOP3") && ms[t].n_accept &&
+if (role == 2 && ms[t].n_accept &&
     !tm_portlist_allows(ms[t].accept, ms[t].n_accept, want_port)) continue;
 tc = t;
     }
@@ -455,24 +431,10 @@ if (use3 ? tm_ntor3_client_create(&cs3, c->md[0].ntor_onion, c->md[0].ed_pub, &h
     tm_buf_free(&hd); tm_client_destroy_circuit(c); return -1;
 }
 tm_buf cb; tm_buf_init(&cb);
-tm_buf_put_be(&cb, use3 ? 0x0003 : 0x0002, 2);
+tm_buf_put_be(&cb, use3 ? TOR_HTYPE_NTOR_V3 : TOR_HTYPE_NTOR, 2);
 tm_buf_put_be(&cb, hd.len, 2);
 tm_buf_put(&cb, hd.b, hd.len);
-size_t hd_len_dbg = hd.len;
-tm_buf_free(&hd);
-if (getenv("TORMIN_FAST")) {
-    uint8_t fast[20]; tm_rand(fast, 20);
-    tm_chan_send_cell(c->chan, c->circid, 5, fast, 20);   /* CREATE_FAST */
-}
-if (getenv("TORMIN_CELL")) {
-    FILE *fd = fopen("celldump.txt", "a");
-    if (fd) {
-        fprintf(fd, "cid=%08x len=%zu ", c->circid, cb.len);
-        for (size_t zi = 0; zi < cb.len; zi++) fprintf(fd, "%02x", cb.b[zi]);
-        fprintf(fd, "\n");
-        fclose(fd);
-    }
-}
+tm_buf_free(&hd);          /* skin copied into cb; hd no longer needed */
 if (tm_chan_send_cell(c->chan, c->circid, TM_CMD_CREATE2, cb.b, cb.len)) {
     tm_buf_free(&cb); tm_client_destroy_circuit(c); return -1;
 }
@@ -522,24 +484,9 @@ c->up = 1;
 c->pack_window = c->deliv_window = TM_CIRC_WINDOW;   /* flow-control default */
 c->out_data = c->in_data = 0;
 memset(c->trig_fwd, 0, 20); memset(c->trig_bwd, 0, 20);
-if (onehop && *onehop) { tm_log(TM_LOG_N, "circuito 1-hop: %s", c->hops[0]->nick); return 0; }
 if (extend_hop(c, 2, c->hops[1], &c->md[1])) {
     tm_log(TM_LOG_D, "extend MIDDLE falhou (%s)", c->hops[1]->nick);
     tm_client_destroy_circuit(c); continue;
-}
-if (getenv("TORMIN_RESOLVE2") && tm_circuit_nops(c->circ) == 2) {
-    /* diag: uma célula destinada ao hop-2 (middle) — se o middle reconhece
-       a camada dupla, RESOLVED volta; senão DESTROY(11) → wrap digest bug */
-    tm_buf rb; tm_buf_init(&rb);
-    const char *hn = "example.org";
-    tm_buf_put(&rb, hn, strlen(hn));
-    tm_buf_putc(&rb, 0);            /* spec format */
-    c->res_done = 0; c->res_type = 0;
-    send_relay(c, TM_RELAY_RESOLVE, 2, c->next_sid++, rb.b, rb.len, 0);
-    tm_buf_free(&rb);
-    int pr = wait_pred(c, &c->res_done, 12000);
-    tm_log(TM_LOG_D, "RESOLVE2 probe: wait=%d tipo=%04x up=%d", pr, c->res_type, c->up);
-    if (pr < 0) { tm_client_destroy_circuit(c); continue; }
 }
 if (extend_hop(c, 3, c->hops[2], &c->md[2])) {
     tm_log(TM_LOG_D, "extend EXIT falhou (%s)", c->hops[2]->nick);

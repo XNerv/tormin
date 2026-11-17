@@ -124,12 +124,12 @@ int tm_tls_write(tm_tls *t, const void *p, size_t n) {
     if (t->st != 0) return t->st < 0 ? TM_TLS_ERR : TM_TLS_AGAIN;
     ERR_clear_error();
     int w = SSL_write(t->s, p, (int)n);
-    if (getenv("TORMIN_WIRE"))
-        fprintf(stderr, "[wire] SSL_write in=%d ret=%d\n", (int)n, w);
-    if (w > 0) return w;
+    if (w > 0) {
+        if (tm_trace & TM_TRACE_WIRE) tm_log(TM_LOG_D, "wire out %d bytes", w);
+        return w;
+    }
     int e = SSL_get_error(t->s, w);
-    if (getenv("TORMIN_WIRE"))
-        fprintf(stderr, "[wire] SSL_write err=%d\n", e);
+    if (tm_trace & TM_TRACE_WIRE) tm_log(TM_LOG_D, "wire write err=%d", e);
     if (e == SSL_ERROR_WANT_WRITE || e == SSL_ERROR_WANT_READ) return TM_TLS_AGAIN;
     if (e == SSL_ERROR_ZERO_RETURN || w <= 0) return TM_TLS_ERR;
     return TM_TLS_ERR;
@@ -142,11 +142,7 @@ int tm_tls_read(tm_tls *t, tm_buf *out) {
         ERR_clear_error();
         int r = SSL_read(t->s, tmp, sizeof tmp);
         if (r > 0) {
-            if (getenv("TORMIN_WIRE")) {
-                fprintf(stderr, "[wire] read %d: ", r);
-                for (int i = 0; i < r && i < 64; i++) fprintf(stderr, "%02x", tmp[i]);
-                fprintf(stderr, "\n");
-            }
+            if (tm_trace & TM_TRACE_WIRE) tm_log(TM_LOG_D, "wire in %d bytes", r);
             if (tm_buf_put(out, tmp, (size_t)r)) return -1;
             if ((size_t)r < sizeof tmp) return r;
             continue;   /* drena mais */

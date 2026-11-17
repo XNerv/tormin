@@ -164,7 +164,8 @@ int tm_chan_pump(tm_chan *c) {
         int pr = tm_cell_read(&c->rx, link4_now, &cell);
         if (pr == 0) break;
         if (pr < 0) { c->st = TM_CH_ERR; return c->st; }
-        if (getenv("TORMIN_CELL")) fprintf(stderr, "[hs] st=%d cmd=%d len=%zu\n", c->st, cell.cmd, cell.body.len);
+        if (tm_trace & TM_TRACE_CELLS)
+            tm_log(TM_LOG_D, "hs cell: st=%d cmd=%d len=%zu", c->st, cell.cmd, cell.body.len);
 
         if (c->st == TM_CH_VERSIONS_WAIT) {
             if (cell.cmd != TM_CMD_VERSIONS) { tm_cell_free(&cell); c->st = TM_CH_ERR; return c->st; }

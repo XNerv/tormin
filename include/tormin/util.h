@@ -1,3 +1,7 @@
+#define TM_TRACE_CELLS 1   /* log relay/cell I/O (stderr, debug level) */
+#define TM_TRACE_WIRE  2   /* log raw TLS record outcomes */
+extern int tm_trace;      /* default 0; set via --trace flags in the CLI */
+
 /* tormin — utilitários */
 #ifndef TORMIN_UTIL_H
 #define TORMIN_UTIL_H
