@@ -29,6 +29,8 @@ void tm_consensus_free(tm_consensus *c) {
         for (size_t i = 0; i < c->n; i++) { free(c->r[i].accept); free(c->r[i].reject); }
         free(c->r);
     }
+    for (int i = 0; i < c->n_flags && i < 64; i++) free((void*)c->flag_names[i]);
+    for (int i = 0; i < c->nsig; i++) free((void*)c->sigs[i].sig);
     memset(c, 0, sizeof *c);
 }
 
@@ -73,13 +75,14 @@ static void split_flags(tm_consensus *c, const char *line, size_t llen) {
         while (p < llen && line[p] != ' ' && line[p] != '\r' && line[p] != '\n') p++;
         if (p > s) {
             char *nm = tm_malloc(p - s + 1);
+            if (!nm) break;
             memcpy(nm, line + s, p - s); nm[p - s] = 0;
             c->flag_names[c->n_flags++] = nm;
         }
     }
 }
 
-int tm_consensus_parse(tm_consensus *c, const char *doc, size_t len) {
+static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
     tm_consensus_init(c);
     c->doc = doc; c->dlen = len;
     size_t linelen;
@@ -259,6 +262,12 @@ int tm_exit_allows(const tm_cons_relay *r, uint16_t port) {
     if (r->n_reject && tm_portlist_allows(r->reject, r->n_reject, port)) return 0;
     if (r->n_accept) return tm_portlist_allows(r->accept, r->n_accept, port);
     return 0;
+}
+
+int tm_consensus_parse(tm_consensus *c, const char *doc, size_t len) {
+    int rc = consensus_parse_inner(c, doc, len);
+    if (rc) tm_consensus_free(c);   /* contract: failure self-cleans partial state */
+    return rc;
 }
 
 tm_cons_relay *tm_consensus_find_ed(tm_consensus *c, const uint8_t ed[32]) {

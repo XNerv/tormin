@@ -255,5 +255,6 @@ void tm_chan_free(tm_chan *c) {
     if (!c) return;
     tm_buf_free(&c->rx);
     tm_buf_free(&c->outq);
+    tm_tls_free(c->tls);        /* the channel owns its TLS session */
     free(c);
 }

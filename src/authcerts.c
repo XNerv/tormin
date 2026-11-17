@@ -73,7 +73,10 @@ int tm_authkeys_parse(tm_authkeys *a, const char *doc, size_t dlen) {
                     while (sp < cp + cl && (*sp == ' ' || *sp == '\t')) sp++;
                     size_t hl = 0;
                     while (sp < cp + cl && hl < 46 && *sp != '\r' && *sp != '\n' && *sp != ' ') hx[hl++] = *sp++;
-                    if (tm_hex_dec(hx, hl, k->fingerprint, 20) != 20) { return -1; }
+                    if (tm_hex_dec(hx, hl, k->fingerprint, 20) != 20) {
+                        tm_buf_free(&k->id_der); tm_buf_free(&k->sign_der);
+                        return -1;
+                    }
                 } else if (cl >= 14 && !strncmp(cp, "dir-identity-key", 14)) {
                     cp += cl + 1;
                     cp = get_object(cp, end, 0, &k->id_der);
@@ -89,11 +92,18 @@ int tm_authkeys_parse(tm_authkeys *a, const char *doc, size_t dlen) {
                     const char *op = cp + cl + 1;
                     tm_buf sig; tm_buf_init(&sig);
                     op = get_object(op, end, 0, &sig);
-                    if (!sig.len || !k->id_der.len) { tm_buf_free(&sig); return -1; }
+                    if (!sig.len || !k->id_der.len) {
+                        tm_buf_free(&sig);
+                        tm_buf_free(&k->id_der); tm_buf_free(&k->sign_der);
+                        return -1;
+                    }
                     int rc = tm_rsa_p1_sha1_verify(k->id_der.b, k->id_der.len,
                                                    cert_start, prefix, sig.b, sig.len);
                     tm_buf_free(&sig);
-                    if (rc) return -1;
+                    if (rc) {
+                        tm_buf_free(&k->id_der); tm_buf_free(&k->sign_der);
+                        return -1;
+                    }
                     done = 1;
                     cp = op;
                     break;
@@ -140,7 +150,7 @@ int tm_authkeys_fetch(tm_authkeys *a) {
             tm_buf body; tm_buf_init(&body);
             int status = 0;
             if (tm_http_get(ovr[i].ip, ovr[i].port, "/tor/keys/all", &body, &status, 10000) == 0) {
-                tm_authkeys_init(a);
+                tm_authkeys_free(a);          /* fresh state; frees any prior content */
                 if (tm_authkeys_parse(a, (char*)body.b, body.len) == 0 && a->n >= 1) {
                     tm_buf_free(&body); return 0;
                 }
@@ -150,7 +160,7 @@ int tm_authkeys_fetch(tm_authkeys *a) {
         return -1;
     }
     /* authorities servem view parcial do key-cache: faz UNION até quórum */
-    tm_authkeys_init(a);
+    tm_authkeys_free(a);
     for (int t = 0; t < tm_n_authorities && a->n < tm_n_authorities; t++) {
         tm_buf body; tm_buf_init(&body);
         int status = 0;

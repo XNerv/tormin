@@ -85,11 +85,11 @@ int tm_certs_cell_parse(const uint8_t *body, size_t n, tm_cert_item *items, int 
     size_t p = 1;
     *count = 0;
     for (size_t i = 0; i < cnt; i++) {
-        if (p + 3 > n) return -1;                 /* Type(1) Len(2) */
+        if (p + 3 > n) goto bad;                   /* Type(1) Len(2) */
         uint16_t wt = body[p]; p += 1;
         uint16_t len = GET16(body + p); p += 2;
-        if (p + len > n) return -1;
-        if ((int)*count >= max) return -1;        /* ignorável p/ MVP: erro */
+        if (p + len > n) goto bad;
+        if ((int)*count >= max) goto bad;          /* too many to track: error */
         items[*count].cert_wire_type = wt;
         tm_buf_init(&items[*count].der);
         tm_buf_put(&items[*count].der, body + p, len);
@@ -97,6 +97,10 @@ int tm_certs_cell_parse(const uint8_t *body, size_t n, tm_cert_item *items, int 
         p += len;
     }
     return 0;                                     /* octetos extras ignorados */
+bad:
+    for (int j = 0; j < *count; j++) tm_cert_item_free(&items[j]);
+    *count = 0;
+    return -1;
 }
 
 void tm_cert_item_free(tm_cert_item *it) { tm_buf_free(&it->der); }

@@ -62,8 +62,9 @@ tm_tlsctx *tm_tls_server_ctx_selfsigned(uint8_t **cert_der_out, size_t *len_out)
     if (!X509_sign(x, pk, EVP_sha256())) { X509_free(x); EVP_PKEY_free(pk); return NULL; }
 
     tm_tlsctx *ctx = tm_calloc(sizeof *ctx);
+    if (!ctx) { X509_free(x); EVP_PKEY_free(pk); return NULL; }
     ctx->c = base_ctx(1);
-    if (SSL_CTX_use_certificate(ctx->c, x) != 1 || SSL_CTX_use_PrivateKey(ctx->c, pk) != 1) {
+    if (!ctx->c || SSL_CTX_use_certificate(ctx->c, x) != 1 || SSL_CTX_use_PrivateKey(ctx->c, pk) != 1) {
         X509_free(x); EVP_PKEY_free(pk); SSL_CTX_free(ctx->c); free(ctx); return NULL;
     }
     if (cert_der_out) {

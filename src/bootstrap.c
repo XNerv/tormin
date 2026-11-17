@@ -154,6 +154,7 @@ int tm_boot_load_consensus(tm_bootstrap *b, int timeout_ms, int *sigs_ok) {
         int64_t now = time(NULL);
         if (now < b->cons.valid_after || now >= b->cons.valid_until) {
             tm_log(TM_LOG_W, "consenso fora da janela de validade");
+            tm_consensus_free(&b->cons);
             return -1;
         }
     }
@@ -163,7 +164,7 @@ signatures:
         if (sigs_ok) *sigs_ok = ok;
         int known = b->keys.n < tm_n_authorities ? b->keys.n : tm_n_authorities;
         if (!known) known = 1;
-        if (ok < (known + 1) / 2) return -1;
+        if (ok < (known + 1) / 2) { tm_consensus_free(&b->cons); return -1; }
     }
     b->loaded = 1;
     return 0;
@@ -173,6 +174,7 @@ int tm_boot_mock_install(tm_bootstrap *b, const char *consensus_doc, size_t clen
                          const char *keys_doc, size_t klen) {
     memset(b, 0, sizeof *b);
     b->doc = tm_malloc(clen + 1);
+    if (!b->doc) return -1;
     memcpy(b->doc, consensus_doc, clen); b->doc[clen] = 0; b->doc_len = clen;
     if (tm_authkeys_parse(&b->keys, keys_doc, klen)) return -1;
     if (tm_consensus_parse(&b->cons, b->doc, b->doc_len)) return -1;

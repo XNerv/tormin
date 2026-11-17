@@ -207,6 +207,7 @@ int tm_ntor3_client_create_x(tm_ntor3_cstate *st, const uint8_t x[32], const uin
     }
     tm_buf_free(&si);
     uint8_t *msg = tm_malloc(cmlen ? cmlen : 1);
+    if (!msg) return -1;
     if (tm_aes_ctr_oneshot(ph, msg, cm, cmlen)) { free(msg); return -1; }
 
     tm_buf body; tm_buf_init(&body);

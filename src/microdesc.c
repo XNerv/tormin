@@ -9,6 +9,7 @@
 
 void tm_microdesc_free(tm_microdesc *md) {
     free(md->accept); free(md->reject);
+    free(md->raw);            /* owned: allocated by the fetch paths */
     memset(md, 0, sizeof *md);
 }
 
@@ -91,7 +92,7 @@ int tm_microdesc_fetch(const uint8_t (*digests)[32], int n, tm_microdesc *out,
                 while (dl && dup[dl-1] == '\n') dl--;
                 dup[dl] = '\n'; dup[dl+1] = 0; dl++;
                 uint8_t h[32]; tm_sha256(dup, dl, h);
-                if (!memcmp(h, digests[k], 32)) { tm_microdesc_parse(&out[k], dup, dl); continue; }
+                if (!memcmp(h, digests[k], 32)) { tm_microdesc_parse(&out[k], dup, dl); tm_buf_free(&doc); continue; }
                 free(dup);
             }
             tm_buf_free(&doc);

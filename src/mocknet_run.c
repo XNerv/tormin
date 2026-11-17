@@ -159,6 +159,12 @@ static int send_down(mcirc *K, int cmd_cell, const uint8_t *body, size_t len) {
 
 /* ---------- EXTEND2 (relay atua como cliente do próximo hop) ---------- */
 
+static tm_tlsctx *mock_cli_ctx(void) {
+    static tm_tlsctx *x;
+    if (!x) x = tm_tls_client_ctx();     /* one ctx per process (test asset) */
+    return x;
+}
+
 static mchan *chan_to(m_relay *R, const char *ip, uint16_t port, const uint8_t ed[32]) {
     mchan *m = chan_alloc(R);
     if (!m) return NULL;
@@ -171,8 +177,9 @@ static mchan *chan_to(m_relay *R, const char *ip, uint16_t port, const uint8_t e
     }
     if (tm_conn_connect_poll(&cn) < 0) { chan_free(m); return NULL; }
     m->con = cn;
-    m->tls = tm_tls_new(tm_tls_client_ctx(), cn.fd, 0, NULL);
+    m->tls = tm_tls_new(mock_cli_ctx(), cn.fd, 0, NULL);
     m->ch = tm_chan_new_client(m->tls, ed);
+    if (!m->ch) { chan_free(m); return NULL; }
     uint32_t ipbe = 0;
     if (!tm_ip4_parse(ip, &ipbe)) tm_chan_set_peer_ipv4(m->ch, ipbe);
     m->is_server = 0;
@@ -630,6 +637,7 @@ tm_mocknet *tm_mocknet_start(const tm_mockcfg *cfg) {
         char md[2048]; uint8_t dg[32];
         size_t l = mocknet_microdesc(&m->mm.r[i], md, sizeof md, dg);
         m->mds[i] = tm_malloc(l + 1);
+        if (!m->mds[i]) return NULL;
         memcpy(m->mds[i], md, l + 1);
         m->mdl[i] = l;
         memcpy(m->mdd[i], dg, 32);
@@ -667,6 +675,8 @@ void tm_mocknet_stop(tm_mocknet *m) {
         tm_tlsctx_free(m->relays[i].srvctx);
         if (m->relays[i].tls_der) OPENSSL_free(m->relays[i].tls_der);
     }
+    for (int i = 0; i < m->n_relays; i++) free(m->mds[i]);
+    free(m->cons); free(m->keys_doc);
     tm_sock_close((tm_sock)m->echo_listen);
     tm_sock_close(m->dir_listen);
     free(m);

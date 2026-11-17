@@ -38,8 +38,12 @@ static hopsec *hop_from_keys(const uint8_t keys[92], hopsec *h) {
     h->d_recv = tm_md_new_sha1();
     h->d_recv_fwd = tm_md_new_sha1();
     h->d_bwd_send = tm_md_new_sha1();
-    if (!h->d_send || !h->d_recv || !h->d_recv_fwd || !h->d_bwd_send)
+    if (!h->d_send || !h->d_recv || !h->d_recv_fwd || !h->d_bwd_send) {
+        tm_md_free(h->d_send); tm_md_free(h->d_recv);
+        tm_md_free(h->d_recv_fwd); tm_md_free(h->d_bwd_send);
+        memset(h, 0, sizeof *h);
         return NULL;
+    }
     tm_md_update(h->d_send, keys, 20);        /* Df */
     tm_md_update(h->d_recv_fwd, keys, 20);    /* Df — checagem lado relay */
     tm_md_update(h->d_recv, keys + 20, 20);   /* Db */

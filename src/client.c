@@ -51,6 +51,10 @@ tm_client *tm_client_new(tm_bootstrap *boot) {
 void tm_client_free(tm_client *c) {
     if (!c) return;
     tm_client_destroy_circuit(c);
+    while (c->streams) {                /* circuits are gone: no END cells */
+        tm_stream *nx = c->streams->next;
+        tm_buf_free(&c->streams->rx); free(c->streams); c->streams = nx;
+    }
     for (int i = 0; i < 3; i++) tm_microdesc_free(&c->md[i]);
     if (c->tlsctx) tm_tlsctx_free(c->tlsctx);
     free(c);
@@ -201,10 +205,11 @@ static int open_channel(tm_client *c, const char *ip, uint16_t port, const uint8
 if (tm_mono_ms() - t0 > 15000) { tm_sock_close(cn.fd); return -1; }
 tm_sock_pending_data(cn.fd, 20);
     }
-    if (tm_conn_connect_poll(&cn) < 0) return -1;
+    if (tm_conn_connect_poll(&cn) < 0) { tm_sock_close(cn.fd); return -1; }
     tm_tls *tls = tm_tls_new(c->tlsctx, cn.fd, 0, NULL);
     if (!tls) { tm_sock_close(cn.fd); return -1; }
     tm_chan *ch = tm_chan_new_client(tls, ed);
+    if (!ch) { tm_tls_free(tls); tm_sock_close(cn.fd); return -1; }
     uint32_t ipbe = 0;
     if (!tm_ip4_parse(ip, &ipbe)) tm_chan_set_peer_ipv4(ch, ipbe);
     while (tm_mono_ms() - t0 < 25000) {
@@ -346,7 +351,11 @@ fail = 1; break;
     for (int t = 0; t < nc; t++) if (t != tc) tm_microdesc_free(&ms[t]);
     free(ms);
 }
-if (fail) { tm_log(TM_LOG_D, "selecao falhou (tentativa)"); if (tm_mono_ms() > deadline) return -1; continue; }
+if (fail) {
+    tm_log(TM_LOG_D, "selecao falhou (tentativa)");
+    for (int i = 0; i < 3; i++) tm_microdesc_free(&md[i]);   /* not yet owned */
+    if (tm_mono_ms() > deadline) return -1; continue;
+}
 /* saneamento: mds transferidos para o cliente */
 c->hops[0] = sel[0]; c->hops[1] = sel[1]; c->hops[2] = sel[2];
 for (int i = 0; i < 3; i++) { tm_microdesc_free(&c->md[i]); c->md[i] = md[i]; }
@@ -427,7 +436,9 @@ tm_sock_pending_data(tm_chan_fd(c->chan), 10);
     }
 }
 if (!got) { tm_log(TM_LOG_D, "CREATED2 ausente de %s", sel[0]->nick); tm_client_destroy_circuit(c); continue; }
-if (tm_circuit_append_hop(c->circ, keys, c->md[0].rsa_id_digest)) return -1;
+if (tm_circuit_append_hop(c->circ, keys, c->md[0].rsa_id_digest)) {
+    tm_client_destroy_circuit(c); continue;
+}
 c->up = 1;
 if (onehop && *onehop) { tm_log(TM_LOG_N, "circuito 1-hop: %s", c->hops[0]->nick); return 0; }
 if (extend_hop(c, 2, c->hops[1], &c->md[1])) {
@@ -483,11 +494,11 @@ tm_stream *tm_stream_open(tm_client *c, const char *host, uint16_t port, int tim
     tm_buf b; tm_buf_init(&b);   /* BEGIN (spec opening-streams): "ADDR:PORT" NUL-terminado */
     char ap[300];
     int al = snprintf(ap, sizeof ap, "%s:%u", host, (unsigned)port);
-    if (al < 0 || al >= (int)sizeof ap) { return NULL; }
+    if (al < 0 || al >= (int)sizeof ap) { tm_buf_free(&b); tm_stream_close(s); return NULL; }
     tm_buf_put(&b, ap, (size_t)al);
     tm_buf_putc(&b, 0);   /* FLAGS ausente == 0 → omitido */
     int nops = tm_circuit_nops(c->circ);
-    if (send_relay(c, TM_RELAY_BEGIN, nops, s->sid, b.b, b.len, 0)) { tm_buf_free(&b); return NULL; }
+    if (send_relay(c, TM_RELAY_BEGIN, nops, s->sid, b.b, b.len, 0)) { tm_buf_free(&b); tm_stream_close(s); return NULL; }
     tm_buf_free(&b);
 
     int64_t t0 = tm_mono_ms();

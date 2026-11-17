@@ -54,17 +54,16 @@ static int wr(tm_conn *c, const void *p, size_t n) {
     return 0;
 }
 
-int tm_socks_handle(tm_socks *s, tm_conn *cli, int timeout_ms) {
-    tm_buf rx; tm_buf_init(&rx);
+static int tm_socks_serve(tm_socks *s, tm_conn *cli, int timeout_ms, tm_buf *rxp) {
     uint8_t hdr[3];
-    if (rdn(cli, &rx, hdr, 2, timeout_ms)) return -1;       /* VER, NMETHODS */
+    if (rdn(cli, rxp, hdr, 2, timeout_ms)) return -1;       /* VER, NMETHODS */
     if (hdr[0] != 5) return -1;
     int nm = hdr[1];
     if (nm <= 0) return -1;
     uint8_t meths[64];
     int scan = nm < (int)sizeof meths ? nm : (int)sizeof meths;
-    if (rdn(cli, &rx, meths, (size_t)scan, timeout_ms)) return -1;
-    for (int i = scan; i < nm; i++) { uint8_t d; if (rdn(cli, &rx, &d, 1, timeout_ms)) return -1; } /* drain */
+    if (rdn(cli, rxp, meths, (size_t)scan, timeout_ms)) return -1;
+    for (int i = scan; i < nm; i++) { uint8_t d; if (rdn(cli, rxp, &d, 1, timeout_ms)) return -1; } /* drain */
     int has_noauth = 0;
     for (int i = 0; i < scan; i++) if (meths[i] == 0) has_noauth = 1;
     if (!has_noauth) return -1;
@@ -72,7 +71,7 @@ int tm_socks_handle(tm_socks *s, tm_conn *cli, int timeout_ms) {
     if (wr(cli, rep, 2)) return -1;
 
     uint8_t g[4];
-    if (rdn(cli, &rx, g, 4, timeout_ms)) return -1;         /* VER CMD RSV ATYP */
+    if (rdn(cli, rxp, g, 4, timeout_ms)) return -1;         /* VER CMD RSV ATYP */
     if (g[0] != 5) return -1;
     int cmd = g[1];
     int atyp = g[3];
@@ -82,9 +81,9 @@ int tm_socks_handle(tm_socks *s, tm_conn *cli, int timeout_ms) {
         char host[256] = {0};
         if (atyp != 3) return -1;
         uint8_t hl;
-        if (rdn(cli, &rx, &hl, 1, timeout_ms)) return -1;
+        if (rdn(cli, rxp, &hl, 1, timeout_ms)) return -1;
         if (hl == 0 || hl > 255) return -1;   /* host[256] bound; 0-name invalid */
-        if (rdn(cli, &rx, host, hl, timeout_ms)) return -1;
+        if (rdn(cli, rxp, host, hl, timeout_ms)) return -1;
         uint8_t ip4[4];
         int ok = tm_client_resolve(s->cl, host, ip4, 15000);
         if (ok || cmd == 0xF0) {
@@ -109,15 +108,15 @@ int tm_socks_handle(tm_socks *s, tm_conn *cli, int timeout_ms) {
 
     char host[256] = {0};
     uint16_t port = 0;
-    if (atyp == 1) { uint8_t a[4]; if (rdn(cli, &rx, a, 4, timeout_ms)) return -1;
+    if (atyp == 1) { uint8_t a[4]; if (rdn(cli, rxp, a, 4, timeout_ms)) return -1;
         snprintf(host, sizeof host, "%u.%u.%u.%u", a[0],a[1],a[2],a[3]); }
-    else if (atyp == 3) { uint8_t hl; if (rdn(cli, &rx, &hl, 1, timeout_ms)) return -1;
-        if (rdn(cli, &rx, host, hl, timeout_ms)) return -1; }
-    else if (atyp == 2) { uint8_t a[16]; if (rdn(cli, &rx, a, 16, timeout_ms)) return -1;
+    else if (atyp == 3) { uint8_t hl; if (rdn(cli, rxp, &hl, 1, timeout_ms)) return -1;
+        if (rdn(cli, rxp, host, hl, timeout_ms)) return -1; }
+    else if (atyp == 2) { uint8_t a[16]; if (rdn(cli, rxp, a, 16, timeout_ms)) return -1;
         uint8_t f[2] = {5, 0x04}; wr(cli, f, 2); return 0; }   /* IPv6 não suportado p/ streams */
     else return -1;
     uint8_t pb[2];
-    if (rdn(cli, &rx, pb, 2, timeout_ms)) return -1;
+    if (rdn(cli, rxp, pb, 2, timeout_ms)) return -1;
     port = (uint16_t)((pb[0] << 8) | pb[1]);
 
     if (tm_socks_ensure_circuit(s, port, timeout_ms)) {
@@ -161,4 +160,11 @@ int tm_socks_serve_once(tm_socks *s, tm_sock listener, int timeout_ms) {
     tm_socks_handle(s, &cli, 30000);   /* timeout de protocolo, não de poll */
     tm_sock_close(cli.fd);
     return 1;
+}
+
+int tm_socks_handle(tm_socks *s, tm_conn *cli, int timeout_ms) {
+    tm_buf rx; tm_buf_init(&rx);
+    int rc = tm_socks_serve(s, cli, timeout_ms, &rx);
+    tm_buf_free(&rx);
+    return rc;
 }
