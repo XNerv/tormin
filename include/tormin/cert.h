@@ -26,7 +26,7 @@ typedef struct {
  /* signed-with-ed25519-key extension, when present */
     int      has_ext_ed_key;
     uint8_t  ext_ed_key[32];
-    const uint8_t *sig;           /* 64 bytes no interior do der */
+    const uint8_t *sig;           /* the final 64 bytes, inside the DER */
 } tm_torcert;
 
 int tm_torcert_parse(const uint8_t *der, size_t n, tm_torcert *out);

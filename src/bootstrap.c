@@ -100,7 +100,7 @@ int tm_boot_load_consensus(tm_bootstrap *b, int timeout_ms, int *sigs_ok) {
     int budget = timeout_ms > 0 ? timeout_ms : 240000;
     int novr; (void)tm_dir_get_overrides(&novr);
 
-    /* 1) documento em cache ainda na janela de validade? */
+    /* 1) cached document still inside its validity window? */
     if (!novr) {
         tm_buf doc; tm_buf_init(&doc);
         if (tm_cache_get("consensus.txt", &doc) == 0 && doc.len > 10000) {

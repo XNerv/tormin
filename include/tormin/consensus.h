@@ -1,4 +1,4 @@
-/* tormin — consenso netdoc (microdesc flavor) */
+/* tormin — netdoc consensus (microdesc flavor) */
 #ifndef TORMIN_CONSENSUS_H
 #define TORMIN_CONSENSUS_H
 #include <stdint.h>

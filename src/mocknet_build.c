@@ -115,7 +115,7 @@ size_t mocknet_microdesc(const mock_relay_keys *r, char *out, size_t cap, uint8_
     return l;
 }
 
-/* consensus completo; out = malloc'd */
+/* full synthetic consensus; *out is malloc'd */
 char *mocknet_consensus(const mocknet_material *mm, const size_t *md_len,
                         const uint8_t (*md_digest)[32], const uint16_t *ports,
                         size_t *out_len) {

@@ -37,5 +37,5 @@ int tm_chan_send_cell(tm_chan *c, uint32_t circid, uint8_t cmd,
 int tm_chan_next_cell(tm_chan *c, tm_cell *out);
 
 void tm_chan_free(tm_chan *c);
-uint32_t tm_chan_new_circid(tm_chan *c);   /* p/ cliente: MSB=1 em link4 */
+uint32_t tm_chan_new_circid(tm_chan *c);   /* client: MSB=1 (link4) */
 #endif
