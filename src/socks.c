@@ -77,32 +77,39 @@ static int tm_socks_serve(tm_socks *s, tm_conn *cli, int timeout_ms, tm_buf *rxp
     int atyp = g[3];
 
     if (cmd == 0xF0 || cmd == 0xF1) {
-        /* RESOLVE: hostname no campo addr */
-        char host[256] = {0};
-        if (atyp != 3) return -1;
-        uint8_t hl;
-        if (rdn(cli, rxp, &hl, 1, timeout_ms)) return -1;
-        if (hl == 0 || hl > 255) return -1;   /* host[256] bound; 0-name invalid */
-        if (rdn(cli, rxp, host, hl, timeout_ms)) return -1;
-        uint8_t ip4[4];
-        int ok = tm_client_resolve(s->cl, host, ip4, 15000);
-        if (ok || cmd == 0xF0) {
-            uint8_t r6[4 + 1 + 255 + 4]; size_t n;   /* rep(4)|len(1)|name|addr(4) */
-            if (cmd == 0xF1) {
-                memcpy(r6, "\x05\x00\x00\x03", 4); r6[4] = hl;
-                memcpy(r6 + 5, host, hl);
-                memcpy(r6 + 5 + hl, ip4, 4);
-                n = 5 + hl + 4;
-            } else {  /* F0: lista de hostnames — devolve o próprio nome resolvido? formato: lista de nomes */
-                memcpy(r6, "\x05\x00\x00\x03", 4); r6[4] = hl;
-                memcpy(r6 + 5, host, hl);
-                n = 5 + hl;
-            }
-            return wr(cli, r6, n);
+        /* socks-extensions.md: F0 RESOLVE carries a DOMAIN name and answers
+         * with BND.ADDR = IPv4; F1 RESOLVE_PTR carries an IPv4 and answers
+         * with a domain name. Failures: rep 0x05 (host unreachable). */
+        uint8_t fail[2] = {5, 0x05};
+        if (cmd == 0xF0) {
+            if (atyp != 3) return -1;
+            char host[256] = {0};
+            uint8_t hl;
+            if (rdn(cli, rxp, &hl, 1, timeout_ms)) return -1;
+            if (hl == 0 || hl > 254) return -1;
+            if (rdn(cli, rxp, host, hl, timeout_ms)) return -1;
+            host[hl] = 0;
+            uint8_t ip4[4];
+            if (tm_client_resolve(s->cl, host, ip4, 15000)) { wr(cli, fail, 2); return 0; }
+            uint8_t r8[8] = {5, 0, 0, 1, 0, 0, 0, 0};
+            memcpy(r8 + 4, ip4, 4);
+            return wr(cli, r8, 8);
         }
-        uint8_t fail[2] = {5, 0x05};  /* no host */
-        wr(cli, fail, 2);
-        return 0;
+        if (atyp != 1) return -1;
+        uint8_t a4[4];
+        if (rdn(cli, rxp, a4, 4, timeout_ms)) return -1;
+        char arpa[80];
+        snprintf(arpa, sizeof arpa, "%u.%u.%u.%u.in-addr.arpa",
+                 (unsigned)a4[3], (unsigned)a4[2], (unsigned)a4[1], (unsigned)a4[0]);
+        char name[256];
+        if (tm_client_resolve_ptr(s->cl, arpa, name, sizeof name, 15000)) { wr(cli, fail, 2); return 0; }
+        size_t nl = strlen(name);
+        if (nl > 254) nl = 254;
+        uint8_t rr[4 + 1 + 254 + 2];
+        memcpy(rr, "\x05\x00\x00\x03", 4); rr[4] = (uint8_t)nl;
+        memcpy(rr + 5, name, nl);
+        rr[5 + nl] = 0; rr[5 + nl + 1] = 0;      /* BND.PORT = 0 */
+        return wr(cli, rr, 5 + nl + 2);
     }
     if (cmd != 1) { uint8_t f[2] = {5, 0x07}; wr(cli, f, 2); return 0; }
 
@@ -126,6 +133,14 @@ static int tm_socks_serve(tm_socks *s, tm_conn *cli, int timeout_ms, tm_buf *rxp
     if (!st) { uint8_t f[2] = {5, 0x05}; wr(cli, f, 2); return 0; }
     uint8_t bound[10] = {5, 0, 0, 1, 0,0,0,0, 0,0};
     if (wr(cli, bound, 10)) { tm_stream_close(st); return -1; }
+
+    /* socks-extensions.md: bytes that arrived with the CONNECT request are
+     * optimistic payload — forward them before entering the relay loop */
+    if (rxp->len > rxp->off) {
+        size_t extra = rxp->len - rxp->off, n = 0;
+        tm_stream_write(st, rxp->b + rxp->off, extra, &n, 15000);
+        tm_buf_consume(rxp, extra);
+    }
 
     /* relay: socks<->stream */
     int64_t t0 = tm_mono_ms();

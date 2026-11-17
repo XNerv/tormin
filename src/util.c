@@ -144,6 +144,13 @@ int tm_b64_dec_wrapped(const char *s, size_t slen, tm_buf *out) {
     return tm_b64_dec(s, slen, out);
 }
 
+int tm_memeq(const void *a, const void *b, size_t n) {
+    const volatile uint8_t *x = a, *y = b;
+    uint8_t diff = 0;
+    for (size_t i = 0; i < n; i++) diff |= (uint8_t)(x[i] ^ y[i]);
+    return diff == 0;
+}
+
 const void *tm_memmem(const void *hay, size_t hl, const char *needle, size_t nl) {
     if (nl > hl) return NULL;
     const uint8_t *h = hay;

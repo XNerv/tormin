@@ -31,12 +31,21 @@ struct tm_client {
     int up;
     uint16_t next_sid;
     uint64_t sent_cells, recv_cells;
+    /* Legacy circuit flow control (tor-spec/flow-control.md): windows count
+     * ONLY DATA-bearing cells; package window grows with SENDMEs received,
+     * deliver window is credited back by SENDMEs we emit every 100 cells.
+     * prop289: remember the trigger digest of every 100th cell. */
+    uint32_t pack_window, deliv_window;
+    uint32_t out_data, in_data;
+    uint8_t trig_fwd[20], trig_bwd[20];
+    uint16_t res_sid;                        /* pending RESOLVE streamID */
     struct tm_stream *streams;
     /* captura EXTENDED2 do builder */
     int ext2_done;
     uint8_t ext2[512]; size_t ext2_len;
     /* RESOLVE */
     int res_done; uint8_t res_ip[4]; int res_type;
+    uint8_t res_name[256]; size_t res_name_len;   /* TYPE 0x00 answer (PTR) */
 };
 
 tm_client *tm_client_new(tm_bootstrap *boot) {
@@ -62,6 +71,8 @@ void tm_client_free(tm_client *c) {
 
 /* ---------- recepção/despacho ---------- */
 
+static void flow_sendme_v1(tm_client *c);
+
 static tm_stream *find_stream(tm_client *c, uint16_t sid) {
     for (tm_stream *s = c->streams; s; s = s->next) if (s->sid == sid) return s;
     return NULL;
@@ -73,13 +84,25 @@ static int handle_relay_cell(tm_client *c, const uint8_t *plain, int from_hop) {
     switch (cmd) {
     case TM_RELAY_DATA: {
 tm_stream *s = find_stream(c, sid);
-if (s && s->state == 1 && dl) tm_buf_put(&s->rx, d, dl);
-if (++c->recv_cells % 1000 == 0 && c->up) {
-    tm_buf b; tm_buf_init(&b);
-    tm_circuit_wrap(c->circ, tm_circuit_nops(c->circ), TM_RELAY_SENDME, 0, NULL, 0, &b);
-    tm_chan_send_cell(c->chan, c->circid, TM_CMD_RELAY, b.b, b.len);
-    tm_buf_free(&b);
+if (!s) {
+    /* opening-streams: DATA for an unknown stream is a protocol error ->
+     * the circuit must be closed */
+    tm_log(TM_LOG_W, "DATA em stream desconhecido %u: derrubando circuito", (unsigned)sid);
+    c->up = 0; return -1;
 }
+if (dl && s->state < 2) tm_buf_put(&s->rx, d, dl);  /* DATA before CONNECTED is queued */
+if (s->state < 2) {
+    c->in_data++;
+    if (c->in_data % TM_SENDME_INCR == 0)
+        tm_circuit_digest_at(c->circ, from_hop, 1, c->trig_bwd);
+    if (c->deliv_window) c->deliv_window--;
+    if (c->deliv_window == 0 && c->up) {
+        /* flow-control.md: credit the sender when deliver window empties */
+        c->deliv_window = TM_SENDME_INCR;      /* re-arm per increment */
+        flow_sendme_v1(c);
+    }
+}
+c->recv_cells++;
 return 1;
     }
     case TM_RELAY_CONNECTED: {
@@ -89,13 +112,18 @@ return 1;
     }
     case TM_RELAY_END: {
 tm_stream *s = find_stream(c, sid);
-if (s) { s->state = 2; s->end_reason = dl >= 4 ? (int)((d[0]<<24)|(d[1]<<16)|(d[2]<<8)|d[3]) : 0; }
-tm_log(TM_LOG_D, "END sid=%u reason=%d (%s)", (unsigned)sid,
-       s ? s->end_reason : -1, s ? (s->state==2?"closed":"?") : "?");
+/* closing-streams.md: body = 1 reason byte (+extras for some reasons);
+ * empty END == REASON_MISC; unknown values MUST be accepted */
+int reason = dl >= 1 ? (int)d[0] : TM_END_REASON_MISC;
+if (s) { s->state = 2; s->end_reason = reason; }
+tm_log(TM_LOG_D, "END sid=%u reason=%d", (unsigned)sid, reason);
 return 1;
     }
     case TM_RELAY_TRUNCATED:
-tm_log(TM_LOG_D, "TRUNCATED (hop %d)", from_hop);
+/* tearing-down-circuits: a client told the circuit was truncated answers
+ * DESTROY (done by the teardown path when we mark the circuit down) */
+tm_log(TM_LOG_D, "TRUNCATED (hop %d): derrubando circuito", from_hop);
+c->up = 0;
 return 1;
     case TM_RELAY_EXTENDED2:
 if (!c->ext2_done && dl <= sizeof c->ext2) {
@@ -103,6 +131,8 @@ if (!c->ext2_done && dl <= sizeof c->ext2) {
 }
 return 1;
     case TM_RELAY_RESOLVED:
+/* remote-hostname-lookup: RESOLVED carries the RESOLVE's StreamID */
+if (sid != c->res_sid) return 1;
 /* spec: respostas Type(1)|Len(1)|Value|TTL(4), uma atrás da outra */
 if (!c->res_done) {
     size_t o = 0; c->res_type = -2;      /* -2 = nenhuma resposta vista */
@@ -110,6 +140,9 @@ if (!c->res_done) {
         uint8_t t = d[o]; size_t l = d[o + 1];
         if (o + 2 + l + 4 > dl) break;
         if (t == 0x04 && l == 4) { memcpy(c->res_ip, d + o + 2, 4); c->res_type = 4; }
+        else if (t == 0x00 && l && l < sizeof c->res_name) {
+            memcpy(c->res_name, d + o + 2, l); c->res_name_len = l; c->res_type = 0;
+        }
         else if (t == 0xF0 || t == 0xF1) { c->res_type = -1; }
         o += 2 + l + 4;
     }
@@ -117,9 +150,30 @@ if (!c->res_done) {
     c->res_done = 1;
 }
 return 1;
-    case TM_RELAY_SENDME:
-(void)from_hop; c->sent_cells = 0;
+    case TM_RELAY_SENDME: {
+/* flow-control.md: circuit-level SENDME has StreamID 0; body =
+ * VERSION(1)|DATA_LEN(2)|DATA. v1 carries the trigger digest (prop289)
+ * which MUST match what we remembered, else tear down the circuit. */
+if (sid != 0) return 1;                        /* stream-level: not used */
+if (dl >= 3) {
+    uint8_t ver = d[0];
+    size_t dlen = ((size_t)d[1] << 8) | d[2];
+    if (ver == TM_SENDME_VER0) { /* empty/no-op */ }
+    else if (ver == TM_SENDME_VER1) {
+        if (dlen < 20 || dl < 3 + 20 ||
+            !tm_memeq(d + 3, c->trig_fwd, 20)) {
+            tm_log(TM_LOG_W, "SENDME v1 digest incorreto: derrubando circuito");
+            c->up = 0; return -1;
+        }
+    } else {
+        tm_log(TM_LOG_W, "SENDME versao %u nao reconhecida: derrubando circuito", ver);
+        c->up = 0; return -1;
+    }
+}
+c->pack_window += TM_SENDME_INCR;              /* credit for our sends */
+c->sent_cells = 0;
 return 1;
+    }
     default:
 tm_log(TM_LOG_D, "relay cmd=%d hop=%d len=%zu %.40s", cmd, from_hop, dl,
        dl ? (const char*)d : "");
@@ -136,7 +190,15 @@ tm_cell cell;
 int r = tm_chan_next_cell(c->chan, &cell);
 if (r == 0) break;
 if (r < 0) return -1;
-if (cell.cmd == TM_CMD_RELAY || cell.cmd == TM_CMD_RELAY_EARLY) {
+if (cell.cmd == TM_CMD_RELAY_EARLY) {
+    /* relay-early.md: RELAY_EARLY inbound toward the origin is a protocol
+     * violation — close the circuit immediately */
+    tm_log(TM_LOG_W, "RELAY_EARLY recebido (violacao de protocolo)");
+    if (cell.circid == c->circid) c->up = 0;
+} else if (cell.cmd == TM_CMD_RELAY) {
+    if (cell.circid != c->circid) {            /* routing-relay-cells: drop */
+        tm_cell_free(&cell); continue;
+    }
     int from = 0; uint8_t plain[TM_RELAY_BODY_LEN];
     int ok = tm_circuit_unwrap_back(c->circ, cell.body.b, TM_RELAY_BODY_LEN, &from, plain);
     if (ok == 1) handle_relay_cell(c, plain, from);
@@ -165,6 +227,29 @@ if (tm_mono_ms() - t0 > timeout_ms) { tm_log(TM_LOG_D, "wait_pred TIMEOUT %dms",
 
 /* ---------- envio de relay cells ---------- */
 
+static uint16_t next_stream_id(tm_client *c) {
+    uint16_t id = c->next_sid++;
+    if (c->next_sid == 0) c->next_sid = 1;   /* StreamID 0 = circuit-level only */
+    return id;
+}
+
+static void flow_note_sent_data(tm_client *c) {
+    if (c->pack_window) c->pack_window--;
+    c->out_data++;
+    if (c->out_data % TM_SENDME_INCR == 0)   /* remember trigger digest */
+        tm_circuit_digest_at(c->circ, tm_circuit_nops(c->circ), 0, c->trig_fwd);
+}
+
+static void flow_sendme_v1(tm_client *c) {
+    uint8_t b[3 + 20];
+    b[0] = TM_SENDME_VER1; b[1] = 0; b[2] = 20;
+    memcpy(b + 3, c->trig_bwd, 20);
+    tm_buf sb; tm_buf_init(&sb);
+    tm_circuit_wrap(c->circ, tm_circuit_nops(c->circ), TM_RELAY_SENDME, 0, b, sizeof b, &sb);
+    tm_chan_send_cell(c->chan, c->circid, TM_CMD_RELAY, sb.b, sb.len);
+    tm_buf_free(&sb);
+}
+
 static int send_relay(tm_client *c, int cmd, int dest_hop, uint16_t sid,
       const void *data, size_t dl, int early) {
     if (!c->up) return -1;
@@ -185,13 +270,7 @@ static int send_relay(tm_client *c, int cmd, int dest_hop, uint16_t sid,
        b.b, b.len);
     tm_buf_free(&b);
     c->sent_cells++;
-    if (!rc && c->sent_cells % 100 == 0) {
-tm_buf sb; tm_buf_init(&sb);
-tm_circuit_wrap(c->circ, tm_circuit_nops(c->circ), TM_RELAY_SENDME, 0, NULL, 0, &sb);
-tm_chan_send_cell(c->chan, c->circid, TM_CMD_RELAY, sb.b, sb.len);
-tm_buf_free(&sb);
-c->sent_cells = 0;
-    }
+    if (!rc && cmd == TM_RELAY_DATA) flow_note_sent_data(c);   /* windows: DATA only */
     return rc;
 }
 
@@ -440,6 +519,9 @@ if (tm_circuit_append_hop(c->circ, keys, c->md[0].rsa_id_digest)) {
     tm_client_destroy_circuit(c); continue;
 }
 c->up = 1;
+c->pack_window = c->deliv_window = TM_CIRC_WINDOW;   /* flow-control default */
+c->out_data = c->in_data = 0;
+memset(c->trig_fwd, 0, 20); memset(c->trig_bwd, 0, 20);
 if (onehop && *onehop) { tm_log(TM_LOG_N, "circuito 1-hop: %s", c->hops[0]->nick); return 0; }
 if (extend_hop(c, 2, c->hops[1], &c->md[1])) {
     tm_log(TM_LOG_D, "extend MIDDLE falhou (%s)", c->hops[1]->nick);
@@ -488,7 +570,7 @@ tm_stream *tm_stream_open(tm_client *c, const char *host, uint16_t port, int tim
     if (!s) return NULL;
     s->cl = c;
     tm_buf_init(&s->rx);
-    s->sid = c->next_sid++;
+    s->sid = next_stream_id(c);
     s->next = c->streams; c->streams = s;
 
     tm_buf b; tm_buf_init(&b);   /* BEGIN (spec opening-streams): "ADDR:PORT" NUL-terminado */
@@ -536,6 +618,13 @@ int tm_stream_write(tm_stream *s, const void *buf, size_t len, size_t *n, int ti
     while (off < len) {
 size_t chunk = len - off > 495 ? 495 : len - off;
 if (s->state >= 2) return -1;
+/* flow-control.md: with a zero package window we MUST stop sending
+ * DATA-bearing cells until a SENDME credits the circuit back */
+while (s->cl->up && s->cl->pack_window == 0) {
+    if (pump_once(s->cl, 50) < 0) return -1;
+    if (tm_mono_ms() - t0 > timeout_ms) return -1;
+}
+if (!s->cl->up) return -1;
 if (send_relay(s->cl, TM_RELAY_DATA, tm_circuit_nops(s->cl->circ),
        s->sid, (const uint8_t*)buf + off, chunk, 0)) return -1;
 off += chunk; *n = off;
@@ -550,8 +639,9 @@ void tm_stream_close(tm_stream *s) {
     if (!s) return;
     tm_client *c = s->cl;
     if (c->up && s->state < 2) {
-uint8_t reason[8] = {0,0,0,TM_END_OK, 0,0,0,0};
-send_relay(c, TM_RELAY_END, tm_circuit_nops(c->circ), s->sid, reason, 8, 0);
+        /* closing-streams: originators SHOULD send REASON_MISC, 1 byte */
+        uint8_t reason = TM_END_REASON_MISC;
+send_relay(c, TM_RELAY_END, tm_circuit_nops(c->circ), s->sid, &reason, 1, 0);
     }
     tm_stream **pp = &c->streams;
     while (*pp) { if (*pp == s) { *pp = s->next; break; } pp = &(*pp)->next; }
@@ -559,19 +649,33 @@ send_relay(c, TM_RELAY_END, tm_circuit_nops(c->circ), s->sid, reason, 8, 0);
     free(s);
 }
 
-int tm_client_resolve(tm_client *c, const char *hostname, uint8_t ip4[4], int timeout_ms) {
+/* shared RESOLVE driver: wants_type 4 (A) or 0 (PTR hostname) */
+static int resolve_want(tm_client *c, const char *name, int wants_type, int timeout_ms) {
     if (!c->up) return -1;
     tm_buf b; tm_buf_init(&b);
-    size_t hl = strlen(hostname);
-    tm_buf_put(&b, hostname, hl);
-    tm_buf_putc(&b, 0);                  /* spec: hostname NUL-terminado; FLAGS omitido (IPv4) */
+    tm_buf_put(&b, name, strlen(name));
+    tm_buf_putc(&b, 0);   /* remote-hostname-lookup: hostname NUL; FLAGS absent */
     int dest = tm_circuit_nops(c->circ);
-    uint16_t rsid = c->next_sid++;
+    uint16_t rsid = next_stream_id(c);
+    c->res_sid = rsid;
     if (send_relay(c, TM_RELAY_RESOLVE, dest, rsid, b.b, b.len, 0)) { tm_buf_free(&b); return -1; }
     tm_buf_free(&b);
-    c->res_done = 0; c->res_type = 0;
+    c->res_done = 0; c->res_type = 0; c->res_name_len = 0;
     if (wait_pred(c, &c->res_done, timeout_ms)) return -1;
-    if (c->res_type != 4) return -1;
-    memcpy(ip4, c->res_ip, 4);
+    return c->res_type == wants_type ? 0 : -1;
+}
+
+int tm_client_resolve(tm_client *c, const char *hostname, uint8_t ip4[4], int timeout_ms) {
+    int rc = resolve_want(c, hostname, 4, timeout_ms);
+    if (!rc) memcpy(ip4, c->res_ip, 4);
+    return rc;
+}
+
+int tm_client_resolve_ptr(tm_client *c, const char *arpa, char *out, size_t cap,
+                          int timeout_ms) {
+    int rc = resolve_want(c, arpa, 0, timeout_ms);
+    if (rc) return rc;
+    if (c->res_name_len >= cap) return -1;
+    memcpy(out, c->res_name, c->res_name_len); out[c->res_name_len] = 0;
     return 0;
 }

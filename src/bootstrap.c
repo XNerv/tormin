@@ -96,17 +96,21 @@ static int fetch_parallel(tm_buf *out, const char *path, int budget_ms) {
             Sleep((DWORD)nap);
         }
     }
-    /* fallback dirs (HTTPS nos dirports espelhados) */
-    for (int i = 0; i < tm_n_fallbacks && tm_mono_ms() < deadline; i += 7) {
-        const tm_fallback *fb = &tm_fallback_dirs[i % tm_n_fallbacks];
+    /* fallback dirs (HTTPS nos ORPorts espelhados): tenta até 24 entradas
+     * a partir de um offset aleatório (privacidade: não sempre as mesmas) */
+    {
+        unsigned rot = 0; tm_rand(&rot, sizeof rot);
+        for (int k = 0; k < 24 && k < tm_n_fallbacks && tm_mono_ms() < deadline; k++) {
+            const tm_fallback *fb = &tm_fallback_dirs[(int)((rot + (unsigned)k) % (unsigned)tm_n_fallbacks)];
         int64_t left = deadline - tm_mono_ms();
         if (left > 30000) left = 30000;
         if (left < 5000) left = 5000;
         int st = 0;
-        if (tm_https_get(fb->ip, fb->orport, path, out, &st, (int)left) == 0 &&
-            st == 200 && out->len > 2000)
-            return 0;
-        out->len = 0;
+            if (tm_https_get(fb->ip, fb->orport, path, out, &st, (int)left) == 0 &&
+                st == 200 && out->len > 2000)
+                return 0;
+            out->len = 0;
+        }
     }
     return -1;
 }

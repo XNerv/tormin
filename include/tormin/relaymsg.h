@@ -5,6 +5,11 @@
 #include <stddef.h>
 #include "tormin/util.h"
 
+#define TM_CIRC_WINDOW    1000   /* flow-control.md: DATA-cell windows */
+#define TM_SENDME_INCR      100
+#define TM_SENDME_VER0      0
+#define TM_SENDME_VER1      1
+
 #define TM_RELAY_HEADER_LEN 11   /* cmd|recog|strid|digest|len */
 #define TM_RELAY_BODY_LEN   509
 
@@ -25,8 +30,22 @@
 #define TM_RELAY_EXTEND2    14
 #define TM_RELAY_EXTENDED2  15
 
-/* END reason codes (closing-streams) */
-#define TM_END_OK 1
+/* END reason codes (spec: tor-spec/closing-streams.md — 1-byte reason) */
+#define TM_END_OK 1   /* legacy alias == REASON_MISC */
+#define TM_END_REASON_MISC           1
+#define TM_END_REASON_RESOLVEFAILED  2
+#define TM_END_REASON_CONNECTREFUSED 3
+#define TM_END_REASON_EXITPOLICY     4
+#define TM_END_REASON_DESTROY        5
+#define TM_END_REASON_DONE           6
+#define TM_END_REASON_TIMEOUT        7
+#define TM_END_REASON_NOROUTE        8
+#define TM_END_REASON_HIBERNATING    9
+#define TM_END_REASON_INTERNAL      10
+#define TM_END_REASON_RESOURCELIMIT 11
+#define TM_END_REASON_CONNRESET     12
+#define TM_END_REASON_TORPROTOCOL   13
+#define TM_END_REASON_NOTDIRECTORY  14
 
 /* Monta corpo de 509 bytes com digest=0 e recognized=0. */
 int tm_relay_encode(tm_buf *out, uint8_t cmd, uint16_t streamid,

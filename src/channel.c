@@ -94,7 +94,9 @@ static int send_netinfo(tm_chan *c) {
     uint8_t ni[12];
     int n;
     memset(ni, 0, sizeof ni);
-    uint32_t tt = (uint32_t)time(NULL);
+    /* negotiating-channels.md: clients SHOULD send zero TIME (anti-
+     * fingerprinting); relays send the real clock */
+    uint32_t tt = c->is_server ? (uint32_t)time(NULL) : 0u;
     ni[0] = (uint8_t)(tt >> 24); ni[1] = (uint8_t)(tt >> 16);
     ni[2] = (uint8_t)(tt >> 8);  ni[3] = (uint8_t)tt;
     if (c->has_ip4) {

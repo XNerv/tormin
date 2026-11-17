@@ -25,6 +25,8 @@ char *tm_b64_enc(const uint8_t *p, size_t n);        /* sem padding, \n-incluso?
 int   tm_b64_dec_wrapped(const char *s, size_t slen, tm_buf *out); /* linhas 64col */
 
 /* misc */
+/* constant-time equality: for keyed comparisons (SENDME digests, AUTH) */
+int tm_memeq(const void *a, const void *b, size_t n);
 const void *tm_memmem(const void *hay, size_t hl, const char *needle, size_t nl);
 int64_t tm_now_ms(void);                              /* wall clock ms (epoch) */
 int64_t tm_mono_ms(void);                             /* monotônico */

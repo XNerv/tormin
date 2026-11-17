@@ -109,6 +109,13 @@ int tm_microdesc_fetch(const uint8_t (*digests)[32], int n, tm_microdesc *out,
         char url[64 * 44 + 32];
         uint8_t bd[20][32];
         for (int i = 0; i < batch; i++) memcpy(bd[i], digests[miss[done + i]], 32);
+        /* general-use-http-urls.md: digestos DEVEM vir ordenados ascending */
+        for (int a1 = 1; a1 < batch; a1++) {
+            uint8_t tmp[32]; memcpy(tmp, bd[a1], 32);
+            int b1 = a1 - 1;
+            while (b1 >= 0 && memcmp(bd[b1], tmp, 32) > 0) { memcpy(bd[b1 + 1], bd[b1], 32); b1--; }
+            memcpy(bd[b1 + 1], tmp, 32);
+        }
         build_url(bd, batch, url, sizeof url);
         int got = 0;
         int novr; const tm_dir *ovr = tm_dir_get_overrides(&novr);

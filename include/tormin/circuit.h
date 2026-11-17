@@ -15,6 +15,10 @@ void        tm_circuit_free(tm_circuit *c);
 int         tm_circuit_append_hop(tm_circuit *c, const uint8_t keys[92],
                                   const uint8_t id20[20]);
 int         tm_circuit_nops(const tm_circuit *c);
+/* Full 20-byte running digest at hop (1-based): dir 0=d_send, 1=d_recv,
+ * 2=d_recv_fwd (relay side in), 3=d_bwd_send (relay side out).
+ * For authenticated SENDME digests (flow-control.md#sendme-message-format). */
+int         tm_circuit_digest_at(const tm_circuit *c, int hop, int dir, uint8_t out[20]);
 
 /* Origina célula relay end-to-end: monta envelope, carimba digest para o
  * hop destino (estado de envio Df_dest), aplica camadas Kf_dest..Kf_1.

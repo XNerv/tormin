@@ -44,6 +44,7 @@ typedef struct {
     tm_circuit *self;
     mchan *down; uint32_t down_cid;
     int pending_ext;                 /* aguarda CREATED2 */
+    uint32_t in_data;                  /* flow-control: DATA cells delivered */
     tm_ntor_cstate ext_cs;
     int ext_cs_valid;
 } mcirc;
@@ -282,7 +283,8 @@ static int handle_relay_recognized(mcirc *K, const uint8_t *body) {
         sa.sin_addr.s_addr = inet_addr(host);
         if (sa.sin_addr.s_addr == INADDR_NONE) {
             struct hostent *he = gethostbyname(host);
-            if (!he) { uint8_t rsn[4] = {0,0,0,2}; send_back_up(K, TM_RELAY_END, sid, rsn, 4, 1); return 0; }
+            if (!he) { uint8_t rsn = TM_END_REASON_RESOLVEFAILED;
+                       send_back_up(K, TM_RELAY_END, sid, &rsn, 1, 1); return 0; }
             memcpy(&sa.sin_addr, he->h_addr, 4);
         }
         st->sock = socket(AF_INET, SOCK_STREAM, 0);
@@ -457,8 +459,8 @@ static void pump_streams(m_relay *R) {
                 send_back_up(st->circ, TM_RELAY_DATA, st->sid, buf, (size_t)n, 1);
             } else {
                 closesocket(st->sock); st->sock = INVALID_SOCKET;
-                uint8_t rsn[4] = {0,0,0,1};   /* reason MIN_OK */
-                send_back_up(st->circ, TM_RELAY_END, st->sid, rsn, 4, 1);
+                uint8_t rsn = TM_END_REASON_DONE;   /* closing-streams: 1 byte */
+                send_back_up(st->circ, TM_RELAY_END, st->sid, &rsn, 1, 1);
             }
         }
     }

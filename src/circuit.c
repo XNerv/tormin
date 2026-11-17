@@ -96,6 +96,18 @@ int tm_circuit_append_hop(tm_circuit *c, const uint8_t keys[92], const uint8_t i
 
 int tm_circuit_nops(const tm_circuit *c) { return c->n; }
 
+int tm_circuit_digest_at(const tm_circuit *c, int hop, int dir, uint8_t out[20]) {
+    if (hop < 1 || hop > c->n) return -1;
+    tm_md *s;
+    switch (dir) {
+    case 0: s = c->hops[hop - 1].d_send; break;        /* client -> hop chain */
+    case 1: s = c->hops[hop - 1].d_recv; break;        /* hop -> client chain */
+    case 2: s = c->hops[hop - 1].d_recv_fwd; break;    /* relay: fwd cells in */
+    default: s = c->hops[hop - 1].d_bwd_send; break;   /* relay: cells out to client */
+    }
+    return tm_md_digest_now(s, out, 20);
+}
+
 void tm_circuit_set_down(tm_circuit *c, struct tm_circuit *d) { c->down = d; }
 struct tm_circuit *tm_circuit_get_down(tm_circuit *c) { return c->down; }
 
