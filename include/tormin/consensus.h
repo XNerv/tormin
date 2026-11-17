@@ -1,0 +1,53 @@
+/* tormin — consenso netdoc (microdesc flavor) */
+#ifndef TORMIN_CONSENSUS_H
+#define TORMIN_CONSENSUS_H
+#include <stdint.h>
+#include "tormin/util.h"
+#include "tormin/authcerts.h"
+
+#define TM_CONS_MAX_RELAYS 12000
+
+/* bits de flag dinâmicos: posição na linha known-flags */
+typedef struct {
+    char nick[24];
+    uint8_t digest[20];           /* SHA1(DER K_rsa relay) (r-line, hex) */
+    uint8_t ed_pub[32];           /* id-line; zero se ausente */
+    int has_ed;
+    char address[64];
+    uint16_t orport;
+    uint8_t mdigest[32];          /* m-line (sha256 do microdesc) */
+    uint64_t bw;                  /* w-line, Kbit/s (0 = desconhecida) */
+    uint64_t flagbits;            /* máscara posicional known-flags */
+    tm_port_range *accept; size_t n_accept;
+    tm_port_range *reject; size_t n_reject;
+    int is_exitsit;               /* cache: permite 80 e 443 */
+} tm_cons_relay;
+
+typedef struct {
+    int method;
+    int64_t valid_after, fresh_until, valid_until;   /* unix UTC */
+    char known_flags[512];
+    const char *flag_names[64]; int n_flags;
+    tm_cons_relay *r; size_t n, cap;
+    const char *doc; size_t dlen;
+    /* assinaturas */
+    struct {
+        uint8_t identity[20], signing[20];
+        int sha256;
+        const uint8_t *sig; size_t sig_len;
+    } sigs[32];
+    int nsig;
+    size_t signed_prefix_len;      /* até "directory-signature" + 1 espaço */
+} tm_consensus;
+
+void tm_consensus_init(tm_consensus *c);
+void tm_consensus_free(tm_consensus *c);
+int  tm_consensus_parse(tm_consensus *c, const char *doc, size_t len);
+int  tm_cons_flag(tm_consensus *c, const tm_cons_relay *r, const char *name);
+/* número de assinaturas válidas de authorities conhecidas */
+int  tm_consensus_verify(tm_consensus *c, const tm_authkeys *keys);
+/* relay por dig ed25519 / por índice auxiliar */
+tm_cons_relay *tm_consensus_find_ed(tm_consensus *c, const uint8_t ed[32]);
+int  tm_exit_allows(const tm_cons_relay *r, uint16_t port);
+
+#endif

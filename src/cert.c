@@ -1,0 +1,146 @@
+#include <string.h>
+#include <stdlib.h>
+#include "tormin/cert.h"
+#include "tormin/crypto.h"
+#include "tormin/util.h"
+
+#define GET16(p) ((uint16_t)(((uint16_t)(p)[0] << 8) | (p)[1]))
+#define GET32(p) (((uint32_t)(p)[0] << 24) | ((uint32_t)(p)[1] << 16) | ((uint32_t)(p)[2] << 8) | (p)[3])
+
+int tm_torcert_parse(const uint8_t *der, size_t n, tm_torcert *c) {
+    memset(c, 0, sizeof *c);
+    if (n < 40) return -1;
+    size_t p = 0;
+    c->version = der[p++];
+    if (c->version != TM_CERT_VERSION) return -1;
+    c->cert_type = der[p++];
+    c->expires_hours = GET32(der + p); p += 4;
+    c->key_type = der[p++];
+    memcpy(c->certified, der + p, 32); p += 32;
+    uint8_t next = der[p++];
+    for (int i = 0; i < next; i++) {
+        if (p + 4 > n) return -1;
+        uint16_t el = GET16(der + p); p += 2;
+        uint8_t et = der[p++];
+        uint8_t fl = der[p++];
+        if (p + el > n) return -1;
+        (void)fl;
+        if (et == TM_CERTEXT_SIGNED_WITH_ED25519_KEY) {
+            if (el == 32) {
+                memcpy(c->ext_ed_key, der + p, 32);
+                c->has_ext_ed_key = 1;
+            }
+        }
+        p += el;
+        if (i + 1 < next) {
+            if (p >= n) return -1;
+            next = der[p++];
+        }
+    }
+    if (n < p + 64) return -1;
+    c->sig = der + n - 64;
+    return 0;
+}
+
+int tm_torcert_verify(const uint8_t *der, size_t n, const uint8_t *signer_pub) {
+    tm_torcert c;
+    if (tm_torcert_parse(der, n, &c)) return -1;
+    if (!signer_pub) {
+        if (!c.has_ext_ed_key) return -1;
+        signer_pub = c.ext_ed_key;
+    }
+    return tm_ed25519_verify(signer_pub, der, n - 64, c.sig);
+}
+
+int tm_torcert_build(tm_buf *out, uint8_t cert_type, uint8_t key_type,
+                     const uint8_t certified[32], uint32_t expires_hours,
+                     int add_ed_key_ext, const uint8_t ed_key[32],
+                     const uint8_t signer_seed[32], const uint8_t signer_pub[32]) {
+    size_t start = out->len;
+    tm_buf_putc(out, TM_CERT_VERSION);
+    tm_buf_putc(out, cert_type);
+    tm_buf_put_be(out, expires_hours, 4);
+    tm_buf_putc(out, key_type);
+    tm_buf_put(out, certified, 32);
+    if (add_ed_key_ext) {
+        tm_buf_putc(out, 1);              /* N_EXTENSIONS */
+        tm_buf_put_be(out, 32, 2);        /* ExtLen */
+        tm_buf_putc(out, TM_CERTEXT_SIGNED_WITH_ED25519_KEY);
+        tm_buf_putc(out, 1);              /* AFFECTS_VALIDATION */
+        tm_buf_put(out, ed_key, 32);
+    } else {
+        tm_buf_putc(out, 0);
+    }
+    uint8_t sig[64];
+    if (tm_ed25519_sign(signer_seed, signer_pub, out->b + start, out->len - start, sig))
+        return -1;
+    tm_buf_put(out, sig, 64);
+    return 0;
+}
+
+int tm_certs_cell_parse(const uint8_t *body, size_t n, tm_cert_item *items, int max, int *count) {
+    if (n < 1) return -1;
+    size_t cnt = body[0];
+    size_t p = 1;
+    *count = 0;
+    for (size_t i = 0; i < cnt; i++) {
+        if (p + 3 > n) return -1;                 /* Type(1) Len(2) */
+        uint16_t wt = body[p]; p += 1;
+        uint16_t len = GET16(body + p); p += 2;
+        if (p + len > n) return -1;
+        if ((int)*count >= max) return -1;        /* ignorável p/ MVP: erro */
+        items[*count].cert_wire_type = wt;
+        tm_buf_init(&items[*count].der);
+        tm_buf_put(&items[*count].der, body + p, len);
+        (*count)++;
+        p += len;
+    }
+    return 0;                                     /* octetos extras ignorados */
+}
+
+void tm_cert_item_free(tm_cert_item *it) { tm_buf_free(&it->der); }
+
+int tm_certs_cell_build(tm_buf *out, const tm_cert_wire_item *items, int n) {
+    tm_buf_putc(out, (uint8_t)n);
+    for (int i = 0; i < n; i++) {
+        tm_buf_putc(out, (uint8_t)items[i].wire_type);
+        tm_buf_put_be(out, items[i].len, 2);
+        tm_buf_put(out, items[i].der, items[i].len);
+    }
+    return 0;
+}
+
+int tm_verify_relay_identity(const uint8_t *body, size_t len,
+                             const uint8_t *tls_der, size_t tls_len,
+                             const uint8_t expected_id_ed[32],
+                             uint8_t out_signing_pub[32]) {
+    tm_cert_item items[8];
+    int cnt = 0, rc = -1;
+    if (tm_certs_cell_parse(body, len, items, 8, &cnt)) return -1;
+    tm_torcert c4, c5;
+    const uint8_t *d4 = NULL, *d5 = NULL;
+    size_t l4 = 0, l5 = 0;
+    for (int i = 0; i < cnt; i++) {
+        if (items[i].cert_wire_type == 4 && !d4) { d4 = items[i].der.b; l4 = items[i].der.len; }
+        if (items[i].cert_wire_type == 5 && !d5) { d5 = items[i].der.b; l5 = items[i].der.len; }
+    }
+    if (!d4 || !d5) goto done;
+    if (tm_torcert_parse(d4, l4, &c4)) goto done;
+    if (c4.cert_type != TM_CERTTYPE_IDENTITY_V_SIGNING) goto done;
+    if (!c4.has_ext_ed_key) goto done;
+    /* assinatura do cert4 pela identidade mestra; e a identidade mestra deve ser a esperada */
+    if (tm_ed25519_verify(c4.ext_ed_key, d4, l4 - 64, c4.sig)) goto done;
+    if (memcmp(c4.ext_ed_key, expected_id_ed, 32)) goto done;
+    if (tm_torcert_parse(d5, l5, &c5)) goto done;
+    if (c5.cert_type != TM_CERTTYPE_SIGNING_V_TLS_CERT) goto done;
+    if (tm_ed25519_verify(c4.certified, d5, l5 - 64, c5.sig)) goto done;
+    /* certified key do cert5 = SHA-256 do DER do certificado TLS */
+    uint8_t h[32];
+    if (tm_sha256(tls_der, tls_len, h)) goto done;
+    if (memcmp(h, c5.certified, 32)) goto done;
+    if (out_signing_pub) memcpy(out_signing_pub, c4.certified, 32);
+    rc = 0;
+done:
+    for (int i = 0; i < cnt; i++) tm_cert_item_free(&items[i]);
+    return rc;
+}

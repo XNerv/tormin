@@ -1,0 +1,42 @@
+/* hkdfprobe.c — HKDF completo (extract+expand) vs minhas constantes do RFC 5869 */
+#include <stdio.h>
+#include <string.h>
+#include <stdint.h>
+#include <openssl/evp.h>
+#include <openssl/kdf.h>
+#include <openssl/params.h>
+#include <openssl/core_names.h>
+#include <openssl/err.h>
+
+int main(void) {
+    uint8_t ikm[22], salt[13], info[10];
+    for (int i = 0; i < 22; i++) ikm[i] = 0x0b;
+    for (int i = 0; i < 13; i++) salt[i] = (uint8_t)i;
+    for (int i = 0; i < 10; i++) info[i] = (uint8_t)(0xf0 + i);
+
+    EVP_KDF *kdf = EVP_KDF_fetch(NULL, "HKDF", NULL);
+    EVP_KDF_CTX *kc = EVP_KDF_CTX_new(kdf);
+    int mode = EVP_KDF_HKDF_MODE_EXTRACT_AND_EXPAND;
+    char dg[] = "SHA256";
+    OSSL_PARAM p[6];
+    p[0] = OSSL_PARAM_construct_int(OSSL_KDF_PARAM_MODE, &mode);
+    p[1] = OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST, dg, 0);
+    p[2] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY, ikm, 22);
+    p[3] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_SALT, salt, 13);
+    p[4] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_INFO, info, 10);
+    p[5] = OSSL_PARAM_construct_end();
+    uint8_t okm[42];
+    if (EVP_KDF_derive(kc, okm, 42, p) <= 0) { ERR_print_errors_fp(stdout); return 1; }
+    printf("OKM: ");
+    for (int i = 0; i < 42; i++) printf("%02x", okm[i]);
+    printf("\n");
+    /* PRK para referência */
+    mode = EVP_KDF_HKDF_MODE_EXTRACT_ONLY;
+    uint8_t prk[32];
+    p[4] = OSSL_PARAM_construct_end();
+    if (EVP_KDF_derive(kc, prk, 32, p) <= 0) { ERR_print_errors_fp(stdout); return 1; }
+    printf("PRK: ");
+    for (int i = 0; i < 32; i++) printf("%02x", prk[i]);
+    printf("\n");
+    return 0;
+}

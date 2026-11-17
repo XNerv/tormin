@@ -1,0 +1,57 @@
+/* tormin — certificados binários Tor (cert-spec) + CERTS cell */
+#ifndef TORMIN_CERT_H
+#define TORMIN_CERT_H
+#include <stdint.h>
+#include <stddef.h>
+#include "tormin/util.h"
+
+#define TM_CERT_VERSION 1
+/* CERT_TYPE (cert-spec) */
+#define TM_CERTTYPE_IDENTITY_V_SIGNING 0x04
+#define TM_CERTTYPE_SIGNING_V_TLS_CERT 0x05
+#define TM_CERTTYPE_SIGNING_V_LINK_AUTH 0x06
+#define TM_CERTTYPE_RSA_ID_V_IDENTITY  0x07
+/* CERT_KEY_TYPE */
+#define TM_KEYTYPE_ED25519 0x01
+#define TM_KEYTYPE_SHA256_X509 0x03
+/* ext type */
+#define TM_CERTEXT_SIGNED_WITH_ED25519_KEY 0x04
+
+typedef struct {
+    uint8_t  version;
+    uint8_t  cert_type;
+    uint32_t expires_hours;       /* desde epoch */
+    uint8_t  key_type;
+    uint8_t  certified[32];
+    /* extensão signed-with-ed25519-key, se presente */
+    int      has_ext_ed_key;
+    uint8_t  ext_ed_key[32];
+    const uint8_t *sig;           /* 64 bytes no interior do der */
+} tm_torcert;
+
+int tm_torcert_parse(const uint8_t *der, size_t n, tm_torcert *out);
+/* verifica assinatura com signer_pub (usa ext_ed_key se signer NULL e presente) */
+int tm_torcert_verify(const uint8_t *der, size_t n, const uint8_t *signer_pub /*32*/);
+/* construir (testes/mocks): msg = campos antes da assinatura */
+int tm_torcert_build(tm_buf *out, uint8_t cert_type, uint8_t key_type,
+                     const uint8_t certified[32], uint32_t expires_hours,
+                     int add_ed_key_ext, const uint8_t ed_key[32],
+                     const uint8_t signer_seed[32], const uint8_t signer_pub[32]);
+
+/* item de CERTS cell */
+typedef struct { uint16_t cert_wire_type; tm_buf der; } tm_cert_item;
+int tm_certs_cell_parse(const uint8_t *body, size_t n, tm_cert_item *items, int max, int *count);
+void tm_cert_item_free(tm_cert_item *it);
+typedef struct { uint16_t wire_type; const uint8_t *der; size_t len; } tm_cert_wire_item;
+int tm_certs_cell_build(tm_buf *out, const tm_cert_wire_item *items, int n);
+
+/* Valida a cadeia de autenticação de canal de um relay:
+   cert tipo 4 (identity->signing) + tipo 5 (signing->hash do cert TLS).
+   tls_der = DER X.509 apresentado no TLS. expected_id_ed = identidade do consenso.
+   Preenche out_signing_pub[32] com KP_relaysign_ed. */
+int tm_verify_relay_identity(const uint8_t *certs_body, size_t certs_len,
+                             const uint8_t *tls_der, size_t tls_len,
+                             const uint8_t expected_id_ed[32],
+                             uint8_t out_signing_pub[32]);
+
+#endif

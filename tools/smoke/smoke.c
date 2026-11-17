@@ -1,0 +1,94 @@
+/* smoke.c — valida toolchain: headers+libs+DLLs do OpenSSL 3.2.3 via MSVC */
+#include <stdio.h>
+#include <string.h>
+#include <openssl/ssl.h>
+#include <openssl/err.h>
+#include <openssl/evp.h>
+#include <openssl/x509.h>
+#include <openssl/rand.h>
+
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#pragma comment(lib, "ws2_32.lib")
+#endif
+
+static int hexdump(const char *tag, const unsigned char *p, int n) {
+    printf("%s: ", tag);
+    for (int i = 0; i < n; i++) printf("%02x", p[i]);
+    printf("\n");
+    return 0;
+}
+
+int main(void) {
+    printf("compiled against %s\n", OPENSSL_VERSION_STR);
+    printf("runtime        %s\n", OpenSSL_version(OPENSSL_VERSION));
+
+    /* SHA3-256 */
+    unsigned char md[32];
+    unsigned int mlen = 0;
+    EVP_Digest("abc", 3, md, &mlen, EVP_sha3_256(), NULL);
+    hexdump("sha3_256(abc)", md, (int)mlen); /* esperado c17a...d0d1 */
+
+    /* X25519 */
+    EVP_PKEY *a = NULL, *b = NULL;
+    EVP_PKEY_CTX *kctx = EVP_PKEY_CTX_new_id(EVP_PKEY_X25519, NULL);
+    EVP_PKEY_keygen_init(kctx); EVP_PKEY_keygen(kctx, &a);
+    EVP_PKEY_CTX_free(kctx);
+    kctx = EVP_PKEY_CTX_new_id(EVP_PKEY_X25519, NULL);
+    EVP_PKEY_keygen_init(kctx); EVP_PKEY_keygen(kctx, &b);
+    EVP_PKEY_CTX_free(kctx);
+    unsigned char ss1[32], ss2[32]; size_t l1 = 32, l2 = 32;
+    EVP_PKEY_CTX *cc = EVP_PKEY_CTX_new(a, NULL);
+    EVP_PKEY_derive_init(cc); EVP_PKEY_derive_set_peer(cc, b);
+    EVP_PKEY_derive(cc, ss1, &l1); EVP_PKEY_CTX_free(cc);
+    cc = EVP_PKEY_CTX_new(b, NULL);
+    EVP_PKEY_derive_init(cc); EVP_PKEY_derive_set_peer(cc, a);
+    EVP_PKEY_derive(cc, ss2, &l2); EVP_PKEY_CTX_free(cc);
+    printf("x25519 derive: %s\n", (l1 == 32 && l2 == 32 && !memcmp(ss1, ss2, 32)) ? "OK" : "FALHOU");
+
+    /* Ed25519 sign/verify */
+    EVP_PKEY *e = NULL;
+    kctx = EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, NULL);
+    EVP_PKEY_keygen_init(kctx); EVP_PKEY_keygen(kctx, &e);
+    EVP_PKEY_CTX_free(kctx);
+    unsigned char sig[64]; size_t siglen = sizeof(sig);
+    EVP_PKEY_CTX *sc = EVP_PKEY_CTX_new(e, NULL);
+    int ok = EVP_DigestSignInit(sc, NULL, NULL, NULL, NULL) > 0
+           ? EVP_DigestSign(sc, sig, &siglen, (const unsigned char*)"oi", 2) : -1;
+    EVP_PKEY_CTX_free(sc);
+    EVP_PKEY_CTX *vc = EVP_PKEY_CTX_new(e, NULL);
+    EVP_DigestVerifyInit(vc, NULL, NULL, NULL, NULL);
+    int vok = EVP_DigestVerify(vc, sig, siglen, (const unsigned char*)"oi", 2);
+    EVP_PKEY_CTX_free(vc);
+    printf("ed25519 sign/verify (DigestSign, como no tor-cert): %s\n", (ok > 0 && vok == 0) ? "OK" : "FALHOU");
+
+    /* TLS 1.3 p/ github.com + exportador de chave */
+#ifdef _WIN32
+    WSADATA wsa; WSAStartup(MAKEWORD(2, 2), &wsa);
+#endif
+    SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+    SSL *ssl = SSL_new(ctx);
+    int fd = (int)socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in sa; memset(&sa, 0, sizeof(sa));
+    sa.sin_family = AF_INET; sa.sin_port = htons(443);
+    struct hostent *he = gethostbyname("github.com");
+    memcpy(&sa.sin_addr, he->h_addr, 4);
+    if (connect(fd, (struct sockaddr*)&sa, sizeof(sa)) == 0) {
+        SSL_set_fd(ssl, fd);
+        SSL_set_tlsext_host_name(ssl, "github.com");
+        SSL_set_verify(ssl, SSL_VERIFY_NONE, NULL);
+        if (SSL_connect(ssl) == 1) {
+            unsigned char km[32];
+            int eok = SSL_export_keying_material(ssl, km, sizeof(km),
+                        "EXPORTER FOR TOR TLS CLIENT BINDING AUTH0003", 40,
+                        (const unsigned char*)"ctx", 3, 0);
+            printf("tls: %s exporter: %d\n", SSL_get_version(ssl), eok);
+        } else {
+            printf("tls FALHOU: %s\n", ERR_error_string(ERR_get_error(), NULL));
+        }
+        SSL_shutdown(ssl); SSL_free(ssl); closesocket(fd);
+    } else printf("tcp connect falhou\n");
+    SSL_CTX_free(ctx);
+    return 0;
+}

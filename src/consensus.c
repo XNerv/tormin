@@ -1,0 +1,283 @@
+#include <string.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <time.h>
+#include "tormin/consensus.h"
+#include "tormin/crypto.h"
+
+#ifdef _WIN32
+static time_t timegm_win(struct tm *t) { return _mkgmtime(t); }
+#define TM_TIMEGM timegm_win
+#else
+#define TM_TIMEGM timegm
+#endif
+
+static int parse_netdoc_datetime(const char *s, int64_t *out) {
+    int Y, Mo, D, h, m, sec;
+    if (sscanf(s, "%d-%d-%d %d:%d:%d", &Y, &Mo, &D, &h, &m, &sec) != 6) return -1;
+    struct tm t; memset(&t, 0, sizeof t);
+    t.tm_year = Y - 1900; t.tm_mon = Mo - 1; t.tm_mday = D;
+    t.tm_hour = h; t.tm_min = m; t.tm_sec = sec;
+    *out = (int64_t)TM_TIMEGM(&t);
+    return 0;
+}
+
+void tm_consensus_init(tm_consensus *c) { memset(c, 0, sizeof *c); }
+
+void tm_consensus_free(tm_consensus *c) {
+    if (c->r) {
+        for (size_t i = 0; i < c->n; i++) { free(c->r[i].accept); free(c->r[i].reject); }
+        free(c->r);
+    }
+    memset(c, 0, sizeof *c);
+}
+
+static tm_cons_relay *cur_relay(tm_consensus *c) {
+    return c->n ? &c->r[c->n - 1] : NULL;
+}
+static tm_cons_relay *push_relay(tm_consensus *c) {
+    if (c->n >= TM_CONS_MAX_RELAYS) return NULL;
+    if (c->n == c->cap) {
+        size_t ncap = c->cap ? c->cap * 2 : 4096;
+        tm_cons_relay *nr = realloc(c->r, ncap * sizeof *nr);
+        if (!nr) return NULL;
+        memset(nr + c->cap, 0, (ncap - c->cap) * sizeof *nr);
+        c->r = nr; c->cap = ncap;
+    }
+    tm_cons_relay *r = &c->r[c->n++];
+    memset(r, 0, sizeof *r);
+    return r;
+}
+
+static int flag_bit(tm_consensus *c, const char *name, size_t nlen) {
+    for (int i = 0; i < c->n_flags; i++)
+        if (strlen(c->flag_names[i]) == nlen && !strncmp(c->flag_names[i], name, nlen))
+            return i;
+    return -1;
+}
+
+int tm_cons_flag(tm_consensus *c, const tm_cons_relay *r, const char *name) {
+    size_t i = 0;
+    while (name[i]) i++;
+    int b = flag_bit(c, name, i);
+    if (b < 0) return 0;
+    return (r->flagbits >> b) & 1;
+}
+
+static void split_flags(tm_consensus *c, const char *line, size_t llen) {
+    c->n_flags = 0;
+    size_t p = 0;
+    while (p < llen && c->n_flags < 64) {
+        while (p < llen && (line[p] == ' ' || line[p] == '\r' || line[p] == '\n')) p++;
+        size_t s = p;
+        while (p < llen && line[p] != ' ' && line[p] != '\r' && line[p] != '\n') p++;
+        if (p > s) {
+            char *nm = tm_malloc(p - s + 1);
+            memcpy(nm, line + s, p - s); nm[p - s] = 0;
+            c->flag_names[c->n_flags++] = nm;
+        }
+    }
+}
+
+int tm_consensus_parse(tm_consensus *c, const char *doc, size_t len) {
+    tm_consensus_init(c);
+    c->doc = doc; c->dlen = len;
+    size_t linelen;
+    const char *p;
+    if (!(p = tm_find_line(doc, len, "network-status-version", &linelen))) return -1;
+    if (strncmp(p, "network-status-version 3", 24)) return -1;
+    if (!(p = tm_find_line(doc, len, "vote-status", &linelen))) return -1;
+    if (strncmp(p, "vote-status consensus", 21)) return -1;
+    p = tm_find_line(doc, len, "consensus-method", &linelen);
+    if (p) c->method = atoi(p + 17);
+    if ((p = tm_find_line(doc, len, "valid-after", &linelen)))
+        if (parse_netdoc_datetime(p + 12, &c->valid_after)) return -1;
+    if ((p = tm_find_line(doc, len, "fresh-until", &linelen)))
+        parse_netdoc_datetime(p + 12, &c->fresh_until);
+    if ((p = tm_find_line(doc, len, "valid-until", &linelen)))
+        if (parse_netdoc_datetime(p + 12, &c->valid_until)) return -1;
+    if (!(p = tm_find_line(doc, len, "known-flags", &linelen))) return -1;
+    split_flags(c, p + 12, linelen - 12);
+    /* relays: varrer linhas r/ */
+    const char *q = doc, *end = doc + len;
+    while (q < end) {
+        const char *nl = memchr(q, '\n', (size_t)(end - q));
+        size_t ll = nl ? (size_t)(nl - q) : (size_t)(end - q);
+        if (ll >= 2 && q[0] == 'r' && q[1] == ' ') {
+            /* consensus-method>=27: r Name IDdigest-b64(27) YYYY-MM-DD HH:MM:SS
+               Address ORPort DirPort [V6ORPort [V6DirPort]] */
+            char name[24], idb64[64], d1[16], d2[16], ip[64];
+            int orp = 0, dirp = 0;
+            int got = sscanf(q + 2, "%23s %63s %15s %15s %63s %d %d",
+                             name, idb64, d1, d2, ip, &orp, &dirp);
+            if (got >= 6) {
+                tm_cons_relay *r = push_relay(c);
+                if (!r) break;
+                strncpy(r->nick, name, sizeof r->nick - 1);
+                tm_buf d; tm_buf_init(&d);
+                tm_b64_dec(idb64, strlen(idb64), &d);
+                int okd = (d.len == 20);
+                if (okd) memcpy(r->digest, d.b, 20);
+                tm_buf_free(&d);
+                if (!okd) { c->n--; break; }
+                strncpy(r->address, ip, sizeof r->address - 1);
+                r->orport = (uint16_t)orp;
+            }
+        } else if (ll >= 2 && q[0] == 's' && q[1] == ' ') {
+            tm_cons_relay *r = cur_relay(c);
+            if (r) {
+                size_t i = 2;
+                while (i < ll) {
+                    while (i < ll && (q[i] == ' ' || q[i] == '\r')) i++;
+                    size_t s = i;
+                    while (i < ll && q[i] != ' ' && q[i] != '\r' && q[i] != '\n') i++;
+                    if (i > s) { int b = flag_bit(c, q + s, i - s); if (b >= 0) r->flagbits |= 1ull << b; }
+                }
+            }
+        } else if (ll >= 2 && q[0] == 'w' && q[1] == ' ') {
+            tm_cons_relay *r = cur_relay(c);
+            const char *bw = (const char*)tm_memmem(q, ll, "Bandwidth=", 10);
+            if (r && bw) {
+                unsigned long long v = strtoull(bw + 10, NULL, 10);
+                const char *unit = bw + 10;
+                while (*unit && *unit >= '0' && *unit <= '9') unit++;
+                if (*unit == 'G') v *= 1000000; else if (*unit == 'M') v *= 1000;
+                r->bw = v;
+            }
+        } else if (ll >= 2 && q[0] == 'm' && q[1] == ' ') {
+            tm_cons_relay *r = cur_relay(c);
+            if (r) {
+                size_t s = 2, e = s;
+                while (e < ll && q[e] != ' ' && q[e] != '\r') e++;
+                tm_buf d; tm_buf_init(&d);
+                tm_b64_dec(q + s, e - s, &d);
+                if (d.len == 32) memcpy(r->mdigest, d.b, 32);
+                else if (d.len == 20) { /* método antigo sha1 → marca inválido p/ MVP */ }
+                tm_buf_free(&d);
+            }
+        } else if (ll >= 2 && q[0] == 'i' && q[1] == 'd' && q[2] == ' ' && q[3] == 'e') {
+            /* id ed25519 b64 */
+            tm_cons_relay *r = cur_relay(c);
+            if (r) {
+                size_t s = 11, e = s;
+                while (e < ll && q[e] != ' ' && q[e] != '\r' && q[e] != '\n') e++;
+                tm_buf d; tm_buf_init(&d);
+                tm_b64_dec(q + s, e - s, &d);
+                if (d.len == 32) { memcpy(r->ed_pub, d.b, 32); r->has_ed = 1; }
+                tm_buf_free(&d);
+            }
+        } else if ((q[0] == 'p') && (q[1] == ' ') && ll > 9 && !strncmp(q, "p accept", 8)) {
+            tm_cons_relay *r = cur_relay(c);
+            if (r) {
+                tm_port_range *prs; size_t np;
+                int prc = tm_parse_portlist(q + 9, &prs, &np);
+                if (!prc) {
+                    size_t old = r->n_accept;
+                    r->accept = realloc(r->accept, (old + np) * sizeof *r->accept);
+                    memcpy(r->accept + old, prs, np * sizeof *prs);
+                    r->n_accept += np; free(prs);
+                }
+            }
+        } else if (ll > 9 && q[0] == 'p' && q[1] == ' ' && !strncmp(q, "p reject", 8)) {
+            tm_cons_relay *r = cur_relay(c);
+            if (r) {
+                tm_port_range *prs; size_t np;
+                if (!tm_parse_portlist(q + 9, &prs, &np)) {
+                    size_t old = r->n_reject;
+                    r->reject = realloc(r->reject, (old + np) * sizeof *r->reject);
+                    memcpy(r->reject + old, prs, np * sizeof *prs);
+                    r->n_reject += np; free(prs);
+                }
+            }
+        } else if (ll >= 20 && q[0] == 'd' && !strncmp(q, "directory-signature", 19)) {
+            if (c->nsig < 32) {
+                /* hash do documento: até a keyword "directory-signature" + espaço
+                   (apenas a primeira ocorrência define o prefixo assinado) */
+                if (c->signed_prefix_len == 0)
+                    c->signed_prefix_len = (size_t)(q - doc) + 19 + 1;
+                int sha256 = 0;
+                size_t t1 = 20, te = 20;
+                while (te < ll && q[te] != ' ') te++;
+                size_t s2;
+                if (te - t1 == 6 && !strncmp(q + t1, "sha256", 6)) { sha256 = 1; s2 = te + 1; }
+                else s2 = t1;
+                size_t i = s2;
+                while (i < ll && q[i] != ' ' && q[i] != '\r') i++;
+                char hx[64] = {0};
+                size_t hlen = i - s2; if (hlen > 40) hlen = 40;
+                memcpy(hx, q + s2, hlen);
+                if (tm_hex_dec(hx, 40, c->sigs[c->nsig].identity, 20) != 20) {
+                    return -1;
+                }
+                s2 = ++i;
+                while (i < ll && q[i] != ' ' && q[i] != '\r') i++;
+                memset(hx, 0, sizeof hx);
+                hlen = i - s2; if (hlen > 40) hlen = 40;
+                memcpy(hx, q + s2, hlen);
+                if (tm_hex_dec(hx, 40, c->sigs[c->nsig].signing, 20) != 20) return -1;
+                c->sigs[c->nsig].sha256 = sha256;
+                /* objeto SIGNATURE nas linhas seguintes */
+                const char *cp = q + ll + 1;
+                int seen = 0;
+                tm_buf sig; tm_buf_init(&sig);
+                while (cp < end) {
+                    const char *cnl = memchr(cp, '\n', (size_t)(end - cp));
+                    size_t cl = cnl ? (size_t)(cnl - cp) : (size_t)(end - cp);
+                    if (cl >= 11 && !strncmp(cp, "-----BEGIN ", 11)) { seen = 1; cp += cl + 1; continue; }
+                    if (seen && cl >= 9 && !strncmp(cp, "-----END ", 9)) { cp += cl + 1; break; }
+                    if (seen) tm_b64_dec(cp, cl, &sig);
+                    cp += cl + 1;
+                }
+                c->sigs[c->nsig].sig = tm_malloc((size_t)(sig.len ? sig.len : 1));
+                memcpy((void*)c->sigs[c->nsig].sig, sig.b, sig.len);
+                c->sigs[c->nsig].sig_len = sig.len;
+                tm_buf_free(&sig);
+                c->nsig++;
+                q = cp;
+                continue;
+            }
+        }
+        q += ll + 1;
+    }
+    /* cache exit-policy 80/443 */
+    for (size_t i = 0; i < c->n; i++) {
+        tm_cons_relay *r = &c->r[i];
+        r->is_exitsit = tm_exit_allows(r, 80) && tm_exit_allows(r, 443);
+    }
+    return 0;
+}
+
+int tm_exit_allows(const tm_cons_relay *r, uint16_t port) {
+    /* política: linhas p em ordem; último match vence (aprox: qualquer reject
+       → não; senão precisa de accept cobrindo) — MVP usa ordem agregada */
+    if (r->n_reject && tm_portlist_allows(r->reject, r->n_reject, port)) return 0;
+    if (r->n_accept) return tm_portlist_allows(r->accept, r->n_accept, port);
+    return 0;
+}
+
+tm_cons_relay *tm_consensus_find_ed(tm_consensus *c, const uint8_t ed[32]) {
+    for (size_t i = 0; i < c->n; i++)
+        if (c->r[i].has_ed && !memcmp(c->r[i].ed_pub, ed, 32)) return &c->r[i];
+    return NULL;
+}
+
+int tm_consensus_verify(tm_consensus *c, const tm_authkeys *keys) {
+    if (!c->signed_prefix_len) return -1;
+    int good = 0;
+    for (int i = 0; i < c->nsig; i++) {
+        int ki = tm_authkeys_find(keys, c->sigs[i].identity);
+        if (ki < 0) continue;
+        const tm_authkey *k = &keys->keys[ki];
+        if (memcmp(k->sign_digest, c->sigs[i].signing, 20)) continue;
+        /* assinatura PKCS1 (sha1 ou sha256) sobre o prefixo assinado */
+        int ok = c->sigs[i].sha256
+            ? tm_rsa_p1_sha256_verify(k->sign_der.b, k->sign_der.len,
+                                       c->doc, c->signed_prefix_len,
+                                       c->sigs[i].sig, c->sigs[i].sig_len)
+            : tm_rsa_p1_sha1_verify(k->sign_der.b, k->sign_der.len,
+                                     c->doc, c->signed_prefix_len,
+                                     c->sigs[i].sig, c->sigs[i].sig_len);
+        if (!ok) good++;
+    }
+    return good;
+}

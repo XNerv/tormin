@@ -1,0 +1,132 @@
+﻿#include <stdlib.h>
+#include <string.h>
+#include "tormin/pathsel.h"
+#include "tormin/crypto.h"
+
+static uint8_t u8rnd(void) { uint8_t b; tm_rand(&b, 1); return b; }
+
+int tm_same_subnet16(const tm_cons_relay *a, const tm_cons_relay *b) {
+    /* prefixo da dotted-quad até o 2º ponto (=/16) */
+    char ka[32] = {0}, kb[32] = {0};
+    int dots = 0;
+    size_t j;
+    for (j = 0; a->address[j] && dots < 2; j++) {
+        if (a->address[j] == '.') dots++;
+        if (dots < 2) ka[strlen(ka)] = a->address[j];
+    }
+    dots = 0;
+    for (j = 0; b->address[j] && dots < 2; j++) {
+        if (b->address[j] == '.') dots++;
+        if (dots < 2) kb[strlen(kb)] = b->address[j];
+    }
+    return strcmp(ka, kb) == 0;
+}
+
+static int md_for(const tm_mdx *mds, int n, int idx) {
+    for (int i = 0; i < n; i++) if (mds[i].idx == idx) return i;
+    return -1;
+}
+
+static int eligible(tm_consensus *c, size_t i, int role, uint16_t port,
+                    const tm_mdx *mds, int n_mds) {
+    tm_cons_relay *r = &c->r[i];
+    if (!tm_cons_flag(c, r, "Running") || !tm_cons_flag(c, r, "Valid")) return 0;
+    if (!tm_cons_flag(c, r, "Fast")) return 0;
+    if (mds) {                     /* filtro refinado quando há cache de mds */
+        int m = md_for(mds, n_mds, (int)i);
+        if (m < 0 || !mds[m].md.has_ntor) return 0;
+    }
+    switch (role) {
+    case 0: /* guard */
+        return tm_cons_flag(c, r, "Guard") && tm_cons_flag(c, r, "Stable")
+            && tm_cons_flag(c, r, "V2Dir");
+    case 1: /* middle: não pode ser guard nem exit (preferência simples) */
+        return !tm_cons_flag(c, r, "Guard") && !tm_cons_flag(c, r, "Exit");
+    case 2: /* exit: política vive no microdescritor (flavor microdesc) */
+        return tm_cons_flag(c, r, "Exit");
+    }
+    return 0;
+}
+
+static int pick_weighted(tm_consensus *c, int role, uint16_t port,
+                         const tm_mdx *mds, int n_mds,
+                         const int *banned, int nbanned, int n_sub_ok) {
+    /* pesos cumulativos por bandwidth */
+    size_t total_i = 0;
+    uint64_t *cum = tm_malloc(sizeof(*cum) * c->n);
+    if (!cum) return -1;
+    uint64_t tot = 0;
+    for (size_t i = 0; i < c->n; i++) {
+        int ok = eligible(c, i, role, port, mds, n_mds);
+        for (int bb = 0; ok && bb < nbanned; bb++) if (banned[bb] == (int)i) ok = 0;
+        if (ok && n_sub_ok) {
+            /* também não pode colidir subnets com os escolhidos */
+        }
+        if (ok) { tot += (c->r[i].bw ? c->r[i].bw : 1); }
+        cum[i] = tot;
+    }
+    int res = -1;
+    if (tot) {
+        /* sorteio com re-tentativas p/ colisão de /16 */
+        for (int attempt = 0; attempt < 32 && res < 0; attempt++) {
+            uint8_t rb[4]; tm_rand(rb, 4);
+            uint64_t r = ((uint64_t)rb[0] << 32 | (uint64_t)rb[1] << 24 |
+                          (uint64_t)rb[2] << 8 | rb[3]) % tot;
+            for (size_t i = 0; i < c->n; i++)
+                if (cum[i] > r) { res = (int)i; break; }
+        }
+    }
+    free(cum);
+    return res;
+}
+
+static int is_loopback(const tm_cons_relay *r) { return !strncmp(r->address, "127.", 4); }
+
+/* papel 0=guard 1=middle 2=exit; retorna índice do relay ou -1 */
+int tm_path_pick_one(tm_consensus *cons, int role, uint16_t want_port,
+                     const int *already, int n_already) {
+    int ban[80]; int nb = 0;
+    for (int i = 0; i < n_already && nb < 80; i++) if (already[i] >= 0) ban[nb++] = already[i];
+    for (int attempt = 0; attempt < 24; attempt++) {
+        int cand = pick_weighted(cons, role, want_port, NULL, 0, ban, nb, 0);
+        if (cand < 0) return -1;
+        int coll = 0;
+        for (int k = 0; k < nb; k++)
+            /* malha de teste em loopback: regra de /16 não se aplica lá */
+            if (!is_loopback(cons->r + cand) || !is_loopback(cons->r + ban[k]))
+                if (tm_same_subnet16(&cons->r[cand], &cons->r[ban[k]])) coll = 1;
+        if (!coll) return cand;
+        if (nb < 80) ban[nb++] = cand;
+    }
+    return -1;
+}
+
+int tm_path_pick(tm_consensus *cons, const tm_mdx *mds, int n_mds,
+                 uint16_t want_port, tm_path *out) {
+    int banned[3] = {-1, -1, -1};
+    out->idx[0] = out->idx[1] = out->idx[2] = -1;
+    for (int slot = 0; slot < 3; slot++) {
+        int pick = -1;
+        int nb = slot;
+        for (int attempt = 0; attempt < 24 && pick < 0; attempt++) {
+            int cand = pick_weighted(cons, slot, want_port, mds, nb, banned, nb, 1);
+            if (cand < 0) break;
+            int coll = 0;
+            for (int k = 0; k < nb; k++)
+                if (banned[k] >= 0 && tm_same_subnet16(&cons->r[cand], &cons->r[banned[k]])) coll = 1;
+            if (!coll) pick = cand;
+            else { banned[nb++] = cand; nb = slot; /* tenta outro */ }
+        }
+        if (pick < 0) return -1;
+        out->idx[slot] = pick;
+        banned[slot] = pick;
+    }
+    for (int slot = 0; slot < 3; slot++) {
+        int m = md_for(mds, n_mds, out->idx[slot]);
+        out->r[slot] = &cons->r[out->idx[slot]];
+        out->md[slot] = m >= 0 ? &mds[m].md : NULL;
+        if (!out->md[slot] || !out->md[slot]->has_ntor) return -1;
+    }
+    (void)u8rnd;
+    return 0;
+}

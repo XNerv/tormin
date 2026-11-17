@@ -1,0 +1,7 @@
+build/
+*.obj
+*.pdb
+*.ilk
+*.log
+reldump.txt
+celldump.txt

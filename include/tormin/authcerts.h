@@ -1,0 +1,49 @@
+﻿/* tormin — chaves das directory authorities (hardcoded trust anchor) */
+#ifndef TORMIN_AUTHCERTS_H
+#define TORMIN_AUTHCERTS_H
+#include <stdint.h>
+#include "tormin/util.h"
+
+typedef struct {
+    const char *nick;
+    const char *ip;
+    uint16_t dirport;
+    uint8_t v3ident[20];
+} tm_authority;
+
+extern const tm_authority tm_authorities[];
+extern const int tm_n_authorities;
+
+/* Fallback directory mirrors (lista embutida do Tor) */
+typedef struct { const char *ip; uint16_t orport; uint8_t id[20]; } tm_fallback;
+extern const tm_fallback tm_fallback_dirs[];
+extern const int tm_n_fallbacks;
+
+/* Uma chave-autoridade extraída de /tor/keys/all */
+typedef struct {
+    uint8_t fingerprint[20];        /* item fingerprint (== v3ident p/ v3) */
+    tm_buf  id_der;                 /* PKCS#1 DER dir-identity-key  */
+    tm_buf  sign_der;               /* PKCS#1 DER dir-signing-key   */
+    uint8_t id_digest[20];          /* SHA1(DER(identity)) */
+    uint8_t sign_digest[20];        /* SHA1(DER(signing)) */
+    int64_t published, expires;
+} tm_authkey;
+
+typedef struct {
+    tm_authkey keys[24];
+    int n;
+} tm_authkeys;
+
+void tm_authkeys_init(tm_authkeys *a);
+void tm_authkeys_free(tm_authkeys *a);
+/* parsea documento /tor/keys/all (netdoc com N dir-key-certificate) */
+int  tm_authkeys_parse(tm_authkeys *a, const char *doc, size_t len);
+/* valida certificação interna (RSA-SHA1 com identity sobre prefixo até
+   "dir-key-certification"+NL) e coerência de digests */
+int  tm_authkey_validate(const tm_authkey *k);
+int  tm_authkeys_find(const tm_authkeys *a, const uint8_t fp[20]);
+/* baixa de authorities até achar documento válido */
+int  tm_authkeys_fetch(tm_authkeys *a);
+int tm_authkeys_merge(tm_authkeys *a, const tm_authkeys *src);
+
+#endif

@@ -1,0 +1,162 @@
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include "tormin/socks.h"
+#include "tormin/util.h"
+#ifdef _WIN32
+#include <winsock2.h>
+#endif
+
+struct tm_socks {
+    tm_client *cl;
+};
+
+tm_socks *tm_socks_new(tm_client *client) {
+    tm_socks *s = tm_calloc(sizeof *s);
+    if (s) s->cl = client;
+    return s;
+}
+void tm_socks_free(tm_socks *s) { free(s); }
+
+int tm_socks_ensure_circuit(tm_socks *s, uint16_t want_port, int timeout_ms) {
+    if (tm_client_up(s->cl)) return 0;
+    return tm_client_build(s->cl, want_port, timeout_ms);
+}
+
+static int rdn(tm_conn *c, tm_buf *rx, void *p, size_t n, int timeout_ms) {
+    int64_t t0 = tm_mono_ms();
+    for (;;) {
+        if (rx->len - rx->off >= n) {
+            memcpy(p, rx->b + rx->off, n);
+            tm_buf_consume(rx, n);
+            return 0;
+        }
+        if (tm_sock_pending_data(c->fd, 20) < 0) return -1;
+        uint8_t tmp[4096];
+        int r = recv((SOCKET)c->fd, (char*)tmp, sizeof tmp, 0);
+        if (r > 0) tm_buf_put(rx, tmp, (size_t)r);
+        else if (r == 0) return -1;
+        else {
+#ifdef _WIN32
+            if (WSAGetLastError() != WSAEWOULDBLOCK) return -1;
+#endif
+        }
+        if (tm_mono_ms() - t0 > timeout_ms) return -1;
+    }
+}
+static int wr(tm_conn *c, const void *p, size_t n) {
+    size_t off = 0;
+    while (off < n) {
+        int r = send((SOCKET)c->fd, (const char*)p + off, (int)(n - off), 0);
+        if (r <= 0) return -1;
+        off += (size_t)r;
+    }
+    return 0;
+}
+
+int tm_socks_handle(tm_socks *s, tm_conn *cli, int timeout_ms) {
+    tm_buf rx; tm_buf_init(&rx);
+    uint8_t hdr[3];
+    if (rdn(cli, &rx, hdr, 2, timeout_ms)) return -1;       /* VER, NMETHODS */
+    if (hdr[0] != 5) return -1;
+    int nm = hdr[1];
+    if (nm <= 0) return -1;
+    uint8_t meths[64];
+    if (rdn(cli, &rx, meths, (size_t)nm < 64 ? (size_t)nm : 64, timeout_ms)) return -1;
+    int has_noauth = 0;
+    for (int i = 0; i < nm; i++) if (meths[i] == 0) has_noauth = 1;
+    if (!has_noauth) return -1;
+    uint8_t rep[2] = {5, 0};
+    if (wr(cli, rep, 2)) return -1;
+
+    uint8_t g[4];
+    if (rdn(cli, &rx, g, 4, timeout_ms)) return -1;         /* VER CMD RSV ATYP */
+    if (g[0] != 5) return -1;
+    int cmd = g[1];
+    int atyp = g[3];
+
+    if (cmd == 0xF0 || cmd == 0xF1) {
+        /* RESOLVE: hostname no campo addr */
+        char host[256] = {0};
+        if (atyp != 3) return -1;
+        uint8_t hl;
+        if (rdn(cli, &rx, &hl, 1, timeout_ms)) return -1;
+        if (hl > 255) return -1;
+        if (rdn(cli, &rx, host, hl, timeout_ms)) return -1;
+        uint8_t ip4[4];
+        int ok = tm_client_resolve(s->cl, host, ip4, 15000);
+        if (ok || cmd == 0xF0) {
+            uint8_t r6[6 + 256]; size_t n;
+            if (cmd == 0xF1) {
+                memcpy(r6, "\x05\x00\x00\x03", 4); r6[4] = hl;
+                memcpy(r6 + 5, host, hl);
+                memcpy(r6 + 5 + hl, ip4, 4);
+                n = 5 + hl + 4;
+            } else {  /* F0: lista de hostnames — devolve o próprio nome resolvido? formato: lista de nomes */
+                memcpy(r6, "\x05\x00\x00\x03", 4); r6[4] = hl;
+                memcpy(r6 + 5, host, hl);
+                n = 5 + hl;
+            }
+            return wr(cli, r6, n);
+        }
+        uint8_t fail[2] = {5, 0x05};  /* no host */
+        wr(cli, fail, 2);
+        return 0;
+    }
+    if (cmd != 1) { uint8_t f[2] = {5, 0x07}; wr(cli, f, 2); return 0; }
+
+    char host[256] = {0};
+    uint16_t port = 0;
+    if (atyp == 1) { uint8_t a[4]; if (rdn(cli, &rx, a, 4, timeout_ms)) return -1;
+        snprintf(host, sizeof host, "%u.%u.%u.%u", a[0],a[1],a[2],a[3]); }
+    else if (atyp == 3) { uint8_t hl; if (rdn(cli, &rx, &hl, 1, timeout_ms)) return -1;
+        if (rdn(cli, &rx, host, hl, timeout_ms)) return -1; }
+    else if (atyp == 2) { uint8_t a[16]; if (rdn(cli, &rx, a, 16, timeout_ms)) return -1;
+        uint8_t f[2] = {5, 0x04}; wr(cli, f, 2); return 0; }   /* IPv6 não suportado p/ streams */
+    else return -1;
+    uint8_t pb[2];
+    if (rdn(cli, &rx, pb, 2, timeout_ms)) return -1;
+    port = (uint16_t)((pb[0] << 8) | pb[1]);
+
+    if (tm_socks_ensure_circuit(s, port, timeout_ms)) {
+        uint8_t f[2] = {5, 0x05}; wr(cli, f, 2); return 0;
+    }
+    tm_stream *st = tm_stream_open(s->cl, host, port, 30000);
+    if (!st) { uint8_t f[2] = {5, 0x05}; wr(cli, f, 2); return 0; }
+    uint8_t bound[10] = {5, 0, 0, 1, 0,0,0,0, 0,0};
+    if (wr(cli, bound, 10)) { tm_stream_close(st); return -1; }
+
+    /* relay: socks<->stream */
+    int64_t t0 = tm_mono_ms();
+    for (;;) {
+        size_t n;
+        uint8_t buf[4096];
+        if (tm_stream_read(st, buf, sizeof buf, &n, 0) == 0 && n) {
+            if (wr(cli, buf, n)) break;
+            t0 = tm_mono_ms();
+        }
+        if (tm_stream_eof(st)) break;
+        int rdy = tm_sock_pending_data(cli->fd, 20);
+        if (rdy > 0) {
+            int r = recv((SOCKET)cli->fd, (char*)buf, sizeof buf, 0);
+            if (r > 0) {
+                if (tm_stream_write(st, buf, (size_t)r, &n, 15000)) break;
+                t0 = tm_mono_ms();
+            } else if (r == 0) break;
+            else break;
+        }
+        if (tm_mono_ms() - t0 > 60000) break;   /* idle timeout */
+    }
+    tm_stream_close(st);
+    return 0;
+}
+
+int tm_socks_serve_once(tm_socks *s, tm_sock listener, int timeout_ms) {
+    if (tm_sock_pending_data(listener, timeout_ms) <= 0) return 0;
+    tm_conn cli; memset(&cli, 0, sizeof cli); cli.fd = TM_SOCK_BAD;
+    int r = tm_accept_nb(listener, &cli);
+    if (r != 1) return r;
+    tm_socks_handle(s, &cli, 30000);   /* timeout de protocolo, não de poll */
+    tm_sock_close(cli.fd);
+    return 1;
+}
