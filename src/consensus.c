@@ -4,6 +4,7 @@
 #include <time.h>
 #include "tormin/consensus.h"
 #include "tormin/crypto.h"
+#include "tormin/proto.h"
 
 #ifdef _WIN32
 static time_t timegm_win(struct tm *t) { return _mkgmtime(t); }
@@ -29,7 +30,7 @@ void tm_consensus_free(tm_consensus *c) {
         for (size_t i = 0; i < c->n; i++) { free(c->r[i].accept); free(c->r[i].reject); }
         free(c->r);
     }
-    for (int i = 0; i < c->n_flags && i < 64; i++) free((void*)c->flag_names[i]);
+    for (int i = 0; i < c->n_flags && i < TOR_ND_KNOWN_FLAGS_MAX; i++) free((void*)c->flag_names[i]);
     for (int i = 0; i < c->nsig; i++) free((void*)c->sigs[i].sig);
     memset(c, 0, sizeof *c);
 }
@@ -40,7 +41,7 @@ static tm_cons_relay *cur_relay(tm_consensus *c) {
 static tm_cons_relay *push_relay(tm_consensus *c) {
     if (c->n >= TM_CONS_MAX_RELAYS) return NULL;
     if (c->n == c->cap) {
-        size_t ncap = c->cap ? c->cap * 2 : 4096;
+        size_t ncap = c->cap ? c->cap * 2 : CONS_GROW_INIT;
         tm_cons_relay *nr = realloc(c->r, ncap * sizeof *nr);
         if (!nr) return NULL;
         memset(nr + c->cap, 0, (ncap - c->cap) * sizeof *nr);
@@ -69,7 +70,7 @@ int tm_cons_flag(tm_consensus *c, const tm_cons_relay *r, const char *name) {
 static void split_flags(tm_consensus *c, const char *line, size_t llen) {
     c->n_flags = 0;
     size_t p = 0;
-    while (p < llen && c->n_flags < 64) {
+    while (p < llen && c->n_flags < TOR_ND_KNOWN_FLAGS_MAX) {
         while (p < llen && (line[p] == ' ' || line[p] == '\r' || line[p] == '\n')) p++;
         size_t s = p;
         while (p < llen && line[p] != ' ' && line[p] != '\r' && line[p] != '\n') p++;
@@ -87,19 +88,19 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
     c->doc = doc; c->dlen = len;
     size_t linelen;
     const char *p;
-    if (!(p = tm_find_line(doc, len, "network-status-version", &linelen))) return -1;
-    if (strncmp(p, "network-status-version 3", 24)) return -1;
-    if (!(p = tm_find_line(doc, len, "vote-status", &linelen))) return -1;
-    if (strncmp(p, "vote-status consensus", 21)) return -1;
-    p = tm_find_line(doc, len, "consensus-method", &linelen);
+    if (!(p = tm_find_line(doc, len, TOR_ND_VERSION, &linelen))) return -1;
+    if (strncmp(p, TOR_ND_VERSION " 3", sizeof(TOR_ND_VERSION) + 1)) return -1;
+    if (!(p = tm_find_line(doc, len, TOR_ND_VOTE_STATUS, &linelen))) return -1;
+    if (strncmp(p, TOR_ND_VOTE_STATUS " consensus", sizeof(TOR_ND_VOTE_STATUS) + 9)) return -1;
+    p = tm_find_line(doc, len, TOR_ND_CONSENSUS_METHOD, &linelen);
     if (p) c->method = atoi(p + 17);
-    if ((p = tm_find_line(doc, len, "valid-after", &linelen)))
+    if ((p = tm_find_line(doc, len, TOR_ND_VALID_AFTER, &linelen)))
         if (parse_netdoc_datetime(p + 12, &c->valid_after)) return -1;
-    if ((p = tm_find_line(doc, len, "fresh-until", &linelen)))
+    if ((p = tm_find_line(doc, len, TOR_ND_FRESH_UNTIL, &linelen)))
         parse_netdoc_datetime(p + 12, &c->fresh_until);
-    if ((p = tm_find_line(doc, len, "valid-until", &linelen)))
+    if ((p = tm_find_line(doc, len, TOR_ND_VALID_UNTIL, &linelen)))
         if (parse_netdoc_datetime(p + 12, &c->valid_until)) return -1;
-    if (!(p = tm_find_line(doc, len, "known-flags", &linelen))) return -1;
+    if (!(p = tm_find_line(doc, len, TOR_ND_KNOWN_FLAGS, &linelen))) return -1;
     if (linelen < 12) return -1;      /* bare keyword -> no payload; avoid size_t underflow */
     split_flags(c, p + 12, linelen - 12);
     /* relays: walk the r/ lines */
@@ -143,7 +144,7 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
             }
         } else if (ll >= 2 && q[0] == 'w' && q[1] == ' ') {
             tm_cons_relay *r = cur_relay(c);
-            const char *bw = (const char*)tm_memmem(q, ll, "Bandwidth=", 10);
+            const char *bw = (const char*)tm_memmem(q, ll, TOR_ND_BANDWIDTH, sizeof(TOR_ND_BANDWIDTH) - 1);
             if (r && bw) {
                 unsigned long long v = strtoull(bw + 10, NULL, 10);
                 const char *unit = bw + 10;
@@ -173,7 +174,7 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
                 if (d.len == 32) { memcpy(r->ed_pub, d.b, 32); r->has_ed = 1; }
                 tm_buf_free(&d);
             }
-        } else if (ll >= 2 && q[0] == 'p' && q[1] == ' ' && ll > 9 && !strncmp(q, "p accept", 8)) {
+        } else if (ll >= 2 && q[0] == 'p' && q[1] == ' ' && ll > 9 && !strncmp(q, "p accept", 8) /* full-descriptor form */) {
             tm_cons_relay *r = cur_relay(c);
             if (r) {
                 tm_port_range *prs; size_t np;
@@ -198,8 +199,8 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
                     free(prs);
                 }
             }
-        } else if (ll >= 20 && q[0] == 'd' && !strncmp(q, "directory-signature", 19)) {
-            if (c->nsig < 32) {
+        } else if (ll >= 20 && q[0] == 'd' && !strncmp(q, TOR_ND_SIGNATURE, sizeof(TOR_ND_SIGNATURE) - 1)) {
+            if (c->nsig < TOR_ND_SIGNATURES_MAX) {
             /* document hash: everything up to the FIRST occurrence of
                the keyword "directory-signature" plus one space */
                 if (c->signed_prefix_len == 0)
@@ -208,7 +209,7 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
                 size_t t1 = 20, te = 20;
                 while (te < ll && q[te] != ' ') te++;
                 size_t s2;
-                if (te - t1 == 6 && !strncmp(q + t1, "sha256", 6)) { sha256 = 1; s2 = te + 1; }
+                if (te - t1 == 6 && !strncmp(q + t1, TOR_ND_ALG_SHA256, 6)) { sha256 = 1; s2 = te + 1; }
                 else s2 = t1;
                 size_t i = s2;
                 while (i < ll && q[i] != ' ' && q[i] != '\r') i++;

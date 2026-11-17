@@ -9,6 +9,7 @@
 #include <direct.h>
 #include "tormin/bootstrap.h"
 #include "tormin/dirhttp.h"
+#include "tormin/proto.h"
 #include "tormin/util.h"
 
 int tm_boot_init(tm_bootstrap *b) {
@@ -17,7 +18,7 @@ int tm_boot_init(tm_bootstrap *b) {
     if (!novr) {
         tm_authkeys_init(&b->keys);
         for (int t = 0; t < tm_n_authorities; t++) {
-            char nm[32]; snprintf(nm, sizeof nm, "keysall_%d.txt", t);
+            char nm[32]; snprintf(nm, sizeof nm, TOR_DOC_KEYSALL_FMT, t);
             tm_buf doc; tm_buf_init(&doc);
             if (tm_cache_get(nm, &doc) == 0) {
                 tm_authkeys tmp; tm_authkeys_init(&tmp);
@@ -43,13 +44,13 @@ static int fetch_parallel(tm_buf *out, const char *path, int budget_ms) {
     for (int round = 0; round < 2; round++) {
         for (int i = 0; i < try_dirs; i++) {
             int64_t left = deadline - tm_mono_ms();
-            if (left <= 1500) break;               /* sem tempo p/ nova tentativa */
-            if (left > 30000) left = 30000;
+            if (left <= DIR_ATTEMPT_MIN_MS) break;        /* no room for a new try */
+            if (left > DIR_ATTEMPT_MAX_MS) left = DIR_ATTEMPT_MAX_MS;
             int st = 0;
             tm_buf body; tm_buf_init(&body);
             int rc = tm_http_get(tm_authorities[i].ip, tm_authorities[i].dirport,
                                  path, &body, &st, (int)left);
-            if (rc == 0 && st == 200 && body.len > 2000) {
+            if (rc == 0 && st == 200 && body.len > DIR_BODY_MIN_OK) {
                 tm_buf_put(out, body.b, body.len);
                 tm_buf_free(&body);
                 return 0;
@@ -59,7 +60,7 @@ static int fetch_parallel(tm_buf *out, const char *path, int budget_ms) {
         if (round == 0) {
             int64_t nap = deadline - tm_mono_ms();
             if (nap <= 1000) return -1;
-            if (nap > 15000) nap = 15000;
+            if (nap > DIR_ROUND_NAP_MS) nap = DIR_ROUND_NAP_MS;
             Sleep((DWORD)nap);
         }
     }
@@ -70,11 +71,11 @@ static int fetch_parallel(tm_buf *out, const char *path, int budget_ms) {
         for (int k = 0; k < 24 && k < tm_n_fallbacks && tm_mono_ms() < deadline; k++) {
             const tm_fallback *fb = &tm_fallback_dirs[(int)((rot + (unsigned)k) % (unsigned)tm_n_fallbacks)];
         int64_t left = deadline - tm_mono_ms();
-        if (left > 30000) left = 30000;
-        if (left < 5000) left = 5000;
+        if (left > DIR_ATTEMPT_MAX_MS) left = DIR_ATTEMPT_MAX_MS;
+        if (left < DIR_ATTEMPT_FLOOR_MS) left = DIR_ATTEMPT_FLOOR_MS;
         int st = 0;
             if (tm_https_get(fb->ip, fb->orport, path, out, &st, (int)left) == 0 &&
-                st == 200 && out->len > 2000)
+                st == 200 && out->len > DIR_BODY_MIN_OK)
                 return 0;
             out->len = 0;
         }
@@ -84,11 +85,11 @@ static int fetch_parallel(tm_buf *out, const char *path, int budget_ms) {
 
 static int fetch_consensus(tm_buf *out, int budget_ms) {
     int novr; const tm_dir *ovr = tm_dir_get_overrides(&novr);
-    const char *path = "/tor/status-vote/current/consensus-microdesc";
+    const char *path = TOR_DIR_CONSENSUS_MD;
     if (novr) {
         for (int i = 0; i < novr; i++) {
             int st = 0;
-            if (tm_http_get(ovr[i].ip, ovr[i].port, path, out, &st, 10000) == 0 && st == 200)
+            if (tm_http_get(ovr[i].ip, ovr[i].port, path, out, &st, DIRECT_FETCH_MS) == 0 && st == 200)
                 return 0;
         }
         return -1;
@@ -103,7 +104,7 @@ int tm_boot_load_consensus(tm_bootstrap *b, int timeout_ms, int *sigs_ok) {
     /* 1) cached document still inside its validity window? */
     if (!novr) {
         tm_buf doc; tm_buf_init(&doc);
-        if (tm_cache_get("consensus.txt", &doc) == 0 && doc.len > 10000) {
+        if (tm_cache_get(TOR_DOC_CONSENSUS, &doc) == 0 && doc.len > 10000) {
             b->doc = (char*)doc.b; b->doc_len = doc.len;
             if (tm_consensus_parse(&b->cons, b->doc, b->doc_len) == 0) {
                 int64_t now = time(NULL);
@@ -118,7 +119,7 @@ int tm_boot_load_consensus(tm_bootstrap *b, int timeout_ms, int *sigs_ok) {
     {
         tm_buf doc; tm_buf_init(&doc);
         if (fetch_consensus(&doc, budget)) { tm_buf_free(&doc); return -1; }
-        if (!novr) tm_cache_put("consensus.txt", doc.b, doc.len);
+        if (!novr) tm_cache_put(TOR_DOC_CONSENSUS, doc.b, doc.len);
         free(b->doc);
         b->doc = (char*)doc.b; b->doc_len = doc.len;
         if (tm_consensus_parse(&b->cons, b->doc, b->doc_len)) return -1;

@@ -42,4 +42,67 @@
 #define TOR_CIRC_WINDOW     1000
 #define TOR_SENDME_INCR     100
 
+/* netdoc grammar keywords (dir-spec/consensus-formats.md and
+ * creating-key-certificates). Parse sites must match these exactly; the
+ * payload of each line starts at (keyword length + 1) bytes past its start. */
+#define TOR_ND_VERSION          "network-status-version"
+#define TOR_ND_VOTE_STATUS      "vote-status"
+#define TOR_ND_CONSENSUS_METHOD "consensus-method"
+#define TOR_ND_VALID_AFTER      "valid-after"
+#define TOR_ND_FRESH_UNTIL      "fresh-until"
+#define TOR_ND_VALID_UNTIL      "valid-until"
+#define TOR_ND_KNOWN_FLAGS      "known-flags"
+#define TOR_ND_DIR_SOURCE       "dir-source"
+#define TOR_ND_KEY_CERT_VERSION "dir-key-certificate-version"
+#define TOR_ND_KEY_CERTIFICATION "dir-key-certification"
+#define TOR_ND_KEY_EXPIRES      "dir-key-expires"
+#define TOR_ND_SIGNATURE        "directory-signature"
+#define TOR_ND_ALG_SHA256       "sha256"
+#define TOR_ND_BANDWIDTH        "Bandwidth="
+#define TOR_ND_KNOWN_FLAGS_MAX  64
+#define TOR_ND_SIGNATURES_MAX   32
+
+/* microdescriptor items (dir-spec/microdesc-format.md). "onion-key" is the
+ * canonical first item of every document; batch responses are concatenated
+ * documents, so the same item marks the boundaries. */
+#define TOR_MD_FIRST_ITEM       "onion-key"
+#define TOR_MD_NTOR_ONION_KEY   "ntor-onion-key "
+#define TOR_MD_ID_ED25519       "id ed25519 "
+#define TOR_MD_ID_RSA1024       "id rsa1024 "
+#define TOR_MD_P_ACCEPT         "p accept "
+#define TOR_MD_P_REJECT         "p reject "
+
+/* PEM-style delimiters used inside netdoc objects */
+#define TOR_PEM_BEGIN           "-----BEGIN"
+#define TOR_PEM_END             "-----END"
+
+/* document and cache naming (our state layout; mirrors tor cached-* files) */
+#define TOR_DOC_CONSENSUS       "consensus.txt"
+#define TOR_DOC_KEYSALL_FMT     "keysall_%d.txt"
+#define TOR_DOC_MD_FMT          "md_%s.txt"
+#define TOR_CACHE_SUBDIR        "tormin-cache"
+#define TOR_CACHE_CHUNK         8192
+
+/* engineering budgets (NOT protocol values): polling granularity, HTTP
+ * deadlines, candidate-sampling limits, retry ceilings */
+#define POLL_STEP_MS        20      /* select() granularity in pumps */
+#define DIR_ATTEMPT_MAX_MS  30000   /* per HTTP attempt ceiling */
+#define DIR_ATTEMPT_MIN_MS  1500    /* do not start a try with less left */
+#define DIR_ATTEMPT_FLOOR_MS 5000   /* per fallback-dir attempt floor */
+#define DIR_BODY_MIN_OK     2000    /* a valid consensus is well above this */
+#define DIR_ROUND_NAP_MS    15000   /* sleep between fetch rounds */
+#define DIR_MD_FETCH_MS     12000   /* microdesc batch GET deadline */
+#define KEYS_FETCH_MS       15000   /* key-certificate GET deadline */
+#define DIRECT_FETCH_MS     10000   /* override-directory (tests) GET deadline */
+#define CH_CONNECT_TIMEOUT_MS 15000 /* TCP connect budget */
+#define CH_SETUP_TIMEOUT_MS   25000 /* channel handshake budget */
+#define EXTEND_WAIT_MS        30000 /* per EXTEND2 round-trip ceiling */
+#define BUILD_MAX_ATTEMPTS       12 /* circuit-build retries per call */
+#define CANDIDATE_POOL          64  /* sampled candidates per role */
+#define CANDIDATE_PICK_TRIALS  400  /* weighted sampling give-up limit */
+#define CONS_GROW_INIT        4096  /* relay-array growth block */
+#define TOR_VAR_CELL_BODY_MAX 65535u /* Length field width of variable cells */
+#define TOR_RELAY_DATA_MAX    (TOR_CELL_BODY_LEN - TOR_RELAY_HEADER_LEN)
+#define TOR_SECONDS_PER_HOUR  3600
+
 #endif /* TORMIN_PROTO_H */

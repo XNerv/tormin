@@ -6,6 +6,7 @@
 #include "tormin/authcerts.h"
 #include "tormin/bootstrap.h"
 #include "tormin/crypto.h"
+#include "tormin/proto.h"
 
 void tm_microdesc_free(tm_microdesc *md) {
     free(md->accept); free(md->reject);
@@ -20,22 +21,22 @@ int tm_microdesc_parse(tm_microdesc *md, const char *doc, size_t len) {
     while (p < end) {
         const char *nl = memchr(p, '\n', (size_t)(end - p));
         size_t ll = nl ? (size_t)(nl - p) : (size_t)(end - p);
-        if (ll >= 17 && !strncmp(p, "ntor-onion-key ", 15)) {
+        if (ll >= 17 && !strncmp(p, TOR_MD_NTOR_ONION_KEY, 15)) {
             tm_buf d; tm_buf_init(&d);
             tm_b64_dec(p + 15, ll - 15, &d);
             if (d.len == 32) { memcpy(md->ntor_onion, d.b, 32); md->has_ntor = 1; }
             tm_buf_free(&d);
-        } else if (ll >= 13 && !strncmp(p, "id ed25519 ", 11)) {
+        } else if (ll >= 13 && !strncmp(p, TOR_MD_ID_ED25519, 11)) {
             tm_buf d; tm_buf_init(&d);
             tm_b64_dec(p + 11, ll - 11, &d);
             if (d.len == 32) { memcpy(md->ed_pub, d.b, 32); md->has_ed = 1; }
             tm_buf_free(&d);
-        } else if (ll >= 12 && !strncmp(p, "id rsa1024 ", 11)) {
+        } else if (ll >= 12 && !strncmp(p, TOR_MD_ID_RSA1024, 11)) {
             tm_buf d; tm_buf_init(&d);
             tm_b64_dec(p + 11, ll - 11, &d);
             if (d.len == 20) { memcpy(md->rsa_id_digest, d.b, 20); md->has_rsa_digest = 1; }
             tm_buf_free(&d);
-        } else if (ll >= 9 && !strncmp(p, "p accept ", 9)) {
+        } else if (ll >= 9 && !strncmp(p, TOR_MD_P_ACCEPT, 9)) {
             tm_port_range *prs; size_t np;
             if (!tm_parse_portlist(p + 9, &prs, &np)) {
                 if (np) {
@@ -44,7 +45,7 @@ int tm_microdesc_parse(tm_microdesc *md, const char *doc, size_t len) {
                 }
                 free(prs);
             }
-        } else if (ll >= 9 && !strncmp(p, "p reject ", 9)) {
+        } else if (ll >= 9 && !strncmp(p, TOR_MD_P_REJECT, 9)) {
             tm_port_range *prs; size_t np;
             if (!tm_parse_portlist(p + 9, &prs, &np)) {
                 if (np) {
@@ -62,12 +63,12 @@ int tm_microdesc_parse(tm_microdesc *md, const char *doc, size_t len) {
 /* URL for a digest list: /tor/micro/d/<B1>-<B2>... where Bn is the
    digest in unpadded base64 (dir-spec/general-use-http-urls.md) */
 static void build_url(const uint8_t (*d)[32], int n, char *url, size_t cap) {
-    size_t used = snprintf(url, cap, "/tor/micro/d/");
+    size_t used = snprintf(url, cap, TOR_DIR_MICRO_PREFIX);
     for (int i = 0; i < n && used + 46 < cap; i++) {
         if (i) url[used++] = '-';
         char *b = tm_b64_enc(d[i], 32);
         size_t bl = strlen(b);
-        while (bl && b[bl-1] == '=') bl--;      /* 43 chars p/ SHA256 */
+        while (bl && b[bl-1] == '=') bl--;      /* 43 chars per SHA-256 digest */
         memcpy(url + used, b, bl); used += bl;
         free(b);
     }
@@ -82,7 +83,7 @@ int tm_microdesc_fetch(const uint8_t (*digests)[32], int n, tm_microdesc *out,
     if (use_cache) {
         for (int k = 0; k < n; k++) {
             char *hx = tm_hex_enc(digests[k], 32);
-            char nmf[80]; snprintf(nmf, sizeof nmf, "md_%s.txt", hx);
+            char nmf[80]; snprintf(nmf, sizeof nmf, TOR_DOC_MD_FMT, hx);
             free(hx);
             tm_buf doc; tm_buf_init(&doc);
             if (tm_cache_get(nmf, &doc) == 0 && doc.len >= 9) {
@@ -125,7 +126,7 @@ int tm_microdesc_fetch(const uint8_t (*digests)[32], int n, tm_microdesc *out,
             uint16_t port = novr ? ovr[t].port : tm_authorities[t].dirport;
             tm_buf body; tm_buf_init(&body);
             int status = 0;
-            int hrc = tm_http_get(ip, port, url, &body, &status, 12000);
+            int hrc = tm_http_get(ip, port, url, &body, &status, DIR_MD_FETCH_MS);
             (void)hrc;
             if (hrc == 0) {
                 /* the batch is concatenated docs with no separator (the
@@ -133,11 +134,11 @@ int tm_microdesc_fetch(const uint8_t (*digests)[32], int n, tm_microdesc *out,
                 const char *p = (const char*)body.b, *end = p + body.len;
                 while (p < end && (size_t)(end - p) >= 9) {
                     while (p < end && (*p == '\r' || *p == '\n')) p++;
-                    if (end - p < 9 || memcmp(p, "onion-key", 9))
+                    if (end - p < 9 || memcmp(p, TOR_MD_FIRST_ITEM, 9))
                         break;   /* not a doc start: give up the rest */
                     const char *q = p + 9, *b2 = NULL;
                     while (q + 9 < end) {
-                        if (q[-1] == '\n' && !memcmp(q, "onion-key", 9)) { b2 = q; break; }
+                        if (q[-1] == '\n' && !memcmp(q, TOR_MD_FIRST_ITEM, 9)) { b2 = q; break; }
                         q++;
                     }
                     const char *dend = b2 ? b2 : end;

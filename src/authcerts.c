@@ -4,6 +4,7 @@
 #include "tormin/authcerts.h"
 #include "tormin/bootstrap.h"
 #include "tormin/crypto.h"
+#include "tormin/proto.h"
 #include "tormin/dirhttp.h"
 
 /* Directory authority list V3 (source: tor 0.4.9.17 auth_dirs.inc,
@@ -44,7 +45,7 @@ static const char *get_object(const char *p, const char *end, const char *end_ma
     while (p < end) {
         const char *nl = memchr(p, '\n', (size_t)(end - p));
         size_t llen = nl ? (size_t)(nl - p) : (size_t)(end - p);
-        if (llen >= 6 && !strncmp(p, "-----END", 8)) { p += llen + 1; break; }
+        if (llen >= 6 && !strncmp(p, TOR_PEM_END, 8)) { p += llen + 1; break; }
         tm_b64_dec(p, llen, out);
         p += llen + 1;
     }
@@ -56,7 +57,7 @@ int tm_authkeys_parse(tm_authkeys *a, const char *doc, size_t dlen) {
     while (p < end) {
         const char *nl = memchr(p, '\n', (size_t)(end - p));
         size_t llen = nl ? (size_t)(nl - p) : (size_t)(end - p);
-        if (!strncmp(p, "dir-key-certificate-version", 24)) {
+        if (!strncmp(p, TOR_ND_KEY_CERT_VERSION, 24)) {
             if (a->n >= 24) return -1;
             tm_authkey *k = &a->keys[a->n];
             tm_buf_init(&k->id_der); tm_buf_init(&k->sign_der);
@@ -85,7 +86,7 @@ int tm_authkeys_parse(tm_authkeys *a, const char *doc, size_t dlen) {
                     cp += cl + 1;
                     cp = get_object(cp, end, 0, &k->sign_der);
                     continue;
-                } else if (cl >= 21 && !strncmp(cp, "dir-key-certification", 21)) {
+                } else if (cl >= 21 && !strncmp(cp, TOR_ND_KEY_CERTIFICATION, 21)) {
             /* signature by the identity key over the document from its start
                through the NL after "dir-key-certification" */
                     size_t prefix = (size_t)((cp + 21) - cert_start) + 1; /* +NL */
@@ -149,7 +150,7 @@ int tm_authkeys_fetch(tm_authkeys *a) {
         for (int i = 0; i < novr; i++) {
             tm_buf body; tm_buf_init(&body);
             int status = 0;
-            if (tm_http_get(ovr[i].ip, ovr[i].port, "/tor/keys/all", &body, &status, 10000) == 0) {
+            if (tm_http_get(ovr[i].ip, ovr[i].port, TOR_DIR_KEYS_ALL, &body, &status, DIRECT_FETCH_MS) == 0) {
                 tm_authkeys_free(a);          /* fresh state; frees any prior content */
                 if (tm_authkeys_parse(a, (char*)body.b, body.len) == 0 && a->n >= 1) {
                     tm_buf_free(&body); return 0;
@@ -164,9 +165,9 @@ int tm_authkeys_fetch(tm_authkeys *a) {
     for (int t = 0; t < tm_n_authorities && a->n < tm_n_authorities; t++) {
         tm_buf body; tm_buf_init(&body);
         int status = 0;
-        char nm[32]; snprintf(nm, sizeof nm, "keysall_%d.txt", t);
+        char nm[32]; snprintf(nm, sizeof nm, TOR_DOC_KEYSALL_FMT, t);
         if (tm_http_get(tm_authorities[t].ip, tm_authorities[t].dirport,
-                        "/tor/keys/all", &body, &status, 15000) == 0 && status == 200) {
+                        TOR_DIR_KEYS_ALL, &body, &status, KEYS_FETCH_MS) == 0 && status == 200) {
             tm_cache_put(nm, body.b, body.len);
             tm_authkeys tmp; tm_authkeys_init(&tmp);
             if (tm_authkeys_parse(&tmp, (char*)body.b, body.len) == 0)
