@@ -50,7 +50,7 @@ foreach(kind tests/integ/it_mocknet.c tests/live/lt_live.c)
     target_link_libraries(${n} PRIVATE torminlib)
     target_include_directories(${n} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
     if (kind MATCHES "/live/" AND NOT TORMIN_LIVE)
-      # lt_live é compilado sempre; registrar no ctest só com -DTORMIN_LIVE=ON
+      # lt_live is always compiled; register with ctest only via -DTORMIN_LIVE=ON
       continue()
     endif()
     add_test(NAME ${n} COMMAND ${n})

@@ -30,7 +30,7 @@ int main(void) {
     printf("OKM: ");
     for (int i = 0; i < 42; i++) printf("%02x", okm[i]);
     printf("\n");
-    /* PRK para referência */
+    /* PRK for reference */
     mode = EVP_KDF_HKDF_MODE_EXTRACT_ONLY;
     uint8_t prk[32];
     p[4] = OSSL_PARAM_construct_end();

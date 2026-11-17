@@ -1,4 +1,4 @@
-/* consdump — reproduz o builder linha a linha para achar corrupção */
+/* consdump — replays the builder line by line to locate corruption */
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>

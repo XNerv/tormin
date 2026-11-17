@@ -20,7 +20,7 @@
 typedef struct {
     uint8_t  version;
     uint8_t  cert_type;
-    uint32_t expires_hours;       /* desde epoch */
+    uint32_t expires_hours;       /* hours since the Unix epoch */
     uint8_t  key_type;
     uint8_t  certified[32];
  /* signed-with-ed25519-key extension, when present */
@@ -30,7 +30,7 @@ typedef struct {
 } tm_torcert;
 
 int tm_torcert_parse(const uint8_t *der, size_t n, tm_torcert *out);
-/* verifica assinatura com signer_pub (usa ext_ed_key se signer NULL e presente) */
+/* verify signature with signer_pub (uses ext_ed_key if signer is NULL) */
 int tm_torcert_verify(const uint8_t *der, size_t n, const uint8_t *signer_pub /*32*/);
 /* build (tests/mocks): signed part = fields before the signature */
 int tm_torcert_build(tm_buf *out, uint8_t cert_type, uint8_t key_type,
@@ -48,7 +48,7 @@ int tm_certs_cell_build(tm_buf *out, const tm_cert_wire_item *items, int n);
 /* Validate a channel authentication chain from a CERTS cell:
    cert tipo 4 (identity->signing) + tipo 5 (signing->hash do cert TLS).
    tls_der = DER X.509 apresentado no TLS. expected_id_ed = identidade do consenso.
-   Preenche out_signing_pub[32] com KP_relaysign_ed. */
+   Fills out_signing_pub[32] with KP_relaysign_ed. */
 int tm_verify_relay_identity(const uint8_t *certs_body, size_t certs_len,
                              const uint8_t *tls_der, size_t tls_len,
                              const uint8_t expected_id_ed[32],

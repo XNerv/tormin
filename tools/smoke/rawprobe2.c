@@ -1,4 +1,4 @@
-/* rawprobe2 — idêntico a tm_http_get (não-bloqueante completo) p/ bissect */
+/* rawprobe2 — mirrors tm_http_get (full nonblocking) to bisect */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -20,7 +20,7 @@ int main(int argc, char **argv) {
     sa.sin_family = AF_INET; sa.sin_port = htons(80);
     inet_pton(AF_INET, ip, &sa.sin_addr);
     connect(s, (struct sockaddr*)&sa, sizeof sa);
-    /* poll de escrita p/ connect */
+    /* write-poll for connect */
     for (int i = 0; i < 300; i++) {
         fd_set w2; FD_ZERO(&w2); FD_SET(s, &w2);
         struct timeval tv = {0, 50000};

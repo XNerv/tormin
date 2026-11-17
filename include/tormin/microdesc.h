@@ -17,7 +17,7 @@ typedef struct {
 void tm_microdesc_free(tm_microdesc *md);
 int  tm_microdesc_parse(tm_microdesc *md, const char *doc, size_t len);
 
-/* baixa microdescritores p/ os digestos dados (ordem qualquer; agrupa em
+/* fetches microdescriptors for the given digests (any order; batches
    URLs de <=100 dig). out_array paralela a digests (has_ntor etc). */
 int  tm_microdesc_fetch(const uint8_t (*digests)[32], int n, tm_microdesc *out, int use_cache);
 

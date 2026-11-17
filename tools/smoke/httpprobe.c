@@ -1,4 +1,4 @@
-/* httpprobe — tm_http_get na mão */
+/* httpprobe — tm_http_get by hand */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -18,6 +18,6 @@ int main(int argc, char **argv) {
     int64_t t0 = tm_mono_ms();
     int r = tm_http_get(ip, (uint16_t)(atoi(argv[3] ? argv[3] : "80")), path, &body, &st, 90000);
     printf("rc=%d st=%d len=%zu em %lldms\n", r, st, body.len, (long long)(tm_mono_ms()-t0));
-    if (body.len) printf("inicio=[%.120s]\n", (char*)body.b);
+    if (body.len) printf("start=[%.120s]\n", (char*)body.b);
     return 0;
 }

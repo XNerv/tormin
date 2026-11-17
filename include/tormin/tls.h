@@ -12,7 +12,7 @@ typedef struct tm_tls    tm_tls;
 enum { TM_TLS_AGAIN = 1, TM_TLS_OK = 0, TM_TLS_ERR = -1 };
 
 tm_tlsctx *tm_tls_client_ctx(void);
-/* ctx servidor com cert autoassinado P-256 gerado; exporta o DER do cert */
+/* server ctx with a generated self-signed P-256 cert; exports its DER */
 tm_tlsctx *tm_tls_server_ctx_selfsigned(uint8_t **cert_der_out, size_t *len_out);
 void       tm_tlsctx_free(tm_tlsctx *);
 
@@ -22,11 +22,11 @@ int  tm_tls_handshake(tm_tls *t);
 int  tm_tls_state(tm_tls *t);           /* 1 handshake pendente, 0 ok, -1 erro */
 tm_sock tm_tls_fd(tm_tls *t);
 const char *tm_tls_version(tm_tls *t);
-/* escreve (SSL_write); retorna n escritos, TM_TLS_AGAIN, TM_TLS_ERR */
+/* write (SSL_write); returns bytes written, TM_TLS_AGAIN, TM_TLS_ERR */
 int  tm_tls_write(tm_tls *t, const void *p, size_t n);
 /* read into buf; 0 = none now, >0 bytes, -1 error */
 int  tm_tls_read(tm_tls *t, tm_buf *out);
-/* DER do certificado X.509 do peer (servidor) */
+/* DER of the peer (server) X.509 certificate */
 const uint8_t *tm_tls_peer_cert_der(tm_tls *t, size_t *len);
 int  tm_tls_exporter(tm_tls *t, const char *label, const uint8_t *ctx, size_t clen,
                      size_t want, uint8_t *out);

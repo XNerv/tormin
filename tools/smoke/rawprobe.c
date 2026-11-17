@@ -1,4 +1,4 @@
-/* rawprobe — socket bruto estilo PS para comparar com tm_http_get */
+/* rawprobe — raw socket client to diff against tm_http_get */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif

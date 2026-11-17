@@ -128,8 +128,8 @@ int tm_microdesc_fetch(const uint8_t (*digests)[32], int n, tm_microdesc *out,
             int hrc = tm_http_get(ip, port, url, &body, &status, 12000);
             (void)hrc;
             if (hrc == 0) {
-                /* batch = docs concatenados sem separador (servidor ordena por
-           boundary = "onion-key" at line start */
+                /* the batch is concatenated docs with no separator (the
+                   server orders them by digest!); boundary = line-start "onion-key" */
                 const char *p = (const char*)body.b, *end = p + body.len;
                 while (p < end && (size_t)(end - p) >= 9) {
                     while (p < end && (*p == '\r' || *p == '\n')) p++;

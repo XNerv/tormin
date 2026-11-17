@@ -47,7 +47,7 @@
 #define TM_END_REASON_TORPROTOCOL   13
 #define TM_END_REASON_NOTDIRECTORY  14
 
-/* Monta corpo de 509 bytes com digest=0 e recognized=0. */
+/* Build a 509-byte body with digest=0 and recognized=0. */
 int tm_relay_encode(tm_buf *out, uint8_t cmd, uint16_t streamid,
                     const void *data, size_t dl);
 /* Interpret a 509-byte (post-peel) body. recognized: field nonzero. */

@@ -1,4 +1,4 @@
-/* exitprobe — por que o mock exit não passa em exit_allows? */
+/* exitprobe — why does the mock exit fail exit_allows? */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

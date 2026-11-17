@@ -82,8 +82,8 @@ int tm_hmac_sha256(const uint8_t *key, size_t klen, const void *m, size_t n, uin
     return 0;
 }
 
-/* HKDF-Expand-SHA256: KDF da tor-spec (K_1 = HMAC(seed, m_expand|01);
-   K_{i+1} = HMAC(seed, K_i|m_expand|INT8(i+1))). Implementado com o modo
+/* HKDF-Expand-SHA256: the tor-spec KDF (K_1 = HMAC(seed, m_expand|01);
+ * K_{i+1} = HMAC(seed, K_i|m_expand|INT8(i+1))). Implemented with the
  * HKDF Expand (the same construction as RFC 5869). */
 int tm_kdf_rfc5869(const uint8_t *key_seed, size_t klen,
                    const uint8_t *info, size_t ilen,

@@ -1,4 +1,4 @@
-﻿/* tormin — canal TLS + handshake in-protocolo (negotiating-channels) */
+/* tormin — TLS channel + in-protocol handshake (negotiating-channels) */
 #ifndef TORMIN_CHANNEL_H
 #define TORMIN_CHANNEL_H
 #include "tormin/tls.h"

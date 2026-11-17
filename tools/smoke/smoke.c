@@ -45,7 +45,7 @@ int main(void) {
     cc = EVP_PKEY_CTX_new(b, NULL);
     EVP_PKEY_derive_init(cc); EVP_PKEY_derive_set_peer(cc, a);
     EVP_PKEY_derive(cc, ss2, &l2); EVP_PKEY_CTX_free(cc);
-    printf("x25519 derive: %s\n", (l1 == 32 && l2 == 32 && !memcmp(ss1, ss2, 32)) ? "OK" : "FALHOU");
+    printf("x25519 derive: %s\n", (l1 == 32 && l2 == 32 && !memcmp(ss1, ss2, 32)) ? "OK" : "FAILED");
 
     /* Ed25519 sign/verify */
     EVP_PKEY *e = NULL;
@@ -61,9 +61,9 @@ int main(void) {
     EVP_DigestVerifyInit(vc, NULL, NULL, NULL, NULL);
     int vok = EVP_DigestVerify(vc, sig, siglen, (const unsigned char*)"oi", 2);
     EVP_PKEY_CTX_free(vc);
-    printf("ed25519 sign/verify (DigestSign, como no tor-cert): %s\n", (ok > 0 && vok == 0) ? "OK" : "FALHOU");
+    printf("ed25519 sign/verify (DigestSign style, like tor-cert): %s\n", (ok > 0 && vok == 0) ? "OK" : "FALHOU");
 
-    /* TLS 1.3 p/ github.com + exportador de chave */
+    /* TLS 1.3 to github.com + key exporter */
 #ifdef _WIN32
     WSADATA wsa; WSAStartup(MAKEWORD(2, 2), &wsa);
 #endif
@@ -85,10 +85,10 @@ int main(void) {
                         (const unsigned char*)"ctx", 3, 0);
             printf("tls: %s exporter: %d\n", SSL_get_version(ssl), eok);
         } else {
-            printf("tls FALHOU: %s\n", ERR_error_string(ERR_get_error(), NULL));
+            printf("tls FAILED: %s\n", ERR_error_string(ERR_get_error(), NULL));
         }
         SSL_shutdown(ssl); SSL_free(ssl); closesocket(fd);
-    } else printf("tcp connect falhou\n");
+    } else printf("tcp connect failed\n");
     SSL_CTX_free(ctx);
     return 0;
 }

@@ -87,7 +87,7 @@ struct tm_mocknet {
 
 static tm_mocknet *G;
 
-/* ---------- helpers de canal/circuito ---------- */
+/* ---------- channel/circuit helpers ---------- */
 
 static mchan *chan_alloc(m_relay *R) {
     for (int i = 0; i < MR_CHANS; i++) if (!R->chans[i].used) {
@@ -187,7 +187,7 @@ static mchan *chan_to(m_relay *R, const char *ip, uint16_t port, const uint8_t e
     return m;
 }
 
-/* corpo EXTEND2 → parse LS + hdata; abre canal p/ target; envia CREATE2 */
+/* EXTEND2 body -> parse LS + hdata; open channel to target; send CREATE2 */
 static int do_extend(mcirc *K, const uint8_t *d, size_t dl) {
     m_relay *R = K->home;
     if (dl < 1) return -1;
@@ -344,7 +344,7 @@ static int handle_relay_recognized(mcirc *K, const uint8_t *body) {
     }
 }
 
-/* ---------- pump de um canal ---------- */
+/* ---------- per-channel pump ---------- */
 
 static void deliver_channel(m_relay *R, mchan *m) {
     tm_cell cell;
@@ -419,8 +419,8 @@ static void deliver_channel(m_relay *R, mchan *m) {
                         send_down(K, TM_CMD_RELAY, buf, TM_RELAY_BODY_LEN);
                 }
             } else {
-                /* vinda de baixo: recriptografar com nosso Kb (sem tocar no
-             * and re-forward up */
+        /* from below: cipher our Kb layer (digest untouched, the
+         * originator stamped it), then re-forward up */
                 uint8_t buf[TM_RELAY_BODY_LEN];
                 memcpy(buf, cell.body.b, TM_RELAY_BODY_LEN);
                 if (tm_circuit_relay_send_back(K->self, buf, TM_RELAY_BODY_LEN, 0) == 0)

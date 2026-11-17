@@ -225,7 +225,7 @@ int tm_parse_portlist(const char *s, tm_port_range **out, size_t *nout) {
         if (n == cap) { cap *= 2; tm_port_range *nr = realloc(r, cap * sizeof *nr); if (!nr) { free(r); return -1; } r = nr; }
         r[n].lo = (uint16_t)lo; r[n].hi = (uint16_t)hi; n++;
         if (*p == 0) break;
-        if (*p == '\n' || *p == '\r') break;   /* fim da linha/fatia */
+        if (*p == '\n' || *p == '\r') break;   /* end of line/slice */
     }
     *out = r; *nout = n; return 0;
 }

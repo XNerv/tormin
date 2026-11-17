@@ -41,7 +41,7 @@ typedef struct {
 
 int tm_ntor3_client_create(tm_ntor3_cstate *st, const uint8_t B[32],
                            const uint8_t ID[32], tm_buf *hdata_out);
-/* variantes com chaves/VER/CM fixos (vetores oficiais de teste) */
+/* variants with fixed keys/VER/CM (official test vectors) */
 int tm_ntor3_client_create_x(tm_ntor3_cstate *st, const uint8_t x[32], const uint8_t X[32],
                              const uint8_t B[32], const uint8_t ID[32],
                              const uint8_t *ver, size_t verlen,

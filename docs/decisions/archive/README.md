@@ -1,6 +1,6 @@
-# Development archive
+# Decision archive
 
-Historical engineering journal from the network bring-up (November 2026).
-Kept for provenance of facts; durable protocol knowledge now lives in the
-ADRs one directory up, and code comments cite the specification directly.
-Do not cite these files from code.
+Historical engineering journal from the initial network bring-up. Facts in it
+were distilled into the ADRs one level up (which carry the durable wording
+and spec citations); this file is preserved verbatim for provenance only and
+MUST NOT be cited from code or docs.

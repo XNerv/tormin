@@ -34,7 +34,7 @@ int tm_circuit_unwrap_back(tm_circuit *c, const uint8_t *body, size_t len,
                            int *from_hop, uint8_t *plain_out /*509*/);
 
 /* ---- relay side (mock/integration) ----
-   Uma camada: chaves do handshake com o cliente (keys[92] do ntor_server).
+   One layer: the handshake keys with the client (keys[92] of ntor_server).
    Encapsula circuitos downstream via ->down. */
 tm_circuit *tm_circuit_new_relay_side(const uint8_t keys[92]);
 /* Descasca Kf_self: 1=desta camada reconhecida (plaintext em plain_out),
@@ -42,9 +42,9 @@ tm_circuit *tm_circuit_new_relay_side(const uint8_t keys[92]);
 int tm_circuit_relay_recv_fwd(tm_circuit *c, uint8_t *body, size_t len,
                               uint8_t *plain_out, int *recognized);
 /* Apply the Kb layer on a backward cell (originated here or below).
- * originated: preenche digest com estado Db (true) antes de cifrar. */
+ * originated: stamps the digest with the Db state (true) before ciphering. */
 int tm_circuit_relay_send_back(tm_circuit *c, uint8_t *body, size_t len, int originated);
-/* Origina corpo de relay (EXTENDED2/DATA do relay p/ cliente) com digest Db. */
+/* Originates a relay body (EXTENDED2/DATA from the relay to the client), Db-stamped. */
 int tm_circuit_relay_stamp(tm_circuit *c, const uint8_t *body509, uint8_t *out509);
 
 /* queue access for forwarding cells to the downstream circuit (mock) */

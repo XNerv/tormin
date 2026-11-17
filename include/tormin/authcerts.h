@@ -36,7 +36,7 @@ typedef struct {
 
 void tm_authkeys_init(tm_authkeys *a);
 void tm_authkeys_free(tm_authkeys *a);
-/* parsea documento /tor/keys/all (netdoc com N dir-key-certificate) */
+/* parses a /tor/keys/all document (netdoc with N dir-key-certificate) */
 int  tm_authkeys_parse(tm_authkeys *a, const char *doc, size_t len);
 /* validates the internal certification (RSA raw-digest over the prefix
    up to "dir-key-certification"+NL) and digest consistency */

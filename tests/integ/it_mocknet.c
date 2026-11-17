@@ -94,7 +94,7 @@ static void tm_tests_run(void) {
     }
     THEN("the payload comes back byte for byte") {
         if (st) {
-            const char *msg = "PING-ATRAVES-DO-TOR-MOCK\n";
+            const char *msg = "PING-VIA-TOR-MOCK\n";
             size_t n, w;
             T_CHECK(tm_stream_write(st, msg, strlen(msg), &w, 10000) == 0);
             char buf[64] = {0};

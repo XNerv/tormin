@@ -170,7 +170,7 @@ if (cell.cmd == TM_CMD_RELAY_EARLY) {
     int ok = tm_circuit_unwrap_back(c->circ, cell.body.b, TM_RELAY_BODY_LEN, &from, plain);
     if (ok == 1) handle_relay_cell(c, plain, from);
 } else if (cell.cmd == TM_CMD_DESTROY) {
-    tm_log(TM_LOG_D, "DESTROY canal cid=%08x reason=%d", cell.circid,
+    tm_log(TM_LOG_D, "DESTROY on channel cid=%08x reason=%d", cell.circid,
            cell.body.len ? cell.body.b[0] : -1);
     if (cell.circid == c->circid) c->up = 0;
 } else if (cell.cmd == TM_CMD_VERSIONS || cell.cmd == TM_CMD_NETINFO ||

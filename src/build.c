@@ -154,7 +154,7 @@ c->hops[0] = sel[0]; c->hops[1] = sel[1]; c->hops[2] = sel[2];
 for (int i = 0; i < 3; i++) { tm_microdesc_free(&c->md[i]); c->md[i] = md[i]; }
 
 if (open_channel(c, sel[0]->address, sel[0]->orport, c->md[0].ed_pub)) {
-    tm_log(TM_LOG_D, "canal falhou p/ %s %s:%u", sel[0]->nick, sel[0]->address, sel[0]->orport);
+    tm_log(TM_LOG_D, "channel failed to %s %s:%u", sel[0]->nick, sel[0]->address, sel[0]->orport);
     continue;
 }
 c->circ = tm_circuit_new_client();

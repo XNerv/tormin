@@ -1,4 +1,4 @@
-/* mkcons — gera os docs sintéticos para inspeção */
+/* mkcons — generates the synthetic documents for inspection */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
