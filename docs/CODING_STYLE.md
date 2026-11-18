@@ -22,6 +22,10 @@ Human rules clang-format cannot enforce:
 7. Order within a file: file banner with spec citations, includes,
    constants, types, forward declarations, static helpers, public
    functions (roughly call-graph order, top-down).
-8. No tabs, no trailing whitespace, no lines over 96 columns
+8. No goto where the flow can be structured: linearize error paths with
+   allocation-free check helpers plus early returns, or a single cleanup
+   done in one place by a wrapper. The do{...}while(0) + break idiom is
+   acceptable for multi-step blocks that cannot become a helper.
+9. No tabs, no trailing whitespace, no lines over 96 columns
    (string literals that must stay long carry a trailing //ok comment
    only where splitting would change bytes).

@@ -117,6 +117,7 @@ int tm_boot_load_consensus(tm_bootstrap *b, int timeout_ms, int *sigs_ok) {
 
     /* 1) cached document still inside its validity window?
        (live consensus: docs/torspec/spec/dir-spec/client-operation.md) */
+    int from_cache = 0;
     if (!novr) {
         tm_buf doc;
         tm_buf_init(&doc);
@@ -125,45 +126,49 @@ int tm_boot_load_consensus(tm_bootstrap *b, int timeout_ms, int *sigs_ok) {
             b->doc_len = doc.len;
             if (tm_consensus_parse(&b->cons, b->doc, b->doc_len) == 0) {
                 int64_t now = time(NULL);
-                if (now >= b->cons.valid_after && now < b->cons.valid_until) goto signatures;
+                if (now >= b->cons.valid_after && now < b->cons.valid_until) from_cache = 1;
             }
-            tm_consensus_free(&b->cons);
-            free(b->doc);
-            b->doc = NULL;
-            b->doc_len = 0;
+            if (!from_cache) {
+                tm_consensus_free(&b->cons);
+                free(b->doc);
+                b->doc = NULL;
+                b->doc_len = 0;
+            }
         } else
             tm_buf_free(&doc);
     }
-    /* 2) network */
-    {
-        tm_buf doc;
-        tm_buf_init(&doc);
-        if (fetch_consensus(&doc, budget)) {
-            tm_buf_free(&doc);
-            return -1;
+    if (!from_cache) {
+        /* 2) network */
+        {
+            tm_buf doc;
+            tm_buf_init(&doc);
+            if (fetch_consensus(&doc, budget)) {
+                tm_buf_free(&doc);
+                return -1;
+            }
+            if (!novr) tm_cache_put(TOR_DOC_CONSENSUS, doc.b, doc.len);
+            free(b->doc);
+            b->doc = (char *)doc.b;
+            b->doc_len = doc.len;
+            if (tm_consensus_parse(&b->cons, b->doc, b->doc_len)) return -1;
+            int64_t now = time(NULL);
+            if (now < b->cons.valid_after || now >= b->cons.valid_until) {
+                tm_log(TM_LOG_W, "consensus outside its validity window");
+                tm_consensus_free(&b->cons);
+                return -1;
+            }
         }
-        if (!novr) tm_cache_put(TOR_DOC_CONSENSUS, doc.b, doc.len);
-        free(b->doc);
-        b->doc = (char *)doc.b;
-        b->doc_len = doc.len;
-        if (tm_consensus_parse(&b->cons, b->doc, b->doc_len)) return -1;
-        int64_t now = time(NULL);
-        if (now < b->cons.valid_after || now >= b->cons.valid_until) {
-            tm_log(TM_LOG_W, "consensus outside its validity window");
+    }
+    { /* quorum of authority signatures over the document we settled on */
+        int ok = tm_consensus_verify(&b->cons, &b->keys);
+        if (sigs_ok) *sigs_ok = ok;
+        int known = b->keys.n < tm_n_authorities ? b->keys.n : tm_n_authorities;
+        if (!known) known = 1;
+        if (ok < (known + 1) / 2) {
             tm_consensus_free(&b->cons);
             return -1;
         }
     }
-signatures: {
-    int ok = tm_consensus_verify(&b->cons, &b->keys);
-    if (sigs_ok) *sigs_ok = ok;
-    int known = b->keys.n < tm_n_authorities ? b->keys.n : tm_n_authorities;
-    if (!known) known = 1;
-    if (ok < (known + 1) / 2) {
-        tm_consensus_free(&b->cons);
-        return -1;
-    }
-}
     b->loaded = 1;
     return 0;
 }

@@ -1,5 +1,8 @@
 
 # ci.ps1 - full verification gate: build, unit+integ,
+# static gates: no gotos in library sources (see CODING_STYLE rule 8)
+$g = Select-String -Path (Join-Path $src '*.c') -Pattern 'gotos+w+'
+if ($g) { Write-Host 'GOTO (structure instead):'; $g | ForEach-Object { Write-Host ('  ' + $_.Filename + ':' + $_.LineNumber) }; $fail = 1 }
 # static gates (banned APIs, unnamed literals), live scenario if network.
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent (Split-Path -Parent $PSCommandPath)

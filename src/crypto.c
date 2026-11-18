@@ -218,19 +218,18 @@ int tm_x25519_keygen(uint8_t priv[32], uint8_t pub[32]) {
 
 int tm_x25519_scalarmult(uint8_t out[32], const uint8_t priv[32], const uint8_t pub[32]) {
     EVP_PKEY *pk = EVP_PKEY_new_raw_public_key(EVP_PKEY_X25519, NULL, pub, 32);
-    EVP_PKEY *sk = EVP_PKEY_new_raw_private_key(EVP_PKEY_X25519, NULL, priv, 32);
+    EVP_PKEY *sk = pk ? EVP_PKEY_new_raw_private_key(EVP_PKEY_X25519, NULL, priv, 32) : NULL;
+    EVP_PKEY_CTX *c = sk ? EVP_PKEY_CTX_new(sk, NULL) : NULL;
     int rc = -1;
-    if (!pk || !sk) goto done;
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new(sk, NULL);
-    if (!c) goto done;
-    size_t l = 32;
-    if (EVP_PKEY_derive_init(c) > 0 && EVP_PKEY_derive_set_peer(c, pk) > 0 &&
-        EVP_PKEY_derive(c, out, &l) > 0 && l == 32)
-        rc = 0;
-    EVP_PKEY_CTX_free(c);
-done:
-    EVP_PKEY_free(pk);
+    if (c) {
+        size_t l = 32;
+        if (EVP_PKEY_derive_init(c) > 0 && EVP_PKEY_derive_set_peer(c, pk) > 0 &&
+            EVP_PKEY_derive(c, out, &l) > 0 && l == 32)
+            rc = 0;
+    }
+    EVP_PKEY_CTX_free(c); /* free(NULL) is a no-op in OpenSSL */
     EVP_PKEY_free(sk);
+    EVP_PKEY_free(pk);
     return rc;
 }
 
