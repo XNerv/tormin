@@ -52,5 +52,6 @@ Trust comes from signed directory documents, not TLS chains (the same model
 Tor itself uses): consensus signature quorum, microdescriptor digest
 binding, and the CERTS identity -> signing -> TLS-cert binding (expiry
 checked). Single circuit per process; guards are resampled every run (no
-guard state yet); no onion services, padding, congestion control, or control
-port. See docs/decisions/ADR-010-scope.md.
+guard state yet); onion services are PHASE A only (v3 address, blinding, HSDir
+lookup and descriptor fetch - no descriptor decryption yet), and there is no
+padding, congestion control or control port. See docs/decisions/ADR-010-scope.md.

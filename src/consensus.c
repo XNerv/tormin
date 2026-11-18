@@ -49,6 +49,28 @@ void tm_consensus_free(tm_consensus *c) {
     memset(c, 0, sizeof *c);
 }
 
+/* "shared-rand-*-value" NUM_REVEALS SP VALUE: skip the reveal count, decode
+ * the 256-bit value from base64
+ * (docs/torspec/spec/dir-spec/consensus-formats.md:411-417). 0 on success. */
+static int parse_srv_value(const char *line, size_t llen, uint8_t out[32]) {
+    tm_buf d;
+    size_t i = 0;
+    int rc = -1;
+    while (i < llen && (line[i] == ' ' || line[i] == '\t'))
+        i++;
+    while (i < llen && line[i] >= '0' && line[i] <= '9')
+        i++; /* NUM_REVEALS */
+    while (i < llen && (line[i] == ' ' || line[i] == '\t'))
+        i++;
+    tm_buf_init(&d);
+    if (i < llen && tm_b64_dec(line + i, llen - i, &d) == 0 && d.len == 32) {
+        memcpy(out, d.b, 32);
+        rc = 0;
+    }
+    tm_buf_free(&d);
+    return rc;
+}
+
 static tm_cons_relay *cur_relay(tm_consensus *c) {
     return c->n ? &c->r[c->n - 1] : NULL;
 }
@@ -120,6 +142,21 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
         parse_netdoc_datetime(p + sizeof TOR_ND_FRESH_UNTIL, &c->fresh_until);
     if ((p = tm_find_line(doc, len, TOR_ND_VALID_UNTIL, &linelen)))
         if (parse_netdoc_datetime(p + sizeof TOR_ND_VALID_UNTIL, &c->valid_until)) return -1;
+    /* shared random values, preamble items of a consensus
+     * (docs/torspec/spec/dir-spec/consensus-formats.md:409-435). Fail-safe:
+     * a missing or malformed line leaves has_sr_* at 0, and the onion-service
+     * code then applies the SR-less client rule
+     * (docs/torspec/spec/rend-spec/shared-random.md:22-38). */
+    if ((p = tm_find_line(doc, len, TOR_ND_SR_CURRENT, &linelen)))
+        c->has_sr_cur = parse_srv_value(p + sizeof TOR_ND_SR_CURRENT,
+                                        linelen - sizeof TOR_ND_SR_CURRENT, c->sr_cur)
+                            ? 0
+                            : 1;
+    if ((p = tm_find_line(doc, len, TOR_ND_SR_PREVIOUS, &linelen)))
+        c->has_sr_prev = parse_srv_value(p + sizeof TOR_ND_SR_PREVIOUS,
+                                         linelen - sizeof TOR_ND_SR_PREVIOUS, c->sr_prev)
+                             ? 0
+                             : 1;
     if (!(p = tm_find_line(doc, len, TOR_ND_KNOWN_FLAGS, &linelen))) return -1;
     if (linelen < sizeof TOR_ND_KNOWN_FLAGS) return -1; /* bare kw: no payload */
     split_flags(c, p + sizeof TOR_ND_KNOWN_FLAGS, linelen - sizeof TOR_ND_KNOWN_FLAGS);
@@ -158,6 +195,10 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
                 }
                 strncpy(r->address, ip, sizeof r->address - 1);
                 r->orport = (uint16_t)orp;
+                /* the DirPort column decides whether a descriptor can be
+                 * fetched over HTTP from this relay at all
+                 * (docs/torspec/spec/dir-spec/consensus-formats.md:666-698) */
+                r->dirport = (uint16_t)dirp;
             }
         } else if (ll >= 2 && q[0] == 's' && q[1] == ' ') {
             tm_cons_relay *r = cur_relay(c);
@@ -174,6 +215,25 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
                         if (b >= 0) r->flagbits |= 1ull << b;
                     }
                 }
+            }
+        } else if (ll >= 3 && q[0] == 'p' && q[1] == 'r' && q[2] == ' ') {
+            /* pr line: subprotocol capabilities of this relay
+               (docs/torspec/spec/dir-spec/consensus-formats.md:846-855). We
+               only need the HSDir capability: v3 descriptors may only be
+               published to and fetched from servers advertising HSDir=2
+               (docs/torspec/spec/rend-spec/hsdesc.md:5-8,
+               docs/torspec/spec/tor-spec/subprotocol-versioning.md:47). Ranges
+               such as HSDir=1-2 advertise every value in the range, so the
+               upper bound is what we keep. */
+            tm_cons_relay *r = cur_relay(c);
+            const char *t = r ? (const char *)tm_memmem(q, ll, "HSDir=", 6) : NULL;
+            if (t) {
+                long v = strtol(t + 6, NULL, 10);
+                const char *u = t + 6;
+                while (*u && *u >= '0' && *u <= '9')
+                    u++;
+                if (*u == '-') v = strtol(u + 1, NULL, 10); /* upper bound of a range */
+                if (v > 0 && v < 256) r->hsdir_proto = (uint8_t)v;
             }
         } else if (ll >= 2 && q[0] == 'w' && q[1] == ' ') {
             tm_cons_relay *r = cur_relay(c);

@@ -40,6 +40,10 @@
 #define TOR_DIR_CONSENSUS_MD "/tor/status-vote/current/consensus-microdesc"
 #define TOR_DIR_KEYS_ALL "/tor/keys/all"
 #define TOR_DIR_MICRO_PREFIX "/tor/micro/d/"
+/* v3 onion service descriptors: GET /tor/hs/3/<z> with z the base64 of the
+ * blinded public key; the ".z" suffix is not supported on these URLs
+ * (docs/torspec/spec/rend-spec/deriving-keys.md:429-437) */
+#define TOR_DIR_HS3_PREFIX "/tor/hs/3/"
 #define TOR_MD_BATCH_MAX 20 /* URL length kept under the ~1 KB cap */
 
 /* Circuit flow control — docs/torspec/spec/tor-spec/flow-control.md (legacy windows) */
@@ -64,6 +68,12 @@
 #define TOR_ND_SIGNATURE "directory-signature"
 #define TOR_ND_ALG_SHA256 "sha256"
 #define TOR_ND_BANDWIDTH "Bandwidth="
+/* shared random values: "shared-rand-previous-value" NUM_REVEALS VALUE and
+ * "shared-rand-current-value" NUM_REVEALS VALUE
+ * (docs/torspec/spec/dir-spec/consensus-formats.md:409-418,
+ * docs/torspec/spec/rend-spec/shared-random.md:13-18) */
+#define TOR_ND_SR_CURRENT "shared-rand-current-value"
+#define TOR_ND_SR_PREVIOUS "shared-rand-previous-value"
 #define TOR_ND_KNOWN_FLAGS_MAX 64
 #define TOR_ND_SIGNATURES_MAX 32
 
@@ -78,6 +88,15 @@
 #define TOR_MD_P_ACCEPT "p accept "
 #define TOR_MD_P_REJECT "p reject "
 
+/* v3 onion service descriptor items
+ * (docs/torspec/spec/rend-spec/hsdesc-outer.md:8,16,30,42,60,71) */
+#define TOR_HS_KEYWORD "hs-descriptor"
+#define TOR_HS_LIFETIME "descriptor-lifetime"
+#define TOR_HS_CERT "descriptor-signing-key-cert"
+#define TOR_HS_REV "revision-counter"
+#define TOR_HS_SUPER "superencrypted"
+#define TOR_HS_SIG "signature"
+
 /* PEM-style delimiters used inside netdoc objects */
 #define TOR_PEM_BEGIN "-----BEGIN"
 #define TOR_PEM_END "-----END"
@@ -91,14 +110,20 @@
 
 /* engineering budgets (NOT protocol values): polling granularity, HTTP
  * deadlines, candidate-sampling limits, retry ceilings */
-#define POLL_STEP_MS 20               /* select() granularity in pumps */
-#define DIR_ATTEMPT_MAX_MS 30000      /* per HTTP attempt ceiling */
-#define DIR_ATTEMPT_MIN_MS 1500       /* do not start a try with less left */
-#define DIR_ATTEMPT_FLOOR_MS 5000     /* per fallback-dir attempt floor */
-#define DIR_BODY_MIN_OK 2000          /* a valid consensus is well above this */
-#define DIR_ROUND_NAP_MS 15000        /* sleep between fetch rounds */
-#define DIR_MD_FETCH_MS 12000         /* microdesc batch GET deadline */
-#define KEYS_FETCH_MS 15000           /* key-certificate GET deadline */
+#define POLL_STEP_MS 20           /* select() granularity in pumps */
+#define DIR_ATTEMPT_MAX_MS 30000  /* per HTTP attempt ceiling */
+#define DIR_ATTEMPT_MIN_MS 1500   /* do not start a try with less left */
+#define DIR_ATTEMPT_FLOOR_MS 5000 /* per fallback-dir attempt floor */
+#define DIR_BODY_MIN_OK 2000      /* a valid consensus is well above this */
+#define DIR_ROUND_NAP_MS 15000    /* sleep between fetch rounds */
+#define DIR_MD_FETCH_MS 12000     /* microdesc batch GET deadline */
+#define KEYS_FETCH_MS 15000       /* key-certificate GET deadline */
+/* v3 onion-service descriptor lookups: the whole-call budget, the per-GET cap
+ * and the per-attempt floor (engineering budgets, not protocol values; the
+ * protocol side is docs/torspec/spec/rend-spec/deriving-keys.md#urls) */
+#define HS_FETCH_BUDGET_MS 30000
+#define HS_FETCH_ATTEMPT_MS 10000
+#define HS_FETCH_MIN_LEFT_MS 500
 #define DIRECT_FETCH_MS 10000         /* override-directory (tests) GET deadline */
 #define CH_CONNECT_TIMEOUT_MS 15000   /* TCP connect budget */
 #define CH_SETUP_TIMEOUT_MS 25000     /* channel handshake budget */

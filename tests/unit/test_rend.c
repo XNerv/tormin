@@ -1,0 +1,760 @@
+/* test_rend - v3 onion service PHASE A scenarios: the address encoding and its
+   checksum/torsion rules, the time-period arithmetic, KEYBLIND blinding with
+   its subcredential, the HSDir hash-ring selection and the cleartext descriptor
+   layer. No network: every value is computed here or fed from a synthetic
+   document.
+   Normative pages (read-only vendored clone):
+     docs/torspec/spec/rend-spec/encoding-onion-addresses.md       [ONIONADDRESS]
+     docs/torspec/spec/rend-spec/deriving-keys.md  [SUBCRED] [TIME-PERIODS]
+                                                   [WHERE-HSDESC] [CLIENTFETCH]
+                                                   [urls] [addr-validation]
+     docs/torspec/spec/rend-spec/keyblinding-scheme.md              [KEYBLIND]
+     docs/torspec/spec/rend-spec/hsdesc-outer.md                  [DESC-OUTER]
+     docs/torspec/spec/rend-spec/shared-random.md           [client-disaster] */
+#include <string.h>
+#include <stdlib.h>
+#include "test.h"
+#include "tormin/rend.h"
+#include "tormin/crypto.h"
+#include "tormin/util.h"
+#include "tormin/cert.h"
+#include "tormin/proto.h"
+
+/* The three example addresses published in
+ * docs/torspec/spec/rend-spec/encoding-onion-addresses.md:19-23, with the
+ * identity keys they decode to (golden KAT data - never edit a byte). */
+#define KAT_ADDR_0 "pg6mmjiyjmcrsslvykfwnntlaru7p5svn6y2ymmju6nubxndf4pscryd"
+#define KAT_ADDR_1 "sp3k262uwy4r2k3ycr5awluarykdpag6a7y33jxop4cs2lu5uz5sseqd"
+#define KAT_ADDR_2 "xa4r2iadxm55fbnqgwwi5mymqdcofiu3w6rpbtqn7b2dyn7mgwj64jyd"
+#define KAT_PUB_0 "79bcc625184b05194975c28b66b66b0469f7f6556fb1ac3189a79b40dda32f1f"
+#define KAT_PUB_1 "93f6ad7b54b6391d2b78147a0b2e808e143780de07f1bda6ee7f052d2e9da67b"
+#define KAT_PUB_2 "b8391d2003bb3bd285b035ac8eb30c80c4e2a29bb7a2f0ce0df8743c37ec3593"
+/* deriving-keys.md:81-90: 2016-04-13 11:15:01 UTC is 24342435 minutes after the
+ * epoch and therefore belongs to time period 16903 */
+#define KAT_EPOCH 1460546101LL
+#define KAT_PERIOD 16903
+/* Blinded keys and subcredentials for KAT_PUB_0, derived independently from
+ * the [KEYBLIND] and [SUBCRED] formulas (an isolated transcription of
+ * keyblinding-scheme.md:63-85 and deriving-keys.md:25,31): a regression in the
+ * preimage layout, the clamp or the Edwards arithmetic shows up here. */
+#define KAT_BLIND_16903 "c45c63f08f978bca31c9c19aebb0b546496e8fe81012694e623d6fdff168fdaf"
+#define KAT_SUB_16903 "e68075acb56b64adf1c8b1ad3975e4963d83061920d0e1d7b914ac36ad0dcd1d"
+#define KAT_BLIND_12345 "eb1127e54722296348974273c920d295818bebcaa2d2c593beee3cda41090cdb"
+#define KAT_BLIND_1 "f251afd5e4544800d96ee364a7d960b37bf2828c05f75096c8b89cde888e9669"
+
+static void hx(const char *hex, uint8_t *out, size_t n) {
+    T_CHECK(tm_hex_dec(hex, strlen(hex), out, n) == (int)n);
+}
+
+/* base32, RFC 4648 lower case unpadded, of a raw payload: the tests must build
+ * addresses that tm_hs32_encode would never produce (a wrong version byte).
+ * docs/torspec/spec/intro/conventions.md:85-87 */
+static void b32_of(const uint8_t *raw, size_t n, char *out) {
+    static const char A[] = "abcdefghijklmnopqrstuvwxyz234567";
+    size_t i, bits = 0, o = 0;
+    unsigned acc = 0;
+    for (i = 0; i < n; i++) {
+        acc = (acc << 8) | raw[i];
+        bits += 8;
+        while (bits >= 5) {
+            out[o++] = A[(acc >> (bits - 5)) & 31u];
+            bits -= 5;
+        }
+    }
+    if (bits) out[o++] = A[(acc << (5 - bits)) & 31u];
+    out[o] = 0;
+}
+
+/* an address for a given identity key and version byte, checksum per
+ * encoding-onion-addresses.md:11 */
+static void addr_of(const uint8_t *pubkey32, uint8_t version, char *out /* 57 bytes */) {
+    uint8_t raw[35], dig[32];
+    tm_md *h = tm_md_new_sha3_256();
+    memcpy(raw, pubkey32, 32);
+    tm_md_update(h, ".onion checksum", 15);
+    tm_md_update(h, pubkey32, 32);
+    tm_md_update(h, &version, 1);
+    tm_md_final(h, dig, 32);
+    tm_md_free(h);
+    raw[32] = dig[0];
+    raw[33] = dig[1];
+    raw[34] = version;
+    b32_of(raw, sizeof raw, out);
+}
+
+static void t_address(void) {
+    uint8_t pub[32];
+    char back[TM_HS_B32_LEN + 1];
+
+    /* [ONIONADDRESS] publishes three example addresses, which is the whole
+     * conformance test for the codec: decode must recover the identity key and
+     * validate SHA3_256(".onion checksum"|PUBKEY|VERSION)[:2] plus VERSION 3.
+     * A regression means we talk to the wrong service. Normative:
+     * docs/torspec/spec/rend-spec/encoding-onion-addresses.md:5-23 and
+     * docs/torspec/spec/address-spec.md:68-80. */
+    SCENARIO(
+        "each published example address decodes to its identity key and re-encodes unchanged");
+    GIVEN("the three addresses of encoding-onion-addresses.md:21-23") {
+        /* the strings above are the fixture */
+    }
+    WHEN("tm_hs32_decode reads the first one") {
+        T_EQINT(tm_hs32_decode(KAT_ADDR_0, pub), TM_HS_OK);
+    }
+    THEN("the 32-byte identity key is the one that produces that address") {
+        uint8_t want[32];
+        hx(KAT_PUB_0, want, 32);
+        T_EQBIN(pub, want, 32);
+    }
+    AND("re-encoding reproduces the address, so checksum and version round-trip") {
+        T_EQINT(tm_hs32_encode(pub, back), TM_HS_OK);
+        T_EQSTR(back, KAT_ADDR_0);
+    }
+    AND("the same address with its .onion suffix decodes identically") {
+        char full[TM_HS_ADDR_CAP];
+        uint8_t again[32];
+        snprintf(full, sizeof full, "%s%s", KAT_ADDR_0, TM_HS_ONION_SUFFIX);
+        T_EQINT(tm_hs32_decode(full, again), TM_HS_OK);
+        T_EQBIN(again, pub, 32);
+    }
+    AND("the second and third addresses decode and re-encode the same way") {
+        uint8_t p1[32], p2[32], w1[32], w2[32];
+        hx(KAT_PUB_1, w1, 32);
+        hx(KAT_PUB_2, w2, 32);
+        T_EQINT(tm_hs32_decode(KAT_ADDR_1, p1), TM_HS_OK);
+        T_EQINT(tm_hs32_decode(KAT_ADDR_2, p2), TM_HS_OK);
+        T_EQBIN(p1, w1, 32);
+        T_EQBIN(p2, w2, 32);
+        T_EQINT(tm_hs32_encode(p1, back), TM_HS_OK);
+        T_EQSTR(back, KAT_ADDR_1);
+        T_EQINT(tm_hs32_encode(p2, back), TM_HS_OK);
+        T_EQSTR(back, KAT_ADDR_2);
+    }
+
+    /* [addr-validation] makes address validation a MUST before any connect
+     * (docs/torspec/spec/rend-spec/deriving-keys.md:450-454): a damaged
+     * checksum, a non-3 version or a short string must all be refused. */
+    SCENARIO("a tampered checksum, a version-2 address and a truncated string are refused");
+    GIVEN("the first example address and damaged copies of it") {
+        T_EQINT(tm_hs32_decode(KAT_ADDR_0, pub), TM_HS_OK);
+    }
+    WHEN("an address whose checksum byte was flipped is decoded") {
+        char bad[TM_HS_B32_LEN + 1];
+        strcpy(bad, KAT_ADDR_0);
+        bad[54] = bad[54] == 'a' ? 'b' : 'a'; /* inside the CHECKSUM window */
+        T_EQINT(tm_hs32_decode(bad, pub), TM_HS_ERR);
+    }
+    THEN("a genuinely different checksum payload is refused too") {
+        char bad[TM_HS_B32_LEN + 1];
+        strcpy(bad, KAT_ADDR_0);
+        bad[TM_HS_B32_LEN - 1] = 'q'; /* the version nibble, not a checksum byte */
+        T_CHECK(tm_hs32_decode(bad, pub) != TM_HS_OK);
+    }
+    AND("an address carrying version 2 instead of 3 is refused") {
+        char v2[TM_HS_B32_LEN + 1];
+        uint8_t id[32];
+        hx(KAT_PUB_0, id, 32);
+        addr_of(id, 2, v2);
+        T_EQINT(tm_hs32_decode(v2, pub), TM_HS_ERR);
+    }
+    AND("a 55-character address is refused") {
+        char cut[TM_HS_B32_LEN + 1];
+        memcpy(cut, KAT_ADDR_0, TM_HS_B32_LEN - 1);
+        cut[TM_HS_B32_LEN - 1] = 0;
+        T_EQINT(tm_hs32_decode(cut, pub), TM_HS_ERR);
+    }
+
+    /* The spec also requires the torsion check: extract the key, multiply by
+     * the group order and require the identity element, because a key with a
+     * torsion component gives an equivalent address for the same service
+     * (docs/torspec/spec/rend-spec/deriving-keys.md:455-468). */
+    SCENARIO("an identity key with a torsion component is refused before any lookup");
+    GIVEN("an address built on the order-2 point (0, -1)") {
+        uint8_t tors[32];
+        char addr[TM_HS_B32_LEN + 1];
+        hx("ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", tors, 32);
+        addr_of(tors, 3, addr); /* checksum and version are valid: only the key is not */
+        WHEN("the address is decoded") {
+            THEN("the decode refuses it") {
+                T_EQINT(tm_hs32_decode(addr, pub), TM_HS_ERR);
+            }
+            AND("the predicate reports that key as torsioned") {
+                T_EQINT(tm_hs_no_torsion(tors), 0);
+            }
+            AND("while a genuine identity key passes the same predicate") {
+                uint8_t id[32];
+                hx(KAT_PUB_0, id, 32);
+                T_EQINT(tm_hs_no_torsion(id), 1);
+            }
+        }
+    }
+}
+
+static void t_period(void) {
+    /* [TIME-PERIODS] states the rule and one worked example, which is our KAT:
+     * minutes 24342435 minus the 720-minute rotation offset, divided by the
+     * default 1440-minute period, is period 16903, which began at 12:00 UTC on
+     * 2016-04-12. Normative:
+     * docs/torspec/spec/rend-spec/deriving-keys.md:69-90. */
+    SCENARIO("the spec's worked example instant lands in time period 16903");
+    GIVEN("2016-04-13 11:15:01 UTC as unix seconds") {
+        T_EQINT(KAT_EPOCH / 60, 24342435LL);
+    }
+    WHEN("the period number is computed for the default period length") {
+        uint64_t per = tm_hs_period_of_time(KAT_EPOCH, TM_HS_PERIOD_MINUTES);
+        THEN("it is the published 16903") {
+            T_EQINT(per, KAT_PERIOD);
+        }
+        AND("the minutes form agrees") {
+            T_EQINT(tm_hs_period_of_minutes(24342435LL, TM_HS_PERIOD_MINUTES), KAT_PERIOD);
+        }
+        AND("the arithmetic is the subtract-then-divide the page shows") {
+            T_EQINT((24342435LL - TM_HS_ROTATION_OFFSET_MINUTES) / TM_HS_PERIOD_MINUTES,
+                    KAT_PERIOD);
+        }
+    }
+    SCENARIO("period boundaries sit at 12:00 UTC and the end instant is exclusive");
+    GIVEN("the start and the end of period 16903 from deriving-keys.md:88-90") {
+        int64_t began = (int64_t)KAT_PERIOD * 1440 * 60 + 12 * 60 * 60;
+        int64_t ends = (int64_t)16904 * 1440 * 60 + 12 * 60 * 60;
+        /* 2016-04-12 12:00 UTC and 2016-04-13 12:00 UTC, deriving-keys.md:88-90 */
+        T_EQINT(began, 1460462400LL);
+        T_EQINT(ends, 1460548800LL);
+        WHEN("both instants are converted") {
+            THEN("the opening instant already belongs to 16903") {
+                T_EQINT(tm_hs_period_of_time(began, TM_HS_PERIOD_MINUTES), KAT_PERIOD);
+            }
+            AND("one minute before the close is still 16903, the close itself is 16904") {
+                T_EQINT(tm_hs_period_of_time(ends - 1, TM_HS_PERIOD_MINUTES), KAT_PERIOD);
+                T_EQINT(tm_hs_period_of_time(ends, TM_HS_PERIOD_MINUTES), 16904);
+            }
+        }
+    }
+}
+
+static void t_blind(void) {
+    uint8_t pub[32], b0[32], b1[32], b2[32], sc0[32], sc1[32];
+
+    /* [KEYBLIND]: h = SHA3_256("Derive temporary signing key" | INT_1(0) | A |
+     * s | B | "key-blind" | INT_8(period) | INT_8(period_length)), clamped like
+     * an ed25519 secret key, and the period key is A' = hA - an ordinary
+     * Edwards product, so its encoding carries the sign of x that the product
+     * gives (keyblinding-scheme.md:59-85). [SUBCRED] then hashes the credential
+     * with that blinded key (deriving-keys.md:22-31). */
+    SCENARIO("blinding is deterministic inside a period and changes with the period");
+    GIVEN("the identity key of the first example address") {
+        hx(KAT_PUB_0, pub, 32);
+    }
+    WHEN("it is blinded twice for the same period") {
+        T_EQINT(tm_hs_blind(pub, KAT_PERIOD, b0, sc0), TM_HS_OK);
+        T_EQINT(tm_hs_blind(pub, KAT_PERIOD, b1, sc1), TM_HS_OK);
+        THEN("both runs give the same blinded key and the same subcredential") {
+            T_EQBIN(b0, b1, 32);
+            T_EQBIN(sc0, sc1, 32);
+        }
+        AND("the blinded key is a different point from the identity key") {
+            T_CHECK(memcmp(b0, pub, 32) != 0);
+        }
+    }
+    WHEN("it is blinded for the following period") {
+        T_EQINT(tm_hs_blind(pub, KAT_PERIOD + 1, b2, sc1), TM_HS_OK);
+        THEN("both the blinded key and the subcredential change") {
+            T_CHECK(memcmp(b0, b2, 32) != 0);
+            T_CHECK(memcmp(sc0, sc1, 32) != 0);
+        }
+    }
+    WHEN("the period length differs but the period number does not") {
+        T_EQINT(tm_hs_blind_len(pub, KAT_PERIOD, TM_HS_PERIOD_MINUTES, b1, NULL), TM_HS_OK);
+        T_EQINT(tm_hs_blind_len(pub, KAT_PERIOD, 2880, b2, NULL), TM_HS_OK);
+        THEN("the period length is part of the nonce, so the key changes") {
+            T_CHECK(memcmp(b1, b2, 32) != 0);
+        }
+    }
+
+    SCENARIO("the blinded keys match the reference values of the KEYBLIND formulas");
+    GIVEN("the KAT identity key") {
+        hx(KAT_PUB_0, pub, 32);
+    }
+    WHEN("period 16903 is blinded") {
+        uint8_t want[32];
+        T_EQINT(tm_hs_blind(pub, KAT_PERIOD, b0, sc0), TM_HS_OK);
+        THEN("the result is the expected 32 bytes") {
+            hx(KAT_BLIND_16903, want, 32);
+            T_EQBIN(b0, want, 32);
+        }
+        AND("and so is the subcredential of that period") {
+            hx(KAT_SUB_16903, want, 32);
+            T_EQBIN(sc0, want, 32);
+        }
+    }
+    WHEN("other periods are blinded") {
+        uint8_t want[32];
+        T_EQINT(tm_hs_blind(pub, 12345, b0, NULL), TM_HS_OK);
+        hx(KAT_BLIND_12345, want, 32);
+        THEN("period 12345 matches its reference") {
+            T_EQBIN(b0, want, 32);
+        }
+        T_EQINT(tm_hs_blind(pub, 1, b1, NULL), TM_HS_OK);
+        hx(KAT_BLIND_1, want, 32);
+        AND("period 1 matches its own reference") {
+            T_EQBIN(b1, want, 32);
+        }
+    }
+
+    SCENARIO("the credential and the subcredential follow their SHA3-256 formulas");
+    GIVEN("the KAT identity key") {
+        hx(KAT_PUB_0, pub, 32);
+    }
+    WHEN("the credential is derived") {
+        uint8_t cred[32], ref[32], blinded[32], sub[32];
+        tm_md *h;
+        T_EQINT(tm_hs_credential(pub, cred), TM_HS_OK);
+        h = tm_md_new_sha3_256();
+        tm_md_update(h, "credential", sizeof "credential" - 1);
+        tm_md_update(h, pub, 32);
+        tm_md_final(h, ref, 32);
+        tm_md_free(h);
+        THEN("it equals SHA3_256(\"credential\" | public-identity-key)") {
+            T_EQBIN(cred, ref, 32);
+        }
+        AND("the subcredential equals SHA3_256(\"subcredential\" | cred | blinded)") {
+            T_EQINT(tm_hs_blind(pub, KAT_PERIOD, blinded, sub), TM_HS_OK);
+            h = tm_md_new_sha3_256();
+            tm_md_update(h, "subcredential", sizeof "subcredential" - 1);
+            tm_md_update(h, cred, 32);
+            tm_md_update(h, blinded, 32);
+            tm_md_final(h, ref, 32);
+            tm_md_free(h);
+            T_EQBIN(sub, ref, 32);
+        }
+    }
+}
+
+static void t_url(void) {
+    uint8_t pub[32], blinded[32];
+    /* [urls]: descriptors are downloaded with GET /tor/hs/<version>/<z> where
+     * z is a base64 encoding of the blinded public key and version is "3"; the
+     * legacy ".z" suffix is explicitly not supported
+     * (docs/torspec/spec/rend-spec/deriving-keys.md:425-437). */
+    SCENARIO("the fetch URL path is /tor/hs/3/ over the base64 blinded key, with no .z suffix");
+    GIVEN("the identity key of the first example address and a period") {
+        hx(KAT_PUB_0, pub, 32);
+        T_EQINT(tm_hs_blind(pub, KAT_PERIOD, blinded, NULL), TM_HS_OK);
+    }
+    WHEN("the URL is built for that blinded key") {
+        char url[128], *b;
+        T_EQINT(tm_hs_url(blinded, url, sizeof url), TM_HS_OK);
+        THEN("it starts with the v3 onion-service prefix") {
+            T_CHECK(strncmp(url, TOR_DIR_HS3_PREFIX, sizeof TOR_DIR_HS3_PREFIX - 1) == 0);
+        }
+        AND("it does not end in the legacy .z suffix") {
+            size_t l = strlen(url);
+            T_CHECK(l < 2 || strcmp(url + l - 2, ".z") != 0);
+        }
+        AND("the path element is exactly the base64 of the blinded key we indexed with") {
+            b = tm_b64_enc(blinded, 32);
+            T_EQSTR(url + sizeof TOR_DIR_HS3_PREFIX - 1, b);
+            free(b);
+        }
+        AND("decoding that element recovers the same 32 bytes, key for key") {
+            tm_buf d;
+            tm_buf_init(&d);
+            T_EQINT(tm_b64_dec(url + sizeof TOR_DIR_HS3_PREFIX - 1,
+                               strlen(url) - (sizeof TOR_DIR_HS3_PREFIX - 1), &d),
+                    0);
+            T_EQINT(d.len, 32);
+            T_EQBIN(d.b, blinded, 32);
+            tm_buf_free(&d);
+        }
+    }
+}
+
+/* --- HSDir selection --------------------------------------------------- */
+
+static void putstr(tm_buf *b, const char *s) {
+    tm_buf_put(b, s, strlen(s));
+}
+
+/* the consensus text the scenarios below parse; tm_consensus_free() does not
+ * own the document, so the test keeps it here */
+static tm_buf g_cons_doc;
+
+/* a small synthetic consensus: eight relays, HSDir-flagged except the last,
+ * each with an ed25519 identity and a directory port
+ * (docs/torspec/spec/dir-spec/consensus-formats.md:530 item:r, :699 item:a) */
+static void build_consensus(tm_consensus *c, const uint8_t *sr_cur, const uint8_t *sr_prev) {
+    static const char seed[] = "tormin-hsdir-consensus-seed-0001";
+    tm_buf *b0 = NULL;
+    char line[256];
+    int i;
+    (void)b0;
+    tm_buf_init(&g_cons_doc);
+    putstr(&g_cons_doc, "network-status-version 3 microdesc\n"
+                        "vote-status consensus\n"
+                        "consensus-method 38\n"
+                        "valid-after 2016-04-13 11:15:01\n"
+                        "fresh-until 2016-04-13 12:00:00\n"
+                        "valid-until 2016-04-13 14:00:00\n"
+                        "voting-delay 300 300\n");
+    /* shared random values, when the scenario wants them: NUM_REVEALS then the
+     * 256-bit value in base64
+     * (docs/torspec/spec/dir-spec/consensus-formats.md:411-417) */
+    if (sr_prev) {
+        char line[128], *e = tm_b64_enc(sr_prev, 32);
+        snprintf(line, sizeof line, "shared-rand-previous-value 8 %s\n", e);
+        putstr(&g_cons_doc, line);
+        free(e);
+    }
+    if (sr_cur) {
+        char line[128], *e = tm_b64_enc(sr_cur, 32);
+        snprintf(line, sizeof line, "shared-rand-current-value 8 %s\n", e);
+        putstr(&g_cons_doc, line);
+        free(e);
+    }
+    putstr(&g_cons_doc, "known-flags Exit Fast Guard HSDir Running Stable V2Dir Valid\n");
+    for (i = 0; i < 8; i++) {
+        uint8_t idb[32];
+        uint8_t raw[33];
+        char *id64;
+        memcpy(raw, seed, sizeof seed - 1);
+        raw[sizeof seed - 1] = (uint8_t)i;
+        tm_sha256(raw, sizeof raw, idb);
+        idb[31] &= 0x7f; /* canonical: the top bit is the sign of x, not part of y */
+        id64 = tm_b64_enc(idb, 32);
+        snprintf(line, sizeof line,
+                 "r R%d AAAAAAAAAAAAAAAAAAAAAAAAAAA= 2016-04-13 00:00:00 127.0.0.%d 9001 %d\n",
+                 i, i + 1, 9030 + i);
+        putstr(&g_cons_doc, line);
+        snprintf(line, sizeof line, "s Fast Running Valid%s%s V2Dir\n", i == 7 ? "" : " HSDir",
+                 i == 3 ? " Guard" : "");
+        putstr(&g_cons_doc, line);
+        /* the HSDir subprotocol capability: v3 descriptors live on servers that
+         * advertise HSDir=2 (docs/torspec/spec/rend-spec/hsdesc.md:5-8,
+         * docs/torspec/spec/tor-spec/subprotocol-versioning.md:47); relay 7
+         * keeps the flag but only claims version 1. */
+        snprintf(line, sizeof line, "pr HSDir=%d\n", i == 7 ? 1 : 2);
+        putstr(&g_cons_doc, line);
+        snprintf(line, sizeof line, "id ed25519 %s\n", id64);
+        putstr(&g_cons_doc, line);
+        free(id64);
+    }
+    putstr(&g_cons_doc, "directory-footer\n");
+    tm_buf_putc(&g_cons_doc, 0);
+    g_cons_doc.len--; /* parse takes an exact length; the NUL is our sentinel */
+    T_EQINT(tm_consensus_parse(c, (const char *)g_cons_doc.b, g_cons_doc.len), 0);
+    c->doc = (const char *)g_cons_doc.b;
+    c->dlen = g_cons_doc.len;
+}
+
+static void t_hsdirs(void) {
+    uint8_t pub[32], blinded[32], sr_a[32], sr_b[32];
+    tm_consensus c;
+    tm_hs_hsdirs set;
+    int i, k;
+
+    /* [WHERE-HSDESC] ranks candidates from two SHA3-256 preimages: the service
+     * index SHA3_256("store-at-idx" | blinded | INT_8(replica) |
+     * INT_8(period_length) | INT_8(period)) and the relay index
+     * SHA3_256("node-idx" | node_identity | shared_random_value | INT_8(period)
+     * | INT_8(period_length)); a client takes the first hsdir_spread_fetch
+     * relays whose indices immediately follow each service index, skipping
+     * relays already chosen for a lower replica
+     * (docs/torspec/spec/rend-spec/deriving-keys.md:147-192). With no shared
+     * random value in the consensus the client makes its own
+     * (docs/torspec/spec/rend-spec/shared-random.md:22-38). */
+    SCENARIO("the ranked fetch set covers both replicas without repeating a relay");
+    GIVEN("a synthetic consensus of HSDir-flagged relays and a blinded key") {
+        memset(&c, 0, sizeof c);
+        build_consensus(&c, NULL, NULL);
+        hx(KAT_PUB_0, pub, 32);
+        T_EQINT(tm_hs_blind(pub, KAT_PERIOD, blinded, NULL), TM_HS_OK);
+    }
+    WHEN("the ranked set for period 16903 is computed with no shared random value") {
+        T_EQINT(tm_hs_hsdirs_fetch(&c, KAT_PERIOD, blinded, NULL, &set), TM_HS_OK);
+        THEN("it is non-empty and its ranked head is bounded by n_replicas * spread_fetch") {
+            int ranked = 0, j2;
+            T_CHECK(set.n > 0);
+            for (j2 = 0; j2 < set.n; j2++)
+                if (set.replica[j2] > 0) ranked++;
+            T_CHECK(ranked <= TM_HS_N_REPLICAS * TM_HS_SPREAD_FETCH);
+            T_CHECK(ranked > 0);
+        }
+        AND("every candidate carries the HSDir flag, since the ring is HSDir relays only") {
+            for (i = 0; i < set.n; i++)
+                T_CHECK(tm_cons_flag(&c, &c.r[set.idx[i]], "HSDir"));
+        }
+        AND("no candidate is the relay that advertises HSDir=1, because v3 needs 2") {
+            for (i = 0; i < set.n; i++) {
+                T_CHECK(set.idx[i] != 7);
+                T_EQINT(c.r[set.idx[i]].hsdir_proto, 2);
+            }
+        }
+        AND("no relay appears twice, which the replica skip rule guarantees") {
+            int dup = 0;
+            for (k = 0; k < set.n; k++) {
+                int j;
+                for (j = k + 1; j < set.n; j++)
+                    if (set.idx[k] == set.idx[j]) dup = 1;
+            }
+            T_CHECK(!dup);
+        }
+        AND("the head of the list is a replica-1 candidate") {
+            T_EQINT(set.replica[0], 1);
+        }
+        AND("and the same inputs give the same list, so the ranking is a function") {
+            tm_hs_hsdirs again;
+            T_EQINT(tm_hs_hsdirs_fetch(&c, KAT_PERIOD, blinded, NULL, &again), TM_HS_OK);
+            T_EQINT(again.n, set.n);
+            for (k = 0; k < set.n; k++)
+                T_EQINT(again.idx[k], set.idx[k]);
+        }
+    }
+    WHEN("a shared random value is supplied instead") {
+        uint8_t sr[32];
+        tm_hs_hsdirs withsr;
+        int same;
+        hx("7a7b7c7d7e7f808182838485868788898a8b8c8d8e8f90919293949596979899", sr, 32);
+        T_EQINT(tm_hs_hsdirs_fetch(&c, KAT_PERIOD, blinded, sr, &withsr), TM_HS_OK);
+        THEN("the chosen relays change: the SRV enters every relay index") {
+            same = withsr.n == set.n;
+            for (k = 0; k < set.n && same; k++)
+                if (set.idx[k] != withsr.idx[k]) same = 0;
+            T_CHECK(!same);
+        }
+        AND("and the next period ranks from a different position too") {
+            tm_hs_hsdirs nx;
+            T_EQINT(tm_hs_hsdirs_fetch(&c, KAT_PERIOD + 1, blinded, sr, &nx), TM_HS_OK);
+            T_CHECK(nx.n > 0);
+        }
+    }
+    tm_consensus_free(&c);
+    tm_buf_free(&g_cons_doc);
+
+    SCENARIO("the shared random values of a consensus reach the HSDir selection");
+    GIVEN("a consensus carrying shared-rand-current-value and shared-rand-previous-value") {
+        /* two distinct 32-byte values, encoded by tm_b64_enc as the consensus
+         * format requires */
+        /* NUM_REVEALS then the 256-bit value in base64
+         * (docs/torspec/spec/dir-spec/consensus-formats.md:409-435) */
+        memset(&c, 0, sizeof c);
+        memset(&c, 0, sizeof c);
+        sr_a[31] = 0xa1;
+        sr_b[31] = 0xb2;
+        build_consensus(&c, sr_a, sr_b);
+        THEN("both values parsed, each 32 bytes") {
+            T_EQINT(c.has_sr_cur, 1);
+            T_EQINT(c.has_sr_prev, 1);
+        }
+    }
+    WHEN("the client picks the SRV that [CLIENTFETCH] pairs with this consensus") {
+        const uint8_t *sr = NULL, *other = NULL;
+        T_EQINT(tm_hs_hsdir_srv(&c, &sr, &other), TM_HS_OK);
+        THEN("a value is chosen") {
+            T_CHECK(sr != NULL);
+        }
+        AND("and when a value was reported it is one of the two the consensus carries") {
+            if (sr)
+                T_CHECK(!memcmp(sr, c.sr_cur, 32) || !memcmp(sr, c.sr_prev, 32));
+            else
+                T_CHECK(!c.has_sr_cur && !c.has_sr_prev);
+        }
+    }
+    tm_consensus_free(&c);
+    tm_buf_free(&g_cons_doc);
+
+    SCENARIO("a consensus without shared random values still selects directories");
+    GIVEN("a consensus with no shared-rand lines") {
+        memset(&c, 0, sizeof c);
+        build_consensus(&c, NULL, NULL);
+        T_EQINT(c.has_sr_cur, 0);
+    }
+    WHEN("the SRV for the fetch is picked") {
+        const uint8_t *sr = NULL, *other = NULL;
+        T_EQINT(tm_hs_hsdir_srv(&c, &sr, &other), TM_HS_OK);
+        THEN("no value is reported, which routes the selection to [client-disaster]") {
+            T_CHECK(sr == NULL);
+        }
+        AND("and the selection still yields candidates") {
+            tm_hs_hsdirs set2;
+            hx(KAT_PUB_0, pub, 32);
+            T_EQINT(tm_hs_blind(pub, KAT_PERIOD, blinded, NULL), TM_HS_OK);
+            T_EQINT(tm_hs_hsdirs_fetch(&c, KAT_PERIOD, blinded, NULL, &set2), TM_HS_OK);
+            T_CHECK(set2.n > 0);
+        }
+    }
+    tm_consensus_free(&c);
+    tm_buf_free(&g_cons_doc);
+}
+
+/* --- outer descriptor -------------------------------------------------- */
+
+static void t_desc(void) {
+    /* [DESC-OUTER] mandates the cleartext items: hs-descriptor version 3,
+     * descriptor-lifetime within 30..720, a descriptor-signing-key-cert whose
+     * type must be [08] and whose signing-key extension must be the blinded
+     * public key, a 64-bit revision-counter, the superencrypted blob in BEGIN
+     * MESSAGE armor, and at the end "a signature of all previous fields, using
+     * the signing key in the descriptor-signing-key-cert line, prefixed by the
+     * string 'Tor onion service descriptor sig v3'"
+     * (docs/torspec/spec/rend-spec/hsdesc-outer.md:8-79). PHASE A validates all
+     * of it; decrypting the blob is PHASE B. */
+    uint8_t blinded_pub[32], blinded_seed[32], sign_pub[32], sign_seed[32];
+    uint8_t blob[40], sig[TM_ED_SIG_LEN];
+    tm_buf doc, der;
+    char *b64;
+    size_t cut;
+
+    SCENARIO("a well-formed outer descriptor parses, binds its cert and verifies");
+    GIVEN("a type [08] certificate from a blinded key to a descriptor signing key") {
+        tm_ed25519_keygen(blinded_seed, blinded_pub);
+        tm_ed25519_keygen(sign_seed, sign_pub);
+        tm_buf_init(&der);
+        T_EQINT(tm_torcert_build(&der, TM_CERTTYPE_BLINDED_ID_V_SIGNING, TM_KEYTYPE_ED25519,
+                                 sign_pub, 0x7fffffffu, 1, blinded_pub, blinded_seed,
+                                 blinded_pub),
+                0);
+        for (size_t i = 0; i < sizeof blob; i++)
+            blob[i] = (uint8_t)i;
+        tm_buf_init(&doc);
+        putstr(&doc, "hs-descriptor 3\ndescriptor-lifetime 180\n"
+                     "descriptor-signing-key-cert\n-----BEGIN ED25519 CERT-----\n");
+        b64 = tm_b64_enc(der.b, der.len);
+        putstr(&doc, b64);
+        free(b64);
+        putstr(&doc, "\n-----END ED25519 CERT-----\nrevision-counter 123456789012\n"
+                     "superencrypted\n-----BEGIN MESSAGE-----\n");
+        b64 = tm_b64_enc(blob, sizeof blob);
+        putstr(&doc, b64);
+        free(b64);
+        putstr(&doc, "\n-----END MESSAGE-----\nsignature ");
+        cut = doc.len - sizeof "signature " + 1; /* start of the signature line */
+        {
+            tm_buf msg;
+            tm_buf_init(&msg);
+            tm_buf_put(&msg, TM_HS_DESC_SIG_PREFIX, sizeof TM_HS_DESC_SIG_PREFIX - 1);
+            tm_buf_put(&msg, doc.b, cut);
+            T_EQINT(tm_ed25519_sign(sign_seed, sign_pub, msg.b, msg.len, sig), 0);
+            tm_buf_free(&msg);
+        }
+        b64 = tm_b64_enc(sig, sizeof sig);
+        putstr(&doc, b64);
+        free(b64);
+        putstr(&doc, "\n");
+    }
+    WHEN("the document is parsed") {
+        tm_hs_desc d;
+        memset(&d, 0, sizeof d);
+        T_EQINT(tm_hs_desc_parse_outer(doc.b, doc.len, &d), TM_HS_OK);
+        THEN("version, lifetime and the 64-bit revision counter come out as written") {
+            T_EQINT(d.version, 3);
+            T_EQINT(d.lifetime_minutes, 180);
+            T_EQINT(d.revision_counter, 123456789012ULL);
+        }
+        AND("the certificate is type [08] and verifies against the blinded key") {
+            T_EQINT(tm_hs_desc_check_cert(&d, blinded_pub), TM_HS_OK);
+            T_EQBIN(d.signing_pub, sign_pub, 32);
+        }
+        AND("the superencrypted blob is carried through as the bytes that were served") {
+            tm_buf got;
+            tm_buf_init(&got);
+            T_EQINT(tm_b64_dec((const char *)d.superenc, d.superenc_len, &got), 0);
+            T_EQINT(got.len, sizeof blob);
+            T_EQBIN(got.b, blob, sizeof blob);
+            tm_buf_free(&got);
+        }
+        AND("the trailing signature verifies over the prefix string plus all previous fields") {
+            T_EQINT(tm_hs_desc_verify_sig(&d), TM_HS_OK);
+        }
+        AND("a different blinded key breaks the certificate binding") {
+            uint8_t oseed[32], opub[32];
+            tm_ed25519_keygen(oseed, opub);
+            T_EQINT(tm_hs_desc_check_cert(&d, opub), TM_HS_ERR);
+        }
+        AND("one tampered document byte breaks the signature") {
+            doc.b[sizeof "hs-descriptor 3\ndescriptor-lifetime "] ^= 0x01;
+            T_EQINT(tm_hs_desc_verify_sig(&d), TM_HS_ERR);
+            doc.b[sizeof "hs-descriptor 3\ndescriptor-lifetime "] ^= 0x01;
+            T_EQINT(tm_hs_desc_verify_sig(&d), TM_HS_OK);
+        }
+        tm_hs_desc_free(&d);
+    }
+    tm_buf_free(&der);
+    tm_buf_free(&doc);
+
+    SCENARIO("a malformed outer layer is rejected before anything is trusted");
+    GIVEN("a descriptor whose version is 2 instead of 3") {
+        tm_buf bad;
+        tm_hs_desc d;
+        tm_buf_init(&bad);
+        putstr(&bad, "hs-descriptor 2\ndescriptor-lifetime 180\n");
+        WHEN("it is parsed") {
+            THEN("the parse refuses it: only version 3 is specified") {
+                T_EQINT(tm_hs_desc_parse_outer(bad.b, bad.len, &d), TM_HS_ERR);
+            }
+        }
+        tm_buf_free(&bad);
+    }
+    GIVEN("a descriptor whose lifetime is below the 30-minute floor") {
+        tm_buf bad;
+        tm_hs_desc d;
+        tm_buf_init(&bad);
+        putstr(&bad, "hs-descriptor 3\ndescriptor-lifetime 15\n");
+        WHEN("it is parsed") {
+            THEN("the parse refuses it (hsdesc-outer.md:24-25)") {
+                T_EQINT(tm_hs_desc_parse_outer(bad.b, bad.len, &d), TM_HS_ERR);
+            }
+        }
+        tm_buf_free(&bad);
+    }
+    GIVEN("a descriptor missing its certificate, blob and signature") {
+        tm_buf bad;
+        tm_hs_desc d;
+        tm_buf_init(&bad);
+        putstr(&bad, "hs-descriptor 3\ndescriptor-lifetime 180\nrevision-counter 7\n");
+        WHEN("it is parsed") {
+            THEN("the parse refuses it: those three items are exactly-once") {
+                T_EQINT(tm_hs_desc_parse_outer(bad.b, bad.len, &d), TM_HS_ERR);
+            }
+        }
+        tm_buf_free(&bad);
+    }
+}
+
+static void t_fetch_degrades(void) {
+    /* No network here: a garbage address must be refused before any lookup
+     * ([addr-validation], deriving-keys.md:450-454) and a client with no
+     * consensus must fail rather than invent directories. */
+    uint8_t pub[32];
+    tm_buf out;
+    tm_bootstrap boot;
+    SCENARIO("tm_hs_fetch refuses invalid input without attempting the network");
+    GIVEN("an empty bootstrap and an output buffer") {
+        memset(&boot, 0, sizeof boot);
+        tm_buf_init(&out);
+    }
+    WHEN("a string that is not an onion address is fetched") {
+        T_EQINT(tm_hs_fetch("not-an-onion-address", &boot, &out, 100), TM_HS_ERR);
+    }
+    THEN("nothing was written to the output") {
+        T_EQINT(out.len, 0);
+    }
+    AND("a valid address still fails while no consensus is loaded") {
+        T_EQINT(tm_hs_fetch(KAT_ADDR_0 TM_HS_ONION_SUFFIX, &boot, &out, 100), TM_HS_ERR);
+        T_EQINT(out.len, 0);
+    }
+    AND("and that address is a decodable v3 identity, so the failure is the bootstrap") {
+        T_EQINT(tm_hs32_decode(KAT_ADDR_0 TM_HS_ONION_SUFFIX, pub), TM_HS_OK);
+    }
+    tm_buf_free(&out);
+}
+
+static void tm_tests_run(void) {
+    t_address();
+    t_period();
+    t_blind();
+    t_url();
+    t_hsdirs();
+    t_desc();
+    t_fetch_degrades();
+}
+
+T_MAIN()

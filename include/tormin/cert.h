@@ -11,6 +11,10 @@
 #define TM_CERTTYPE_SIGNING_V_TLS_CERT 0x05
 #define TM_CERTTYPE_SIGNING_V_LINK_AUTH 0x06
 #define TM_CERTTYPE_RSA_ID_V_IDENTITY 0x07
+/* v3 onion service descriptor signing-key cross-certificate: the type the
+ * outer wrapper mandates (docs/torspec/spec/rend-spec/hsdesc-outer.md:37,
+ * docs/torspec/spec/cert-spec.md:186 [08] BLINDED_ID_V_SIGNING) */
+#define TM_CERTTYPE_BLINDED_ID_V_SIGNING 0x08
 /* CERT_KEY_TYPE */
 #define TM_KEYTYPE_ED25519 0x01
 #define TM_KEYTYPE_SHA256_X509 0x03

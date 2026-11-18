@@ -27,6 +27,7 @@ for corner-case rationale.
 | teardown paths | torspec/spec/tor-spec/tearing-down-circuits.md | reason NONE on client destroy (side-channel rule) |
 | authcerts.c | torspec/spec/dir-spec/general-use-http-urls.md, torspec/spec/dir-spec/creating-key-certificates.md | authorities, keys/all union (ADR-005) |
 | consensus.c | torspec/spec/dir-spec/consensus-formats.md, torspec/spec/dir-spec/computing-consensus.md, torspec/spec/dir-spec/netdoc.md | parse + raw-digest RSA quorum (ADR-004) |
+| rend.c, rend.h | torspec/spec/rend-spec/encoding-onion-addresses.md, torspec/spec/rend-spec/deriving-keys.md, torspec/spec/rend-spec/keyblinding-scheme.md, torspec/spec/rend-spec/hsdesc-outer.md, torspec/spec/rend-spec/shared-random.md | v3 onion services PHASE A: address codec + torsion check, KEYBLIND blinding and subcredential, TIME-PERIODS, WHERE-HSDESC ranking, /tor/hs/3/<z> fetch, DESC-OUTER validation. Descriptor decryption is PHASE B. |
 | microdesc.c | torspec/spec/dir-spec/computing-microdescriptors.md, torspec/spec/dir-spec/general-use-http-urls.md | batching/sorting/digest-verify (ADR-008) |
 | dirhttp.c, net.c | torspec/spec/dir-spec/client-operation.md | HTTP/1.0 GET+Host; HTTPS mirrors |
 | bootstrap.c, cache.c | torspec/spec/dir-spec/client-operation.md, torspec/spec/dir-spec/directory-cache-operation.md | fetch order and caching |

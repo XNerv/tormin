@@ -16,9 +16,11 @@ typedef struct {
     int has_ed;
     char address[64];
     uint16_t orport;
+    uint16_t dirport;    /* r-line DirPort; 0 = no directory port (item:r) */
     uint8_t mdigest[32]; /* m-line: SHA-256 digest of the microdescriptor */
     uint64_t bw;         /* w-line, Kbit/s (0 = unknown) */
     uint64_t flagbits;   /* positional mask from known-flags */
+    uint8_t hsdir_proto; /* pr line: highest HSDir subprotocol advertised, 0 = none */
     tm_port_range *accept;
     size_t n_accept;
     tm_port_range *reject;
@@ -29,6 +31,17 @@ typedef struct {
 typedef struct {
     int method;
     int64_t valid_after, fresh_until, valid_until; /* unix UTC */
+    /* shared random values: "shared-rand-previous-value" and
+     * "shared-rand-current-value" of the preamble (NUM_REVEALS then the 256-bit
+     * value in base64), docs/torspec/spec/dir-spec/consensus-formats.md:409-435
+     * and docs/torspec/spec/rend-spec/shared-random.md:13-18. has_sr_* is 0
+     * when the line is absent or undecodable: the onion-service HSDir
+     * selection then falls back to the SR-less client rule
+     * (docs/torspec/spec/rend-spec/shared-random.md:22-38). */
+    uint8_t sr_cur[32];
+    int has_sr_cur;
+    uint8_t sr_prev[32];
+    int has_sr_prev;
     char known_flags[512];
     const char *flag_names[64];
     int n_flags;
