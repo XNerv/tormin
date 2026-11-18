@@ -17,6 +17,7 @@ spec: https://spec.torproject.org/ (repo mirror: spec/).
 | circuit.c | routing-relay-cells, setting-circuit-keys | rolling keystream per layer (ADR-007), chained digests |
 | channel.c + tls.c | negotiating-channels | client never authenticates; NETINFO other_addr (ADR-001) |
 | directory stack | dir-spec | bootstrap.c sequencing, cache.c state, authcerts/consensus/microdesc fetch+verify (ADRs 005/008) |
+| policy.c | docs/torspec/spec/dir-spec/computing-microdescriptors.md#item:p + server-descriptor-format.md#item:accept | compact summary + ordered exact rules, fail-closed (ADR-011) |
 | pathsel.c | path-spec (subset) | flags, /16, BadExit excluded, bandwidth weights simplified |
 | build.c | creating-circuits, relay-early | CREATE2 + EXTEND2 x2 in RELAY_EARLY |
 | client.c | opening/closing-streams, flow-control, remote-hostname-lookup | 1-byte END (ADR-009); legacy windows with v1 SENDME support |

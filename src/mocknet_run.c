@@ -15,6 +15,7 @@
 #include "tormin/channel.h"
 #include "tormin/circuit.h"
 #include "tormin/relaymsg.h"
+#include "tormin/policy.h"
 #include "tormin/ntor.h"
 #include "tormin/cert.h"
 #include "tormin/crypto.h"
@@ -72,6 +73,7 @@ struct m_relay {
     mchan chans[MR_CHANS];
     mcirc circs[MR_CIRCS];
     mstream streams[MR_STREAMS];
+    tm_policy exit_pol; /* its own summary + an explicit accept for local test services */
     HANDLE thread;
     volatile int stop;
 };
@@ -345,6 +347,15 @@ static int handle_relay_recognized(mcirc *K, const uint8_t *body) {
                 }
                 memcpy(&sa.sin_addr, he->h_addr, 4);
             }
+            /* exits enforce their own policy and answer REASON_EXITPOLICY
+             * (docs/torspec/spec/tor-spec/opening-streams.md#opening-streams,
+             * closing-streams reason table) */
+            if (!tm_policy_allow4(&R->exit_pol, ntohl(sa.sin_addr.s_addr), port)) {
+                uint8_t rsn = TM_END_REASON_EXITPOLICY;
+                send_back_up(K, TM_RELAY_END, sid, &rsn, 1, 1);
+                st->used = 0;
+                return 0;
+            }
             st->sock = socket(AF_INET, SOCK_STREAM, 0);
             u_long nb = 1;
             ioctlsocket(st->sock, FIONBIO, &nb);
@@ -614,6 +625,11 @@ static m_relay *relay_init(m_relay *R, int idx, mocknet_material *mm, uint16_t p
     R->idx = idx;
     R->mm = mm;
     R->keys = &mm->r[idx];
+    tm_policy_init(&R->exit_pol);
+    /* mirror the published summary, plus relay-"config" acceptance of the
+     * loopback echo this mock hosts (a real operator sets such rules) */
+    tm_policy_add(&R->exit_pol, 1, "127.0.0.1:1-65535");
+    tm_policy_add(&R->exit_pol, 1, MOCK_MD_ACCEPT);
     uint16_t gotp = 0;
     R->listen = tm_listen("127.0.0.1", port, &gotp);
     R->keys->orport = gotp ? gotp : port;
@@ -829,6 +845,7 @@ void tm_mocknet_stop(tm_mocknet *m) {
     WaitForSingleObject(m->echo_thread, MOCK_JOIN_MS);
     CloseHandle(m->echo_thread);
     for (int i = 0; i < m->n_relays; i++) {
+        tm_policy_free(&m->relays[i].exit_pol);
         for (int k = 0; k < MR_CHANS; k++)
             chan_free(&m->relays[i].chans[k]);
         for (int k = 0; k < MR_CIRCS; k++)

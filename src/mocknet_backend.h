@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <openssl/rsa.h>
 
+#define MOCK_MD_ACCEPT "80,443,1024-65535" /* the one p-line every mock md carries */
 #define MOCK_MAX_RELAYS 8
 
 typedef struct {

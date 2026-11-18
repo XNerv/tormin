@@ -3,6 +3,7 @@
 #define TORMIN_MICRODESC_H
 #include <stdint.h>
 #include "tormin/util.h"
+#include "tormin/policy.h"
 
 typedef struct {
     uint8_t ntor_onion[32];
@@ -11,6 +12,8 @@ typedef struct {
     int has_ed;
     uint8_t rsa_id_digest[20];
     int has_rsa_digest; /* id rsa1024 = SHA1(DER(K_rsa)) */
+    /* full policy engine (document order of p-lines) */
+    tm_policy pol;
     tm_port_range *accept;
     size_t n_accept;
     tm_port_range *reject;

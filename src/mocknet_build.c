@@ -116,7 +116,7 @@ size_t mocknet_microdesc(const mock_relay_keys *r, char *out, size_t cap, uint8_
     b64_nopad(&b, r->id_pub, 32);
     tm_buf_put(&b, "\n" TOR_MD_ID_RSA1024, sizeof("\n" TOR_MD_ID_RSA1024) - 1);
     b64_nopad(&b, r->rsa_digest, 20);
-    PUT(&b, "\np accept 1-65535\n");
+    PUT(&b, "\np accept " MOCK_MD_ACCEPT "\n"); /* item:p: exactly one, ports only */
     if (b.len + 1 > cap) {
         tm_buf_free(&b);
         return 0;

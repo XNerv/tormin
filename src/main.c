@@ -6,6 +6,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <stdio.h>
+#include <crtdbg.h>
 #include <stdlib.h>
 #include <string.h>
 #include "tormin/util.h"
@@ -80,7 +81,15 @@ static int fetch_via_tor(tm_client *cl, const char *host, uint16_t port, const c
     return 0;
 }
 
+static void tm_nocrashui(void) {
+#if defined(_MSC_VER)
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    _set_abort_behavior(0, _WRITE_ABORT_MSG);
+#endif
+}
+
 int main(int argc, char **argv) {
+    tm_nocrashui();
     const char *socks_ep = NULL, *fetch_url = NULL, *resolve_host = NULL;
     int build_only = 0, timeout = CLI_DEFAULT_TIMEOUT_MS;
     tm_log_level = 2;

@@ -9,6 +9,7 @@
 #include "tormin/proto.h"
 
 void tm_microdesc_free(tm_microdesc *md) {
+    tm_policy_free(&md->pol);
     free(md->accept);
     free(md->reject);
     free(md->raw); /* owned: allocated by the fetch paths */
@@ -51,6 +52,7 @@ int tm_microdesc_parse(tm_microdesc *md, const char *doc, size_t len) {
             }
             tm_buf_free(&d);
         } else if (ll >= 9 && !strncmp(p, TOR_MD_P_ACCEPT, 9)) {
+            tm_policy_add(&md->pol, 1, p + 9); /* full-engine view (policy.h) */
             tm_port_range *prs;
             size_t np;
             if (!tm_parse_portlist(p + 9, &prs, &np)) {
@@ -66,6 +68,8 @@ int tm_microdesc_parse(tm_microdesc *md, const char *doc, size_t len) {
                 free(prs);
             }
         } else if (ll >= 9 && !strncmp(p, TOR_MD_P_REJECT, 9)) {
+            if (tm_policy_add(&md->pol, 0, p + 9))
+                md->pol.n = 0, md->pol.saw_any = 1, md->pol.mode = 0; /* fail closed */
             tm_port_range *prs;
             size_t np;
             if (!tm_parse_portlist(p + 9, &prs, &np)) {

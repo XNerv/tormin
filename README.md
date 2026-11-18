@@ -16,6 +16,13 @@ the real network.
     scripts\run_live.ps1              :: live network scenario (needs internet)
     scripts\ci.ps1                    :: build + unit + integ + static gates
 
+## Troubleshooting
+
+If an incremental build prints "ninja: no work to do" yet you changed a
+header, the dependency cache lied (observed with this toolchain): delete
+build/CMakeFiles and run scripts\build.cmd again. Symptom otherwise:
+mixed-ABI binaries that crash with CRT heap-corruption reports.
+
 ## Use
 
     build\tormin.exe --socks 127.0.0.1:9150      :: serve SOCKS5 (curl -x, apps)

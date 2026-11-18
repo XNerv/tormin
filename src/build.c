@@ -171,8 +171,10 @@ int tm_client_build(tm_client *c, uint16_t want_port, int timeout_ms) {
             int tc = -1;
             for (int t = 0; t < nc && tc < 0; t++) {
                 if (!ms[t].has_ntor || !ms[t].has_ed) continue;
-                if (role == 2 && ms[t].n_accept &&
-                    !tm_portlist_allows(ms[t].accept, ms[t].n_accept, want_port))
+                /* exit eligibility via the full policy engine (policy.h): the
+                 * wanted port must be open for some public address */
+                if (role == 2 && ms[t].pol.saw_any &&
+                    !tm_policy_allows_public_port(&ms[t].pol, want_port))
                     continue;
                 tc = t;
             }

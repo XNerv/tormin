@@ -339,7 +339,24 @@ tm_stream *tm_stream_open(tm_client *c, const char *host, uint16_t port, int tim
     }
     tm_buf_put(&b, ap, (size_t)al);
     tm_buf_putc(&b, 0); /* FLAGS absent (== 0) -> omitted */
+    /* Client-side guess from the exit's port SUMMARY only: the spec says
+     * clients "can only guess whether a relay accepts their request, try
+     * the BEGIN, and might get end-reason-exit-policy" (item:p:approximate
+     * in docs/torspec/spec/dir-spec/computing-microdescriptors.md). If the
+     * wanted port is not summarized as open, skip the round-trip. */
     int nops = tm_circuit_nops(c->circ);
+    {
+        int ex = nops - 1;
+        if (ex >= 0 && ex < 3 && c->md[ex].pol.saw_any &&
+            !tm_policy_allows_public_port(&c->md[ex].pol, port)) {
+            s->end_reason = TM_END_REASON_EXITPOLICY;
+            tm_log(TM_LOG_D, "exit %s summary does not list port %u",
+                   c->hops[ex] ? c->hops[ex]->nick : "?", (unsigned)port);
+            tm_buf_free(&b);
+            tm_stream_close(s);
+            return NULL;
+        }
+    }
     if (send_relay(c, TM_RELAY_BEGIN, nops, s->sid, b.b, b.len, 0)) {
         tm_buf_free(&b);
         tm_stream_close(s);

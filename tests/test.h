@@ -53,6 +53,24 @@ static void tm_step(const char *kind, const char *text) {
 
 #define T_REPORT() do {     printf("%s: %d checks, %d failures%s\n",         tm_t_fails ? "FAILED" : (tm_t_skipped ? "PASSED(skipped)" : "PASSED"),         tm_t_checks, tm_t_fails, tm_t_skipped ? " - scenario skipped" : "");     return tm_t_fails ? 1 : 0; } while (0)
 
+#if defined(_MSC_VER)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <crtdbg.h>
+/* never raise modal debug dialogs in automated runs */
+static void tm_nocrashui(void) {
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    _CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
+    _set_abort_behavior(0, _WRITE_ABORT_MSG);
+}
+#define TM_NOCRASHUI() tm_nocrashui()
+#else
+#define TM_NOCRASHUI() (void)0
+#endif
+
 static int tm_argc; static char **tm_argv;
 static const char *tm_fixture_dir(void) {
     static char d[1024];
@@ -61,7 +79,7 @@ static const char *tm_fixture_dir(void) {
     else strcpy(d, "tests/fixtures");
     return d;
 }
-#define T_MAIN()     int main(int argc, char **argv) { tm_argc = argc; tm_argv = argv;         tm_tests_run(); T_REPORT(); }
+#define T_MAIN()     int main(int argc, char **argv) { TM_NOCRASHUI(); tm_argc = argc; tm_argv = argv;         tm_tests_run(); T_REPORT(); }
 static char *tm_load_file(const char *dir, const char *name, size_t *len) {
     char path[1200];
     snprintf(path, sizeof path, "%s/%s", dir, name);

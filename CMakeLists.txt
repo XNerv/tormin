@@ -5,7 +5,7 @@ set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
 if (NOT WIN32)
-  message(FATAL_ERROR "tormin MVP: suporte Windows x64 neste snapshot")
+  message(FATAL_ERROR "tormin: Windows x64 support in this snapshot")
 endif()
 
 set(TM_OPENSSL_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party" CACHE PATH "")

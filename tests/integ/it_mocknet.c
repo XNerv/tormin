@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "test.h"
+#include "tormin/util.h"
 #include "tormin/mocknet.h"
 #include "tormin/bootstrap.h"
 #include "tormin/dirhttp.h"

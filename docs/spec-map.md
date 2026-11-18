@@ -30,6 +30,7 @@ for corner-case rationale.
 | microdesc.c | torspec/spec/dir-spec/computing-microdescriptors.md, torspec/spec/dir-spec/general-use-http-urls.md | batching/sorting/digest-verify (ADR-008) |
 | dirhttp.c, net.c | torspec/spec/dir-spec/client-operation.md | HTTP/1.0 GET+Host; HTTPS mirrors |
 | bootstrap.c, cache.c | torspec/spec/dir-spec/client-operation.md, torspec/spec/dir-spec/directory-cache-operation.md | fetch order and caching |
+| policy.c | torspec/spec/dir-spec/computing-microdescriptors.md, torspec/spec/dir-spec/server-descriptor-format.md#item:accept | exit summaries guessed by client, enforced by exit (ADR-011) |
 | pathsel.c | torspec/spec/path-spec/path-selection-constraints.md, torspec/spec/path-spec/detecting-route-manipulation.md, torspec/spec/guard-spec/algorithm.md | flags, /16, BadExit; simplified weighting |
 | socks.c | torspec/spec/socks-extensions.md, torspec/spec/http-connect.md | CONNECT, RESOLVE F0/F1, optimistic data |
 | main.c | — | CLI wiring only |

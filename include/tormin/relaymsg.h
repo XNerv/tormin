@@ -5,8 +5,9 @@
 #include <stddef.h>
 #include "tormin/util.h"
 
-#define TM_CIRC_WINDOW 1000 /* docs/torspec/spec/tor-spec/flow-control.md: DATA-cell windows   \
-                             */
+#define TM_CIRC_WINDOW                                                                         \
+    1000 /* docs/torspec/spec/tor-spec/flow-control.md: DATA-cell windows                      \
+          */
 #define TM_SENDME_INCR 100
 #define TM_SENDME_VER0 0
 #define TM_SENDME_VER1 1

@@ -12,3 +12,4 @@ These ADRs record protocol corner cases where the written specification is subtl
 - [ADR-008 — Microdescriptor batches: ascending unpadded-b64 URLs, concatenated responses](ADR-008-md-batching.md)
 - [ADR-009 — BEGIN/RESOLVE/RESOLVED/CONNECTED use current v3 wire formats](ADR-009-stream-formats.md)
 - [ADR-010 — Scope: client-only MVP; deferred subsystems](ADR-010-scope.md)
+- ADR-011 — Exit policy: summary guesses client-side, relay enforces
