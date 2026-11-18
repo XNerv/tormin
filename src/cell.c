@@ -24,6 +24,8 @@ int tm_cell_read(tm_buf *s, int link4, tm_cell *out) {
         out->circid = cid; out->cmd = cmd;
         tm_buf_put(&out->body, p + cidlen + 3, blen);
     } else if (cmd == TM_CMD_VERSIONS) {
+        /* VERSIONS is always sent with link-v0 framing (2-byte CircID):
+           docs/torspec/spec/tor-spec/cell-packet-format.md */
         if (avail < (size_t)(2 + 1 + 2)) return 0;   /* v0 framing: 2B circid */
         size_t blen = ((size_t)p[3] << 8) | p[4];
         need = 2 + 1 + 2 + blen;

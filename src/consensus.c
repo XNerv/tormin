@@ -110,8 +110,11 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
         const char *nl = memchr(q, '\n', (size_t)(end - q));
         size_t ll = nl ? (size_t)(nl - q) : (size_t)(end - q);
         if (ll >= 2 && q[0] == 'r' && q[1] == ' ') {
-            /* consensus-method>=27: r Name IDdigest-b64(27) YYYY-MM-DD HH:MM:SS
-               Address ORPort DirPort [V6ORPort [V6DirPort]] */
+            /* r-line (consensus-method 27+): r Name IDb64(27) YYYY-MM-DD
+               HH:MM:SS Address ORPort DirPort [V6ORPort [V6DirPort]];
+               method>=28 moved IPv6 to the a-line, so the optional V6
+               fields are parsed-then-ignored here.
+               docs/torspec/spec/dir-spec/consensus-formats.md#item:r */
             char line[160];
             size_t lcp = ll < sizeof line - 1 ? ll : sizeof line - 1;
             memcpy(line, q, lcp); line[lcp] = 0;  /* sscanf class includes \n: parse a line copy */
@@ -161,6 +164,8 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
                 while (e < ll && q[e] != ' ' && q[e] != '\r') e++;
                 tm_buf d; tm_buf_init(&d);
                 tm_b64_dec(q + s, e - s, &d);
+                /* m = unpadded base64 SHA256 of the microdescriptor:
+                   docs/torspec/spec/dir-spec/computing-consensus.md#item:md:m */
                 if (d.len == TM_SHA256_LEN) memcpy(r->mdigest, d.b, TM_SHA256_LEN);
                 else if (d.len == TM_SHA1_LEN) { /* legacy sha1 m-line: unsupported */ }
                 tm_buf_free(&d);
@@ -169,6 +174,7 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
             /* id ed25519 b64 */
             tm_cons_relay *r = cur_relay(c);
             if (r) {
+                /* id line: docs/torspec/spec/dir-spec/consensus-formats.md#item:id */
                 size_t s = 11, e = s;   /* "id ed25519 " = 11-char prefix */
                 while (e < ll && q[e] != ' ' && q[e] != '\r' && q[e] != '\n') e++;
                 tm_buf d; tm_buf_init(&d);
@@ -205,7 +211,8 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
                    !strncmp(q, TOR_ND_SIGNATURE, sizeof(TOR_ND_SIGNATURE) - 1)) {
             if (c->nsig < TOR_ND_SIGNATURES_MAX) {
             /* document hash: everything up to the FIRST occurrence of
-               the keyword "directory-signature" plus one space */
+               the keyword "directory-signature" plus one space
+               docs/torspec/spec/dir-spec/consensus-formats.md#item:directory-signature */
                 if (c->signed_prefix_len == 0)
                     c->signed_prefix_len = (size_t)(q - doc) + sizeof TOR_ND_SIGNATURE; /* kw + 1 space */
                 int sha256 = 0;
@@ -231,7 +238,8 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
                 memcpy(hx, q + s2, hlen);
                 if (tm_hex_dec(hx, 40, c->sigs[c->nsig].signing, TM_SHA1_LEN) != TM_SHA1_LEN) return -1;
                 c->sigs[c->nsig].sha256 = sha256;
-                /* the SIGNATURE object lives on the following lines */
+                /* the SIGNATURE object lives on the following lines
+                   (netdoc Object: docs/torspec/spec/dir-spec/netdoc.md) */
                 const char *cp = q + ll + 1;
                 int seen = 0;
                 tm_buf sig; tm_buf_init(&sig);
@@ -265,7 +273,8 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
 
 int tm_exit_allows(const tm_cons_relay *r, uint16_t port) {
 /* p-line policy: any match in reject denies, otherwise an accept
-   entry must cover the port (aggregated order approximation) */
+   entry must cover the port (aggregated order approximation)
+   docs/torspec/spec/dir-spec/computing-microdescriptors.md#item:p */
     if (r->n_reject && tm_portlist_allows(r->reject, r->n_reject, port)) return 0;
     if (r->n_accept) return tm_portlist_allows(r->accept, r->n_accept, port);
     return 0;
@@ -291,7 +300,8 @@ int tm_consensus_verify(tm_consensus *c, const tm_authkeys *keys) {
         if (ki < 0) continue;
         const tm_authkey *k = &keys->keys[ki];
         if (memcmp(k->sign_digest, c->sigs[i].signing, 20)) continue;
-        /* PKCS1 signature (sha1 or sha256) over the signed prefix */
+        /* PKCS1 signature (sha1 or sha256) over the signed prefix
+           docs/torspec/spec/dir-spec/netdoc.md#signing */
         int ok = c->sigs[i].sha256
             ? tm_rsa_p1_sha256_verify(k->sign_der.b, k->sign_der.len,
                                        c->doc, c->signed_prefix_len,

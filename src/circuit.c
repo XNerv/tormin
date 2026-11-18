@@ -9,7 +9,7 @@ typedef struct {
     uint8_t kb[16];           /* Kb: hop->client */
     /* AES-128-CTR per (hop,direction) is a ROLLING keystream: the IV starts
  * at zero but the counter advances 509 bytes for every cell CROSSING
- * this hop; it is NEVER reset per cell (tor-spec/preliminaries.md:
+ * this hop; it is NEVER reset per cell (docs/torspec/spec/tor-spec/preliminaries.md:
  * "with an IV of all 0 bytes" = initial IV; relay_crypto_tor1.c model).
  * A per-cell reset only coincides on the first cell of each layer, so
  * it self-tests green and fails at dest>=2 on the real network. */
@@ -18,7 +18,8 @@ typedef struct {
     tm_md  *d_send;           /* Df seed: client-side send state for this hop */
     tm_md  *d_recv;           /* Db seed: hop->client cells recognized here;
                                  * at a relay: verifying cells from the
-                                 * client actually uses d_recv_fwd (Df) */
+                                 * client actually uses d_recv_fwd (Df);
+                                 * docs/torspec/spec/tor-spec/relay-cells.md#digest-field */
     tm_md  *d_recv_fwd;       /* relay side: forward check (seeded Df) */
     tm_md  *d_bwd_send;       /* relay side: stamps replies (seeded Db) */
     uint8_t id20[20];
@@ -33,7 +34,8 @@ struct tm_circuit {
 
 static hopsec *hop_from_keys(const uint8_t keys[TM_NTOR_KEYS_LEN], hopsec *h) {
     memset(h, 0, sizeof *h);
-    /* keys layout: Df(20)|Db(20)|Kf(16)|Kb(16)|nonce(20) (ntor.h) */
+    /* keys layout: Df(20)|Db(20)|Kf(16)|Kb(16)|nonce(20) (ntor.h;
+       docs/torspec/spec/tor-spec/setting-circuit-keys.md) */
     memcpy(h->kf, keys + 40, 16);
     memcpy(h->kb, keys + 56, 16);
     h->d_send = tm_md_new_sha1();
@@ -114,7 +116,8 @@ int tm_circuit_digest_at(const tm_circuit *c, int hop, int dir, uint8_t out[20])
 void tm_circuit_set_down(tm_circuit *c, struct tm_circuit *d) { c->down = d; }
 struct tm_circuit *tm_circuit_get_down(tm_circuit *c) { return c->down; }
 
-/* stamp digest (state s) into the 509-byte body; s advances on the zeroed body */
+/* stamp digest (state s) into the 509-byte body; s advances on the
+   zeroed body: docs/torspec/spec/tor-spec/relay-cells.md#digest-field */
 static int stamp_digest(tm_md *s, uint8_t *body509) {
     memset(body509 + TM_RELAY_DIGEST_OFF, 0, 4);
     if (tm_md_update(s, body509, TM_RELAY_BODY_LEN)) return -1;
@@ -147,7 +150,8 @@ int tm_circuit_wrap(tm_circuit *c, int dest_hop, uint8_t cmd, uint16_t streamid,
     if (tm_relay_encode(body_out, cmd, streamid, data, dl)) return -1;
     uint8_t *body = body_out->b + before;      /* 509 bytes start here */
     if (stamp_digest(c->hops[dest_hop - 1].d_send, body)) return -1;
-    /* layers: Kf_dest ... Kf_1 (apply in dest->1 order) */
+    /* layers: Kf_dest ... Kf_1 (apply in dest->1 order);
+     * docs/torspec/spec/tor-spec/routing-relay-cells.md#routing-relay-cells */
     for (int i = dest_hop; i >= 1; i--)
         if (tm_aes_ctr_crypt(c->hops[i - 1].f_s, body, TM_RELAY_BODY_LEN, body)) return -1;
     return 0;
@@ -181,7 +185,8 @@ int tm_circuit_relay_recv_fwd(tm_circuit *c, uint8_t *body, size_t len,
                               uint8_t *plain_out, int *recognized) {
     if (len != TM_RELAY_BODY_LEN) return -1;
     *recognized = 0;
-    /* strip Kf_self (the outer layer the client put on for us) */
+    /* strip Kf_self (the outer layer the client put on for us);
+       docs/torspec/spec/tor-spec/routing-relay-cells.md */
     if (tm_aes_ctr_crypt(c->hops[0].f_s, body, TM_RELAY_BODY_LEN, body)) return -1;
     uint8_t cmd; uint16_t sid; const uint8_t *d; size_t dl;
     int rec;
@@ -197,7 +202,8 @@ int tm_circuit_relay_recv_fwd(tm_circuit *c, uint8_t *body, size_t len,
 }
 
 /* send upward (toward the client): apply our Kb layer only (no digest:
- * the originator stamped it; only the final destination verifies) */
+ * the originator stamped it; only the final destination verifies
+ * docs/torspec/spec/tor-spec/routing-relay-cells.md (Relaying Backward) */
 int tm_circuit_relay_send_back(tm_circuit *c, uint8_t *body, size_t len, int originated) {
     if (len != TM_RELAY_BODY_LEN) return -1;
     if (originated) {

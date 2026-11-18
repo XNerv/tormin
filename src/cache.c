@@ -1,6 +1,7 @@
 /* tormin — on-disk document cache.
  * Same role as tor's cached-* state files: survive restarts, absorb the
- * directory port's per-IP rate limiting (dir-spec/client-operation.md). */
+ * directory port's per-IP rate limiting
+ * (docs/torspec/spec/dir-spec/client-operation.md). */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif

@@ -1,4 +1,5 @@
-/* tormin — directory authorities + key-certificate documents */
+/* tormin — directory authorities + key-certificate documents
+ * (key certificates: docs/torspec/spec/dir-spec/creating-key-certificates.md) */
 #ifndef TORMIN_AUTHCERTS_H
 #define TORMIN_AUTHCERTS_H
 #include <stdint.h>
@@ -34,16 +35,20 @@ typedef struct {
     int n;
 } tm_authkeys;
 
+/* start with an empty set */
 void tm_authkeys_init(tm_authkeys *a);
+/* release all owned storage */
 void tm_authkeys_free(tm_authkeys *a);
 /* parses a /tor/keys/all document (netdoc with N dir-key-certificate) */
 int  tm_authkeys_parse(tm_authkeys *a, const char *doc, size_t len);
 /* validates the internal certification (RSA raw-digest over the prefix
    up to "dir-key-certification"+NL) and digest consistency */
 int  tm_authkey_validate(const tm_authkey *k);
+/* index of the key with this identity fingerprint, or -1 */
 int  tm_authkeys_find(const tm_authkeys *a, const uint8_t fp[20]);
 /* fetches across authorities until a valid document is assembled */
 int  tm_authkeys_fetch(tm_authkeys *a);
+/* insert keys from src that a does not already hold (by fingerprint) */
 int tm_authkeys_merge(tm_authkeys *a, const tm_authkeys *src);
 
 #endif

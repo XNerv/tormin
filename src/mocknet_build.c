@@ -103,6 +103,8 @@ int mocknet_build_material(mocknet_material *mm, int n_relays) {
 /* microdescriptor for relay i; writes its digest out */
 size_t mocknet_microdesc(const mock_relay_keys *r, char *out, size_t cap, uint8_t digest[32]) {
     tm_buf b; tm_buf_init(&b);
+    /* onion-key opens the microdesc:
+     * docs/torspec/spec/dir-spec/computing-microdescriptors.md */
     PUT(&b, "onion-key\n");        /* mandatory first item (spec) */
     tm_buf_put(&b, TOR_MD_NTOR_ONION_KEY, sizeof TOR_MD_NTOR_ONION_KEY - 1);
     b64_nopad(&b, r->onion_pub, 32);
@@ -165,7 +167,8 @@ char *mocknet_consensus(const mocknet_material *mm, const size_t *md_len,
         tm_buf_put(&c, "\n", 1);
     }
     /* signed part = everything up to "directory-signature " (keyword + space;
-       the literal token "sha256" stays OUT of the hash, per dir-spec) */
+       the literal token "sha256" stays OUT of the hash)
+       docs/torspec/spec/dir-spec/consensus-formats.md#item:directory-signature */
     PUT(&c, TOR_ND_SIGNATURE " ");
     {
         uint8_t sig[1024];
@@ -210,7 +213,8 @@ char *mocknet_keys_all(const mocknet_material *mm, size_t *out_len) {
     pem_obj(&k, "dir-identity-key", der, l);
     l = rsa_pub_der(mm->auth_sign, der, sizeof der);
     pem_obj(&k, "dir-signing-key", der, l);
-    /* crosscert: the signing key signs SHA1(DER(identity)) */
+    /* crosscert: the signing key signs SHA1(DER(identity))
+       docs/torspec/spec/dir-spec/creating-key-certificates.md#item:dir-key-crosscert */
     {
         uint8_t dig[20], sig[1024];
         l = rsa_pub_der(mm->auth_id, der, sizeof der);
@@ -220,7 +224,8 @@ char *mocknet_keys_all(const mocknet_material *mm, size_t *out_len) {
         sig_obj(&k, sig, (size_t)r, "ID SIGNATURE");
     }
     /* certification: the identity key signs from the start through the
-       line "dir-key-certification" itself (netdoc canonical prefix) */
+       line "dir-key-certification" itself
+       (netdoc prefix: docs/torspec/spec/dir-spec/netdoc.md#signing) */
     {
         PUT(&k, TOR_ND_KEY_CERTIFICATION "\n");
         uint8_t dig[20], sig[1024];

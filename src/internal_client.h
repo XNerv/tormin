@@ -29,7 +29,7 @@ struct tm_client {
     int up;
     uint16_t next_sid;
     uint64_t sent_cells, recv_cells;
-    /* legacy circuit flow control (tor-spec/flow-control.md): windows count
+    /* legacy circuit flow control (docs/torspec/spec/tor-spec/flow-control.md): windows count
      * DATA-bearing cells only; prop289 trigger digests every 100th cell */
     uint32_t pack_window, deliv_window;
     uint32_t out_data, in_data;
@@ -43,9 +43,13 @@ struct tm_client {
 };
 
 /* session-core helpers reused by the builder */
+/* run a single pump of the client event loop (up to wait_ms if idle) */
 int pump_once(tm_client *c, int wait_ms);
+/* pump until *flag is set or timeout_ms elapses */
 int wait_pred(tm_client *c, int *flag, int timeout_ms);
+/* wrap and send one relay message (early -> RELAY_EARLY) */
 int send_relay(tm_client *c, int cmd, int dest_hop, uint16_t sid,
                const void *data, size_t dl, int early);
+/* next streamID for this client */
 uint16_t next_stream_id(tm_client *c);
 #endif

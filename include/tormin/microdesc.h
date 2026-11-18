@@ -1,4 +1,4 @@
-/* tormin — microdescriptors */
+/* tormin — microdescriptors (docs/torspec/spec/dir-spec/computing-microdescriptors.md) */
 #ifndef TORMIN_MICRODESC_H
 #define TORMIN_MICRODESC_H
 #include <stdint.h>
@@ -14,11 +14,14 @@ typedef struct {
     char *raw; size_t raw_len;
 } tm_microdesc;
 
+/* release fields and the raw buffer */
 void tm_microdesc_free(tm_microdesc *md);
+/* parse one microdescriptor document into *md */
 int  tm_microdesc_parse(tm_microdesc *md, const char *doc, size_t len);
 
 /* fetches microdescriptors for the given digests (any order; batched
-   into URLs of <= TOR_MD_BATCH_MAX digests). out is parallel to digests. */
+   into URLs of <= TOR_MD_BATCH_MAX digests). out is parallel to digests.
+   URL form: docs/torspec/spec/dir-spec/general-use-http-urls.md */
 int  tm_microdesc_fetch(const uint8_t (*digests)[32], int n, tm_microdesc *out, int use_cache);
 
 #endif

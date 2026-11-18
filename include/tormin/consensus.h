@@ -1,4 +1,5 @@
-/* tormin — netdoc consensus (microdesc flavor) */
+/* tormin — netdoc consensus (microdesc flavor)
+ * (line items: docs/torspec/spec/dir-spec/consensus-formats.md) */
 #ifndef TORMIN_CONSENSUS_H
 #define TORMIN_CONSENSUS_H
 #include <stdint.h>
@@ -40,14 +41,19 @@ typedef struct {
     size_t signed_prefix_len;      /* up to "directory-signature" + 1 space */
 } tm_consensus;
 
+/* empty consensus */
 void tm_consensus_init(tm_consensus *c);
+/* release doc, relays, and signature storage */
 void tm_consensus_free(tm_consensus *c);
+/* parse a consensus netdoc into c; 0 on success */
 int  tm_consensus_parse(tm_consensus *c, const char *doc, size_t len);
+/* 1 if relay r carries the named flag */
 int  tm_cons_flag(tm_consensus *c, const tm_cons_relay *r, const char *name);
 /* number of valid signatures from known authorities */
 int  tm_consensus_verify(tm_consensus *c, const tm_authkeys *keys);
 /* relay lookup by ed25519 identity / by index */
 tm_cons_relay *tm_consensus_find_ed(tm_consensus *c, const uint8_t ed[32]);
+/* 1 if the relay policy allows connecting to port */
 int  tm_exit_allows(const tm_cons_relay *r, uint16_t port);
 
 #endif

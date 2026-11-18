@@ -9,7 +9,8 @@
 #define M_EXPAND PROTOID ":key_expand"
 #define SERVER   "Server"
 
-/* H(x,t) = HMAC-SHA256(key=t, msg=x) — tor-spec */
+/* H(x,t) = HMAC-SHA256(key=t, msg=x)
+   docs/torspec/spec/tor-spec/create-created-cells.md#ntor */
 static int Hx(const uint8_t *x, size_t xl, const char *t, uint8_t out[32]) {
     return tm_hmac_sha256((const uint8_t *)t, strlen(t), x, xl, out);
 }
@@ -54,7 +55,8 @@ int tm_ntor_client_finish(tm_ntor_cstate *st, const uint8_t *hdata, size_t hlen,
     uint8_t Yx[32], Bx[32];
     if (tm_x25519_scalarmult(Yx, st->x, Y) || is_all_zero(Yx, 32)) return -1;
     if (tm_x25519_scalarmult(Bx, st->x, st->B) || is_all_zero(Bx, 32)) return -1;
-    /* secret_input = EXP(Y,x)|EXP(B,x)|ID|B|X|Y|PROTOID */
+    /* secret_input = EXP(Y,x)|EXP(B,x)|ID|B|X|Y|PROTOID
+       docs/torspec/spec/tor-spec/create-created-cells.md#ntor */
     tm_buf si; tm_buf_init(&si);
     tm_buf_put(&si, Yx, 32); tm_buf_put(&si, Bx, 32);
     tm_buf_put(&si, st->id_digest, TM_SHA1_LEN); tm_buf_put(&si, st->B, 32);
@@ -63,7 +65,8 @@ int tm_ntor_client_finish(tm_ntor_cstate *st, const uint8_t *hdata, size_t hlen,
     uint8_t verify[32];
     if (derive_keys(si.b + si.off, si.len - si.off, keys, verify)) { tm_buf_free(&si); return -1; }
     tm_buf_free(&si);
-    /* auth_input = verify|ID|B|Y|X|PROTOID|"Server" */
+    /* auth_input = verify|ID|B|Y|X|PROTOID|"Server"
+       docs/torspec/spec/tor-spec/create-created-cells.md#ntor */
     tm_buf ai; tm_buf_init(&ai);
     tm_buf_put(&ai, verify, 32); tm_buf_put(&ai, st->id_digest, TM_SHA1_LEN);
     tm_buf_put(&ai, st->B, 32); tm_buf_put(&ai, Y, 32); tm_buf_put(&ai, st->X, 32);
@@ -110,7 +113,8 @@ int tm_ntor_server_handle(const tm_ntor_keys *onion,
     return 0;
 }
 
-/* ===================== ntor-v3 (HTYPE 0x0003) — tor-spec #ntor-v3 =====================
+/* ntor-v3 (HTYPE 0x0003) —
+ * docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3
    H(s,t)=SHA3_256(ENCAP(t)|s)  MAC(k,msg,t)=SHA3_256(ENCAP(t)|ENCAP(k)|msg)
    KDF(s,t)=SHAKE256(ENCAP(t)|s)  ENC=AES256_CTR(iv=0)
  * VER fixed; CM = [00] (an extension list with zero entries). */
@@ -121,7 +125,9 @@ int tm_ntor_server_handle(const tm_ntor_keys *onion,
 #define T3_VERIFY  PROTOID3 ":verify"
 #define T3_FINAL   PROTOID3 ":kdf_final"
 #define T3_AUTH    PROTOID3 ":auth_final"
-/* Tor's real VER: 14 bytes — the string INCLUDING the terminating NUL */
+/* VER is an optional shared verification string (docs/torspec/spec/tor-
+spec/create-created-cells.md#ntor-v3). We send the 14 visible bytes of
+"circuit extend" (no NUL), the value used by C Tor: ADR-003. */
 static const uint8_t T3_VER[] = "circuit extend";
 #define T3_VER_LEN 14
 
@@ -168,7 +174,8 @@ static int v3_final_keys(const uint8_t seed[32], uint8_t keys[TM_NTOR_KEYS_LEN],
     int rc = tm_shake256(m.b, m.len, raw, sizeof raw);
     tm_buf_free(&m);
     if (rc) return rc;
-    /* SHAKE output: enc_key(32) | keys(92) */
+    /* SHAKE output: enc_key(32) | keys(92)
+       (PARTITION: docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3) */
     memcpy(enc_key, raw, 32);
     memcpy(keys, raw + 32, TM_NTOR_KEYS_LEN);
     return 0;
@@ -306,9 +313,9 @@ int tm_ntor3_server_handle(const tm_ntor_keys *onion, const uint8_t ID_expected[
       if (mac3(ph + 32, &tg, body.b, body.len, expmac)) { tm_buf_free(&body); return -1; } }
     /* MAC sits after MSG: hdata + (96 + cmlen) */
     if (memcmp(expmac, hdata + 96 + cmlen, 32)) { tm_buf_free(&body); return -1; }
-    /* create-created-cells: the relay MUST check CM well-formedness: an
-     * N_EXTENSIONS byte followed by exactly N length-delimited entries that
-     * consume the whole CM */
+    /* docs/torspec/spec/tor-spec/create-created-cells.md#additional-data:
+     * the relay MUST check CM well-formedness: an N_EXTENSIONS byte
+     * followed by exactly N length-delimited entries consuming the CM */
     { uint8_t cm[260];
       if (tm_aes_ctr_oneshot(ph, cm, msg, cmlen)) { tm_buf_free(&body); return -1; }
       if (cmlen < 1) { tm_buf_free(&body); return -1; }

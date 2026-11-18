@@ -35,8 +35,9 @@ static int eligible(tm_consensus *c, size_t i, int role, uint16_t port,
     tm_cons_relay *r = &c->r[i];
     if (!tm_cons_flag(c, r, "Running") || !tm_cons_flag(c, r, "Valid")) return 0;
     if (!tm_cons_flag(c, r, "Fast")) return 0;
-    /* path-spec: relays flagged BadExit are believed unusable; MUST NOT be
-     * selected for any position of a normal circuit */
+    /* docs/torspec/spec/path-spec/path-selection-constraints.md: relays
+     * flagged BadExit are believed unusable; never chosen for a normal
+     * circuit (spec text: for the exit position) */
     if (tm_cons_flag(c, r, "BadExit")) return 0;
     if (mds) {                     /* refined filter when mds are cached */
         int m = md_for(mds, n_mds, (int)i);
@@ -57,7 +58,8 @@ static int eligible(tm_consensus *c, size_t i, int role, uint16_t port,
 static int pick_weighted(tm_consensus *c, int role, uint16_t port,
                          const tm_mdx *mds, int n_mds,
                          const int *banned, int nbanned, int n_sub_ok) {
-    /* cumulative weights by bandwidth */
+    /* cumulative weights by bandwidth;
+       docs/torspec/spec/path-spec/path-selection-constraints.md#weights */
     size_t total_i = 0;
     uint64_t *cum = tm_malloc(sizeof(*cum) * c->n);
     if (!cum) return -1;
@@ -66,7 +68,8 @@ static int pick_weighted(tm_consensus *c, int role, uint16_t port,
         int ok = eligible(c, i, role, port, mds, n_mds);
         for (int bb = 0; ok && bb < nbanned; bb++) if (banned[bb] == (int)i) ok = 0;
         if (ok && n_sub_ok) {
-        /* must not collide subnets with already-chosen roles either */
+        /* must not collide subnets with already-chosen roles either;
+           docs/torspec/spec/path-spec/path-selection-constraints.md */
         }
         if (ok) { tot += (c->r[i].bw ? c->r[i].bw : 1); }
         cum[i] = tot;
@@ -99,7 +102,8 @@ int tm_path_pick_one(tm_consensus *cons, int role, uint16_t want_port,
         if (cand < 0) return -1;
         int coll = 0;
         for (int k = 0; k < nb; k++)
-    /* loopback test mesh: the /16 rule does not apply there */
+    /* loopback test mesh: the /16 rule does not apply there
+       (docs/torspec/spec/path-spec/path-selection-constraints.md) */
             if (!is_loopback(cons->r + cand) || !is_loopback(cons->r + ban[k]))
                 if (tm_same_subnet16(&cons->r[cand], &cons->r[ban[k]])) coll = 1;
         if (!coll) return cand;

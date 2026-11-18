@@ -52,11 +52,13 @@ static int handle_relay_cell(tm_client *c, const uint8_t *plain, int from_hop) {
     case TM_RELAY_DATA: {
 tm_stream *s = find_stream(c, sid);
 if (!s) {
-    /* opening-streams: DATA for an unknown stream is a protocol error ->
-     * the circuit must be closed */
+    /* docs/torspec/spec/tor-spec/opening-streams.md: DATA for an unknown
+     * stream is a protocol error -> the circuit must be closed */
     tm_log(TM_LOG_W, "DATA on unknown stream %u: tearing down circuit", (unsigned)sid);
     c->up = 0; return -1;
 }
+/* DATA before CONNECTED is queued:
+   docs/torspec/spec/tor-spec/opening-streams.md#transmitting */
 if (dl && s->state < 2) tm_buf_put(&s->rx, d, dl);  /* DATA before CONNECTED is queued */
 if (s->state < 2) {
     c->in_data++;
@@ -64,7 +66,7 @@ if (s->state < 2) {
         tm_circuit_digest_at(c->circ, from_hop, 1, c->trig_bwd);
     if (c->deliv_window) c->deliv_window--;
     if (c->deliv_window == 0 && c->up) {
-        /* flow-control.md: credit the sender when deliver window empties */
+        /* docs/torspec/spec/tor-spec/flow-control.md: window credit */
         c->deliv_window = TM_SENDME_INCR;      /* re-arm per increment */
         flow_sendme_v1(c);
     }
@@ -79,16 +81,17 @@ return 1;
     }
     case TM_RELAY_END: {
 tm_stream *s = find_stream(c, sid);
-/* closing-streams.md: body = 1 reason byte (+extras for some reasons);
- * empty END == REASON_MISC; unknown values MUST be accepted */
+/* docs/torspec/spec/tor-spec/closing-streams.md: body = 1 reason byte
+ * (+extras for some reasons); empty END == REASON_MISC;
+ * unknown values MUST be accepted */
 int reason = dl >= 1 ? (int)d[0] : TM_END_REASON_MISC;
 if (s) { s->state = 2; s->end_reason = reason; }
 tm_log(TM_LOG_D, "END sid=%u reason=%d", (unsigned)sid, reason);
 return 1;
     }
     case TM_RELAY_TRUNCATED:
-/* tearing-down-circuits: a client told the circuit was truncated answers
- * DESTROY (done by the teardown path when we mark the circuit down) */
+/* docs/torspec/spec/tor-spec/tearing-down-circuits.md: a client told the
+ * circuit was truncated answers DESTROY (teardown path marks it down) */
 tm_log(TM_LOG_D, "TRUNCATED (hop %d): tearing down circuit", from_hop);
 c->up = 0;
 return 1;
@@ -98,9 +101,11 @@ if (!c->ext2_done && dl <= sizeof c->ext2) {
 }
 return 1;
     case TM_RELAY_RESOLVED:
-/* remote-hostname-lookup: RESOLVED carries the RESOLVE's StreamID */
+/* docs/torspec/spec/tor-spec/remote-hostname-lookup.md: RESOLVED carries
+ * the RESOLVE's StreamID */
 if (sid != c->res_sid) return 1;
-    /* spec: answers Type(1)|Len(1)|Value|TTL(4), back to back */
+    /* docs/torspec/spec/tor-spec/remote-hostname-lookup.md: answers are
+       Type(1)|Len(1)|Value|TTL(4), back to back */
 if (!c->res_done) {
     size_t o = 0; c->res_type = -2;      /* -2 = no answer seen */
     while (o + 2 <= dl && c->res_type == -2) {
@@ -119,9 +124,9 @@ if (!c->res_done) {
 }
 return 1;
     case TM_RELAY_SENDME: {
-/* flow-control.md: circuit-level SENDME has StreamID 0; body =
- * VERSION(1)|DATA_LEN(2)|DATA. v1 carries the trigger digest (prop289)
- * which MUST match what we remembered, else tear down the circuit. */
+/* docs/torspec/spec/tor-spec/flow-control.md: circuit-level SENDME has
+ * StreamID 0; body = VERSION(1)|DATA_LEN(2)|DATA. v1 carries the trigger
+ * digest (prop289) which MUST match, else tear down the circuit. */
 if (sid != 0) return 1;                        /* stream-level: not used */
 if (dl >= 3) {
     uint8_t ver = d[0];
@@ -159,12 +164,12 @@ int r = tm_chan_next_cell(c->chan, &cell);
 if (r == 0) break;
 if (r < 0) return -1;
 if (cell.cmd == TM_CMD_RELAY_EARLY) {
-    /* relay-early.md: RELAY_EARLY inbound toward the origin is a protocol
-     * violation — close the circuit immediately */
+    /* docs/torspec/spec/tor-spec/relay-early.md: RELAY_EARLY inbound is a
+     * protocol violation — close the circuit immediately */
     tm_log(TM_LOG_W, "RELAY_EARLY received (protocol violation)");
     if (cell.circid == c->circid) c->up = 0;
 } else if (cell.cmd == TM_CMD_RELAY) {
-    if (cell.circid != c->circid) {            /* routing-relay-cells: drop */
+    if (cell.circid != c->circid) {   /* docs/torspec/spec/tor-spec/routing-relay-cells.md: drop */
         tm_cell_free(&cell); continue;
     }
     int from = 0; uint8_t plain[TM_RELAY_BODY_LEN];
@@ -197,6 +202,8 @@ if (tm_mono_ms() - t0 > timeout_ms) { tm_log(TM_LOG_D, "wait_pred TIMEOUT %dms",
 
 uint16_t next_stream_id(tm_client *c) {
     uint16_t id = c->next_sid++;
+    /* no stream may have StreamID 0:
+       docs/torspec/spec/tor-spec/relay-cells.md */
     if (c->next_sid == 0) c->next_sid = 1;   /* StreamID 0 = circuit-level only */
     return id;
 }
@@ -238,7 +245,9 @@ int send_relay(tm_client *c, int cmd, int dest_hop, uint16_t sid,
 
 void tm_client_destroy_circuit(tm_client *c) {
     if (c->chan && c->circid) {
-uint8_t b[1] = { 0 };   /* DESTROY reason 0 = NONE (tearing-down-circuits) */
+/* DESTROY reason 0 = NONE:
+   docs/torspec/spec/tor-spec/tearing-down-circuits.md */
+uint8_t b[1] = { 0 };   /* DESTROY reason 0 = NONE */
 tm_chan_send_cell(c->chan, c->circid, TM_CMD_DESTROY, b, 1);
     }
     if (c->circ) { tm_circuit_free(c->circ); c->circ = NULL; }
@@ -269,7 +278,8 @@ tm_stream *tm_stream_open(tm_client *c, const char *host, uint16_t port, int tim
     s->sid = next_stream_id(c);
     s->next = c->streams; c->streams = s;
 
-    tm_buf b; tm_buf_init(&b);   /* BEGIN (opening-streams): "ADDR:PORT", NUL-terminated */
+    tm_buf b; tm_buf_init(&b);   /* BEGIN body: "ADDR:PORT", NUL-terminated
+     * docs/torspec/spec/tor-spec/opening-streams.md#opening */
     char ap[300];
     int al = snprintf(ap, sizeof ap, "%s:%u", host, (unsigned)port);
     if (al < 0 || al >= (int)sizeof ap) { tm_buf_free(&b); tm_stream_close(s); return NULL; }
@@ -312,11 +322,12 @@ int tm_stream_write(tm_stream *s, const void *buf, size_t len, size_t *n, int ti
     *n = 0;
     int64_t t0 = tm_mono_ms();
     while (off < len) {
-/* 11 hdr + 1 reason + 495 data stays under the 509 relay body */
+/* 11 hdr + 1 reason + 495 data stays under the 509 relay body;
+   docs/torspec/spec/tor-spec/relay-cells.md#relay-cells */
 size_t chunk = (size_t)(len - off) > TOR_STREAM_DATA_CHUNK ? TOR_STREAM_DATA_CHUNK : len - off;
 if (s->state >= 2) return -1;
-/* flow-control.md: with a zero package window we MUST stop sending
- * DATA-bearing cells until a SENDME credits the circuit back */
+/* docs/torspec/spec/tor-spec/flow-control.md: with a zero package window
+ * we MUST stop sending DATA cells until a SENDME credits the circuit */
 while (s->cl->up && s->cl->pack_window == 0) {
     if (pump_once(s->cl, 50) < 0) return -1;  /* slower poll while stalled */
     if (tm_mono_ms() - t0 > timeout_ms) return -1;
@@ -336,7 +347,7 @@ void tm_stream_close(tm_stream *s) {
     if (!s) return;
     tm_client *c = s->cl;
     if (c->up && s->state < 2) {
-        /* closing-streams: originators SHOULD send REASON_MISC, 1 byte */
+        /* docs/torspec/spec/tor-spec/closing-streams.md: originators SHOULD send REASON_MISC */
         uint8_t reason = TM_END_REASON_MISC;
 send_relay(c, TM_RELAY_END, tm_circuit_nops(c->circ), s->sid, &reason, 1, 0);
     }
@@ -346,11 +357,13 @@ send_relay(c, TM_RELAY_END, tm_circuit_nops(c->circ), s->sid, &reason, 1, 0);
     free(s);
 }
 
-/* shared RESOLVE driver: wants_type 4 (A) or 0 (PTR hostname) */
+/* shared RESOLVE driver: wants_type 4 (A) or 0 (PTR hostname)
+   (answer types: docs/torspec/spec/tor-spec/remote-hostname-lookup.md) */
 static int resolve_want(tm_client *c, const char *name, int wants_type, int timeout_ms) {
     if (!c->up) return -1;
     tm_buf b; tm_buf_init(&b);
     tm_buf_put(&b, name, strlen(name));
+    /* hostname NUL: docs/torspec/spec/tor-spec/remote-hostname-lookup.md */
     tm_buf_putc(&b, 0);   /* remote-hostname-lookup: hostname NUL; FLAGS absent */
     int dest = tm_circuit_nops(c->circ);
     uint16_t rsid = next_stream_id(c);

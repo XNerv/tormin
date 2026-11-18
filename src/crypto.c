@@ -12,8 +12,8 @@
 #include <openssl/err.h>
 
 void tm_rand(void *p, size_t n) {
-    /* tor-spec preliminaries: all protocol randomness MUST come from a
-     * cryptographically secure PRNG; there is NO fallback path. */
+    /* docs/torspec/spec/tor-spec/preliminaries.md#random-values: all
+     * protocol randomness MUST come from a CSPRNG; NO fallback path. */
     if (RAND_bytes(p, (int)n) == 1) return;
     if (RAND_bytes(p, (int)n) == 1) return;   /* one retry: transient reseed */
     abort();                                  /* fail-stop: never weak keys */
@@ -84,7 +84,8 @@ int tm_hmac_sha256(const uint8_t *key, size_t klen, const void *m, size_t n, uin
 
 /* HKDF-Expand-SHA256: the tor-spec KDF (K_1 = HMAC(seed, m_expand|01);
  * K_{i+1} = HMAC(seed, K_i|m_expand|INT8(i+1))). Implemented with the
- * HKDF Expand (the same construction as RFC 5869). */
+ * HKDF Expand (the same construction as RFC 5869).
+ * docs/torspec/spec/tor-spec/setting-circuit-keys.md#kdf-rfc5869 */
 int tm_kdf_rfc5869(const uint8_t *key_seed, size_t klen,
                    const uint8_t *info, size_t ilen,
                    uint8_t *out, size_t outlen) {
@@ -112,6 +113,7 @@ int tm_mac_sha3(const uint8_t *key, size_t klen, const void *m, size_t n, uint8_
     if (!h) return -1;
     uint8_t lb[8];
     for (int i = 0; i < 8; i++)
+        /* ENCAP len prefix: docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3 */
         lb[i] = (uint8_t)(klen >> (8 * (7 - i)));  /* klen as u64 big-endian */
     int rc = tm_md_update(h, lb, 8) || tm_md_update(h, key, klen) ||
              tm_md_update(h, m, n) || tm_md_final(h, out, TM_SHA256_LEN);
@@ -142,7 +144,7 @@ tm_aes *tm_aes_ctr_new(const uint8_t key[16]) {
     return a;
 }
 int tm_aes128_ctr_cell(const uint8_t key16[16], const uint8_t *in, uint8_t *out, size_t n) {
-    /* spec preliminaries: AES-128-CTR one-shot with initial IV=0 */
+    /* docs/torspec/spec/tor-spec/preliminaries.md#ciphers: AES-128-CTR, IV=0 */
     static const uint8_t iv[16] = {0};
     int len1 = 0, len2 = 0;
     EVP_CIPHER_CTX *c = EVP_CIPHER_CTX_new();
@@ -260,7 +262,8 @@ static int rsa_p1_verify(const uint8_t *pub_der, size_t dlen,
     if (rc == 0) return 0;
     /* Tor legacy scheme: PKCS1 type-1 over the RAW digest (no ASN.1
        DigestInfo). Authorities sign that way (tor-gencert uses
-       RSA_private_encrypt over the bare digest). */
+       RSA_private_encrypt over the bare digest).
+       docs/torspec/spec/dir-spec/netdoc.md#signing */
     pp = pub_der;
     rsa = d2i_RSAPublicKey(NULL, &pp, (long)dlen);
     if (!rsa) return -1;

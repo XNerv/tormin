@@ -1,20 +1,23 @@
 /* tormin — protocol constants (single source of wire truth)
- * Each value cites its normative home in the Tor specification, published at
- * https://spec.torproject.org/ . */
+ * Each value cites its normative home in the Tor specification, vendored in
+ * this repo under docs/torspec/spec/ (page index: docs/torspec/spec/SUMMARY.md). */
 #ifndef TORMIN_PROTO_H
 #define TORMIN_PROTO_H
 #include <stdint.h>
 
-/* Cell geometry — tor-spec/cell-packet-format.md + preliminaries.md */
+/* Cell geometry — docs/torspec/spec/tor-spec/cell-packet-format.md +
+ * docs/torspec/spec/tor-spec/preliminaries.md */
 #define TOR_CELL_BODY_LEN   509          /* CELL_BODY_LEN */
 #define TOR_CELL_OVERHEAD_V 1            /* command octet, link <4 fixed cells */
 #define TOR_CELL_OVERHEAD_4 5            /* CircID(4)+command, link 4 */
 
-/* Link protocol versions we speak — tor-spec/negotiating-channels.md */
+/* Link protocol versions we speak —
+ * docs/torspec/spec/tor-spec/negotiating-channels.md */
 #define TOR_LINK_VERSION_MIN 3
 #define TOR_LINK_VERSION_MAX 4
 
-/* Relay-cell envelope — tor-spec/relay-cells.md (Command|Recognized|StreamID|
+/* Relay-cell envelope — docs/torspec/spec/tor-spec/relay-cells.md
+ * (Command|Recognized|StreamID|
  * Digest|Length) */
 #define TOR_RELAY_CMD_OFF   0
 #define TOR_RELAY_REC_OFF   1
@@ -23,27 +26,29 @@
 #define TOR_RELAY_LEN_OFF   9            /* 2 octets */
 #define TOR_RELAY_HDR_LEN   11
 
-/* Handshake types — tor-spec/create-created-cells.md#CREATE */
+/* Handshake types — docs/torspec/spec/tor-spec/create-created-cells.md#CREATE */
 #define TOR_HTYPE_NTOR      0x0002
 #define TOR_HTYPE_NTOR_V3   0x0003
 
-/* Link specifiers for EXTEND2 — tor-spec/create-created-cells.md#EXTEND */
+/* Link specifiers for EXTEND2 —
+ * docs/torspec/spec/tor-spec/create-created-cells.md#EXTEND */
 #define TOR_LS_IPV4         0x00         /* len 6: addr(4)+port(2) */
 #define TOR_LS_DIGEST       0x02         /* len 20: SHA1(DER(KP_relayid_rsa)) */
 #define TOR_LS_ED25519      0x03         /* len 32: KP_relayid_ed */
 
-/* Directory HTTP paths — dir-spec/general-use-http-urls.md */
+/* Directory HTTP paths — docs/torspec/spec/dir-spec/general-use-http-urls.md */
 #define TOR_DIR_CONSENSUS_MD "/tor/status-vote/current/consensus-microdesc"
 #define TOR_DIR_KEYS_ALL     "/tor/keys/all"
 #define TOR_DIR_MICRO_PREFIX "/tor/micro/d/"
 #define TOR_MD_BATCH_MAX     20          /* URL length kept under the ~1 KB cap */
 
-/* Circuit flow control — tor-spec/flow-control.md (legacy windows) */
+/* Circuit flow control — docs/torspec/spec/tor-spec/flow-control.md (legacy windows) */
 #define TOR_CIRC_WINDOW     1000
 #define TOR_SENDME_INCR     100
 
-/* netdoc grammar keywords (dir-spec/consensus-formats.md and
- * creating-key-certificates). Parse sites must match these exactly; the
+/* netdoc grammar keywords (docs/torspec/spec/dir-spec/consensus-formats.md
+ * and docs/torspec/spec/dir-spec/creating-key-certificates.md). Parse sites
+ * must match these exactly; the
  * payload of each line starts at (keyword length + 1) bytes past its start. */
 #define TOR_ND_VERSION          "network-status-version"
 #define TOR_ND_VOTE_STATUS      "vote-status"
@@ -62,7 +67,8 @@
 #define TOR_ND_KNOWN_FLAGS_MAX  64
 #define TOR_ND_SIGNATURES_MAX   32
 
-/* microdescriptor items (dir-spec/computing-microdescriptors.md). "onion-key" is the
+/* microdescriptor items (docs/torspec/spec/dir-spec/computing-microdescriptors.md).
+ * "onion-key" is the
  * canonical first item of every document; batch responses are concatenated
  * documents, so the same item marks the boundaries. */
 #define TOR_MD_FIRST_ITEM       "onion-key"
@@ -115,13 +121,13 @@
 #define BUF_COMPACT_MIN       4096  /* tm_buf compaction threshold */
 #define MOCK_JOIN_MS          2000  /* mock thread join deadline */
 #define SOCKS_WAIT_MS         15000 /* per RESOLVE/DATA wait in socks */
-#define TOR_STREAM_DATA_CHUNK 495   /* conservative DATA chunk (spec max 498) */
+#define TOR_STREAM_DATA_CHUNK 495   /* conservative chunk; spec max 498 (docs/torspec/spec/tor-spec/relay-cells.md) */
 #define TM_SHA1_HEX_LEN       40
 #define TOR_VAR_CELL_BODY_MAX 65535u /* Length field width of variable cells */
 #define TOR_RELAY_DATA_MAX    (TOR_CELL_BODY_LEN - TOR_RELAY_HDR_LEN)
 #define TOR_SECONDS_PER_HOUR  3600
 
-/* cert-spec/cert-formats: ed25519 signature tail of every Tor certificate;
+/* docs/torspec/spec/cert-spec.md: ed25519 signature tail of every Tor certificate;
  * TOR_CERT_MIN_DER is the smallest structurally possible certificate. */
 #define TOR_CERT_SIG_LEN 64
 #define TOR_CERT_MIN_DER 40

@@ -8,9 +8,8 @@
 #include "tormin/dirhttp.h"
 
 /* Directory authority list V3 (source: tor 0.4.9.17 auth_dirs.inc,
- * generated 2026-11-13). Refresh alongside tor releases. */
-/* ordem = responsividade medida daqui (tor26/dizum respondem ~300ms;
- * moria1:9231 often times out; faravahar unstable) */
+ * generated 2026-11-13). Refresh alongside tor releases.
+ * Same-list rule: docs/torspec/spec/dir-spec/client-operation.md */
 const tm_authority tm_authorities[] = {
     { "tor26",     "217.196.147.77",  80, {0x2F,0x3D,0xF9,0xCA,0x0E,0x5D,0x36,0xF2,0x68,0x5A,
                                           0x2D,0xA6,0x71,0x84,0xEB,0x8D,0xCB,0x8C,0xBA,0x8C} },
@@ -38,7 +37,8 @@ void tm_authkeys_free(tm_authkeys *a) {
 }
 
 /* extract a PEM-like object: from p (after the BEGIN header) base64-decode
- * until the END line. Returns the end of the block. */
+ * until the END line. Returns the end of the block.
+ * netdoc Objects: docs/torspec/spec/dir-spec/netdoc.md */
 static const char *get_object(const char *p, const char *end, const char *end_marker,
                               tm_buf *out) {
     (void)end_marker;
@@ -88,7 +88,8 @@ int tm_authkeys_parse(tm_authkeys *a, const char *doc, size_t dlen) {
                     continue;
                 } else if (cl >= 21 && !strncmp(cp, TOR_ND_KEY_CERTIFICATION, 21)) {
             /* signature by the identity key over the document from its start
-               through the NL after "dir-key-certification" */
+               through the NL after "dir-key-certification"
+               (docs/torspec/spec/dir-spec/netdoc.md#signing) */
                     size_t prefix = (size_t)((cp + 21) - cert_start) + 1; /* +NL */
                     const char *op = cp + cl + 1;
                     tm_buf sig; tm_buf_init(&sig);
@@ -160,7 +161,8 @@ int tm_authkeys_fetch(tm_authkeys *a) {
         }
         return -1;
     }
-    /* authorities serve partial views of the key cache: UNION until quorum */
+    /* authorities serve partial views of the key cache: UNION until quorum
+     * docs/torspec/spec/dir-spec/general-use-http-urls.md */
     tm_authkeys_free(a);
     for (int t = 0; t < tm_n_authorities && a->n < tm_n_authorities; t++) {
         tm_buf body; tm_buf_init(&body);

@@ -1,4 +1,5 @@
-/* fallback_dirs.c — generated from tor-0.4.9.17 fallback_dirs.inc (2026-11-13) */
+/* fallback_dirs.c — generated from tor-0.4.9.17 fallback_dirs.inc (2026-11-13)
+ * entry format (dir_address orport= id=): docs/torspec/spec/dir-list-spec.md */
 #include "tormin/authcerts.h"
 const tm_fallback tm_fallback_dirs[] = {
     { "23.120.29.65", 9001, { 0x88,0x7e,0xe1,0xc6,0xb1,0x7e,0xcd,0x03,0x43,0xf6,0xf1,0x49,0xd1,0x3d,0x7a,0x84,0xb4,0x5f,0xa5,0x30 } },

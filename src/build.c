@@ -1,6 +1,6 @@
 /* tormin — circuit construction.
  * Path selection drive + channel setup + CREATE2/EXTEND2 state machine with
- * a synchronous retry loop (tor-spec/creating-circuits.md).
+ * a synchronous retry loop (docs/torspec/spec/tor-spec/creating-circuits.md).
  * Session/stream machinery lives in client.c. */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -24,8 +24,8 @@ static int open_channel(tm_client *c, const char *ip, uint16_t port, const uint8
     if (tm_conn_connect_nb(&cn, ip, port) < 0) return -1;
     int64_t t0 = tm_mono_ms();
     while (tm_conn_connect_poll(&cn) == 0) {
-if (tm_mono_ms() - t0 > CH_CONNECT_TIMEOUT_MS) { tm_sock_close(cn.fd); return -1; }
-tm_sock_pending_data(cn.fd, POLL_STEP_MS);
+        if (tm_mono_ms() - t0 > CH_CONNECT_TIMEOUT_MS) { tm_sock_close(cn.fd); return -1; }
+        tm_sock_pending_data(cn.fd, POLL_STEP_MS);
     }
     if (tm_conn_connect_poll(&cn) < 0) { tm_sock_close(cn.fd); return -1; }
     tm_tls *tls = tm_tls_new(c->tlsctx, cn.fd, 0, NULL);
@@ -35,10 +35,10 @@ tm_sock_pending_data(cn.fd, POLL_STEP_MS);
     uint32_t ipbe = 0;
     if (!tm_ip4_parse(ip, &ipbe)) tm_chan_set_peer_ipv4(ch, ipbe);
     while (tm_mono_ms() - t0 < CH_SETUP_TIMEOUT_MS) {
-int st = tm_chan_pump(ch);
-if (st == TM_CH_OPEN) { c->chan = ch; return 0; }
-if (st == TM_CH_ERR) { tm_chan_free(ch); return -1; }
-tm_sock_pending_data(tm_chan_fd(ch), 10);
+        int st = tm_chan_pump(ch);
+        if (st == TM_CH_OPEN) { c->chan = ch; return 0; }
+        if (st == TM_CH_ERR) { tm_chan_free(ch); return -1; }
+        tm_sock_pending_data(tm_chan_fd(ch), 10);
     }
     tm_chan_free(ch);
     return -1;
@@ -52,11 +52,11 @@ static int extend_hop(tm_client *c, int hop /*1-based*/, tm_cons_relay *target,
     tm_buf hd; tm_buf_init(&hd);
     if (use3 ? tm_ntor3_client_create(&cs3, tmd->ntor_onion, tmd->ed_pub, &hd)
      : tm_ntor_client_create(&cs, tmd->rsa_id_digest, tmd->ntor_onion, &hd)) {
-tm_buf_free(&hd); return -1;
+        tm_buf_free(&hd); return -1;
     }
     tm_buf body; tm_buf_init(&body);
     /* link specifiers in spec-preferred order [00],[02],[03] —
-     * tor-spec/create-created-cells.md#EXTEND */
+     * docs/torspec/spec/tor-spec/create-created-cells.md#EXTEND */
     tm_buf_putc(&body, 3);   /* N_LINK_SPECIFIERS */
     tm_buf_putc(&body, TOR_LS_IPV4); tm_buf_putc(&body, 6);
     uint32_t ipbe = 0; tm_ip4_parse(target->address, &ipbe);
@@ -78,7 +78,9 @@ tm_buf_free(&hd); return -1;
     tm_log(TM_LOG_D, "EXTEND2->%s %s:%u htype=%d hlen=%zu (dest=%d)",
            target->nick, target->address, target->orport,
            use3 ? 3 : 2, hlen_saved, dest);
-    /* relay-early.md: the first two EXTEND2 cells MUST ride RELAY_EARLY */
+    /* docs/torspec/spec/tor-spec/relay-early.md: a client MUST use
+     * RELAY_EARLY for the first cells of a circuit under construction;
+     * EXTEND2 is only ever meaningful inside RELAY_EARLY */
     int early = 1;
     if (send_relay(c, TM_RELAY_EXTEND2, dest, 0, body.b, body.len, early)) { tm_buf_free(&body); return -1; }
     tm_buf_free(&body);
@@ -160,7 +162,8 @@ if (open_channel(c, sel[0]->address, sel[0]->orport, c->md[0].ed_pub)) {
 c->circ = tm_circuit_new_client();
 c->circid = tm_chan_new_circid(c->chan);
 
-    /* CREATE2 hop1 - ntor-v3 whenever only ed25519 exists (method 38) */
+    /* CREATE2 hop1 - ntor-v3 whenever only ed25519 exists (method 38):
+     * docs/torspec/spec/tor-spec/create-created-cells.md */
 tm_ntor_cstate cs; tm_ntor3_cstate cs3; int use3 = 0;
 tm_buf hd; tm_buf_init(&hd);
 use3 = c->md[0].has_ed && !c->md[0].has_rsa_digest;
@@ -190,7 +193,9 @@ if ((cell.cmd == TM_CMD_RELAY || cell.cmd == TM_CMD_RELAY_EARLY) && !got) {
     uint8_t pl[TM_RELAY_BODY_LEN]; int fh = 0;
     if (tm_circuit_unwrap_back(c->circ, cell.body.b, TM_RELAY_BODY_LEN, &fh, pl) == 1) {
 uint8_t rc2; uint16_t s2; const uint8_t *dd; size_t dl2; int rec2;
-/* first-hop create failure: an unrecognized relay cell (creating-circuits) */
+/* first-hop create failure: an unrecognized relay cell
+   (circuit construction: docs/torspec/spec/tor-spec/creating-circuits.md;
+     * a DESTROY seen here means some hop refused to extend) */
 if (tm_relay_decode(pl, sizeof pl, &rc2, &s2, &dd, &dl2, &rec2) == 0 &&
     rc2 == TM_RELAY_DATA && !rec2) {
     tm_log(TM_LOG_D, "CREATE_FAILED hop1 reason=%d", dd[0]);
@@ -220,6 +225,7 @@ if (tm_circuit_append_hop(c->circ, keys, c->md[0].rsa_id_digest)) {
     tm_client_destroy_circuit(c); continue;
 }
 c->up = 1;
+/* docs/torspec/spec/tor-spec/flow-control.md */
 c->pack_window = c->deliv_window = TM_CIRC_WINDOW;   /* flow-control default */
 c->out_data = c->in_data = 0;
 memset(c->trig_fwd, 0, TM_SHA1_LEN); memset(c->trig_bwd, 0, TM_SHA1_LEN);

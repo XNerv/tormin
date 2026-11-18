@@ -1,4 +1,6 @@
-/* tormin — path selection (guard/middle/exit) */
+/* tormin — path selection (guard/middle/exit)
+ * (constraints, incl. same-subnet/family reuse:
+ *  docs/torspec/spec/path-spec/path-selection-constraints.md) */
 #ifndef TORMIN_PATHSEL_H
 #define TORMIN_PATHSEL_H
 #include "tormin/consensus.h"

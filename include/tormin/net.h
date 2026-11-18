@@ -9,13 +9,16 @@ typedef uintptr_t tm_sock;
 int  tm_net_init(void);                 /* WSAStartup, idempotent */
 
 typedef struct { tm_sock fd; int connecting; uint32_t ip_be; uint16_t port; } tm_conn;
+/* start a nonblocking connect to dotted_ip:port */
 int  tm_conn_connect_nb(tm_conn *c, const char *dotted_ip, uint16_t port);
 /* 0 = still connecting, 1 = ok, -1 = failed */
 int  tm_conn_connect_poll(tm_conn *c);
 
+/* bind+listen on dotted_ip:port; *bound_port_out gets the bound port */
 tm_sock tm_listen(const char *dotted_ip, uint16_t port, uint16_t *bound_port_out);
 int  tm_accept_nb(tm_sock listener, tm_conn *out);   /* 1 accepted, 0 nothing, -1 error */
 
+/* close a socket */
 void tm_sock_close(tm_sock s);
 int  tm_sock_pending_data(tm_sock s, int timeout_ms); /* select for readability */
 

@@ -6,7 +6,7 @@
 #include "tormin/net.h"
 
 /* SOCKS5 commands we implement, incl. the RESOLVE extensions
- * (spec/socks-extensions.md) */
+ * (docs/torspec/spec/socks-extensions.md) */
 #define TM_SOCKS_CMD_CONNECT       1
 #define TM_SOCKS_CMD_RESOLVE     0xF0
 #define TM_SOCKS_CMD_RESOLVE_PTR 0xF1
@@ -14,7 +14,9 @@
 typedef struct tm_socks tm_socks;
 
 tm_socks *tm_socks_new(tm_client *client);   /* shared circuit */
+/* stop accepting and release */
 void      tm_socks_free(tm_socks *s);
+/* accept one connection on listener and serve it */
 int       tm_socks_serve_once(tm_socks *s, tm_sock listener, int timeout_ms);
 /* serve one already-accepted connection (used by tests) */
 int       tm_socks_handle(tm_socks *s, tm_conn *client, int timeout_ms);

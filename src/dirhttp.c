@@ -57,7 +57,9 @@ int tm_http_get(const char *ip, uint16_t port, const char *path,
     if (tm_conn_connect_poll(&c) < 0) { tm_sock_close(c.fd); return -1; }
 
     char req[HTTP_REQ_BUF];   /* batched microdesc URLs (20x43 b64 chars) beat 512 */
-    /* Tor dirports are minimal: GET + Host */
+    /* Tor dirports are minimal: GET + Host
+     * docs/torspec/spec/dir-spec/standards-compliance.md (HTTP/1.0, GET);
+     * URLs: docs/torspec/spec/dir-spec/general-use-http-urls.md */
     int rl = snprintf(req, sizeof req,
         "GET %s HTTP/1.0\r\nHost: %s:%u\r\n\r\n", path, ip, port);
     int64_t deadline = tm_mono_ms() + timeout_ms;
@@ -102,7 +104,8 @@ int tm_http_get(const char *ip, uint16_t port, const char *path,
 }
 
 /* plain HTTPS for mirrored fallbacks (ORPort speaks TLS+HTTP).
-   No chain verification: integrity comes from signed documents. */
+   No chain verification: integrity comes from signed documents.
+   Fallback list (orport): docs/torspec/spec/dir-list-spec.md */
 int tm_https_get(const char *ip, uint16_t port, const char *path,
                  tm_buf *body, int *status, int timeout_ms) {
     tm_conn c; memset(&c, 0, sizeof c);

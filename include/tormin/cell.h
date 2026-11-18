@@ -1,4 +1,4 @@
-/* tormin — cell wire format (tor-spec/cell-packet-format.md) */
+/* tormin — cell wire format (docs/torspec/spec/tor-spec/cell-packet-format.md) */
 #ifndef TORMIN_CELL_H
 #define TORMIN_CELL_H
 #include <stdint.h>
@@ -32,7 +32,9 @@ typedef struct {
     tm_buf   body;      /* no body padding; always one extra NUL terminator */
 } tm_cell;
 
+/* prepare an empty cell (owns no memory yet) */
 void tm_cell_init(tm_cell *c);
+/* release the body buffer */
 void tm_cell_free(tm_cell *c);
 
 /* Read one cell from the accumulated stream. 1=consumed, 0=need more,

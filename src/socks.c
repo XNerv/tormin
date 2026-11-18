@@ -78,9 +78,9 @@ static int tm_socks_serve(tm_socks *s, tm_conn *cli, int timeout_ms, tm_buf *rxp
     int atyp = g[3];
 
     if (cmd == TM_SOCKS_CMD_RESOLVE || cmd == TM_SOCKS_CMD_RESOLVE_PTR) {
-        /* socks-extensions.md: F0 RESOLVE carries a DOMAIN name and answers
-         * with BND.ADDR = IPv4; F1 RESOLVE_PTR carries an IPv4 and answers
-         * with a domain name. Failures: rep 0x05 (host unreachable). */
+        /* docs/torspec/spec/socks-extensions.md: F0 RESOLVE carries a DOMAIN
+         * name and answers with BND.ADDR = IPv4; F1 RESOLVE_PTR carries an
+         * IPv4 and answers with a domain name. Failures: rep 0x05. */
         uint8_t fail[2] = {5, 0x05};
         if (cmd == TM_SOCKS_CMD_RESOLVE) {
             if (atyp != 3) return -1;
@@ -137,8 +137,8 @@ static int tm_socks_serve(tm_socks *s, tm_conn *cli, int timeout_ms, tm_buf *rxp
     uint8_t bound[10] = {5, 0, 0, 1, 0,0,0,0, 0,0};  /* VER|REP|RSV|ATYP|BNDADDR|BNDPORT */
     if (wr(cli, bound, 10)) { tm_stream_close(st); return -1; }
 
-    /* socks-extensions.md: bytes that arrived with the CONNECT request are
-     * optimistic payload — forward them before entering the relay loop */
+    /* docs/torspec/spec/socks-extensions.md (optimistic data): bytes that
+     * arrived with the CONNECT request are payload — forward them first */
     if (rxp->len > rxp->off) {
         size_t extra = rxp->len - rxp->off, n = 0;
         tm_stream_write(st, rxp->b + rxp->off, extra, &n, SOCKS_WAIT_MS);

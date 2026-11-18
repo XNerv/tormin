@@ -11,33 +11,42 @@
 #define TM_ED_SIG_LEN 64
 #define TM_CURVE_LEN  32
 
+/* fill with CSPRNG bytes */
 void tm_rand(void *p, size_t n);
 
+/* one-shot hashes; 0 on success */
 int tm_sha1(const void *m, size_t n, uint8_t out[20]);
 int tm_sha256(const void *m, size_t n, uint8_t out[32]);
 int tm_shake256(const void *m, size_t n, uint8_t *out, size_t outlen);
 int tm_sha3_256(const void *m, size_t n, uint8_t out[32]);
 
 typedef struct tm_md tm_md; /* incremental */
+/* start an incremental SHA-1 / SHA3-256 */
 tm_md *tm_md_new_sha1(void);
 tm_md *tm_md_new_sha3_256(void);
+/* append bytes */
 int    tm_md_update(tm_md *h, const void *m, size_t n);
 int    tm_md_final(tm_md *h, uint8_t *out, size_t cap); /* 20 or 32; CONSUMES the state */
 /* keeps state intact; internal clone (current digest for rolling digests) */
 int    tm_md_digest_now(tm_md *h, uint8_t *out, size_t cap);
+/* copy of a live handle */
 tm_md *tm_md_clone(const tm_md *h);
+/* release the handle */
 void   tm_md_free(tm_md *h);
 
+/* HMAC-SHA-256 */
 int tm_hmac_sha256(const uint8_t *key, size_t klen, const void *m, size_t n,
                    uint8_t out[32]);
 
-/* KDF-RFC5869 (HKDF-SHA256 Expand) — tor-spec setting-circuit-keys */
+/* KDF-RFC5869 (HKDF-SHA256 Expand) —
+ * docs/torspec/spec/tor-spec/setting-circuit-keys.md#kdf-rfc5869 */
 int tm_kdf_rfc5869(const uint8_t *key_seed, size_t klen,
                    const uint8_t *info, size_t ilen,
                    uint8_t *out, size_t outlen);
 
 /* MAC(k,m) = SHA3_256(htonll(len k) | k | m): tor-internal framing used by
-   some handshake extensions (certificates use plain ed25519 signatures). */
+   some handshake extensions (certificates use plain ed25519 signatures).
+   ENCAP/MAC notation: docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3 */
 int tm_mac_sha3(const uint8_t *key, size_t klen, const void *m, size_t n,
                 uint8_t out[32]);
 
@@ -68,7 +77,7 @@ int tm_rsa_p1_sha256_verify(const uint8_t *pub_der, size_t dlen,
                             const void *m, size_t n,
                             const uint8_t *sig, size_t slen);
 
-/* DER digest helpers */
+/* DER digest helpers (docs/torspec/spec/tor-spec/preliminaries.md#rsa-digest) */
 int tm_sha1_der_rsa(const uint8_t *rsapub_der_pkcs1, size_t n, uint8_t out[20]);
 
 /* key base64 etc. live in util */

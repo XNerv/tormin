@@ -1,5 +1,6 @@
 /* tormin — TLS channel + in-protocol handshake (link 3/4).
- * Spec: tor-spec/negotiating-channels.md, tor-spec/cell-packet-format.md.
+ * Spec: docs/torspec/spec/tor-spec/negotiating-channels.md and
+ *       docs/torspec/spec/tor-spec/cell-packet-format.md.
  * States: TLS_WAIT -> VERSIONS_WAIT -> CERTS_WAIT -> CHALLENGE_WAIT ->
  *         NETINFO_WAIT -> OPEN. */
 #ifndef WIN32_LEAN_AND_MEAN
@@ -76,7 +77,8 @@ static int send_versions(tm_chan *c) {
 }
 
 static int parse_versions(const uint8_t *b, size_t n, int *best) {
-    /* VERSIONS body: a sequence of 2-octet version numbers */
+    /* VERSIONS body: a sequence of 2-octet version numbers
+     * docs/torspec/spec/tor-spec/negotiating-channels.md#VERSIONS-cells */
     if (n == 0 || n % 2) return -1;
     *best = 0;
     for (size_t i = 0; i + 1 < n; i += 2) {
@@ -88,13 +90,17 @@ static int parse_versions(const uint8_t *b, size_t n, int *best) {
 }
 
 static int send_netinfo(tm_chan *c) {
-    /* TIME(4) | OTHER_ADDR(family1+len1+addr) | N_MY(1). other_addr is the
-     * PEER address: relays close channels whose NETINFO leaves it zeroed. */
+    /* TIME(4) | OTHER_ADDR(family1+len1+addr) | N_MY(1). The spec says a
+     * client SHOULD set other_addr to the peer address; in the field, live
+     * relays drop channels arriving with it zeroed — evidence recorded in
+     * docs/decisions/ADR-001-netinfo-other-addr.md. (NETINFO cells:
+     * docs/torspec/spec/tor-spec/negotiating-channels.md#NETINFO-cells) */
     uint8_t ni[12];
     int n;
     memset(ni, 0, sizeof ni);
-    /* negotiating-channels.md: clients SHOULD send zero TIME (anti-
-     * fingerprinting); relays send the real clock */
+    /* docs/torspec/spec/tor-spec/negotiating-channels.md#NETINFO-cells:
+     * clients SHOULD send zero TIME (anti-fingerprinting); relays send the
+     * real clock */
     uint32_t tt = c->is_server ? (uint32_t)time(NULL) : 0u;
     ni[0] = (uint8_t)(tt >> 24); ni[1] = (uint8_t)(tt >> 16);
     ni[2] = (uint8_t)(tt >> 8);  ni[3] = (uint8_t)tt;
@@ -112,8 +118,11 @@ static int send_netinfo(tm_chan *c) {
 }
 
 static int send_auth_challenge(tm_chan *c) {
-    /* HASH(32) | LEGACY_ID(20) | METHODS(2): the mock server has nothing to
-     * authenticate (clients MUST NOT authenticate their own circuits). */
+    /* Body: Challenge(32) | N_Methods(2)=0 | pad — the current layout is
+     * Challenge(32)|N_Methods(2)|Methods[] per docs/torspec/spec/tor-spec/
+     * negotiating-channels.md#AUTH-CHALLENGE-cells. The mock offers no
+     * methods; a client never authenticates its own circuits anyway
+     * (docs/torspec/spec/tor-spec/channels.md#does-initiator-authenticate). */
     uint8_t body[36];
     memset(body, 0, sizeof body);
     tm_rand(body, 32);
@@ -245,7 +254,9 @@ uint32_t tm_chan_new_circid(tm_chan *c) {
     do {
         tm_rand(&v, 4);
         /* Initiator circuit ids have the high-order bit set; link4 ids are
-           32 bits, link3 ids 16 bits (tor-spec/cell-packet-format.md). */
+           32 bits, link3 ids 16 bits
+           (docs/torspec/spec/tor-spec/create-created-cells.md#choosing-circid;
+           widths: docs/torspec/spec/tor-spec/cell-packet-format.md#circid). */
         if (c->link4 || v > 0xffff) {
             v &= 0x7fffffff; v |= 0x80000000;  /* client (initiator): MSB=1 */
         } else {

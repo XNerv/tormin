@@ -36,6 +36,8 @@ tm_tlsctx *tm_tls_client_ctx(void) {
     if (!x) return NULL;
     x->c = base_ctx(0);
     if (!x->c) { free(x); return NULL; }
+    /* relay identity is proven by CERTS cells, not the TLS chain:
+       docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells */
     SSL_CTX_set_verify(x->c, SSL_VERIFY_NONE, NULL); /* validated in-protocol */
     return x;
 }

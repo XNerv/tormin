@@ -61,7 +61,8 @@ int tm_microdesc_parse(tm_microdesc *md, const char *doc, size_t len) {
 }
 
 /* URL for a digest list: /tor/micro/d/<B1>-<B2>... where Bn is the
-   digest in unpadded base64 (dir-spec/general-use-http-urls.md) */
+   digest in unpadded base64
+   (docs/torspec/spec/dir-spec/general-use-http-urls.md) */
 static void build_url(const uint8_t (*d)[32], int n, char *url, size_t cap) {
     size_t used = snprintf(url, cap, TOR_DIR_MICRO_PREFIX);
     for (int i = 0; i < n && used + 46 < cap; i++) {
@@ -105,12 +106,16 @@ int tm_microdesc_fetch(const uint8_t (*digests)[32], int n, tm_microdesc *out,
     if (!nm) { free(miss); return 0; }
     int done = 0;
     while (done < nm) {
-        /* keep the URL short: at most 20 digests per GET */
+        /* keep the URL short: at most 20 digests per GET (spec cap: 92;
+         * docs/torspec/spec/dir-spec/directory-cache-operation.md#download-md-from-auth) */
         int batch = nm - done < 20 ? nm - done : 20;
         char url[64 * 44 + 32];
         uint8_t bd[20][32];
         for (int i = 0; i < batch; i++) memcpy(bd[i], digests[miss[done + i]], 32);
-        /* general-use-http-urls.md: digestos DEVEM vir ordenados ascending */
+        /* docs/torspec/spec/dir-spec/general-use-http-urls.md:
+         * we emit them in ascending order: servers MUST accept any
+            * order (docs/torspec/spec/dir-spec/general-use-http-urls.md), and a
+            * canonical sort keeps URLs stable across retries */
         for (int a1 = 1; a1 < batch; a1++) {
             uint8_t tmp[32]; memcpy(tmp, bd[a1], 32);
             int b1 = a1 - 1;
@@ -129,8 +134,10 @@ int tm_microdesc_fetch(const uint8_t (*digests)[32], int n, tm_microdesc *out,
             int hrc = tm_http_get(ip, port, url, &body, &status, DIR_MD_FETCH_MS);
             (void)hrc;
             if (hrc == 0) {
-                /* the batch is concatenated docs with no separator (the
-                   server orders them by digest!); boundary = line-start "onion-key" */
+                /* the batch is concatenated docs with no separator
+                   (the server orders them by digest!); boundary =
+                   line-start "onion-key". See
+                   docs/torspec/spec/dir-spec/directory-cache-operation.md#download-md-from-auth */
                 const char *p = (const char*)body.b, *end = p + body.len;
                 while (p < end && (size_t)(end - p) >= 9) {
                     while (p < end && (*p == '\r' || *p == '\n')) p++;

@@ -64,8 +64,12 @@ static int fetch_parallel(tm_buf *out, const char *path, int budget_ms) {
             Sleep((DWORD)nap);
         }
     }
-    /* fallback dirs (HTTPS on mirrored ORPorts): try up to 24 entries
-     * from a random offset (privacy: not always the same ones) */
+    /* fallback dirs: try up to 24 entries from a random offset
+     * (privacy: not always the same ones). The list format is
+     * docs/torspec/spec/dir-list-spec.md and fetching guidance is
+     * docs/torspec/spec/dir-spec/client-operation.md; serving plain HTTPS
+     * on the ORPort is an implementation choice of the mirror, not a
+     * spec requirement */
     {
         unsigned rot = 0; tm_rand(&rot, sizeof rot);
         for (int k = 0; k < 24 && k < tm_n_fallbacks && tm_mono_ms() < deadline; k++) {
@@ -101,7 +105,8 @@ int tm_boot_load_consensus(tm_bootstrap *b, int timeout_ms, int *sigs_ok) {
     int budget = timeout_ms > 0 ? timeout_ms : 240000;
     int novr; (void)tm_dir_get_overrides(&novr);
 
-    /* 1) cached document still inside its validity window? */
+    /* 1) cached document still inside its validity window?
+       (live consensus: docs/torspec/spec/dir-spec/client-operation.md) */
     if (!novr) {
         tm_buf doc; tm_buf_init(&doc);
         if (tm_cache_get(TOR_DOC_CONSENSUS, &doc) == 0 && doc.len > 10000) {

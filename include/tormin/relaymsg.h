@@ -1,11 +1,11 @@
-/* tormin — relay message envelope (tor-spec/relay-cells.md) */
+/* tormin — relay message envelope (docs/torspec/spec/tor-spec/relay-cells.md) */
 #ifndef TORMIN_RELAYMSG_H
 #define TORMIN_RELAYMSG_H
 #include <stdint.h>
 #include <stddef.h>
 #include "tormin/util.h"
 
-#define TM_CIRC_WINDOW    1000   /* flow-control.md: DATA-cell windows */
+#define TM_CIRC_WINDOW    1000   /* docs/torspec/spec/tor-spec/flow-control.md: DATA-cell windows */
 #define TM_SENDME_INCR      100
 #define TM_SENDME_VER0      0
 #define TM_SENDME_VER1      1
@@ -30,7 +30,7 @@
 #define TM_RELAY_EXTEND2    14
 #define TM_RELAY_EXTENDED2  15
 
-/* END reason codes (spec: tor-spec/closing-streams.md — 1-byte reason) */
+/* END reason codes (docs/torspec/spec/tor-spec/closing-streams.md — 1-byte reason) */
 #define TM_END_OK 1   /* legacy alias == REASON_MISC */
 #define TM_END_REASON_MISC           1
 #define TM_END_REASON_RESOLVEFAILED  2
@@ -47,7 +47,7 @@
 #define TM_END_REASON_TORPROTOCOL   13
 #define TM_END_REASON_NOTDIRECTORY  14
 
-/* RESOLVED answer types (spec/remote-hostname-lookup.md section 4) */
+/* RESOLVED answer types (docs/torspec/spec/tor-spec/remote-hostname-lookup.md) */
 #define TM_RES_TYPE_ERROR       0xF0
 #define TM_RES_TYPE_ERROR_INV   0xF1   /* invalid/unsupported: same handling */
 #define TM_RES_TYPE_HOSTNAME    0x00   /* PTR answer: hostname */

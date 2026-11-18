@@ -9,7 +9,7 @@
 #define GET16(p) ((uint16_t)(((uint16_t)(p)[0] << 8) | (p)[1]))
 #define GET32(p) (((uint32_t)(p)[0] << 24) | ((uint32_t)(p)[1] << 16) | ((uint32_t)(p)[2] << 8) | (p)[3])
 
-/* Parse a Tor binary certificate (cert-spec.md):
+/* Parse a Tor binary certificate (docs/torspec/spec/cert-spec.md):
  * VERSION(1) CERT_TYPE(1) EXPERTIME_HOURS(4) CERT_KEY_TYPE(1)
  * CERTIFIED_KEY(32) <extension list> SIGNATURE(64 last bytes).
  * Only the ext-signed-with-ed25519 extension is retained. */
@@ -40,7 +40,9 @@ int tm_torcert_parse(const uint8_t *der, size_t n, tm_torcert *c) {
         p += el;
         if (i + 1 < next) {            /* jump to the next extension list */
             if (p >= n) return -1;
-            next = der[p++]; /* cert-spec: byte addresses the following list */
+            next = der[p++]; /* next-list byte (legacy chained form); the
+                              * ed-certs of docs/torspec/spec/cert-spec.md carry a
+                              * single N_EXTENSIONS list, so this loop runs once */
         }
     }
     if (n < p + TOR_CERT_SIG_LEN) return -1;
@@ -90,6 +92,8 @@ int tm_certs_cell_parse(const uint8_t *body, size_t n, tm_cert_item *items, int 
     size_t p = 1;
     *count = 0;
     for (size_t i = 0; i < cnt; i++) {
+        /* CERTS cell entry header: Type(1) Len(2);
+           docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells */
         if (p + 3 > n) goto bad;                   /* Type(1) Len(2) */
         uint16_t wt = body[p]; p += 1;
         uint16_t len = GET16(body + p); p += 2;
@@ -131,7 +135,7 @@ int tm_verify_relay_identity(const uint8_t *body, size_t len,
     const uint8_t *d4 = NULL, *d5 = NULL;
     size_t l4 = 0, l5 = 0;
     for (int i = 0; i < cnt; i++) {
-        /* negotiating-channels: at most ONE certificate per CertType */
+        /* docs/torspec/spec/tor-spec/negotiating-channels.md: at most ONE cert per type */
         if (items[i].cert_wire_type == TM_CERTTYPE_IDENTITY_V_SIGNING) {
             if (d4) goto done;
             d4 = items[i].der.b; l4 = items[i].der.len;
@@ -143,21 +147,22 @@ int tm_verify_relay_identity(const uint8_t *body, size_t len,
     if (!d4 || !d5) goto done;
     if (tm_torcert_parse(d4, l4, &c4)) goto done;
     if (c4.cert_type != TM_CERTTYPE_IDENTITY_V_SIGNING) goto done;
-    if (c4.key_type != TM_KEYTYPE_ED25519) goto done;    /* cert-spec CERT_KEY_TYPE */
+    if (c4.key_type != TM_KEYTYPE_ED25519) goto done;    /* docs/torspec/spec/cert-spec.md */
     if (!c4.has_ext_ed_key) goto done;
     /* type-4 must be signed by the master identity, which must match the
-     * identity expected from the consensus (negotiating-channels) */
+     * identity from the consensus: docs/torspec/spec/tor-spec/negotiating-channels.md */
     if (tm_ed25519_verify(c4.ext_ed_key, d4, l4 - TOR_CERT_SIG_LEN, c4.sig)) goto done;
     if (memcmp(c4.ext_ed_key, expected_id_ed, 32)) goto done;
     if (tm_torcert_parse(d5, l5, &c5)) goto done;
     if (c5.cert_type != TM_CERTTYPE_SIGNING_V_TLS_CERT) goto done;
     if (c5.key_type != TM_KEYTYPE_SHA256_X509) goto done;
-    /* cert-spec: expires_hours is hours since the epoch; an expired
-     * certificate MUST NOT be accepted */
+    /* docs/torspec/spec/cert-spec.md: expires_hours is hours since the epoch;
+     * an expired certificate MUST NOT be accepted */
     { uint32_t now_h = (uint32_t)(time(NULL) / TOR_SECONDS_PER_HOUR);
       if (c4.expires_hours <= now_h || c5.expires_hours <= now_h) goto done; }
     if (tm_ed25519_verify(c4.certified, d5, l5 - TOR_CERT_SIG_LEN, c5.sig)) goto done;
-    /* type-5 certifies SHA-256 of the TLS certificate DER (cert binding) */
+    /* type-5 certifies SHA-256 of the TLS certificate DER (cert binding):
+     * docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells */
     uint8_t h[32];
     if (tm_sha256(tls_der, tls_len, h)) goto done;
     if (memcmp(h, c5.certified, 32)) goto done;

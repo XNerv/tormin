@@ -45,7 +45,7 @@ typedef struct {
     tm_circuit *self;
     mchan *down; uint32_t down_cid;
     int pending_ext;                 /* waiting for CREATED2 */
-    uint32_t in_data;                  /* flow-control: DATA cells delivered */
+    uint32_t in_data;   /* flow-control: docs/torspec/spec/tor-spec/flow-control.md */
     tm_ntor_cstate ext_cs;
     int ext_cs_valid;
 } mcirc;
@@ -188,7 +188,8 @@ static mchan *chan_to(m_relay *R, const char *ip, uint16_t port, const uint8_t e
     return m;
 }
 
-/* EXTEND2 body -> parse LS + hdata; open channel to target; send CREATE2 */
+/* EXTEND2 body -> parse LS + hdata; open channel to target; send CREATE2
+   docs/torspec/spec/tor-spec/create-created-cells.md#EXTEND */
 static int do_extend(mcirc *K, const uint8_t *d, size_t dl) {
     m_relay *R = K->home;
     if (dl < 1) return -1;
@@ -232,7 +233,8 @@ static int do_extend(mcirc *K, const uint8_t *d, size_t dl) {
     K->pending_ext = 1;
     /* ntor client state kept only for transport symmetry */
     (void)htype; (void)rsa_dig;
-    /* CREATE2 with the ORIGINAL HTYPE|HLEN|HDATA (pure transport) */
+    /* CREATE2 with the ORIGINAL HTYPE|HLEN|HDATA (pure transport):
+       docs/torspec/spec/tor-spec/creating-circuits.md */
     uint8_t cb[600];   /* HTYPE|HLEN + up to one full cell of hdata */
     size_t off = (size_t)(hdata - d) - 4;
     if (hlen + 4 > sizeof cb) return -1;
@@ -267,7 +269,8 @@ static int handle_relay_recognized(mcirc *K, const uint8_t *body) {
     case TM_RELAY_EXTEND2:
         return do_extend(K, d, dl);
     case TM_RELAY_BEGIN: {
-        /* spec: body = "ADDR:PORT" NUL-terminated (+ optional FLAGS) */
+        /* body = "ADDR:PORT" NUL-terminated (+ optional FLAGS):
+           docs/torspec/spec/tor-spec/opening-streams.md#opening */
         char host[256] = {0};
         size_t n = 0;
         while (n < dl && d[n] && n < 250) { host[n] = (char)d[n]; n++; }
@@ -294,6 +297,8 @@ static int handle_relay_recognized(mcirc *K, const uint8_t *body) {
         st->circ = K;
         /* assume ok; errors surface on first read/write */
         uint8_t conn[8]; memset(conn, 0, sizeof conn);
+        /* CONNECTED IPv4 form ADDR(4)|TTL(4):
+           docs/torspec/spec/tor-spec/opening-streams.md#opening */
         memcpy(conn, &sa.sin_addr, 4);          /* spec IPv4: ADDR(4)|TTL(4) */
         conn[7] = 60;
         send_back_up(K, TM_RELAY_CONNECTED, sid, conn, 8, 1);
@@ -320,7 +325,8 @@ static int handle_relay_recognized(mcirc *K, const uint8_t *body) {
         return 0;
     }
     case TM_RELAY_RESOLVE: {
-        /* spec: NUL-terminated hostname; answer = list of Type|Len|Value|TTL(4) */
+        /* NUL-terminated hostname; answer = Type|Len|Value|TTL(4) list:
+           docs/torspec/spec/tor-spec/remote-hostname-lookup.md */
         char host[256] = {0};
         size_t n = 0;
         while (n < dl && d[n] && n < 250) { host[n] = (char)d[n]; n++; }
@@ -379,10 +385,13 @@ static void deliver_channel(m_relay *R, mchan *m) {
                         int xr = tm_chan_send_cell(m->ch, cell.circid, TM_CMD_CREATED2, out.b, out.len);
                         tm_buf_free(&out);
                     } else {
-                        /* create-created-cells: a relay that cannot complete the
-                         * handshake replies DESTROY (not silence) */
+                        /* docs/torspec/spec/tor-spec/create-created-cells.md:
+                         * a relay that cannot complete the handshake
+                         * replies DESTROY (not silence) */
                         if (K) circ_free(K);
-                        uint8_t rz = 0;   /* reason NONE (tearing-down-circuits) */
+                        /* reason NONE:
+                           docs/torspec/spec/tor-spec/tearing-down-circuits.md */
+                        uint8_t rz = 0;   /* reason NONE */
                         tm_chan_send_cell(m->ch, cell.circid, TM_CMD_DESTROY, &rz, 1);
                     }
                     tm_buf_free(&rep);
@@ -405,6 +414,8 @@ static void deliver_channel(m_relay *R, mchan *m) {
         } else if (cell.cmd == TM_CMD_RELAY || cell.cmd == TM_CMD_RELAY_EARLY) {
             mcirc *K = circ_find(R, m, cell.circid);
             if (!K) K = circ_find_down(R, m, cell.circid);
+            /* unknown circuit: drop;
+               docs/torspec/spec/tor-spec/routing-relay-cells.md */
             if (!K) { /* unknown circuit: drop */ }
             else if (K->up == m) {
         /* cell coming from above (client side) */
@@ -421,7 +432,8 @@ static void deliver_channel(m_relay *R, mchan *m) {
                 }
             } else {
         /* from below: cipher our Kb layer (digest untouched, the
-         * originator stamped it), then re-forward up */
+         * originator stamped it), then re-forward up
+         * docs/torspec/spec/tor-spec/routing-relay-cells.md */
                 uint8_t buf[TM_RELAY_BODY_LEN];
                 memcpy(buf, cell.body.b, TM_RELAY_BODY_LEN);
                 if (tm_circuit_relay_send_back(K->self, buf, TM_RELAY_BODY_LEN, 0) == 0)
@@ -460,6 +472,8 @@ static void pump_streams(m_relay *R) {
                 send_back_up(st->circ, TM_RELAY_DATA, st->sid, buf, (size_t)n, 1);
             } else {
                 closesocket(st->sock); st->sock = INVALID_SOCKET;
+                /* closing-streams END = 1 byte:
+                   docs/torspec/spec/tor-spec/closing-streams.md */
                 uint8_t rsn = TM_END_REASON_DONE;   /* closing-streams: 1 byte */
                 send_back_up(st->circ, TM_RELAY_END, st->sid, &rsn, 1, 1);
             }
@@ -478,7 +492,8 @@ static mchan *accept_chans(m_relay *R) {
     m->con = cn;
     m->tls = tm_tls_new(R->srvctx, cn.fd, 1, NULL);
     m->ch = tm_chan_new_responder(m->tls, R->certs, R->certs_len);
-    /* NETINFO other_addr: the peer address (mesh runs on loopback) */
+    /* NETINFO other_addr: the peer address (mesh runs on loopback)
+       docs/torspec/spec/tor-spec/negotiating-channels.md#NETINFO-cells */
     tm_chan_set_peer_ipv4(m->ch, 0x7f000001u);
     m->is_server = 1;
     return m;
@@ -514,7 +529,9 @@ static m_relay *relay_init(m_relay *R, int idx, mocknet_material *mm, uint16_t p
     R->listen = tm_listen("127.0.0.1", port, &gotp);
     R->keys->orport = gotp ? gotp : port;
     R->srvctx = tm_tls_server_ctx_selfsigned(&R->tls_der, &R->tls_len);
-    /* certificate chain: identity->signing, signing->TLS-cert hash */
+    /* certificate chain: identity->signing, signing->TLS-cert hash
+       (cert types 4/5: docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells
+       and docs/torspec/spec/cert-spec.md#list-cert-types) */
     uint8_t thash[32]; tm_sha256(R->tls_der, R->tls_len, thash);
     tm_buf c4, c5, certs; tm_buf_init(&c4); tm_buf_init(&c5); tm_buf_init(&certs);
     tm_torcert_build(&c4, TM_CERTTYPE_IDENTITY_V_SIGNING, TM_KEYTYPE_ED25519,
@@ -556,7 +573,8 @@ static DWORD WINAPI dir_thread(void *arg) {
         } else if (!strcmp(path, TOR_DIR_KEYS_ALL)) {
             body = m->keys_doc; blen = m->keys_len; status = 200;
         } else if (!strncmp(path, TOR_DIR_MICRO_PREFIX, sizeof TOR_DIR_MICRO_PREFIX - 1)) {
-            /* unpadded BASE64 digests, "-"-separated (dir-spec) */
+            /* unpadded BASE64 digests, "-"-separated:
+               docs/torspec/spec/dir-spec/directory-cache-operation.md#download-md-from-auth */
             const char *q = path + sizeof TOR_DIR_MICRO_PREFIX - 1;
             tm_buf bb; tm_buf_init(&bb);
             while (*q) {

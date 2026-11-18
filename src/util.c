@@ -199,7 +199,8 @@ const char *tm_find_line(const char *doc, size_t doclen, const char *kw, size_t 
     while (p < end) {
         const char *nl = memchr(p, '\n', (size_t)(end - p));
         size_t llen = nl ? (size_t)(nl - p + 1) : (size_t)(end - p);
-        /* netdoc: keyword matches at line start, space-terminated */
+        /* keyword matches at line start, space-terminated:
+           docs/torspec/spec/dir-spec/netdoc.md */
         if (llen >= klen && !memcmp(p, kw, klen) &&
             (llen == klen || p[klen] == ' ' || p[klen] == '\r' || p[klen] == '\n')) {
             if (linelen) *linelen = llen;

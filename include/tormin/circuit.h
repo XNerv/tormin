@@ -11,20 +11,26 @@
 /* Client side: N layers. */
 typedef struct tm_circuit tm_circuit;
 
+/* empty client circuit (0 hops) */
 tm_circuit *tm_circuit_new_client(void);
+/* release hops and key material */
 void        tm_circuit_free(tm_circuit *c);
+/* append a hop: ntor keys blob + its 20-byte identity digest */
 int         tm_circuit_append_hop(tm_circuit *c,
                             const uint8_t keys[TM_NTOR_KEYS_LEN],
                                   const uint8_t id20[20]);
+/* number of hops so far */
 int         tm_circuit_nops(const tm_circuit *c);
 /* Full 20-byte running digest at hop (1-based): dir 0=d_send, 1=d_recv,
  * 2=d_recv_fwd (relay side in), 3=d_bwd_send (relay side out).
- * For authenticated SENDME digests (flow-control.md#sendme-message-format). */
+ * For authenticated SENDME digests
+ * (docs/torspec/spec/tor-spec/flow-control.md#sendme-message-format). */
 int         tm_circuit_digest_at(const tm_circuit *c, int hop, int dir, uint8_t out[20]);
 
 /* Seal an end-to-end relay cell: build the envelope, stamp the digest
  * with the destination hop state (Df_dest), apply layers Kf_dest..Kf_1.
- * out: the 509-byte cell body. RELAY_EARLY choice is at the caller. */
+ * out: the 509-byte cell body. RELAY_EARLY choice is at the caller.
+ * Kf/Kb/Df/Db layers: docs/torspec/spec/tor-spec/setting-circuit-keys.md */
 int tm_circuit_wrap(tm_circuit *c, int dest_hop /*1-based*/,
                     uint8_t cmd, uint16_t streamid,
                     const void *data, size_t dl, tm_buf *body_out);
