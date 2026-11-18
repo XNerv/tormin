@@ -33,12 +33,26 @@ mixed-ABI binaries that crash with CRT heap-corruption reports.
 
 ## Layout
 
-    include/tormin/   public headers (Doxygen-documented)
-    src/              implementation (docs/spec-map.md maps modules to spec)
-    tests/            BDD scenarios: unit/, integ/, live/, fixtures/
-    tools/            generators and diagnostics (never compiled in)
-    docs/             spec map, decision records (ADRs), doxygen config
-    third_party/      vendored OpenSSL 3.2 (libs + generated headers)
+    include/tormin/tormin.h   THE public API (one header; opaque types only)
+    src/internal/tormin/      private headers (wire formats, crypto, dirs)
+    src/                      protocol + directory implementation
+    src/app/                  public API implementation and the CLI
+    tests/                    BDD scenarios: unit/, integ/, live/, fixtures/
+    tools/                    generators and diagnostics (never compiled in)
+    docs/                     spec map, ADRs, doxygen, coding style
+    docs/torspec/             read-only vendored torspec clone
+    third_party/              vendored OpenSSL 3.2 (libs + generated headers)
+
+## API (see include/tormin/tormin.h for the full contract)
+
+    tormin_init(); tormin *t = tormin_new();
+    tormin_bootstrap(t, 120000);            // signed directory documents
+    tormin_build_circuit(t, 80, 90000);     // guard/middle/exit
+    tormin_stream *s = tormin_connect(t, "example.com", 80, 30000);
+    tormin_stream_write(s, req, n, &w, 20000); tormin_stream_read(s, b, 4096, &r, 25000);
+    tormin_resolve(t, "example.com", ip, 16, 20000);      // exit-side lookups
+    tormin_http_get(t, url, body, cap, &status, 30000);   // one-shot GET
+    tormin_serve_socks(t, "127.0.0.1", 9150);             // SOCKS5 front-end
 
 ## Documentation
 

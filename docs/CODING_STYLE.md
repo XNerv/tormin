@@ -29,3 +29,8 @@ Human rules clang-format cannot enforce:
 9. No tabs, no trailing whitespace, no lines over 96 columns
    (string literals that must stay long carry a trailing //ok comment
    only where splitting would change bytes).
+
+10. Public surface is include/tormin/tormin.h alone: opaque types, C99
+    stdint/stddef only, no OpenSSL, no sockets, no wire structs. New
+    functionality lands behind that header; everything else stays in
+    src/internal/tormin/. scripts/api_proof.ps1 enforces it.
