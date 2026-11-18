@@ -447,7 +447,12 @@ int tm_hs_desc_decrypt(const tm_hs_desc *d, const uint8_t blinded[32],
         goto done;
     /* layer-1 plaintext padding: NUL bytes to the nearest multiple of 10k
      * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:41-42) */
-    if (blob1.len == 0 || blob1.len % TM_HS_L1_PAD_MULTIPLE != 0) goto done;
+    if (blob1.len == 0 || blob1.len % TM_HS_L1_PAD_MULTIPLE != 0) {
+        if (getenv("TM_HS_DEBUG"))
+            printf("[hsdbg] l1 len=%zu mod=%zu\n", blob1.len,
+                   blob1.len % TM_HS_L1_PAD_MULTIPLE);
+        goto done;
+    }
     l1_content = blob1.len;
     while (l1_content && blob1.b[l1_content - 1] == 0)
         l1_content--;

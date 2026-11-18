@@ -42,6 +42,83 @@
 #define HS_OC_MAX 4      /* engineering: dir, RP and intro at once */
 #define HS_TRIED_MAX 256 /* candidate-relay bookkeeping */
 
+/* --- self-explanatory, bounded descriptor-fetch attempts -------------------
+ * One onion descriptor fetch against one HSDir is one ATTEMPT, and every
+ * attempt narrates itself as it goes:
+ *
+ *      hsdir[N] stage=S elapsed=Ems <facts>
+ *
+ * N is the attempt's ordinal in the run (0 labels the steps taken before any
+ * circuit exists), S is the protocol step just finished and E is the
+ * milliseconds since the attempt began. A live cycle therefore always says
+ * where it is standing instead of going quiet. Two budgets bound it: every
+ * wait inside one attempt is clamped to HS_ATTEMPT_CAP_MS and the attempt's
+ * circuit is destroyed when that cap fires (the sweep then moves to the next
+ * ranked directory, tor-spec/tearing-down-circuits.md), while
+ * tm_hs_fetch_set_budget() puts one deadline over the whole run so a test can
+ * say "210 seconds, no more". Both are engineering budgets, not protocol
+ * values (docs/CODING_STYLE.md); the protocol side is
+ * docs/torspec/spec/rend-spec/deriving-keys.md#CLIENTFETCH.
+ * tormin/rend_client.h belongs to another owner, so the four entry points at
+ * the bottom of this file are declared where they are used
+ * (tests/live/lt_onion.c). */
+#define HS_ATTEMPT_CAP_MS 25000 /* hard wall-clock cap for ONE fetch attempt */
+#define HS_PROBE_CELL_LOG 8     /* inbound cells logged per attempt */
+#define HS_HEAD_LOG 24          /* bytes of the first DATA line echoed */
+
+/* Rows of the summary table tm_hs_fetch_stats() hands back: the timed stages
+ * first, then the outcome counters (count only, no duration). */
+enum {
+    HS_ST_CHANNEL = 0, /* TCP connect + channel handshake with the guard */
+    HS_ST_HOP1,        /* CREATE2 -> CREATED2 at the guard */
+    HS_ST_HOP2,        /* EXTEND2 -> EXTENDED2, the middle hop */
+    HS_ST_HOP3,        /* EXTEND2 -> EXTENDED2, the directory itself */
+    HS_ST_MD,          /* a microdescriptor the attempt had to look up */
+    HS_ST_BEGINDIR,    /* RELAY_BEGIN_DIR sent -> CONNECTED */
+    HS_ST_FIRSTDATA,   /* RELAY_BEGIN_DIR sent -> the first DATA cell */
+    HS_ST_HTTP,        /* the GET sent -> the body complete */
+    HS_ST_ATTEMPT,     /* the whole attempt, candidate to decision */
+    HS_CT_PROBE,       /* attempts started */
+    HS_CT_DESC,        /* a document that passed the outer checks */
+    HS_CT_CONNECT,     /* CONNECTED on the directory stream */
+    HS_CT_END,         /* END received on the directory stream */
+    HS_CT_HTTPFAIL,    /* no HTTP answer, or any status but 200 */
+    HS_CT_MDFAIL,      /* the candidate's microdescriptor was unusable */
+    HS_CT_NOBUILD,     /* the attempt's circuit never came up */
+    HS_CT_TIMEOUT,     /* a wait that ran out on its own budget */
+    HS_CT_CAP,         /* waits cut short by the per-attempt cap */
+    HS_CT_BUDGET,      /* probing stopped by the cap or the run's budget */
+    HS_N_ROWS
+};
+
+static const char *const HS_ROW_NAMES[HS_N_ROWS] = {
+    "channel",        "hop1_create", "hop2_extend",  "hop3_extend",   "md_fetch",
+    "begin_dir_conn", "first_data",  "http_body",    "attempt_total", "probe",
+    "descriptor",     "connected",   "end_received", "http_fail",     "md_unusable",
+    "build_fail",     "timeout",     "attempt_cap",  "budget_stop"};
+
+static long hs_row_count[HS_N_ROWS];
+static long long hs_row_total_ms[HS_N_ROWS], hs_row_max_ms[HS_N_ROWS];
+
+static int64_t g_fetch_deadline; /* monotonic end of the run's budget, 0 = none */
+static int g_fetch_budget_ms;    /* what tm_hs_fetch_set_budget was given */
+static int g_probe_cap;          /* attempts per budget window, 0 = no cap */
+static int g_ranked_only;        /* with a cap: the ranked ring, not the fallback */
+static int g_probes_done;        /* attempts started inside the budget window */
+static int g_probe_seq;          /* the ordinal printed as hsdir[%d] */
+
+/* [WHERE-HSDESC] ranking needs the ed25519 identity of every HSDir in the
+ * consensus, and that table describes the CONSENSUS, not a client: keep the
+ * first one built for a consensus and let every later client share it, or a
+ * live cycle pays thousands of microdescriptor downloads once per
+ * tm_hsclient. A table for a different consensus stays client-owned.
+ * (dir-spec/computing-microdescriptors.md:312-325) */
+static uint8_t (*g_eds)[32];
+static tm_consensus *g_eds_cons;
+static int64_t g_eds_valid_after;
+static size_t g_eds_n;
+static int g_eds_ready;
+
 typedef struct tm_oc {
     struct tm_hsclient *cli;
     int in_use;
@@ -77,6 +154,17 @@ typedef struct tm_oc {
     uint8_t rend2[128];
     size_t rend2_len;
     struct tm_hsstream *streams;
+    /* fetch-attempt instrumentation: one probe explains and bounds itself */
+    int probing;            /* this circuit is one descriptor-fetch attempt */
+    int probe_id;           /* the hsdir[%d] ordinal of this attempt */
+    int64_t probe_t0;       /* monotonic instant the attempt began */
+    int64_t probe_deadline; /* attempt cap, already clamped to the run budget */
+    int64_t probe_mark;     /* instant the stage being timed started */
+    const char *probe_wait; /* the wait in progress, named in timeout lines */
+    int probe_cells;        /* inbound cells logged for this attempt so far */
+    int probe_cap_hit;      /* the per-attempt cap cut a wait short */
+    int probe_first_data;   /* the first DATA line has been echoed */
+    int probe_end_logged;   /* the attempt's closing line is written */
 } tm_oc;
 
 struct tm_hsstream {
@@ -117,6 +205,7 @@ struct tm_hsclient {
                            * KP_relayid_ed (deriving-keys.md:169-177,
                            * dir-spec/computing-microdescriptors.md:312-325) */
     tm_hsstream *gstreams;
+    int hseds_owned; /* 1 when this client must free its identity table */
     uint16_t next_sid;
     int stage;
     char stage_msg[200];
@@ -143,9 +232,14 @@ static int oc_extend_to(tm_hsclient *c, tm_oc *oc, const uint8_t *linkblock, siz
                         tm_microdesc *md);
 static uint16_t hs_next_sid(tm_hsclient *c);
 static void stream_detach(tm_hsstream *s);
-static int hs_build_three(tm_hsclient *c, tm_oc *oc, int final_idx,
-                          const uint8_t *link_override, size_t link_override_len, int store_rp,
-                          int timeout_ms);
+static int hs_build_three(tm_hsclient *c, tm_oc *oc, int final_idx, const tm_hs_intro *ip_link,
+                          int store_rp, int timeout_ms);
+
+/* the hop a relay message is addressed to, read from the circuit itself:
+ * oc->nops mirrors the count and lags the truth after a failed EXTEND */
+static int oc_last_hop(const tm_oc *oc) {
+    return oc && oc->circ ? tm_circuit_nops(oc->circ) : 0;
+}
 
 static void fail_at(tm_hsclient *c, int stage, const char *fmt, ...) {
     va_list ap;
@@ -160,6 +254,242 @@ static int in_tried(const int *list, int n, int idx) {
     for (int i = 0; i < n; i++)
         if (list[i] == idx) return 1;
     return 0;
+}
+
+/* --- the attempt's own narration (see the block above) ------------------- */
+
+static void hs_row_add(int row, long long ms) {
+    if (row < 0 || row >= HS_N_ROWS) return;
+    hs_row_count[row]++;
+    if (ms > 0) {
+        hs_row_total_ms[row] += ms;
+        if (ms > hs_row_max_ms[row]) hs_row_max_ms[row] = ms;
+    }
+}
+
+/* one line of an attempt's story. Silent for a circuit that is not one of the
+ * instrumented fetch attempts, so RP and introduction circuits keep their
+ * existing, quieter logs. */
+static void hs_probe_log(const tm_oc *oc, const char *stage, const char *fmt, ...) {
+    char tail[256];
+    va_list ap;
+    if (!oc || !oc->probing) return;
+    va_start(ap, fmt);
+    vsnprintf(tail, sizeof tail, fmt, ap);
+    va_end(ap);
+    tm_log(TM_LOG_D, "hsdir[%d] stage=%s elapsed=%lldms %s", oc->probe_id, stage,
+           (long long)(tm_mono_ms() - oc->probe_t0), tail);
+}
+
+/* the same line for the steps taken before any candidate is chosen */
+static void hs_run_log(int64_t t0, const char *stage, const char *fmt, ...) {
+    char tail[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(tail, sizeof tail, fmt, ap);
+    va_end(ap);
+    tm_log(TM_LOG_D, "hsdir[0] stage=%s elapsed=%lldms %s", stage,
+           (long long)(tm_mono_ms() - t0), tail);
+}
+
+/* one of the ways an onion circuit ends quietly. Named by slot as well as by
+ * attempt, so a death inside a probe and a death outside one are both visible
+ * in the log (docs/torspec/spec/tor-spec/tearing-down-circuits.md). */
+static void hs_slot_death(tm_oc *oc, int slot, const char *what, const char *fmt, ...) {
+    char tail[160];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(tail, sizeof tail, fmt, ap);
+    va_end(ap);
+    tm_log(TM_LOG_D, "onion slot=%d cid=%08x death=%s %s", slot, (unsigned)(oc ? oc->cid : 0),
+           what, tail);
+    if (oc && oc->probing) {
+        hs_probe_log(oc, "death", "slot=%d what=%s %s", slot, what, tail);
+    }
+}
+
+/* the label a wait is running under, so its timeout line names the stage */
+static void hs_probe_wait(tm_oc *oc, const char *what) {
+    if (oc) oc->probe_wait = what;
+}
+
+/* account for one stage of an attempt: the hop it addressed, whether it
+ * answered and how long that took */
+static void hs_probe_hop(tm_oc *oc, const char *stage, int row, const tm_cons_relay *r, int ok,
+                         int64_t started) {
+    int64_t now = tm_mono_ms();
+    long long dur = (long long)(now - started);
+    int hops = oc && oc->circ ? tm_circuit_nops(oc->circ) : 0;
+    if (!oc || !oc->probing) return;
+    if (ok) hs_row_add(row, dur);
+    if (r)
+        hs_probe_log(oc, stage, "nick=%s ip=%s:%u outcome=%s dur=%lldms hops=%d", r->nick,
+                     r->address, (unsigned)r->orport, ok ? "ok" : "FAILED", dur, hops);
+    else
+        hs_probe_log(oc, stage, "nick=- ip=- outcome=%s dur=%lldms hops=%d",
+                     ok ? "ok" : "FAILED", dur, hops);
+}
+
+/* a wait inside an attempt ran out: say which stage, and whether the
+ * per-attempt cap or the caller's own budget was the binding one */
+static void hs_probe_missed(tm_oc *oc, const char *what, int64_t hard) {
+    int capped;
+    if (!oc || !oc->probing) {
+        tm_log(TM_LOG_D, "tormin: %s ran out of its %lldms budget", what,
+               (long long)(hard - tm_mono_ms()));
+        return;
+    }
+    capped = oc->probe_deadline && tm_mono_ms() >= oc->probe_deadline;
+    if (capped) {
+        oc->probe_cap_hit = 1;
+        hs_row_add(HS_CT_CAP, 0);
+    } else {
+        hs_row_add(HS_CT_TIMEOUT, 0);
+    }
+    hs_probe_log(oc, capped ? "cap" : "timeout", "wait=%s due_in=%lldms attempt_cap=%dms", what,
+                 (long long)(hard - tm_mono_ms()), HS_ATTEMPT_CAP_MS);
+}
+
+/* milliseconds an attempt may still spend: its own cap, the caller's
+ * deadline and the run's budget, whichever bites first (never below 1) */
+static int64_t hs_probe_left_ms(const tm_oc *oc, int64_t deadline) {
+    int64_t left = deadline - tm_mono_ms();
+    if (oc && oc->probing && oc->probe_deadline && oc->probe_deadline < deadline) {
+        left = oc->probe_deadline - tm_mono_ms();
+    }
+    if (left < 1) left = 1;
+    return left;
+}
+
+/* 1 while this attempt may still echo the cells that arrive for it */
+static int hs_probe_want_cell(tm_oc *oc) {
+    if (!oc || !oc->probing) return 0;
+    if (oc->probe_cells >= HS_PROBE_CELL_LOG) return 0;
+    oc->probe_cells++;
+    return 1;
+}
+
+/* the last cell of an attempt: how it ended, and the cap stops applying */
+static void hs_probe_end(tm_oc *oc, const char *outcome) {
+    int64_t now;
+    if (!oc || !oc->probing || oc->probe_end_logged) return;
+    now = tm_mono_ms();
+    hs_row_add(HS_ST_ATTEMPT, (long long)(now - oc->probe_t0));
+    hs_probe_log(oc, "end_attempt", "outcome=%s dur=%lldms", outcome,
+                 (long long)(now - oc->probe_t0));
+    oc->probe_end_logged = 1;
+    oc->probing = 0;
+    oc->probe_deadline = 0;
+    oc->probe_wait = NULL;
+}
+
+/* one microdescriptor lookup, named by the role it plays in the attempt */
+static int hs_probe_md(tm_oc *oc, const char *role, tm_consensus *cons, int idx,
+                       tm_microdesc *md) {
+    int64_t t0 = tm_mono_ms();
+    int rc = tm_boot_fetch_one_md(cons, idx, md);
+    int64_t dur = tm_mono_ms() - t0;
+    if (oc && oc->probing) {
+        hs_row_add(HS_ST_MD, (long long)dur);
+        hs_probe_log(oc, "md_fetch", "role=%s nick=%s outcome=%s dur=%lldms ntor=%d", role,
+                     cons->r[idx].nick, rc ? "FAILED" : "ok", (long long)dur,
+                     rc ? 0 : md->has_ntor);
+    }
+    return rc;
+}
+
+/* the first maxb bytes of a wire line, made printable for one log line */
+static void hs_head_text(const uint8_t *p, size_t n, size_t maxb, char *out, size_t cap) {
+    size_t i, j = 0;
+    if (n > maxb) n = maxb;
+    for (i = 0; i < n && j + 6 < cap; i++) {
+        if (p[i] >= 0x20 && p[i] < 0x7f) {
+            out[j++] = (char)p[i];
+        } else if (p[i] == '\r') {
+            out[j++] = '\\';
+            out[j++] = 'r';
+        } else if (p[i] == '\n') {
+            out[j++] = '\\';
+            out[j++] = 'n';
+        } else {
+            j += (size_t)snprintf(out + j, cap - j, "\\x%02x", (unsigned)p[i]);
+        }
+    }
+    out[j] = 0;
+}
+
+static const char *hs_cell_name(uint8_t cmd) {
+    switch (cmd) {
+        case TM_CMD_PADDING:
+            return "PADDING";
+        case TM_CMD_RELAY:
+            return "RELAY";
+        case TM_CMD_DESTROY:
+            return "DESTROY";
+        case TM_CMD_VERSIONS:
+            return "VERSIONS";
+        case TM_CMD_NETINFO:
+            return "NETINFO";
+        case TM_CMD_RELAY_EARLY:
+            return "RELAY_EARLY";
+        case TM_CMD_CREATE2:
+            return "CREATE2";
+        case TM_CMD_CREATED2:
+            return "CREATED2";
+        case TM_CMD_PADDING_NEGOTIATE:
+            return "PADDING_NEGOTIATE";
+        case TM_CMD_CERTS:
+            return "CERTS";
+        case TM_CMD_AUTH_CHALLENGE:
+            return "AUTH_CHALLENGE";
+        case TM_CMD_AUTHENTICATE:
+            return "AUTHENTICATE";
+        default:
+            return "CELL?";
+    }
+}
+
+static const char *hs_relay_name(uint8_t cmd) {
+    switch (cmd) {
+        case TM_RELAY_BEGIN:
+            return "BEGIN";
+        case TM_RELAY_DATA:
+            return "DATA";
+        case TM_RELAY_END:
+            return "END";
+        case TM_RELAY_CONNECTED:
+            return "CONNECTED";
+        case TM_RELAY_SENDME:
+            return "SENDME";
+        case TM_RELAY_TRUNCATED:
+            return "TRUNCATED";
+        case TM_RELAY_RESOLVED:
+            return "RESOLVED";
+        case TM_RELAY_BEGIN_DIR:
+            return "BEGIN_DIR";
+        case TM_RELAY_EXTEND2:
+            return "EXTEND2";
+        case TM_RELAY_EXTENDED2:
+            return "EXTENDED2";
+        case TM_HSRELAY_ESTABLISH_REND:
+            return "ESTABLISH_RENDEZVOUS";
+        case TM_HSRELAY_RENDEZVOUS_ESTABLISHED:
+            return "RENDEZVOUS_ESTABLISHED";
+        case TM_HSRELAY_INTRODUCE1:
+            return "INTRODUCE1";
+        case TM_HSRELAY_INTRODUCE2:
+            return "INTRODUCE2";
+        case TM_HSRELAY_RENDEZVOUS1:
+            return "RENDEZVOUS1";
+        case TM_HSRELAY_RENDEZVOUS2:
+            return "RENDEZVOUS2";
+        case TM_HSRELAY_INTRO_ESTABLISHED:
+            return "INTRO_POINT_ESTABLISHED";
+        case TM_HSRELAY_INTRODUCE_ACK:
+            return "INTRODUCE_ACK";
+        default:
+            return "RELAY?";
+    }
 }
 
 static uint16_t hs_next_sid(tm_hsclient *c) {
@@ -189,7 +519,7 @@ void tm_hsclient_free(tm_hsclient *c) {
     for (int i = 0; i < HS_OC_MAX; i++)
         oc_destroy(&c->ocs[i]);
     tm_hs_service_free(&c->svc);
-    free(c->hseds);
+    if (c->hseds_owned) free(c->hseds); /* the shared table outlives the client */
     if (c->tlsctx) tm_tlsctx_free(c->tlsctx);
     free(c);
 }
@@ -275,10 +605,18 @@ static void oc_destroy(tm_oc *oc) {
 static int oc_send(tm_oc *oc, uint8_t cmd, int dest, uint16_t sid, const void *data, size_t dl,
                    int early) {
     tm_buf b;
+    int nops = tm_circuit_nops(oc->circ);
     int rc;
     if (!oc || oc->dead || !oc->circ) return -1;
+    if (dest != nops && dest != nops + 1) {
+        /* a caller working from the cached hop count cannot be trusted: say
+         * so and address the circuit as it actually is */
+        hs_probe_log(oc, "dest_fixed", "cmd=%s(%u) asked=%d circuit_hops=%d",
+                     hs_relay_name(cmd), (unsigned)cmd, dest, nops);
+        dest = dest < nops ? dest : nops;
+    }
     tm_buf_init(&b);
-    if (dest == tm_circuit_nops(oc->circ) + 1) {
+    if (dest == nops + 1) {
         uint8_t body[TM_RELAY_BODY_LEN];
         if (!oc->e2e_ready) {
             tm_buf_free(&b);
@@ -329,8 +667,8 @@ static void oc_sendme(tm_oc *oc) {
     b[0] = TM_SENDME_VER1;
     b[1] = 0;
     b[2] = TM_SHA1_LEN;
-    if (tm_circuit_digest_at(oc->circ, oc->nops, 1, b + 3)) return;
-    oc_send(oc, TM_RELAY_SENDME, oc->nops, 0, b, sizeof b, 0);
+    if (tm_circuit_digest_at(oc->circ, oc_last_hop(oc), 1, b + 3)) return;
+    oc_send(oc, TM_RELAY_SENDME, oc_last_hop(oc), 0, b, sizeof b, 0);
     /* the deliver window refills when the peer's package grows; we simply
      * re-arm locally, exactly like client.c (flow-control.md) */
     oc->deliv_w = TM_CIRC_WINDOW;
@@ -341,7 +679,7 @@ static void oc_sendme(tm_oc *oc) {
 static void stream_note_recv(tm_oc *oc, struct tm_hsstream *s) {
     s->in_data++;
     if (s->in_data % TM_SENDME_INCR == 0)
-        tm_circuit_digest_at(oc->circ, oc->nops, 1, oc->trig_bwd);
+        tm_circuit_digest_at(oc->circ, oc_last_hop(oc), 1, oc->trig_bwd);
     if (oc->deliv_w) oc->deliv_w--;
     if (oc->deliv_w == 0) oc_sendme(oc);
 }
@@ -354,6 +692,10 @@ static void relay_dispatch(tm_oc *oc, const uint8_t *plain, int from_hop) {
     int rec;
     struct tm_hsstream *s;
     if (tm_relay_decode(plain, TM_RELAY_BODY_LEN, &cmd, &sid, &d, &dl, &rec)) return;
+    if (hs_probe_want_cell(oc)) {
+        hs_probe_log(oc, "rx", "cmd=%s(%u) sid=%u hop=%d recognized=%d len=%zu",
+                     hs_relay_name(cmd), (unsigned)cmd, (unsigned)sid, from_hop, rec, dl);
+    }
     switch (cmd) {
         case TM_RELAY_EXTENDED2:
             if (!oc->ev_ext && dl <= sizeof oc->ext2) {
@@ -363,13 +705,33 @@ static void relay_dispatch(tm_oc *oc, const uint8_t *plain, int from_hop) {
             }
             return;
         case TM_RELAY_CONNECTED:
-            for (s = oc->streams; s; s = s->next)
+            for (s = oc->streams; s; s = s->next) {
                 if (s->sid == sid) s->state = 1;
-            if (oc->is_dir && sid == oc->dir_sid) oc->ev_conn = 1;
+            }
+            if (oc->is_dir && sid == oc->dir_sid) {
+                if (oc->probing) {
+                    hs_row_add(HS_CT_CONNECT, 0);
+                    if (oc->probe_mark) {
+                        hs_row_add(HS_ST_BEGINDIR, (long long)(tm_mono_ms() - oc->probe_mark));
+                    }
+                    hs_probe_log(oc, "connected", "sid=%u hop=%d", (unsigned)sid, from_hop);
+                }
+                oc->ev_conn = 1;
+            }
             return;
         case TM_RELAY_DATA:
             if (oc->is_dir && sid == oc->dir_sid && !oc->ev_end) {
                 if (dl) tm_buf_put(&oc->dir_rx, d, dl);
+                if (oc->probing && !oc->probe_first_data && dl) {
+                    char head[HS_HEAD_LOG * 4 + 1];
+                    oc->probe_first_data = 1;
+                    hs_head_text(d, dl, HS_HEAD_LOG, head, sizeof head);
+                    if (oc->probe_mark) {
+                        hs_row_add(HS_ST_FIRSTDATA, (long long)(tm_mono_ms() - oc->probe_mark));
+                    }
+                    hs_probe_log(oc, "data", "bytes=%zu total=%zu head=\"%s\"", dl,
+                                 oc->dir_rx.len, head);
+                }
                 oc->in_data++;
                 if (oc->in_data % TM_SENDME_INCR == 0)
                     tm_circuit_digest_at(oc->circ, from_hop, 1, oc->trig_bwd);
@@ -396,6 +758,12 @@ static void relay_dispatch(tm_oc *oc, const uint8_t *plain, int from_hop) {
                 }
             }
             if (sid == oc->dir_sid) {
+                if (oc->probing) {
+                    hs_row_add(HS_CT_END, 0);
+                    hs_probe_log(oc, "end", "reason=%d%s sid=%u hop=%d", reason,
+                                 reason == TM_END_REASON_NOTDIRECTORY ? " NOTDIRECTORY" : "",
+                                 (unsigned)sid, from_hop);
+                }
                 oc->ev_end = 1;
                 oc->end_reason = reason;
             }
@@ -438,6 +806,7 @@ static void relay_dispatch(tm_oc *oc, const uint8_t *plain, int from_hop) {
             return;
         case TM_RELAY_TRUNCATED:
             tm_log(TM_LOG_D, "onion circuit TRUNCATED (hop %d)", from_hop);
+            hs_probe_log(oc, "truncated", "hop=%d sid=%u", from_hop, (unsigned)sid);
             oc->dead = 1;
             return;
         default:
@@ -477,6 +846,8 @@ static int pump_once_all(tm_hsclient *c, int wait_ms) {
         if (!oc->ch) continue;
         int st = tm_chan_pump(oc->ch);
         if (st == TM_CH_ERR) {
+            /* death 1 of 4: the channel itself gave up (TLS or link level) */
+            hs_slot_death(oc, i, "chan_error", "state=%d", st);
             oc->dead = 1;
             continue;
         }
@@ -485,6 +856,8 @@ static int pump_once_all(tm_hsclient *c, int wait_ms) {
             int r = tm_chan_next_cell(oc->ch, &cell);
             if (r == 0) break;
             if (r < 0) {
+                /* death 2 of 4: the cell stream broke mid-read */
+                hs_slot_death(oc, i, "cell_read_error", "rc=%d guard=%d", r, guard);
                 oc->dead = 1;
                 break;
             }
@@ -492,12 +865,20 @@ static int pump_once_all(tm_hsclient *c, int wait_ms) {
                 tm_cell_free(&cell);
                 continue; /* routing-relay-cells.md: foreign CircIDs drop */
             }
+            if (oc->probe_id && cell.cmd != TM_CMD_RELAY && cell.cmd != TM_CMD_RELAY_EARLY &&
+                hs_probe_want_cell(oc)) {
+                /* the channel-level view: CREATED2, DESTROY and the padding
+                 * that is all a stalled attempt ever shows */
+                hs_probe_log(oc, "rx_cell", "cmd=%s(%u) sid=- circid=%08x body=%zu",
+                             hs_cell_name(cell.cmd), (unsigned)cell.cmd, (unsigned)cell.circid,
+                             cell.body.len);
+            }
             if (cell.cmd == TM_CMD_CREATED2 && !oc->ev_created) {
                 tm_buf_put(&oc->created, cell.body.b, cell.body.len);
                 oc->ev_created = 1;
             } else if (cell.cmd == TM_CMD_DESTROY) {
-                tm_log(TM_LOG_D, "onion circuit DESTROY cid=%08x reason=%d", cell.circid,
-                       cell.body.len ? cell.body.b[0] : -1);
+                hs_slot_death(oc, i, "destroy", "reason=%d",
+                              cell.body.len ? (int)cell.body.b[0] : -1);
                 oc->dead = 1;
             } else if (cell.cmd == TM_CMD_RELAY && oc->circ) {
                 uint8_t plain[TM_RELAY_BODY_LEN];
@@ -508,10 +889,29 @@ static int pump_once_all(tm_hsclient *c, int wait_ms) {
                     relay_dispatch(oc, plain, from);
                 } else if (ur == 0 && oc->e2e_ready) {
                     if (tm_hs_e2e_open(&oc->e2e, plain) == 1) e2e_dispatch(oc, plain);
+                } else if (ur == 0) {
+                    /* death 3 of 4: a relay cell no layer of this circuit
+                     * recognizes, dropped without a trace until now */
+                    if (hs_probe_want_cell(oc)) {
+                        hs_probe_log(oc, "rx_dropped", "cmd=RELAY(3) unwrap=%d hops=%d", ur,
+                                     tm_circuit_nops(oc->circ));
+                    }
+                    hs_slot_death(oc, i, "cell_unrecognized", "unwrap=0 e2e=%d hops=%d",
+                                  oc->e2e_ready, tm_circuit_nops(oc->circ));
+                } else if (ur < 0) {
+                    if (hs_probe_want_cell(oc)) {
+                        hs_probe_log(oc, "rx_dropped", "cmd=RELAY(3) unwrap=-1 hops=%d",
+                                     tm_circuit_nops(oc->circ));
+                    }
                 }
             } else if (cell.cmd == TM_CMD_RELAY_EARLY) {
                 /* inbound RELAY_EARLY is a protocol violation
-                 * (docs/torspec/spec/tor-spec/relay-early.md) */
+                 * (docs/torspec/spec/tor-spec/relay-early.md): death 4 of 4 */
+                if (hs_probe_want_cell(oc)) {
+                    hs_probe_log(oc, "rx_cell", "cmd=RELAY_EARLY(9) sid=- violation");
+                }
+                hs_slot_death(oc, i, "relay_early", "hops=%d",
+                              oc->circ ? tm_circuit_nops(oc->circ) : 0);
                 oc->dead = 1;
             }
             tm_cell_free(&cell);
@@ -528,14 +928,27 @@ static int pump_once_all(tm_hsclient *c, int wait_ms) {
     return alive ? 0 : -1;
 }
 
+/* Wait for one event of one circuit. Inside a descriptor-fetch attempt the
+ * caller's budget is clamped to the attempt's own cap, so a directory that
+ * stops answering cannot outlive the attempt talking to it: the wait returns,
+ * the attempt destroys its circuit and the sweep moves on. -1 expired,
+ * -2 the circuit died. */
 static int hs_wait(tm_hsclient *c, tm_oc *oc, int *flag, int timeout_ms) {
     int64_t t0 = tm_mono_ms();
+    int64_t hard = t0 + timeout_ms;
+    if (oc && oc->probing && oc->probe_deadline && oc->probe_deadline < hard) {
+        hard = oc->probe_deadline;
+    }
     while (!*flag) {
         if (pump_once_all(c, POLL_STEP_MS) < 0) return -2;
         if (*flag) break;
         if (oc && oc->dead) return -2;
-        if (tm_mono_ms() - t0 > timeout_ms) {
-            tm_log(TM_LOG_D, "hs_wait TIMEOUT %dms", timeout_ms);
+        if (tm_mono_ms() > hard) {
+            if (oc && oc->probing) {
+                hs_probe_missed(oc, oc->probe_wait ? oc->probe_wait : "wait", hard);
+            } else {
+                tm_log(TM_LOG_D, "hs_wait TIMEOUT %dms", timeout_ms);
+            }
             return -1;
         }
     }
@@ -550,8 +963,18 @@ static int open_channel_to(tm_hsclient *c, tm_oc *oc, const char *ip, uint16_t p
     tm_conn cn;
     if (tm_conn_connect_nb(&cn, ip, port) < 0) return -1;
     int64_t t0 = tm_mono_ms();
+    int64_t hard = t0 + CH_SETUP_TIMEOUT_MS;
+    if (oc && oc->probing && oc->probe_deadline && oc->probe_deadline < hard) {
+        hard = oc->probe_deadline;
+    }
     while (tm_conn_connect_poll(&cn) == 0) {
         if (tm_mono_ms() - t0 > CH_CONNECT_TIMEOUT_MS) {
+            hs_probe_log(oc, "timeout", "wait=tcp_connect budget=%dms", CH_CONNECT_TIMEOUT_MS);
+            tm_sock_close(cn.fd);
+            return -1;
+        }
+        if (tm_mono_ms() > hard) {
+            hs_probe_missed(oc, "tcp_connect", hard);
             tm_sock_close(cn.fd);
             return -1;
         }
@@ -574,18 +997,20 @@ static int open_channel_to(tm_hsclient *c, tm_oc *oc, const char *ip, uint16_t p
     }
     uint32_t ipbe = 0;
     if (!tm_ip4_parse(ip, &ipbe)) tm_chan_set_peer_ipv4(ch, ipbe);
-    while (tm_mono_ms() - t0 < CH_SETUP_TIMEOUT_MS) {
+    while (tm_mono_ms() - t0 < CH_SETUP_TIMEOUT_MS && tm_mono_ms() < hard) {
         int st = tm_chan_pump(ch);
         if (st == TM_CH_OPEN) {
             oc->ch = ch;
             return 0;
         }
         if (st == TM_CH_ERR) {
+            hs_probe_log(oc, "channel_error", "ip=%s:%u state=ERR", ip, (unsigned)port);
             tm_chan_free(ch);
             return -1;
         }
         tm_sock_pending_data(tm_chan_fd(ch), 10);
     }
+    hs_probe_missed(oc, "channel_setup", hard);
     tm_chan_free(ch);
     return -1;
 }
@@ -614,6 +1039,7 @@ static int oc_first_hop(tm_hsclient *c, tm_oc *oc, tm_microdesc *md) {
     oc->circ = tm_circuit_new_client();
     oc->cid = tm_chan_new_circid(oc->ch);
     if (tm_chan_send_cell(oc->ch, oc->cid, TM_CMD_CREATE2, cb.b, cb.len)) {
+        hs_probe_log(oc, "send_failed", "cmd=CREATE2(10) bytes=%zu", cb.len);
         tm_buf_free(&cb);
         return -1;
     }
@@ -622,6 +1048,7 @@ static int oc_first_hop(tm_hsclient *c, tm_oc *oc, tm_microdesc *md) {
     tm_buf_init(&oc->created);
     oc->ev_created = 0;
     if (hs_wait(c, oc, &oc->ev_created, CREATED2_WAIT_MS)) return -1;
+    hs_probe_log(oc, "created2", "hop=1 body=%zu hops=%d", oc->created.len, oc->nops);
     if (oc->created.len < 2) return -1;
     size_t hl = (size_t)((oc->created.b[0] << 8) | oc->created.b[1]);
     if (oc->created.len < 2 + hl) return -1;
@@ -659,12 +1086,15 @@ static int oc_extend_to(tm_hsclient *c, tm_oc *oc, const uint8_t *linkblock, siz
     oc->ev_ext = 0;
     /* RELAY_EARLY for cells of a circuit under construction
      * (docs/torspec/spec/tor-spec/relay-early.md) */
-    if (oc_send(oc, TM_RELAY_EXTEND2, oc->nops, 0, body.b, body.len, 1)) {
+    if (oc_send(oc, TM_RELAY_EXTEND2, oc_last_hop(oc), 0, body.b, body.len, 1)) {
+        hs_probe_log(oc, "send_failed", "cmd=EXTEND2(14) bytes=%zu dest=%d hops=%d", body.len,
+                     oc_last_hop(oc), oc->circ ? tm_circuit_nops(oc->circ) : 0);
         tm_buf_free(&body);
         return -1;
     }
     tm_buf_free(&body);
     if (hs_wait(c, oc, &oc->ev_ext, EXTEND_WAIT_MS)) return -1;
+    hs_probe_log(oc, "extended2", "hdata=%zu", oc->ext2_len);
     if (oc->ext2_len < 2) return -1;
     size_t hl = (size_t)((oc->ext2[0] << 8) | oc->ext2[1]);
     if (oc->ext2_len < 2 + hl) return -1;
@@ -682,7 +1112,12 @@ static int cons_link_block(tm_cons_relay *r, tm_microdesc *md, uint8_t out[TM_HS
                            size_t *out_len) {
     uint32_t ipbe = 0;
     size_t n = 0;
-    if (!tm_ip4_parse(r->address, &ipbe)) return -1;
+    /* tm_ip4_parse answers 0 for "this is an IPv4 address" and -1 otherwise
+     * (docs/CODING_STYLE.md: error codes, not booleans; src/net.c:42-52): the
+     * block used to be refused exactly when the address parsed, which made
+     * every link block fail and every 3-hop fetch attempt die before its first
+     * EXTEND2, silently. */
+    if (tm_ip4_parse(r->address, &ipbe)) return -1;
     if (md->has_ed) {
         out[n++] = 3;
     } else {
@@ -710,9 +1145,8 @@ static int cons_link_block(tm_cons_relay *r, tm_microdesc *md, uint8_t out[TM_HS
 
 /* build a 3-hop circuit ending at relay index final_idx; the RP variant also
  * records the RP's link block + ntor onion key for INTRODUCE1 */
-static int hs_build_three(tm_hsclient *c, tm_oc *oc, int final_idx,
-                          const uint8_t *link_override, size_t link_override_len, int store_rp,
-                          int timeout_ms) {
+static int hs_build_three(tm_hsclient *c, tm_oc *oc, int final_idx, const tm_hs_intro *ip_link,
+                          int store_rp, int timeout_ms) {
     tm_consensus *cons = &c->boot->cons;
     int banned[3];
     int nb = 0;
@@ -720,13 +1154,14 @@ static int hs_build_three(tm_hsclient *c, tm_oc *oc, int final_idx,
     tm_microdesc md0, md1, mdF;
     uint8_t link[TM_HS_LINK_MAX];
     size_t link_len = 0;
+    int64_t tstep;
     int rc = -1;
     memset(&md0, 0, sizeof md0);
     memset(&md1, 0, sizeof md1);
     memset(&mdF, 0, sizeof mdF);
-    if (link_override && link_override_len) {
-        memcpy(link, link_override, link_override_len);
-        link_len = link_override_len;
+    if (ip_link) {
+        memcpy(link, ip_link->link, ip_link->link_len);
+        link_len = ip_link->link_len;
     }
     banned[nb++] = final_idx;
     guard_i = tm_path_pick_one(cons, 0, 0, banned, nb); /* guard: pathsel role 0 */
@@ -740,17 +1175,41 @@ static int hs_build_three(tm_hsclient *c, tm_oc *oc, int final_idx,
         tm_log(TM_LOG_D, "build3: no middle");
         return -1;
     }
-    if (tm_boot_fetch_one_md(cons, guard_i, &md0)) {
+    if (hs_probe_md(oc, "guard", cons, guard_i, &md0)) {
         tm_log(TM_LOG_D, "build3: guard md failed");
         goto done;
     }
-    if (tm_boot_fetch_one_md(cons, middle_i, &md1)) {
+    if (hs_probe_md(oc, "middle", cons, middle_i, &md1)) {
         tm_log(TM_LOG_D, "build3: middle md failed");
         goto done;
     }
-    if (tm_boot_fetch_one_md(cons, final_idx, &mdF)) {
-        tm_log(TM_LOG_D, "build3: final md failed");
-        goto done;
+    if (final_idx >= 0) {
+        if (hs_probe_md(oc, "final", cons, final_idx, &mdF)) {
+            tm_log(TM_LOG_D, "build3: final md failed");
+            goto done;
+        }
+    } else if (ip_link) {
+        /* link-specifier final hop: synthesize the handshake material from
+         * the descriptor's link block + onion-key line (the ntor-v3 create
+         * needs ID = [03] ed and the 32-byte KP_ntor;
+         * create-created-cells.md#EXTEND, introduction-protocol.md) */
+        mdF.has_ed = 1;
+        memcpy(mdF.ed_pub, ip_link->ed, 32);
+        mdF.has_ntor = 1;
+        memcpy(mdF.ntor_onion, ip_link->onion_key, 32);
+        mdF.has_rsa_digest = 0; /* forces the ntor-v3 handshake in
+                                 * oc_extend_to (use3) - these relays are
+                                 * v3-only and the link block carries no RSA */
+        {
+            size_t p = 1;
+            while (p + 2 <= ip_link->link_len) {
+                uint8_t lt = ip_link->link[p], ll = ip_link->link[p + 1];
+                if (p + 2 + ll > ip_link->link_len) break;
+                if (lt == TOR_LS_DIGEST && ll == 20)
+                    memcpy(mdF.rsa_id_digest, ip_link->link + p + 2, 20);
+                p += 2 + ll;
+            }
+        }
     }
     if (!md0.has_ntor || !md1.has_ntor || !mdF.has_ntor) {
         tm_log(TM_LOG_D, "build3: missing ntor g=%d m=%d f=%d", md0.has_ntor, md1.has_ntor,
@@ -759,25 +1218,57 @@ static int hs_build_three(tm_hsclient *c, tm_oc *oc, int final_idx,
     }
     {
         tm_cons_relay *g = &cons->r[guard_i];
-        if (open_channel_to(c, oc, g->address, g->orport, md0.has_ed ? md0.ed_pub : g->ed_pub)) {
+        tm_cons_relay *m = &cons->r[middle_i];
+        tm_cons_relay *f = final_idx >= 0 ? &cons->r[final_idx] : NULL;
+        uint8_t mlink[TM_HS_LINK_MAX];
+        size_t mlink_len;
+        int hr;
+        tstep = tm_mono_ms();
+        hs_probe_wait(oc, "tcp_channel");
+        if (open_channel_to(c, oc, g->address, g->orport,
+                            md0.has_ed ? md0.ed_pub : g->ed_pub)) {
+            hs_probe_hop(oc, "channel", HS_ST_CHANNEL, g, 0, tstep);
             tm_log(TM_LOG_D, "build3: channel to guard %s failed", g->nick);
             goto done;
         }
-        if (oc_first_hop(c, oc, &md0)) {
+        hs_probe_hop(oc, "channel", HS_ST_CHANNEL, g, 1, tstep);
+        /* every hop of the attempt says who answered it and for how long
+         * (docs/torspec/spec/tor-spec/creating-circuits.md) */
+        tstep = tm_mono_ms();
+        hs_probe_wait(oc, "hop1_create");
+        hr = oc_first_hop(c, oc, &md0);
+        hs_probe_hop(oc, "hop1_create", HS_ST_HOP1, g, hr == 0, tstep);
+        if (hr) {
             tm_log(TM_LOG_D, "build3: create at guard failed");
             goto done;
         }
-        uint8_t mlink[TM_HS_LINK_MAX];
-        size_t mlink_len;
-        if (cons_link_block(&cons->r[middle_i], &md1, mlink, &mlink_len)) goto done;
-        if (oc_extend_to(c, oc, mlink, mlink_len, &md1)) {
+        tstep = tm_mono_ms();
+        hr = cons_link_block(m, &md1, mlink, &mlink_len);
+        hs_probe_log(oc, "link_block", "role=middle nick=%s ip=%s rc=%d bytes=%zu dur=%lldms",
+                     m->nick, m->address, hr, hr ? (size_t)0 : mlink_len,
+                     (long long)(tm_mono_ms() - tstep));
+        if (hr) goto done;
+        tstep = tm_mono_ms();
+        hs_probe_wait(oc, "hop2_extend");
+        hr = oc_extend_to(c, oc, mlink, mlink_len, &md1);
+        hs_probe_hop(oc, "hop2_extend", HS_ST_HOP2, m, hr == 0, tstep);
+        if (hr) {
             tm_log(TM_LOG_D, "build3: extend to middle failed");
             goto done;
         }
-        if (!link_override || !link_len) {
-            if (cons_link_block(&cons->r[final_idx], &mdF, link, &link_len)) goto done;
+        if (!ip_link) {
+            tstep = tm_mono_ms();
+            hr = cons_link_block(f, &mdF, link, &link_len);
+            hs_probe_log(oc, "link_block", "role=final nick=%s rc=%d bytes=%zu dur=%lldms",
+                         f->nick, hr, hr ? (size_t)0 : link_len,
+                         (long long)(tm_mono_ms() - tstep));
+            if (hr) goto done;
         }
-        if (oc_extend_to(c, oc, link, link_len, &mdF)) {
+        tstep = tm_mono_ms();
+        hs_probe_wait(oc, "hop3_extend");
+        hr = oc_extend_to(c, oc, link, link_len, &mdF);
+        hs_probe_hop(oc, "hop3_extend", HS_ST_HOP3, f, hr == 0, tstep);
+        if (hr) {
             tm_log(TM_LOG_D, "build3: extend to final failed");
             goto done;
         }
@@ -830,6 +1321,13 @@ static int dir_http_finish(tm_hsclient *c, tm_oc *oc, tm_buf *out_body, int *sta
                     content_len = atoi(cl + sizeof "\r\nContent-Length:" - 1);
                     have_len = 1;
                 }
+                char hh[160 * 4 + 1];
+                /* every header block the attempt is answered with, on one
+                 * line: status, Content-Length and any Content-Encoding the
+                 * directory used although only identity was offered
+                 * (deriving-keys.md:439-443, standards-compliance.md:125-128) */
+                hs_head_text(b, hdr_end, 160, hh, sizeof hh);
+                hs_probe_log(oc, "http_head", "head=%zu \"%s\"", hdr_end, hh);
                 if (strstr(head, "\r\nContent-Encoding:") ||
                     strstr(head, "\r\ncontent-encoding:")) {
                     /* never advertised compression (deriving-keys.md:439-443);
@@ -841,9 +1339,18 @@ static int dir_http_finish(tm_hsclient *c, tm_oc *oc, tm_buf *out_body, int *sta
             if ((int)(n - hdr_end) >= content_len) break;
         }
         if (oc->ev_end) break; /* stream closed: HTTP/1.0 connection-close */
-        if (tm_mono_ms() > deadline) return -1;
-        if (pump_once_all(c, POLL_STEP_MS) < 0) return -1;
-        if (oc->dead) return -1;
+        if (tm_mono_ms() > deadline) {
+            hs_probe_missed(oc, "http_body", deadline);
+            return -1;
+        }
+        if (pump_once_all(c, POLL_STEP_MS) < 0) {
+            hs_probe_log(oc, "circuit_died", "where=http_body all_circuits_gone=1");
+            return -1;
+        }
+        if (oc->dead) {
+            hs_probe_log(oc, "circuit_died", "where=http_body cid=%08x", (unsigned)oc->cid);
+            return -1;
+        }
     }
     *status_out = st;
     if (st == 200 && hdr_end) {
@@ -853,55 +1360,124 @@ static int dir_http_finish(tm_hsclient *c, tm_oc *oc, tm_buf *out_body, int *sta
     return st ? st : -1;
 }
 
-/* fetch through the ranked [WHERE-HSDESC] candidate set over one-hop
- * BEGIN_DIR circuits: cmd 13, empty body, CONNECTED or END(14 NOTDIRECTORY)
- * (docs/torspec/spec/tor-spec/opening-streams.md:144-168, closing-streams.md
- * :33-34); 404/5xx move to the next directory
- * (docs/torspec/spec/dir-spec/client-operation.md, standards-compliance.md). */
 /* Fill the identity table for every HSDir-flagged relay: the microdescriptor
  * cache answers cheaply on repeats; misses go out as batched directory
  * requests (dir-spec/general-use-http-urls.md#micro, up to 92 digests per URL
  * per directory-cache-operation.md#download-md-from-auth). A relay whose
  * microdescriptor cannot be learned keeps an all-zero entry and drops out of
  * the ranked ring, still reachable in the fallback sweep. */
+static int hs_eds_usable(tm_consensus *cons) {
+    return g_eds_ready && g_eds_cons == cons && g_eds_valid_after == cons->valid_after &&
+           g_eds_n == cons->n;
+}
+
 static void hs_build_eds(tm_hsclient *c) {
     tm_consensus *cons = &c->boot->cons;
     int batch_n = 256, idx[256];
+    int64_t t0 = tm_mono_ms();
+    int asked = 0;
+    uint8_t(*tbl)[32];
     if (c->hseds) return;
-    c->hseds = tm_calloc(cons->n * sizeof *c->hseds);
-    if (!c->hseds) return;
+    if (hs_eds_usable(cons)) {
+        c->hseds = g_eds;
+        c->hseds_owned = 0;
+        hs_run_log(t0, "hsdir_ids", "reused=1 relays=%zu dur=%lldms", cons->n,
+                   (long long)(tm_mono_ms() - t0));
+        return;
+    }
+    tbl = tm_calloc(cons->n * sizeof *tbl);
+    if (!tbl) return;
+    c->hseds = tbl;
+    c->hseds_owned = 1; /* owned unless the pass below can publish it */
     for (size_t i = 0; i < cons->n; i++)
-        if (cons->r[i].has_ed)
-            memcpy(c->hseds[i], cons->r[i].ed_pub, 32); /* a method 39+ line */
+        if (cons->r[i].has_ed) memcpy(tbl[i], cons->r[i].ed_pub, 32); /* a method 39+ line */
     for (size_t base = 0; base < cons->n;) {
         int n = 0;
         for (; base < cons->n && n < batch_n; base++) {
             uint8_t acc = 0;
             if (!tm_cons_flag(cons, &cons->r[base], "HSDir")) continue;
             for (int k = 0; k < 32; k++)
-                acc |= c->hseds[base][k];
+                acc |= tbl[base][k];
             if (acc || !cons->r[base].mdigest) continue; /* known or unindexed */
             idx[n++] = (int)base;
         }
         if (!n) continue;
+        asked += n;
         {
             tm_microdesc *mds = tm_calloc((size_t)n * sizeof *mds);
             if (!mds) return;
             if (tm_boot_fetch_mds(c->boot, idx, n, mds) == 0) {
                 for (int k = 0; k < n; k++)
-                    if (mds[k].has_ed) memcpy(c->hseds[idx[k]], mds[k].ed_pub, 32);
+                    if (mds[k].has_ed) memcpy(tbl[idx[k]], mds[k].ed_pub, 32);
             }
             for (int k = 0; k < n; k++)
                 tm_microdesc_free(&mds[k]);
             free(mds);
         }
     }
+    if (!g_eds_ready) {
+        /* the process-wide table: this client and every later one on the same
+         * consensus share it, and the cache (not the client) owns it */
+        g_eds = tbl;
+        g_eds_cons = cons;
+        g_eds_valid_after = cons->valid_after;
+        g_eds_n = cons->n;
+        g_eds_ready = 1;
+        c->hseds_owned = 0;
+    } else {
+        c->hseds_owned = 1; /* a second consensus: owned by this client alone */
+    }
+    /* every HSDir's identity, learned before the first circuit: it belongs to
+     * no attempt, so it is labelled hsdir[0] */
+    hs_run_log(t0, "hsdir_ids", "relays=%zu asked=%d cached=%d dur=%lldms", cons->n, asked,
+               c->hseds_owned ? 0 : 1, (long long)(tm_mono_ms() - t0));
 }
 
+/* the attempt starts here: its ordinal, its clock and its own hard wall-clock
+ * cap, which the run's global budget may shorten but never lengthen */
+static void hs_probe_begin(tm_oc *oc, const tm_cons_relay *r, int phase, uint64_t period,
+                           int replica) {
+    int64_t now = tm_mono_ms();
+    oc->probing = 1;
+    oc->probe_id = ++g_probe_seq;
+    oc->probe_t0 = now;
+    oc->probe_mark = now;
+    oc->probe_wait = "probe_begin";
+    oc->probe_cells = 0;
+    oc->probe_cap_hit = 0;
+    oc->probe_first_data = 0;
+    oc->probe_end_logged = 0;
+    oc->probe_deadline = now + HS_ATTEMPT_CAP_MS;
+    if (g_fetch_deadline && g_fetch_deadline < oc->probe_deadline) {
+        oc->probe_deadline = g_fetch_deadline;
+    }
+    g_probes_done++;
+    hs_row_add(HS_CT_PROBE, 0);
+    hs_probe_log(oc, "begin", "nick=%s ip=%s:%u phase=%d replica=%d period=%llu cap_left=%lld",
+                 r->nick, r->address, (unsigned)r->orport, phase, replica,
+                 (unsigned long long)period, (long long)(oc->probe_deadline - now));
+}
+
+/* fetch through the ranked [WHERE-HSDESC] candidate set over dedicated
+ * multi-hop circuits whose final hop is the directory: cmd 13, empty body,
+ * CONNECTED or END(14 NOTDIRECTORY)
+ * (docs/torspec/spec/tor-spec/opening-streams.md:144-168, closing-streams.md
+ * :33-34); 404/5xx move to the next directory
+ * (docs/torspec/spec/dir-spec/client-operation.md, standards-compliance.md).
+ * One candidate is one ATTEMPT: it narrates every stage it passes through
+ * (hsdir[N] stage=S elapsed=Ems) and it dies at HS_ATTEMPT_CAP_MS with its
+ * circuit DESTROYed, so a directory that stops answering costs one attempt
+ * instead of the whole cycle. The sweep itself stops at the run's global
+ * budget and at the probe cap that tests/live/lt_onion.c installs. */
 static int hs_fetch_anon(tm_hsclient *c, int timeout_ms) {
     int tried[HS_TRIED_MAX];
     int ntried = 0;
-    int64_t deadline = tm_mono_ms() + timeout_ms;
+    int64_t t0 = tm_mono_ms();
+    int64_t deadline = t0 + timeout_ms;
+    int64_t tstep;
+    if (g_fetch_deadline && g_fetch_deadline < deadline) {
+        deadline = g_fetch_deadline;
+    }
     hs_build_eds(c);
     for (int phase = 0; phase < 4; phase++) {
         tm_hs_hsdirs cand;
@@ -913,8 +1489,8 @@ static int hs_fetch_anon(tm_hsclient *c, int timeout_ms) {
             fail_at(c, TM_HSSTAGE_FETCH, "key blinding failed (never guess)");
             return -1;
         }
-        tm_log(TM_LOG_D, "onion fetch: phase=%d rc=%d candidates=%d", phase, br,
-               br == TM_HS_OK ? cand.n : -1);
+        hs_run_log(t0, "phase", "phase=%d rc=%d candidates=%d budget_left=%lldms", phase, br,
+                   br == TM_HS_OK ? cand.n : -1, (long long)(deadline - tm_mono_ms()));
         if (br != TM_HS_OK) continue;
         for (int i = 0; i < cand.n; i++) {
             int idx = cand.idx[i];
@@ -924,30 +1500,53 @@ static int hs_fetch_anon(tm_hsclient *c, int timeout_ms) {
             tm_buf doc;
             tm_hs_desc d;
             int status = 0, rc;
+            int ev_end = 0, end_reason = 0;
+            size_t rx = 0;
             char url[96];
             if (in_tried(tried, ntried, idx)) continue;
             if (ntried < HS_TRIED_MAX) tried[ntried++] = idx;
-            if (tm_mono_ms() > deadline) return -1;
+            if (tm_mono_ms() > deadline) {
+                hs_row_add(HS_CT_BUDGET, 0);
+                hs_run_log(t0, "budget_stop", "reason=deadline candidates_left=%d", cand.n - i);
+                return -1;
+            }
+            /* a bounded run asks the ranked ring only: the [WHERE-HSDESC]
+             * replicas are where a service publishes at all, and everything
+             * after them is the lookup-robustness sweep, each entry of which
+             * costs a whole 3-hop circuit
+             * (docs/torspec/spec/rend-spec/deriving-keys.md:151-192,196-246) */
+            if (g_ranked_only && cand.replica[i] < 1) continue;
+            if (g_probe_cap && g_probes_done >= g_probe_cap) {
+                hs_row_add(HS_CT_BUDGET, 0);
+                hs_run_log(t0, "budget_stop", "reason=probe_cap cap=%d candidates_left=%d",
+                           g_probe_cap, cand.n - i);
+                return -1;
+            }
             /* each try costs a full 3-hop build: bound the sweep per phase;
              * ranked candidates (replica 1..2) come first in cand.idx[] so the
              * cap never cuts them (deriving-keys.md:180-192) */
             if (tried_this_phase++ >= 12) break;
             r = &c->boot->cons.r[idx];
             memset(&md, 0, sizeof md);
-            if (tm_boot_fetch_one_md(&c->boot->cons, idx, &md) || !md.has_ntor) {
-                tm_microdesc_free(&md);
-                continue;
-            }
+            memset(&d, 0, sizeof d);
+            tm_buf_init(&doc);
             oc = oc_alloc(c);
             if (!oc) {
                 tm_microdesc_free(&md);
+                tm_buf_free(&doc);
                 return -1;
             }
             oc->is_dir = 1;
-            tm_buf_init(&doc);
-            memset(&d, 0, sizeof d);
-            tm_log(TM_LOG_D, "onion fetch: hsdir %s (%s:%u) phase=%d period=%llu", r->nick,
-                   r->address, (unsigned)r->orport, phase, (unsigned long long)period);
+            hs_probe_begin(oc, r, phase, period, cand.replica[i]);
+            if (hs_probe_md(oc, "hsdir", &c->boot->cons, idx, &md) || !md.has_ntor) {
+                hs_row_add(HS_CT_MDFAIL, 0);
+                hs_probe_end(oc, "md_unusable");
+                tm_microdesc_free(&md);
+                oc_destroy(oc);
+                tm_buf_free(&doc);
+                continue;
+            }
+            tm_microdesc_free(&md);
             /* a DEDICATED 3-hop circuit whose last hop is the elected HSDir:
              * onion-service lookups are "requests made over multi-hop
              * circuits" (docs/torspec/spec/dir-spec/standards-compliance.md:125-127)
@@ -956,35 +1555,65 @@ static int hs_fetch_anon(tm_hsclient *c, int timeout_ms) {
              * directory server answers a BEGIN_DIR stream on the final hop
              * (docs/torspec/spec/tor-spec/opening-streams.md:146-165). A
              * one-hop circuit is refused outright by the network. */
-            if (hs_build_three(c, oc, idx, NULL, 0, 0, 30000)) {
+            if (hs_build_three(c, oc, idx, NULL, 0, HS_ATTEMPT_CAP_MS)) {
+                if (oc->probe_cap_hit) {
+                    hs_probe_log(oc, "abort", "nick=%s cap=%dms circuit=DESTROYed", r->nick,
+                                 HS_ATTEMPT_CAP_MS);
+                } else {
+                    hs_row_add(HS_CT_NOBUILD, 0);
+                }
+                hs_probe_end(oc, oc->probe_cap_hit ? "build_cap_abort" : "build_failed");
                 tm_log(TM_LOG_D, "onion fetch: circuit to %s did not build", r->nick);
-                tm_microdesc_free(&md);
                 oc_destroy(oc);
                 tm_buf_free(&doc);
                 continue;
             }
-            tm_microdesc_free(&md);
             oc->dir_sid = hs_next_sid(c);
             /* RELAY_BEGIN_DIR with an EMPTY body:
              * docs/torspec/spec/tor-spec/opening-streams.md:161-163 */
-            if (oc_send(oc, TM_RELAY_BEGIN_DIR, oc->nops, oc->dir_sid, "", 0, 0)) {
+            tstep = tm_mono_ms();
+            if (oc_send(oc, TM_RELAY_BEGIN_DIR, oc_last_hop(oc), oc->dir_sid, "", 0, 0)) {
+                hs_probe_log(oc, "send_failed", "cmd=BEGIN_DIR(13) dest=%d hops=%d dur=%lldms",
+                             oc_last_hop(oc), tm_circuit_nops(oc->circ),
+                             (long long)(tm_mono_ms() - tstep));
+                hs_probe_end(oc, "begin_dir_send_failed");
                 oc_destroy(oc);
                 tm_buf_free(&doc);
                 continue;
             }
-            {
-                int w = hs_wait(c, oc, &oc->ev_conn, (int)(deadline - tm_mono_ms()));
-                if (w || (!oc->ev_conn && oc->ev_end)) {
-                    tm_log(TM_LOG_D, "onion fetch: %s dir stream %s w=%d reason=%d", r->nick,
-                           oc->ev_end ? "ENDed" : "stalled", w, (int)oc->end_reason);
-                    if (oc->ev_end && oc->end_reason == TM_END_REASON_NOTDIRECTORY)
-                        tm_log(TM_LOG_D, "%s: END NOTDIRECTORY (reason 14)", r->nick);
-                    oc_destroy(oc);
-                    tm_buf_free(&doc);
-                    continue;
+            hs_probe_log(oc, "begin_dir", "sent sid=%u dest_hop=%d hops=%d",
+                         (unsigned)oc->dir_sid, oc_last_hop(oc),
+                         oc->circ ? tm_circuit_nops(oc->circ) : 0);
+            oc->probe_mark = tm_mono_ms();
+            hs_probe_wait(oc, "begin_dir_answer");
+            rc = hs_wait(c, oc, &oc->ev_conn, (int)hs_probe_left_ms(oc, deadline));
+            if (rc || (!oc->ev_conn && oc->ev_end)) {
+                tm_log(TM_LOG_D, "onion fetch: %s dir stream %s w=%d reason=%d", r->nick,
+                       oc->ev_end ? "ENDed" : "stalled", rc, (int)oc->end_reason);
+                if (oc->ev_end && oc->end_reason == TM_END_REASON_NOTDIRECTORY) {
+                    tm_log(TM_LOG_D, "%s: END NOTDIRECTORY (reason 14)", r->nick);
                 }
+                hs_probe_end(oc, rc == -2 ? "circuit_died"
+                                          : (oc->ev_end ? "end_before_connected" : "stalled"));
+                oc_destroy(oc);
+                tm_buf_free(&doc);
+                continue;
+            }
+            if (oc->ev_end) {
+                /* the directory hung up in the same breath as it answered: a
+                 * GET written now goes into a closed stream and the relay drops
+                 * it without a word (docs/torspec/spec/tor-spec/
+                 * opening-streams.md:133-134), so the attempt ends here with
+                 * the reason on the record */
+                hs_probe_log(oc, "end_after_connected", "reason=%d rx=%zu", (int)oc->end_reason,
+                             oc->dir_rx.len);
+                hs_probe_end(oc, "end_after_connected");
+                oc_destroy(oc);
+                tm_buf_free(&doc);
+                continue;
             }
             if (tm_hs_url(c->blinded, url, sizeof url) != TM_HS_OK) {
+                hs_probe_end(oc, "url_failed");
                 oc_destroy(oc);
                 tm_buf_free(&doc);
                 return -1;
@@ -999,18 +1628,41 @@ static int hs_fetch_anon(tm_hsclient *c, int timeout_ms) {
                                   "\r\n",
                                   url, r->address);
                 if (rl <= 0 || rl >= (int)sizeof req ||
-                    oc_send(oc, TM_RELAY_DATA, oc->nops, oc->dir_sid, req, (size_t)rl, 0)) {
+                    oc_send(oc, TM_RELAY_DATA, oc_last_hop(oc), oc->dir_sid, req, (size_t)rl,
+                            0)) {
+                    hs_probe_end(oc, "get_send_failed");
                     oc_destroy(oc);
                     tm_buf_free(&doc);
                     continue;
                 }
+                hs_probe_log(oc, "get", "url=%s req_bytes=%d sid=%u", url, rl,
+                             (unsigned)oc->dir_sid);
             }
-            rc = dir_http_finish(c, oc, &doc, &status,
-                                 tm_mono_ms() + 20000 < deadline ? tm_mono_ms() + 20000
-                                                                 : deadline);
-            oc_destroy(oc);
+            {
+                int64_t hd = tm_mono_ms() + 20000;
+                tstep = tm_mono_ms();
+                if (deadline < hd) {
+                    hd = deadline;
+                }
+                if (oc->probe_deadline && oc->probe_deadline < hd) {
+                    hd = oc->probe_deadline;
+                }
+                rc = dir_http_finish(c, oc, &doc, &status, hd);
+            }
+            /* the stream's own state, read before the circuit goes away: until
+             * here a body that never arrived was reported exactly like a
+             * directory that never spoke, and sometimes not at all */
+            ev_end = oc->ev_end;
+            end_reason = oc->end_reason;
+            rx = oc->dir_rx.len;
+            hs_row_add(HS_ST_HTTP, (long long)(tm_mono_ms() - tstep));
+            hs_probe_log(oc, "http", "rc=%d http=%d ev_end=%d reason=%d rx=%zu dur=%lldms", rc,
+                         status, ev_end, end_reason, rx, (long long)(tm_mono_ms() - tstep));
             if (rc != 0) {
-                if (status) tm_log(TM_LOG_D, "hsdir %s HTTP %d", r->nick, status);
+                hs_row_add(HS_CT_HTTPFAIL, 0);
+                hs_probe_end(oc, status ? "http_error"
+                                        : (ev_end ? "http_closed" : "http_no_answer"));
+                oc_destroy(oc);
                 tm_buf_free(&doc);
                 continue; /* 404/5xx/transport: next candidate
                            * (dir-spec/client-operation.md) */
@@ -1018,28 +1670,56 @@ static int hs_fetch_anon(tm_hsclient *c, int timeout_ms) {
             {
                 /* validate exactly what [DIRUPLOAD]/[DESC-OUTER] require */
                 if (doc.len > TM_HS_DESC_MAX) {
+                    hs_probe_log(oc, "oversize", "bytes=%zu", doc.len);
+                    hs_probe_end(oc, "oversize");
+                    oc_destroy(oc);
                     tm_buf_free(&doc);
                     continue;
+                }
+                {
+                    const char *dp = getenv("TM_HS_DUMP");
+                    if (dp) {
+                        char nm[300];
+                        snprintf(nm, sizeof nm, "%s/hs_probe_%d.bin", dp, idx);
+                        FILE *fp = fopen(nm, "wb");
+                        if (fp) {
+                            fwrite(doc.b, 1, doc.len, fp);
+                            fclose(fp);
+                        }
+                    }
                 }
                 if (tm_hs_desc_parse_outer(doc.b, doc.len, &d) != TM_HS_OK ||
                     tm_hs_desc_check_cert(&d, c->blinded) != TM_HS_OK) {
                     tm_log(TM_LOG_D, "descriptor at %s failed the outer checks", r->address);
+                    hs_probe_log(oc, "outer_fail", "bytes=%zu", doc.len);
+                    hs_probe_end(oc, "outer_checks_failed");
                     tm_hs_desc_free(&d);
+                    oc_destroy(oc);
                     tm_buf_free(&doc);
                     continue;
                 }
-                if (tm_hs_desc_verify_sig(&d) != TM_HS_OK)
+                if (tm_hs_desc_verify_sig(&d) != TM_HS_OK) {
                     tm_log(TM_LOG_W, "descriptor signature did not verify");
+                    hs_probe_log(oc, "sig_fail", "bytes=%zu", doc.len);
+                }
                 tm_hs_service_free(&c->svc);
                 rc = tm_hs_desc_decrypt(&d, c->blinded, c->subcred, &c->svc);
                 if (rc == TM_HS_OK) {
                     c->have_svc = 1;
+                    hs_row_add(HS_CT_DESC, 0);
+                    hs_probe_log(oc, "found", "bytes=%zu intro_points=%d", doc.len,
+                                 c->svc.n_intro);
+                    hs_probe_end(oc, "descriptor_found");
                     tm_hs_desc_free(&d);
+                    oc_destroy(oc);
                     tm_buf_free(&doc);
                     return 0;
                 }
                 fail_at(c, TM_HSSTAGE_DECRYPT, "envelope/inner parse failed at %s", r->address);
+                hs_probe_log(oc, "decrypt_fail", "bytes=%zu", doc.len);
+                hs_probe_end(oc, "envelope_parse_failed");
                 tm_hs_desc_free(&d);
+                oc_destroy(oc);
                 tm_buf_free(&doc);
                 /* decrypt failure at a directory holding a bound+signed doc is
                  * decisive only if every candidate fails: keep trying */
@@ -1095,17 +1775,18 @@ static int hs_establish_rp(tm_hsclient *c, int timeout_ms) {
         }
         tm_oc *oc = oc_alloc(c);
         if (!oc) return -1;
-        if (hs_build_three(c, oc, idx, NULL, 0, 1, (int)(deadline - tm_mono_ms()))) {
+        if (hs_build_three(c, oc, idx, NULL, 1, (int)(deadline - tm_mono_ms()))) {
             oc_destroy(oc);
             continue;
         }
+        oc->probing = 1; /* narrate the RP circuit while RENDEZVOUS2 is due */
         tm_rand(c->cookie, sizeof c->cookie); /* fresh cookie per attempt
                                                * (rendezvous-protocol.md:35-38) */
         /* ESTABLISH_RENDEZVOUS carries the 20-byte cookie
          * (docs/torspec/spec/rend-spec/rendezvous-protocol.md:26-32, cmd 33
          * overview.md:200-204) */
-        if (oc_send(oc, TM_HSRELAY_ESTABLISH_REND, oc->nops, 0, c->cookie, sizeof c->cookie,
-                    0)) {
+        if (oc_send(oc, TM_HSRELAY_ESTABLISH_REND, oc_last_hop(oc), 0, c->cookie,
+                    sizeof c->cookie, 0)) {
             oc_destroy(oc);
             continue;
         }
@@ -1164,14 +1845,20 @@ static int hs_introduce(tm_hsclient *c, const tm_hs_intro *ip, int timeout_ms) {
             tm_microdesc_free(&cmd);
         }
     }
-    if (!r) {
-        tm_log(TM_LOG_D, "intro point not resolvable in the consensus: skip");
+    if (!r && !ip->has_ed) return -1;
+    if (!r && final_idx < 0) {
+        /* Intro points need not be consensus members: EXTEND2 with the
+         * descriptor's VERBATIM link specifier (passed by the previous hop)
+         * connects to any link-type-advertised relay
+         * (docs/torspec/spec/rend-spec/overview.md:152-176); build_three in
+         * link mode below needs no consensus row for the final hop. */
+    } else if (!r) {
         return -1;
     }
-    if (!tm_cons_flag(&c->boot->cons, r, "Running") ||
-        !tm_cons_flag(&c->boot->cons, r, "Valid"))
+    if (r && (!tm_cons_flag(&c->boot->cons, r, "Running") ||
+              !tm_cons_flag(&c->boot->cons, r, "Valid")))
         return -1;
-    if (tm_boot_fetch_one_md(&c->boot->cons, final_idx, &md) || !md.has_ntor) {
+    if (r && (tm_boot_fetch_one_md(&c->boot->cons, final_idx, &md) || !md.has_ntor)) {
         tm_microdesc_free(&md);
         return -1;
     }
@@ -1185,7 +1872,7 @@ static int hs_introduce(tm_hsclient *c, const tm_hs_intro *ip, int timeout_ms) {
     /* intro circuit: the final hop is the descriptor's link-specifier block
      * used verbatim (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:381-384),
      * reached through a guard and a middle hop (introduction-protocol.md:24-29) */
-    if (hs_build_three(c, ioc, final_idx, ip->link, ip->link_len, 0, timeout_ms)) {
+    if (hs_build_three(c, ioc, final_idx, r ? NULL : ip, 0, timeout_ms)) {
         goto done;
     }
     tm_microdesc_free(&md);
@@ -1197,7 +1884,9 @@ static int hs_introduce(tm_hsclient *c, const tm_hs_intro *ip, int timeout_ms) {
                                  &body))
         goto done;
     if (body.len > HS_INTRO_BODY_MAX) goto done; /* [FMT_INTRO1] 490 cap */
-    if (oc_send(ioc, TM_HSRELAY_INTRODUCE1, ioc->nops, 0, body.b, body.len, 0)) goto done;
+    if (oc_send(ioc, TM_HSRELAY_INTRODUCE1, oc_last_hop(ioc), 0, body.b, body.len, 0)) {
+        goto done;
+    }
     if (hs_wait(c, ioc, &ioc->ev_ack, 20000)) {
         fail_at(c, TM_HSSTAGE_INTRO, "no INTRODUCE_ACK");
         goto done;
@@ -1244,6 +1933,7 @@ done:
 
 int tm_hsclient_open(tm_hsclient *c, const char *onion_address, int timeout_ms) {
     int64_t deadline;
+    int64_t tstart;
     int attempt;
     if (!c || !onion_address) return -1;
     if (tm_hs32_decode(onion_address, c->pub) != TM_HS_OK) {
@@ -1255,9 +1945,17 @@ int tm_hsclient_open(tm_hsclient *c, const char *onion_address, int timeout_ms) 
         if (tm_hs32_encode(c->pub, b56) != TM_HS_OK) return -1;
         snprintf(c->onion, sizeof c->onion, "%s%s", b56, TM_HS_ONION_SUFFIX);
     }
-    deadline = tm_mono_ms() + (timeout_ms > 0 ? timeout_ms : 60000);
+    tstart = tm_mono_ms();
+    deadline = tstart + (timeout_ms > 0 ? timeout_ms : 60000);
+    /* the run's global budget outranks the caller's: past it no pipeline
+     * stage starts, which is what keeps a live cycle inside its watchdog */
+    if (g_fetch_deadline && g_fetch_deadline < deadline) {
+        deadline = g_fetch_deadline;
+    }
     for (attempt = 0; attempt < 3; attempt++) {
         int left = (int)(deadline - tm_mono_ms());
+        hs_run_log(tstart, "open_attempt", "attempt=%d left=%lldms have_svc=%d", attempt + 1,
+                   (long long)left, c->have_svc);
         if (left < 2000) break;
         c->stage = TM_HSSTAGE_FETCH;
         if (!c->have_svc) {
@@ -1311,6 +2009,8 @@ int tm_hsclient_open(tm_hsclient *c, const char *onion_address, int timeout_ms) 
             if (c->ocs[i].in_use) oc_destroy(&c->ocs[i]);
     }
     if (c->stage == TM_HSSTAGE_NONE) c->stage = TM_HSSTAGE_FETCH;
+    hs_run_log(tstart, "open_failed", "stage=%s attempts=3 left=%lldms",
+               tm_hsclient_stage_name(c->stage), (long long)(deadline - tm_mono_ms()));
     return -1;
 }
 
@@ -1348,7 +2048,7 @@ tm_hsstream *tm_hsclient_connect(tm_hsclient *c, uint16_t port, int timeout_ms) 
         tm_hsstream_close(s);
         return NULL;
     }
-    if (oc_send(rp, TM_RELAY_BEGIN, rp->nops + 1, s->sid, ap, (size_t)al + 1, 0)) {
+    if (oc_send(rp, TM_RELAY_BEGIN, oc_last_hop(rp) + 1, s->sid, ap, (size_t)al + 1, 0)) {
         tm_hsstream_close(s);
         fail_at(c, TM_HSSTAGE_STREAM, "BEGIN send failed");
         return NULL;
@@ -1400,8 +2100,8 @@ int tm_hsstream_write(tm_hsstream *s, const void *buf, size_t len, size_t *n, in
             if (pump_once_all(s->cli, 50) < 0) return -1;
             if (tm_mono_ms() - t0 > timeout_ms) return -1;
         }
-        if (oc_send(s->oc, TM_RELAY_DATA, s->oc->nops + 1, s->sid, (const uint8_t *)buf + off,
-                    chunk, 0))
+        if (oc_send(s->oc, TM_RELAY_DATA, oc_last_hop(s->oc) + 1, s->sid,
+                    (const uint8_t *)buf + off, chunk, 0))
             return -1;
         off += chunk;
         *n = off;
@@ -1414,7 +2114,7 @@ void tm_hsstream_close(tm_hsstream *s) {
     if (s->oc && s->oc->cli && s->oc->e2e_ready && s->state < 2 && s->state != 3) {
         /* REASON_MISC from the originator (closing-streams.md:67-68) */
         uint8_t reason = TM_END_REASON_MISC;
-        oc_send(s->oc, TM_RELAY_END, s->oc->nops + 1, s->sid, &reason, 1, 0);
+        oc_send(s->oc, TM_RELAY_END, oc_last_hop(s->oc) + 1, s->sid, &reason, 1, 0);
     }
     if (s->oc) {
         tm_hsstream **pp = &s->oc->streams;
@@ -1448,5 +2148,59 @@ void tm_hsstream_close(tm_hsstream *s) {
 int tm_hsstream_is(const void *p) {
     for (tm_hsstream *s = g_all_streams; s; s = s->anext)
         if (s == (tm_hsstream *)p) return 1;
+    return 0;
+}
+
+/* --- the live tests' knobs and their scoreboard ----------------------------
+ * Internal by CODING_STYLE rule 10: these are not part of
+ * include/tormin/tormin.h, and scripts/api_proof.ps1 must keep failing on any
+ * attempt to publish them. src/internal/tormin/rend_client.h belongs to
+ * another owner, so tests/live/lt_onion.c declares these prototypes itself. */
+
+/* One deadline for every descriptor-fetch attempt left in this process,
+ * counted from now: 0 success, -1 on a nonsensical budget. ms is an
+ * engineering budget, not a protocol value; the protocol's own answer to a
+ * directory that will not reply is the per-attempt cap in hs_fetch_anon. */
+int tm_hs_fetch_set_budget(int ms) {
+    if (ms <= 0) return -1;
+    g_fetch_budget_ms = ms;
+    g_fetch_deadline = tm_mono_ms() + ms;
+    g_probes_done = 0;
+    tm_log(TM_LOG_D, "hsdir[0] stage=budget_set elapsed=0ms budget=%dms", ms);
+    return 0;
+}
+
+/* Stop the [WHERE-HSDESC] sweep after n attempts, ranked candidates only:
+ * what the live tests ask for so one run spends a handful of circuits and not
+ * the four-phase sweep of every HSDir in the consensus. n <= 0 restores the
+ * library's own sweep. Returns the cap now in force. */
+int tm_hs_fetch_set_probe_cap(int n) {
+    g_probe_cap = n > 0 ? n : 0;
+    g_ranked_only = g_probe_cap != 0;
+    tm_log(TM_LOG_D, "hsdir[0] stage=probe_cap_set elapsed=0ms cap=%d ranked_only=%d",
+           g_probe_cap, g_ranked_only);
+    return g_probe_cap;
+}
+
+void tm_hs_fetch_stats_reset(void) {
+    for (int i = 0; i < HS_N_ROWS; i++) {
+        hs_row_count[i] = 0;
+        hs_row_total_ms[i] = 0;
+        hs_row_max_ms[i] = 0;
+    }
+    g_probe_seq = 0;
+    g_probes_done = 0;
+    tm_log(TM_LOG_D, "hsdir[0] stage=stats_reset elapsed=0ms rows=%d", HS_N_ROWS);
+}
+
+/* Row i of the per-stage table: name, times it happened, the milliseconds it
+ * took in total and at its worst. 0 on success, -1 past the last row. */
+int tm_hs_fetch_stats(int i, const char **name, long *count, long long *total_ms,
+                      long long *max_ms) {
+    if (i < 0 || i >= HS_N_ROWS) return -1;
+    if (name) *name = HS_ROW_NAMES[i];
+    if (count) *count = hs_row_count[i];
+    if (total_ms) *total_ms = hs_row_total_ms[i];
+    if (max_ms) *max_ms = hs_row_max_ms[i];
     return 0;
 }

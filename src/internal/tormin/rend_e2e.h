@@ -32,7 +32,9 @@
 #define TM_HS_L2_STRCONST "hsdir-encrypted-data"
 /* Layer-1 plaintext padding: NUL to the nearest multiple of 10k bytes
  * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:41-42) */
-#define TM_HS_L1_PAD_MULTIPLE 10240
+#define TM_HS_L1_PAD_MULTIPLE 10000 /* hsdesc-encrypt.md:41-42: NUL padding to the
+                                                  * nearest multiple of 10k BYTES (live descriptors
+                                                  * confirm 20000, not 20480) */
 
 /* RENDEZVOUS_COOKIE: 20 arbitrary random bytes per connection attempt
  * (docs/torspec/spec/rend-spec/rendezvous-protocol.md:26-38; the task brief

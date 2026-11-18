@@ -3,7 +3,17 @@
  * send "GET / HTTP/1.0" and require an HTTP response line plus a non-empty
  * body. Registered with ctest only under -DTORMIN_LIVE=ON (like lt_live).
  * Pipeline contract: include/tormin/tormin.h onion API; the failing stage
- * (fetch/decrypt/rendezvous/intro/handshake/stream) is printed verbatim. */
+ * (fetch/decrypt/rendezvous/intro/handshake/stream) is printed verbatim.
+ *
+ * Two rules keep a live cycle cheap and legible:
+ *   - the run spends AT MOST LT_PROBE_MAX HSDir attempts (the ranked ring of
+ *     [WHERE-HSDESC], never the fallback sweep: rend-spec/deriving-keys.md:
+ *     151-192) and at most LT_BUDGET_MS wall-clock in total;
+ *   - at exit it prints the per-stage table the engine accumulated, so the
+ *     last thing a run says is where its milliseconds went.
+ * With -v the engine also narrates every attempt stage by stage on stderr
+ * ("hsdir[N] stage=S elapsed=Ems ..."), which is what tells a stall from a
+ * refusal. */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -16,7 +26,52 @@
 #include "tormin/tormin.h"
 #include "tormin/util.h" /* tm_argc via test.h */
 
+/* The descriptor-fetch diagnostics live in src/rend_client.c. They are
+ * library-internal by docs/CODING_STYLE.md rule 10 and their home would be
+ * src/internal/tormin/rend_client.h, which this file's author does not own, so
+ * the prototypes are stated here instead of edited in there. */
+int tm_hs_fetch_set_budget(int ms);            /* one deadline for every attempt */
+int tm_hs_fetch_set_probe_cap(int n);          /* attempts per run, ranked only */
+void tm_hs_fetch_stats_reset(void);            /* forget a previous run */
+int tm_hs_fetch_stats(int i, const char **name, long *count, long long *total_ms,
+                      long long *max_ms);      /* row i of the table, -1 past it */
+
 #define ONION_ADDR "torchdeedp3i2jigzjdmfpn5ttjhthh5wbmda2rr3jvqjg5p77c54dqd.onion"
+#define LT_BUDGET_MS 210000 /* 210 s for the whole cycle: the watchdog gets 240 */
+#define LT_PROBE_MAX 3      /* HSDirs probed per run, top-ranked candidates only */
+#define LT_BOOTSTRAP_MS 60000 /* one bootstrap attempt, still inside the budget */
+#define LT_MIN_START_MS 15000 /* never start a phase with less than this left */
+
+static int64_t g_run0; /* GetTickCount64() at the start of the run */
+
+/* milliseconds of the run's budget that are still unspent (never below 1) */
+static int64_t lt_left_ms(void) {
+    int64_t left = (int64_t)LT_BUDGET_MS - (int64_t)(GetTickCount64() - g_run0);
+    return left < 1 ? 1 : left;
+}
+
+static int lt_ms(int cap_ms) {
+    int64_t left = lt_left_ms();
+    return (int)(left < (int64_t)cap_ms ? left : (int64_t)cap_ms);
+}
+
+/* the exit report: what each stage of the fetch attempts cost in total, on
+ * average and at its worst, plus what the attempts ended up as */
+static void print_stage_table(int attempts) {
+    const char *name;
+    long count;
+    long long total, max;
+    int i;
+    printf("\n   --- fetch stage summary (%d onion attempt(s), budget %d ms, "
+           "at most %d HSDir(s) probed) ---\n",
+           attempts, LT_BUDGET_MS, LT_PROBE_MAX);
+    printf("   %-18s %5s %10s %9s %9s\n", "stage", "n", "total_ms", "avg_ms", "max_ms");
+    for (i = 0; tm_hs_fetch_stats(i, &name, &count, &total, &max) == 0; i++) {
+        printf("   %-18s %5ld %10lld %9lld %9lld\n", name, count, total,
+               count ? total / (long long)count : 0LL, max);
+    }
+    printf("   wall clock this run: %lld ms\n", (long long)(GetTickCount64() - g_run0));
+}
 
 static void tm_tests_run(void) {
     SCENARIO("a live client reaches the acceptance onion service over v3 rendezvous");
@@ -28,10 +83,18 @@ static void tm_tests_run(void) {
     size_t total = 0;
     int attempts = 0, ok = 0;
 
-    GIVEN("the local network is reachable") {
+    GIVEN("the local network is reachable and the cycle is bounded") {
         WSAStartup(MAKEWORD(2, 2), &wd);
         tormin_set_log_level(tm_argc > 1 ? 3 : 2); /* lt_onion.exe -v: debug */
         setvbuf(stdout, NULL, _IONBF, 0);
+        g_run0 = (int64_t)GetTickCount64();
+        tm_hs_fetch_stats_reset();
+        if (tm_hs_fetch_set_budget(LT_BUDGET_MS)) {
+            printf("   NOTE: the engine refused the %d ms fetch budget\n", LT_BUDGET_MS);
+        }
+        if (tm_hs_fetch_set_probe_cap(LT_PROBE_MAX) != LT_PROBE_MAX) {
+            printf("   NOTE: the engine refused the %d HSDir probe cap\n", LT_PROBE_MAX);
+        }
         T_EQINT(tormin_init(), 0);
     }
     WHEN("the client bootstraps a consensus") {
@@ -39,27 +102,43 @@ static void tm_tests_run(void) {
         T_CHECK(t != NULL);
         int rc = -1;
         for (int k = 0; k < 3 && rc; k++) {
-            rc = tormin_bootstrap(t, 120000);
+            if (lt_left_ms() < LT_MIN_START_MS) {
+                printf("   budget left %lld ms: not bootstrapping again\n",
+                       (long long)lt_left_ms());
+                break;
+            }
+            rc = tormin_bootstrap(t, lt_ms(LT_BOOTSTRAP_MS));
             if (rc) {
-                printf("   bootstrap retry (%d): %s\n", k,
+                printf("   bootstrap retry (%d) after %lld ms left: %s\n", k,
+                       (long long)lt_left_ms(),
                        tormin_last_error(t) ? tormin_last_error(t) : "?");
-                Sleep(15000);
+                Sleep(5000);
             }
         }
-        if (rc) SKIPPED("no access to the directory authorities (network or ban)");
+        if (rc) {
+            print_stage_table(attempts);
+            SKIPPED("no access to the directory authorities (network or ban)");
+        }
     }
     for (attempts = 1; attempts <= 3 && !ok; attempts++) {
         int64_t t0 = GetTickCount64();
-        printf("   --- onion attempt %d ---\n", attempts);
-        o = tormin_onion_open(t, ONION_ADDR, 240000);
+        if (lt_left_ms() < LT_MIN_START_MS) {
+            printf("   --- onion attempt %d skipped: %lld ms of budget left ---\n", attempts,
+                   (long long)lt_left_ms());
+            break;
+        }
+        printf("   --- onion attempt %d (budget left %lld ms) ---\n", attempts,
+               (long long)lt_left_ms());
+        o = tormin_onion_open(t, ONION_ADDR, lt_left_ms() > 60000 ? 60000 : (int)lt_left_ms());
         if (!o) {
-            printf("   OPEN FAILED: %s\n", tormin_last_error(t) ? tormin_last_error(t) : "?");
-            if (attempts < 3) Sleep(5000);
+            printf("   OPEN FAILED after %lld ms: %s\n", (long long)(GetTickCount64() - t0),
+                   tormin_last_error(t) ? tormin_last_error(t) : "?");
+            if (attempts < 3 && lt_left_ms() > 20000) Sleep(3000);
             continue;
         }
         printf("   rendezvous established with %s in %lld ms\n", tormin_onion_service_id(o),
                (long long)(GetTickCount64() - t0));
-        s = tormin_onion_connect(o, 80, 60000);
+        s = tormin_onion_connect(o, 80, lt_ms(30000));
         if (!s) {
             printf("   CONNECT FAILED: %s\n",
                    tormin_last_error(t) ? tormin_last_error(t) : "?");
@@ -70,7 +149,7 @@ static void tm_tests_run(void) {
         {
             const char *req = "GET / HTTP/1.0\r\nHost: " ONION_ADDR "\r\n\r\n";
             int w = 0, n = 0;
-            if (tormin_stream_write(s, req, (int)strlen(req), &w, 30000) ||
+            if (tormin_stream_write(s, req, (int)strlen(req), &w, lt_ms(20000)) ||
                 w != (int)strlen(req)) {
                 printf("   WRITE FAILED: %s\n",
                        tormin_last_error(t) ? tormin_last_error(t) : "stream write");
@@ -83,7 +162,7 @@ static void tm_tests_run(void) {
             total = 0;
             while (total < sizeof buf - 1) {
                 if (tormin_stream_read(s, buf + total, (int)(sizeof buf - 1 - total), &n,
-                                       25000))
+                                      lt_ms(20000)))
                     break;
                 if (n <= 0) break;
                 total += (size_t)n;
@@ -102,6 +181,7 @@ static void tm_tests_run(void) {
         }
     }
     THEN("the HTTP response line and a non-empty body arrive (or the stage is reported)") {
+        print_stage_table(attempts);
         T_CHECK(ok);
         if (ok) {
             T_CHECK(strncmp(buf, "HTTP/", 5) == 0);

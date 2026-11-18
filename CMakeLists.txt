@@ -43,6 +43,16 @@ foreach(t ${UNIT_TESTS})
   target_include_directories(${n} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests ${CMAKE_CURRENT_SOURCE_DIR}/src/internal ${TM_OPENSSL_INCLUDE})
   add_test(NAME ${n} COMMAND ${n} ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures)
   set_tests_properties(${n} PROPERTIES LABELS unit)
+  if (n STREQUAL "test_onion")
+    # the onion-service fetch scenarios drive the mock network, so the unit test
+    # links the same support sources it_mocknet uses (localhost sockets only,
+    # never the Tor network) and gets a bounded timeout
+    target_sources(test_onion PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/support/mocknet_run.c
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/support/mocknet_build.c)
+    target_include_directories(test_onion PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/support)
+    set_tests_properties(test_onion PROPERTIES TIMEOUT 90)
+  endif()
 endforeach()
 
 option(TORMIN_LIVE "registrar testes que exigem rede Tor real (lt_live) no ctest" OFF)

@@ -23,11 +23,17 @@
 #include "tormin/net.h"
 #include "tormin/tls.h"
 #include "tormin/proto.h"
+#include "tormin/rend.h"
 #include "mocknet_backend.h"
 
 #define MR_CHANS 32
 #define MR_CIRCS 48
 #define MR_STREAMS 96
+#define MOCK_HS_SLOTS 4
+/* the accept ceiling for a served descriptor is the protocol's own 50k
+ * (docs/torspec/spec/rend-spec/hsdesc-outer.md:82-83); the buffer is one block
+ * bigger so a test can also prove the client refuses anything larger */
+#define MOCK_HS_DESC_BUF (TM_HS_DESC_MAX + 1024)
 
 typedef struct m_relay m_relay;
 
@@ -62,6 +68,7 @@ typedef struct {
 
 struct m_relay {
     int idx;
+    int is_hsdir; /* this relay plays the HSDir role (cfg.hsdir designates it) */
     mocknet_material *mm;
     mock_relay_keys *keys;
     tm_tlsctx *srvctx;
@@ -82,6 +89,7 @@ struct tm_mocknet {
     mocknet_material mm;
     m_relay relays[MOCK_MAX_RELAYS];
     int n_relays;
+    int hsdir; /* 1-based index of the relay with the HSDir role, 0 = none */
     char *cons, *keys_doc;
     size_t cons_len, keys_len;
     char *mds[MOCK_MAX_RELAYS];
@@ -92,6 +100,23 @@ struct tm_mocknet {
     uint16_t dir_port;
     HANDLE dir_thread;
     volatile int stop;
+    /* the mock HSDir: its own directory listener, the descriptor it serves and
+     * the counters a test asserts on to prove the bytes came off the wire */
+    tm_sock hs_listen;
+    uint16_t hs_port;
+    HANDLE hs_thread;
+    volatile int hs_stop;
+    /* descriptor table: fixed buffers written before `ready` is published, so a
+     * request in flight never sees a half-installed document and the mock never
+     * frees while its directory thread is reading */
+    struct mock_hs_slot {
+        uint8_t blinded[32]; /* the z this slot answers for */
+        int bound;           /* 0 = wildcard: answer for every z */
+        uint8_t *buf;        /* MOCK_HS_DESC_BUF bytes */
+        size_t len;
+        volatile int ready;
+    } hs_slots[MOCK_HS_SLOTS];
+    volatile long hs_requests;
     SOCKET echo_listen;
     uint16_t echo_port;
     HANDLE echo_thread;
@@ -317,6 +342,52 @@ static int handle_relay_recognized(mcirc *K, const uint8_t *body) {
     switch (cmd) {
         case TM_RELAY_EXTEND2:
             return do_extend(K, d, dl);
+        case TM_RELAY_BEGIN_DIR: {
+            /* A directory stream is answered by the FINAL hop out of its own
+             * directory cache, with no address in the body at all
+             * (docs/torspec/spec/tor-spec/opening-streams.md#opening-a-directory-stream);
+             * a relay without the role closes it with REASON_NOTDIRECTORY
+             * (docs/torspec/spec/tor-spec/closing-streams.md#reason-codes). The
+             * request/response itself is served by the mock's directory
+             * listener, which the relay talks to exactly as a client would. */
+            if (!R->is_hsdir || G->hs_port == 0) {
+                uint8_t rsn = TM_END_REASON_NOTDIRECTORY;
+                send_back_up(K, TM_RELAY_END, sid, &rsn, 1, 1);
+                return 0;
+            }
+            mstream *st = stream_alloc(R, K, sid);
+            if (!st) return -1;
+            /* connected before CONNECTED is answered, so the GET that follows
+             * in the very next DATA cell cannot race the socket */
+            tm_conn cc;
+            memset(&cc, 0, sizeof cc);
+            cc.fd = TM_SOCK_BAD;
+            if (tm_conn_connect_nb(&cc, "127.0.0.1", G->hs_port) < 0) {
+                uint8_t rsn = TM_END_REASON_CONNECTREFUSED;
+                send_back_up(K, TM_RELAY_END, sid, &rsn, 1, 1);
+                st->used = 0;
+                return 0;
+            }
+            while (tm_conn_connect_poll(&cc) == 0)
+                tm_sock_pending_data(cc.fd, 5);
+            if (tm_conn_connect_poll(&cc) < 0) {
+                uint8_t rsn = TM_END_REASON_CONNECTREFUSED;
+                send_back_up(K, TM_RELAY_END, sid, &rsn, 1, 1);
+                if (cc.fd != TM_SOCK_BAD) tm_sock_close(cc.fd);
+                st->used = 0;
+                return 0;
+            }
+            st->sock = cc.fd;
+            /* a directory CONNECTED carries an EMPTY body and the client MUST
+             * ignore whatever it gets
+             * (docs/torspec/spec/tor-spec/opening-streams.md#opening-a-directory-stream:164-167)
+             */
+            {
+                uint8_t none = 0;
+                send_back_up(K, TM_RELAY_CONNECTED, sid, &none, 0, 1);
+            }
+            return 0;
+        }
         case TM_RELAY_BEGIN: {
             /* body = "ADDR:PORT" NUL-terminated (+ optional FLAGS):
                docs/torspec/spec/tor-spec/opening-streams.md#opening */
@@ -573,6 +644,95 @@ static void pump_streams(m_relay *R) {
     }
 }
 
+/* ---------- the HSDir directory answer -------------------------------
+ * GET /tor/hs/3/<z> with z the base64 of the blinded public key the service
+ * was elected to
+ * (docs/torspec/spec/rend-spec/deriving-keys.md:429-437, general-use-http-urls.md).
+ * Anything else, and any z the mock does not hold a descriptor for, is a 404:
+ * exactly what moves a client on to the next directory
+ * (dir-spec/client-operation.md#download-ns). */
+static int hs_lookup(tm_mocknet *m, const char *path, const uint8_t **body, size_t *blen) {
+    if (strncmp(path, TOR_DIR_HS3_PREFIX, sizeof TOR_DIR_HS3_PREFIX - 1)) return 404;
+    const char *z = path + sizeof TOR_DIR_HS3_PREFIX - 1;
+    uint8_t key[32];
+    int have_key = 0;
+    tm_buf k;
+    tm_buf_init(&k);
+    if (tm_b64_dec(z, strlen(z), &k) == 0 && k.len == 32) {
+        memcpy(key, k.b, 32);
+        have_key = 1;
+    }
+    tm_buf_free(&k);
+    /* a bound slot first: the mock then behaves like a directory that holds the
+     * descriptor for exactly one blinded key, which is what makes a wrong
+     * blinded computation a 404 rather than a silent success */
+    for (int i = 0; i < MOCK_HS_SLOTS; i++) {
+        struct mock_hs_slot *s = &m->hs_slots[i];
+        if (!s->ready || !s->bound || !have_key || memcmp(s->blinded, key, 32)) continue;
+        *body = s->buf;
+        *blen = s->len;
+        return 200;
+    }
+    for (int i = 0; i < MOCK_HS_SLOTS; i++) {
+        struct mock_hs_slot *s = &m->hs_slots[i];
+        if (!s->ready || s->bound) continue;
+        *body = s->buf;
+        *blen = s->len;
+        return 200;
+    }
+    return 404;
+}
+
+static DWORD WINAPI hsdir_thread(void *arg) {
+    tm_mocknet *m = arg;
+    while (!m->hs_stop) {
+        tm_conn cn;
+        memset(&cn, 0, sizeof cn);
+        cn.fd = TM_SOCK_BAD;
+        if (tm_accept_nb(m->hs_listen, &cn) != 1) {
+            Sleep(2);
+            continue;
+        }
+        fd_set r;
+        FD_ZERO(&r);
+        FD_SET((SOCKET)cn.fd, &r);
+        struct timeval tv = {2, 0};
+        if (select(0, &r, NULL, NULL, &tv) <= 0) {
+            tm_sock_close(cn.fd);
+            continue;
+        }
+        char req[HTTP_REQ_BUF];
+        int n = recv((SOCKET)cn.fd, req, sizeof req - 1, 0);
+        if (n <= 0) {
+            tm_sock_close(cn.fd);
+            continue;
+        }
+        req[n] = 0;
+        char *sp = strchr(req, ' ');
+        char *path = sp ? sp + 1 : req;
+        char *eop = strchr(path, ' ');
+        if (eop) *eop = 0;
+        const uint8_t *body = NULL;
+        size_t blen = 0;
+        InterlockedIncrement(&m->hs_requests);
+        int status = hs_lookup(m, path, &body, &blen);
+        char hdr[256];
+        int hl = snprintf(hdr, sizeof hdr,
+                          "HTTP/1.0 %d %s\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",
+                          status, status == 200 ? "OK" : "Not Found", blen);
+        send((SOCKET)cn.fd, hdr, hl, 0);
+        /* a descriptor is far bigger than the loopback send buffer: ship it all */
+        size_t off = 0;
+        while (body && off < blen) {
+            int w = send((SOCKET)cn.fd, (const char *)body + off, (int)(blen - off), 0);
+            if (w <= 0) break;
+            off += (size_t)w;
+        }
+        tm_sock_close(cn.fd);
+    }
+    return 0;
+}
+
 /* ---------- thread relay ---------- */
 
 static mchan *accept_chans(m_relay *R) {
@@ -796,10 +956,36 @@ tm_mocknet *tm_mocknet_start(const tm_mockcfg *cfg) {
     if (!m) return NULL;
     G = m;
     m->n_relays = cfg && cfg->n_relays > 0 ? cfg->n_relays : 3;
+    m->hsdir = cfg && cfg->hsdir > 0 && cfg->hsdir <= cfg->n_relays ? cfg->hsdir : 0;
     mocknet_build_material(&m->mm, m->n_relays);
+    if (m->hsdir && mocknet_hs_material(&m->mm) != 0) {
+        free(m);
+        return NULL;
+    }
     /* relay sockets on dynamic ports */
     for (int i = 0; i < m->n_relays; i++) {
         relay_init(&m->relays[i], i, &m->mm, 0);
+        m->relays[i].is_hsdir = m->hsdir == i + 1;
+    }
+    if (m->hsdir) {
+        /* the HSDir's own directory port, published in its r-line: created
+         * before the consensus so the document can carry the real number
+         * (docs/torspec/spec/dir-spec/consensus-formats.md#item:r) */
+        uint16_t hp = 0;
+        m->hs_listen = tm_listen("127.0.0.1", 0, &hp);
+        m->hs_port = hp;
+        m->mm.hsdir = m->hsdir;
+        m->mm.dirports[m->hsdir - 1] = hp;
+        for (int i = 0; i < MOCK_HS_SLOTS; i++)
+            m->hs_slots[i].buf = tm_malloc(MOCK_HS_DESC_BUF);
+        if (hp == 0 || !m->hs_slots[0].buf || !m->hs_slots[1].buf || !m->hs_slots[2].buf ||
+            !m->hs_slots[3].buf) {
+            for (int i = 0; i < MOCK_HS_SLOTS; i++)
+                free(m->hs_slots[i].buf);
+            free(m);
+            G = NULL;
+            return NULL;
+        }
     }
     /* md documents for the final ORPorts */
     for (int i = 0; i < m->n_relays; i++) {
@@ -827,6 +1013,7 @@ tm_mocknet *tm_mocknet_start(const tm_mockcfg *cfg) {
     for (int i = 0; i < m->n_relays; i++)
         m->relays[i].thread = CreateThread(NULL, 0, relay_thread, &m->relays[i], 0, NULL);
     m->dir_thread = CreateThread(NULL, 0, dir_thread, m, 0, NULL);
+    if (m->hsdir) m->hs_thread = CreateThread(NULL, 0, hsdir_thread, m, 0, NULL);
     m->echo_thread = CreateThread(NULL, 0, echo_thread, m, 0, NULL);
     Sleep(50); /* grace for thread startup */
     return m;
@@ -834,7 +1021,7 @@ tm_mocknet *tm_mocknet_start(const tm_mockcfg *cfg) {
 
 void tm_mocknet_stop(tm_mocknet *m) {
     if (!m) return;
-    m->stop = m->echo_stop = 1;
+    m->stop = m->echo_stop = m->hs_stop = 1;
     for (int i = 0; i < m->n_relays; i++) {
         m->relays[i].stop = 1;
         WaitForSingleObject(m->relays[i].thread, MOCK_JOIN_MS);
@@ -842,6 +1029,16 @@ void tm_mocknet_stop(tm_mocknet *m) {
     }
     WaitForSingleObject(m->dir_thread, MOCK_JOIN_MS);
     CloseHandle(m->dir_thread);
+    if (m->hsdir) {
+        WaitForSingleObject(m->hs_thread, MOCK_JOIN_MS);
+        CloseHandle(m->hs_thread);
+        tm_sock_close(m->hs_listen);
+        for (int i = 0; i < MOCK_HS_SLOTS; i++) {
+            m->hs_slots[i].ready = 0;
+            free(m->hs_slots[i].buf);
+            m->hs_slots[i].buf = NULL;
+        }
+    }
     WaitForSingleObject(m->echo_thread, MOCK_JOIN_MS);
     CloseHandle(m->echo_thread);
     for (int i = 0; i < m->n_relays; i++) {
@@ -873,4 +1070,71 @@ uint16_t tm_mocknet_dir_port(tm_mocknet *m) {
 const char *tm_mocknet_dir_ip(tm_mocknet *m) {
     (void)m;
     return "127.0.0.1";
+}
+/* ---------- onion-service role ---------- */
+
+int tm_mocknet_hs_serve(tm_mocknet *m, const uint8_t blinded[32], const uint8_t *desc,
+                        size_t len) {
+    if (!m || !m->hsdir || !desc || len == 0 || len > MOCK_HS_DESC_BUF) return -1;
+    int slot = -1, wild = -1;
+    for (int i = 0; i < MOCK_HS_SLOTS; i++) {
+        struct mock_hs_slot *s = &m->hs_slots[i];
+        if (!s->ready) {
+            if (slot < 0) slot = i;
+            continue;
+        }
+        if (!s->bound && wild < 0) wild = i;
+        if (s->bound && blinded && !memcmp(s->blinded, blinded, 32)) {
+            slot = i; /* replace what is already indexed under this z */
+            break;
+        }
+    }
+    if (slot < 0) slot = wild;
+    if (slot < 0) return -1;
+    struct mock_hs_slot *s = &m->hs_slots[slot];
+    memcpy(s->buf, desc, len);
+    s->len = len;
+    s->bound = blinded != NULL;
+    if (blinded)
+        memcpy(s->blinded, blinded, 32);
+    else
+        memset(s->blinded, 0, 32);
+    /* published last: the directory thread tests ready before it reads len */
+    InterlockedExchange((volatile LONG *)&s->ready, 1);
+    return 0;
+}
+
+int tm_mocknet_hs_requests(tm_mocknet *m) {
+    return m && m->hsdir ? (int)m->hs_requests : 0;
+}
+uint16_t tm_mocknet_hs_dirport(tm_mocknet *m) {
+    return m && m->hsdir ? m->hs_port : 0;
+}
+const char *tm_mocknet_hs_addr(tm_mocknet *m) {
+    return m && m->hsdir ? m->mm.hs.addr : NULL;
+}
+void tm_mocknet_hs_identity(tm_mocknet *m, uint8_t seed32[32], uint8_t pub32[32]) {
+    if (!m || !m->hsdir) return;
+    if (seed32) memcpy(seed32, m->mm.hs.id_seed, 32);
+    if (pub32) memcpy(pub32, m->mm.hs.id_pub, 32);
+}
+
+int tm_mocknet_n_relays(tm_mocknet *m) {
+    return m ? m->n_relays : 0;
+}
+uint16_t tm_mocknet_relay_port(tm_mocknet *m, int i) {
+    if (!m || i < 0 || i >= m->n_relays) return 0;
+    return m->relays[i].keys->orport;
+}
+void tm_mocknet_relay_ed(tm_mocknet *m, int i, uint8_t out32[32]) {
+    if (!m || i < 0 || i >= m->n_relays) return;
+    memcpy(out32, m->relays[i].keys->id_pub, 32);
+}
+void tm_mocknet_relay_onion(tm_mocknet *m, int i, uint8_t out32[32]) {
+    if (!m || i < 0 || i >= m->n_relays) return;
+    memcpy(out32, m->relays[i].keys->onion_pub, 32);
+}
+void tm_mocknet_relay_signing(tm_mocknet *m, int i, uint8_t out32[32]) {
+    if (!m || i < 0 || i >= m->n_relays) return;
+    memcpy(out32, m->relays[i].keys->sg_pub, 32);
 }

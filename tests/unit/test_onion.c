@@ -1,19 +1,29 @@
-/* test_onion - v3 onion services PHASE B scenarios: the two-layer descriptor
- * envelope round-trip ([HS-DESC-ENCRYPTION-KEYS]), the hs-ntor handshake
- * against the G.1 test vectors, the per-cell end-to-end cipher, the
- * INTRODUCE1 plaintext builder and the public onion API argument guards.
- * No network. Normative pages (read-only vendored clone):
+/* test_onion - v3 onion service scenarios: the two-layer descriptor envelope
+ * ([HS-DESC-ENCRYPTION-KEYS]) cross-validated against a second implementation
+ * written in this file, the hs-ntor handshake against the G.1 test vectors, the
+ * per-cell end-to-end cipher, the INTRODUCE1 plaintext builder, the public onion
+ * API argument guards - and the OFFLINE fetch path: a mocknet HSDir that answers
+ * GET /tor/hs/3/<z> with a real descriptor for the mesh's fixed test service, so
+ * fetch + decrypt + introduction-point parse is proven without the Tor network
+ * (tests/support/mocknet_run.c, tests/support/mocknet_build.c). Normative pages
+ * (read-only vendored clone):
  *   docs/torspec/spec/rend-spec/hsdesc-encrypt.md  (:15-137, :186-524, :528-567)
  *   docs/torspec/spec/rend-spec/introduction-protocol.md (:314-472, :651-781)
  *   docs/torspec/spec/rend-spec/rendezvous-protocol.md (:24-117)
  *   docs/torspec/spec/rend-spec/test-vectors.md (:5-98)  [G.1]
  *   docs/torspec/spec/rend-spec/overview.md (:81-176, :188-245)
- * The ENCRYPTOR used to fabricate descriptors here is the internal
- * tm_hs_envelope_seal (src/rend_intro.c) - the same [HS-DESC-ENCRYPTION-KEYS]
- * scheme, run forwards; the decryptor under test is tm_hs_desc_decrypt. */
+ * The descriptor the mock serves is fabricated by a SECOND implementation of
+ * [HS-DESC-ENCRYPTION-KEYS], of the [KEYBLIND] signing scalar and of the type
+ * [08] certificate, all of them below and all of them written from the pages
+ * rather than from src/rend_intro.c - the point of the duplication is that the
+ * decryptor in src/rend.c and src/rend_intro.c is then checked against the
+ * specification instead of against itself. The one place the library's own seal
+ * is used on purpose is t_envelope(), where both directions are compared. */
 #include <string.h>
 #include <stdlib.h>
 #include <time.h>
+#include <openssl/bn.h>
+#include <openssl/evp.h>
 #include "test.h"
 #include "tormin/tormin.h"
 #include "tormin/rend.h"
@@ -25,6 +35,10 @@
 #include "tormin/relaymsg.h"
 #include "tormin/proto.h"
 #include "tormin/ntor.h"
+#include "tormin/bootstrap.h"
+#include "tormin/dirhttp.h"
+#include "tormin/consensus.h"
+#include "tormin/mocknet.h"
 
 static void hx(const char *hex, uint8_t *out, size_t n) {
     T_CHECK(tm_hex_dec(hex, strlen(hex), out, n) == (int)n);
@@ -437,12 +451,900 @@ static void t_public_api(void) {
     }
 }
 
+/* ============ independent v3-descriptor fabricator (this file) ============
+ * The service side of a v3 descriptor, written a second time straight from the
+ * vendored spec instead of calling the library's own encryptor:
+ *   - [HS-DESC-ENCRYPTION-KEYS]  rend-spec/hsdesc-encrypt.md:528-567
+ *   - the two plaintext layers    hsdesc-encrypt.md:39-137, :216-524
+ *   - the blinded signing scalar  rend-spec/keyblinding-scheme.md:59-89
+ *   - the type [08] certificate   cert-spec.md:32-45, hsdesc-outer.md:30-38
+ * A mock that reused src/rend_intro.c's seal could never catch a misreading of
+ * the KDF there, so the descriptor on the fetch path is sealed by hs_env_seal()
+ * below; t_envelope_crossval() then runs the two implementations against each
+ * other in both directions. */
+
+/* the ed25519 group order appendix A assumes of B (keyblinding-scheme.md:57) */
+#define HS_L_HEX "1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed"
+/* preimage element B: the base point's two decimal coordinates, quoted as the
+ * page restates them (keyblinding-scheme.md:52-54,66) */
+static const char HS_BLIND_B[] =
+    "(1511222134953540077250115140958853151145401269304185720604611328394984776"
+    "2202, 46316835694926478169428394003475163141307993866256225615783033603165"
+    "251855960)";
+
+typedef struct {
+    uint8_t id_seed[32], id_pub[32];     /* the master pair (a, A) of [KEYBLIND] */
+    uint8_t blinded[32], subcred[32];    /* A' of the period, and N_hs_subcred */
+    uint8_t sign_seed[32], sign_pub[32]; /* KP_hs_desc_sign, the short-term key */
+    uint64_t period, revision;
+} hs_service;
+
+/* one introduction point, exactly as [second-layer-plaintext] names it */
+typedef struct {
+    uint8_t ed[32];    /* KP_relayid_ed: the [03] link specifier, AUTH_KEY */
+    uint8_t onion[32]; /* KP_ntor of the relay: "onion-key ntor" */
+    uint8_t sid[32];   /* KP_hs_ipt_sid: the [09] certificate's subject */
+    uint8_t sid_seed[32];
+    uint8_t enc[32];  /* KP_hss_ntor: "enc-key ntor" */
+    uint8_t ip_be[4]; /* the [00] link specifier address */
+    uint16_t port;
+    uint8_t link[1 + 2 + 6 + 2 + 32]; /* NSPEC|LSTYPE|LSLEN|LSPEC, kept verbatim
+                                       * for the EXTEND2 the client will send */
+    size_t link_len;
+} hs_intro;
+
+static void hs_be8(uint8_t o[8], uint64_t v) {
+    for (int i = 0; i < 8; i++)
+        o[i] = (uint8_t)(v >> (8 * (7 - i)));
+}
+
+static int hs_sha512(const void *m, size_t n, uint8_t out[64]) {
+    unsigned l = 0;
+    return EVP_Digest(m, n, out, &l, EVP_sha512(), NULL) && l == 64 ? 0 : -1;
+}
+
+/* h = SHA3_256(BLIND_STRING | INT_1(0) | A | B | "key-blind" | INT_8(period) |
+ * INT_8(period_length)) with the ed25519 clamp (keyblinding-scheme.md:63-72);
+ * the "optional secret" s of :59 is empty for v3 services. */
+static int hs_blinding_factor(const hs_service *s, BIGNUM *h) {
+    uint8_t dig[32], pn[8], pl[8];
+    tm_buf b;
+    tm_buf_init(&b);
+    tm_buf_put(&b, TM_HS_BLIND_STRING, sizeof TM_HS_BLIND_STRING - 1);
+    tm_buf_putc(&b, 0);
+    tm_buf_put(&b, s->id_pub, 32);
+    tm_buf_put(&b, HS_BLIND_B, sizeof HS_BLIND_B - 1);
+    tm_buf_put(&b, TM_HS_BLIND_NONCE, sizeof TM_HS_BLIND_NONCE - 1);
+    hs_be8(pn, s->period);
+    hs_be8(pl, TM_HS_PERIOD_MINUTES);
+    tm_buf_put(&b, pn, 8);
+    tm_buf_put(&b, pl, 8);
+    int rc = tm_sha3_256(b.b, b.len, dig);
+    tm_buf_free(&b);
+    if (rc) return -1;
+    dig[0] = (uint8_t)(dig[0] & 248);
+    dig[31] = (uint8_t)(dig[31] & 63);
+    dig[31] = (uint8_t)(dig[31] | 64);
+    return BN_lebin2bn(dig, 32, h) ? 0 : -1;
+}
+
+/* An ed25519 signature made with the blinded private scalar a' = h a mod l
+ * (keyblinding-scheme.md:76-89) that any plain Ed25519 verifier accepts under
+ * A'. This harness has no raw-scalar signer, so R is taken from a deterministic
+ * probe signature under the master key: R = rho B with
+ * rho = SHA-512(RH | "tormin-hs-probe!" | M) mod l, where RH is the seed hash's
+ * high half; S = rho + SHA-512(R | A' | M) a' mod l. Which nonce a signer
+ * happens to use is invisible to the verifier (:91-97), and the whole point of
+ * doing it here is that a wrong h, a wrong clamp or a wrong A' makes the very
+ * next check fail. */
+static int hs_blinded_sign(const hs_service *s, const uint8_t *m, size_t n, uint8_t sig[64]) {
+    int rc = -1;
+    BN_CTX *ctx = BN_CTX_new();
+    BIGNUM *l = BN_new(), *a = BN_new(), *h = BN_new(), *kk = BN_new(), *e = BN_new();
+    BIGNUM *rho = BN_new(), *S = BN_new();
+    uint8_t sh[64], rh[32], id_sig[64], hash[64], *probe = NULL, *buf = NULL;
+    static const char PROBE_HDR[] = "tormin-hs-probe!";
+    if (!ctx || !l || !a || !h || !kk || !e || !rho || !S) goto done;
+    if (!BN_hex2bn(&l, HS_L_HEX)) goto done;
+    if (hs_sha512(s->id_seed, 32, sh)) goto done;
+    memcpy(rh, sh + 32, 32); /* the master nonce prefix, before any clamping */
+    sh[0] = (uint8_t)(sh[0] & 248);
+    sh[31] = (uint8_t)((sh[31] & 127) | 64); /* RFC 8032 clamp of the master scalar */
+    if (!BN_lebin2bn(sh, 32, a) || !BN_nnmod(a, a, l, ctx)) goto done;
+    if (hs_blinding_factor(s, h)) goto done;
+    if (!BN_nnmod(h, h, l, ctx) || !BN_mod_mul(kk, h, a, l, ctx)) goto done;
+    probe = tm_malloc(sizeof PROBE_HDR - 1 + n);
+    /* big enough for both hash preimages: RH|probe (48+n) and R|A'|M (64+n) */
+    buf = tm_malloc(64 + n);
+    if (!probe || !buf) goto done;
+    memcpy(probe, PROBE_HDR, sizeof PROBE_HDR - 1);
+    memcpy(probe + sizeof PROBE_HDR - 1, m, n);
+    if (tm_ed25519_sign(s->id_seed, s->id_pub, probe, (size_t)(sizeof PROBE_HDR - 1) + n,
+                        id_sig))
+        goto done;
+    memcpy(sig, id_sig, 32); /* R = rho B */
+    memcpy(buf, rh, 32);
+    memcpy(buf + 32, probe, (size_t)(sizeof PROBE_HDR - 1) + n);
+    if (hs_sha512(buf, 32 + sizeof PROBE_HDR - 1 + n, hash)) goto done;
+    if (!BN_lebin2bn(hash, 64, rho) || !BN_nnmod(rho, rho, l, ctx)) goto done;
+    memcpy(buf, sig, 32);
+    memcpy(buf + 32, s->blinded, 32);
+    memcpy(buf + 64, m, n);
+    if (hs_sha512(buf, 64 + n, hash)) goto done;
+    if (!BN_lebin2bn(hash, 64, e) || !BN_nnmod(e, e, l, ctx)) goto done;
+    if (!BN_mod_mul(S, e, kk, l, ctx) || !BN_mod_add(S, S, rho, l, ctx)) goto done;
+    if (!BN_bn2lebinpad(S, sig + 32, 32)) goto done;
+    rc = 0;
+done:
+    free(probe);
+    free(buf);
+    BN_free(l);
+    BN_free(a);
+    BN_free(h);
+    BN_free(kk);
+    BN_free(e);
+    BN_free(rho);
+    BN_free(S);
+    if (ctx) BN_CTX_free(ctx);
+    return rc;
+}
+
+/* [HS-DESC-ENCRYPTION-KEYS] forwards: keys = SHAKE256(secret_input | salt |
+ * STRING_CONSTANT, 80), ENCRYPTED = STREAM(SECRET_IV, SECRET_KEY) XOR plain,
+ * blob = SALT | ENCRYPTED | D_MAC (hsdesc-encrypt.md:541-566). */
+static int hs_env_seal(const uint8_t *plain, size_t plen, const uint8_t *sd, size_t sdl,
+                       const uint8_t subcred[32], uint64_t rev, const char *strconst,
+                       const uint8_t salt[TM_HS_ENV_SALT_LEN], tm_buf *out) {
+    int rc = -1;
+    uint8_t keys[TM_HS_ENV_KEYS_LEN], mac[TM_HS_ENV_MAC_LEN], rn[8], *enc = NULL;
+    tm_buf kdf, mm;
+    tm_buf_init(&kdf);
+    tm_buf_init(&mm);
+    hs_be8(rn, rev);
+    tm_buf_put(&kdf, sd, sdl);
+    tm_buf_put(&kdf, subcred, 32); /* N_hs_subcred */
+    tm_buf_put(&kdf, rn, 8);       /* INT_8(revision_counter) */
+    tm_buf_put(&kdf, salt, TM_HS_ENV_SALT_LEN);
+    tm_buf_put(&kdf, strconst, strlen(strconst));
+    if (tm_shake256(kdf.b, kdf.len, keys, sizeof keys)) goto done;
+    enc = tm_malloc(plen ? plen : 1);
+    if (!enc) goto done;
+    if (tm_aes256_ctr_iv(keys, keys + TM_HS_ENV_KEY_LEN, enc, plain, plen)) goto done;
+    tm_buf_put_be(&mm, TM_HS_ENV_MAC_LEN, 8); /* mac_key_len = htonll(32) */
+    tm_buf_put(&mm, keys + TM_HS_ENV_KEY_LEN + TM_HS_ENV_IV_LEN, TM_HS_ENV_MAC_LEN);
+    tm_buf_put_be(&mm, TM_HS_ENV_SALT_LEN, 8); /* salt_len = htonll(16) */
+    tm_buf_put(&mm, salt, TM_HS_ENV_SALT_LEN);
+    tm_buf_put(&mm, enc, plen);
+    if (tm_sha3_256(mm.b, mm.len, mac)) goto done;
+    tm_buf_put(out, salt, TM_HS_ENV_SALT_LEN);
+    tm_buf_put(out, enc, plen);
+    tm_buf_put(out, mac, TM_HS_ENV_MAC_LEN);
+    rc = 0;
+done:
+    free(enc);
+    tm_buf_free(&kdf);
+    tm_buf_free(&mm);
+    return rc;
+}
+
+/* the same scheme backwards, for the cross-check against the library's seal */
+static int hs_env_open(const uint8_t *blob, size_t blen, const uint8_t *sd, size_t sdl,
+                       const uint8_t subcred[32], uint64_t rev, const char *strconst,
+                       tm_buf *out) {
+    int rc = -1;
+    uint8_t keys[TM_HS_ENV_KEYS_LEN], mac[TM_HS_ENV_MAC_LEN], rn[8], *plain = NULL;
+    const uint8_t *salt, *enc, *want;
+    size_t enc_len;
+    tm_buf kdf, mm;
+    if (blen < TM_HS_ENV_OVERHEAD) return -1;
+    salt = blob;
+    enc = blob + TM_HS_ENV_SALT_LEN;
+    enc_len = blen - TM_HS_ENV_OVERHEAD;
+    want = blob + blen - TM_HS_ENV_MAC_LEN;
+    tm_buf_init(&kdf);
+    tm_buf_init(&mm);
+    hs_be8(rn, rev);
+    tm_buf_put(&kdf, sd, sdl);
+    tm_buf_put(&kdf, subcred, 32);
+    tm_buf_put(&kdf, rn, 8);
+    tm_buf_put(&kdf, salt, TM_HS_ENV_SALT_LEN);
+    tm_buf_put(&kdf, strconst, strlen(strconst));
+    if (tm_shake256(kdf.b, kdf.len, keys, sizeof keys)) goto done;
+    tm_buf_put_be(&mm, TM_HS_ENV_MAC_LEN, 8);
+    tm_buf_put(&mm, keys + TM_HS_ENV_KEY_LEN + TM_HS_ENV_IV_LEN, TM_HS_ENV_MAC_LEN);
+    tm_buf_put_be(&mm, TM_HS_ENV_SALT_LEN, 8);
+    tm_buf_put(&mm, salt, TM_HS_ENV_SALT_LEN);
+    tm_buf_put(&mm, enc, enc_len);
+    if (tm_sha3_256(mm.b, mm.len, mac)) goto done;
+    if (!tm_memeq(mac, want, TM_HS_ENV_MAC_LEN)) goto done; /* MAC before decrypt */
+    plain = tm_malloc(enc_len ? enc_len : 1);
+    if (!plain) goto done;
+    if (tm_aes256_ctr_iv(keys, keys + TM_HS_ENV_KEY_LEN, plain, enc, enc_len)) goto done;
+    tm_buf_put(out, plain, enc_len);
+    rc = 0;
+done:
+    free(plain);
+    tm_buf_free(&kdf);
+    tm_buf_free(&mm);
+    return rc;
+}
+
+/* one base64 Object as netdoc wraps them (dir-spec/netdoc.md:105-124) */
+static void hs_object(tm_buf *b, const char *label, const uint8_t *p, size_t n) {
+    char *s = tm_b64_enc(p, n);
+    size_t i = 0, sl = strlen(s);
+    char line[80];
+    snprintf(line, sizeof line, "-----BEGIN %s-----\n", label);
+    putstr(b, line);
+    while (i < sl) {
+        size_t take = sl - i < 64 ? sl - i : 64;
+        tm_buf_put(b, s + i, take);
+        tm_buf_putc(b, '\n');
+        i += take;
+    }
+    snprintf(line, sizeof line, "-----END %s-----\n", label);
+    putstr(b, line);
+    free(s);
+}
+
+/* the type [08] cross-certificate, field by field per cert-spec.md:32-45. The
+ * src/cert.c builder cannot be used: it signs from an ed25519 SEED, and a
+ * blinded key has none - its scalar is h a mod l. */
+static int hs_cert08(const hs_service *s, tm_buf *der) {
+    size_t start = der->len;
+    uint8_t sig[TM_ED_SIG_LEN];
+    tm_buf_putc(der, TM_CERT_VERSION);
+    tm_buf_putc(der, TM_CERTTYPE_BLINDED_ID_V_SIGNING);
+    tm_buf_put_be(der, 0x7fffffffu, 4); /* expires far in the future */
+    tm_buf_putc(der, TM_KEYTYPE_ED25519);
+    tm_buf_put(der, s->sign_pub, 32); /* CERTIFIED_KEY = KP_hs_desc_sign */
+    tm_buf_putc(der, 1);              /* N_EXTENSIONS */
+    tm_buf_put_be(der, 32, 2);        /* ExtLen */
+    tm_buf_putc(der, TM_CERTEXT_SIGNED_WITH_ED25519_KEY);
+    tm_buf_putc(der, 1);             /* AFFECTS_VALIDATION */
+    tm_buf_put(der, s->blinded, 32); /* the blinded public key itself */
+    if (hs_blinded_sign(s, der->b + start, der->len - start, sig)) return -1;
+    tm_buf_put(der, sig, sizeof sig);
+    return 0;
+}
+
+/* A whole v3 document: the layer-2 plaintext of the intro points, sealed with
+ * "hsdir-encrypted-data", wrapped in the layer-1 plaintext (fake restricted
+ * discovery lines, NUL padding to 10k) sealed with "hsdir-superencrypted-data",
+ * and the [DESC-OUTER] cleartext around it. Returns 0 / -1. */
+static int hs_build_doc(const hs_service *s, const hs_intro *ips, int n_ips, tm_buf *doc) {
+    int rc = -1;
+    tm_buf l2, env2, l1, env1, cert8, tmp;
+    uint8_t salt2[TM_HS_ENV_SALT_LEN], salt1[TM_HS_ENV_SALT_LEN], sig[TM_ED_SIG_LEN];
+    size_t start, pad;
+    tm_buf_init(&l2);
+    tm_buf_init(&env2);
+    tm_buf_init(&l1);
+    tm_buf_init(&env1);
+    tm_buf_init(&cert8);
+    tm_buf_init(&tmp);
+    putstr(&l2, "create2-formats 2\nports 80,443\n");
+    for (int i = 0; i < n_ips; i++) {
+        const hs_intro *ip = &ips[i];
+        putstr(&l2, "introduction-point ");
+        char *b64 = tm_b64_enc(ip->link, ip->link_len);
+        putstr(&l2, b64);
+        free(b64);
+        putstr(&l2, "\nonion-key ntor ");
+        b64 = tm_b64_enc(ip->onion, 32);
+        putstr(&l2, b64);
+        free(b64);
+        /* "auth-key" NL certificate: type [09] whose subject is KP_hs_ipt_sid,
+         * signed by the descriptor signing key (hsdesc-encrypt.md:410-431) */
+        tm_buf c9;
+        tm_buf_init(&c9);
+        if (tm_torcert_build(&c9, 0x09, TM_KEYTYPE_ED25519, ip->sid, 0x7fffffffu, 1,
+                             s->sign_pub, s->sign_seed, s->sign_pub)) {
+            tm_buf_free(&c9);
+            goto done;
+        }
+        putstr(&l2, "\nauth-key\n");
+        hs_object(&l2, "ED25519 CERT", c9.b, c9.len);
+        tm_buf_free(&c9);
+        putstr(&l2, "enc-key ntor ");
+        b64 = tm_b64_enc(ip->enc, 32);
+        putstr(&l2, b64);
+        free(b64);
+        tm_buf_putc(&l2, '\n');
+    }
+    /* layer 2: SECRET_DATA = blinded | descriptor_cookie, the cookie blank with
+     * restricted discovery off (hsdesc-encrypt.md:205-209) */
+    for (int i = 0; i < TM_HS_ENV_SALT_LEN; i++)
+        salt2[i] = (uint8_t)(0x20 + i);
+    if (hs_env_seal(l2.b, l2.len, s->blinded, 32, s->subcred, s->revision, TM_HS_L2_STRCONST,
+                    salt2, &env2))
+        goto done;
+    putstr(&l1, "desc-auth-type x25519\n"); /* :65-75, x25519 either way */
+    putstr(&l1, "desc-auth-ephemeral-key ");
+    {
+        uint8_t epriv[32], epk[32];
+        tm_x25519_keygen(epriv, epk); /* an unused ephemeral key: :76-86 */
+        char *b64 = tm_b64_enc(epk, 32);
+        putstr(&l1, b64);
+        free(b64);
+        tm_buf_putc(&l1, '\n');
+    }
+    for (int i = 0; i < 16; i++) { /* fake clients, a multiple of 16 (:169-177) */
+        uint8_t cid[8], iv[16], cookie[16];
+        for (size_t k = 0; k < sizeof cid; k++)
+            cid[k] = (uint8_t)(i * 8 + k);
+        for (size_t k = 0; k < sizeof iv; k++)
+            iv[k] = (uint8_t)(0x40 + i * 16 + k);
+        for (size_t k = 0; k < sizeof cookie; k++)
+            cookie[k] = (uint8_t)(0x80 + i * 16 + k);
+        char *c1 = tm_b64_enc(cid, 8), *c2 = tm_b64_enc(iv, 16), *c3 = tm_b64_enc(cookie, 16);
+        putstr(&l1, "auth-client ");
+        putstr(&l1, c1);
+        putstr(&l1, " ");
+        putstr(&l1, c2);
+        putstr(&l1, " ");
+        putstr(&l1, c3);
+        tm_buf_putc(&l1, '\n');
+        free(c1);
+        free(c2);
+        free(c3);
+    }
+    putstr(&l1, "encrypted\n");
+    hs_object(&l1, "MESSAGE", env2.b, env2.len);
+    /* NUL padding to the nearest multiple of 10k (:41-42) */
+    pad = TM_HS_L1_PAD_MULTIPLE - (l1.len % TM_HS_L1_PAD_MULTIPLE);
+    if (pad == TM_HS_L1_PAD_MULTIPLE) pad = 0;
+    for (size_t i = 0; i < pad; i++)
+        tm_buf_putc(&l1, 0);
+    for (int i = 0; i < TM_HS_ENV_SALT_LEN; i++)
+        salt1[i] = (uint8_t)(0x10 + i);
+    if (hs_env_seal(l1.b, l1.len, s->blinded, 32, s->subcred, s->revision, TM_HS_L1_STRCONST,
+                    salt1, &env1))
+        goto done;
+    if (hs_cert08(s, &cert8)) goto done;
+    putstr(doc, "hs-descriptor 3\ndescriptor-lifetime 90\n");
+    putstr(doc, "descriptor-signing-key-cert\n");
+    hs_object(doc, "ED25519 CERT", cert8.b, cert8.len);
+    {
+        char rn[32];
+        snprintf(rn, sizeof rn, "revision-counter %llu\n", (unsigned long long)s->revision);
+        putstr(doc, rn);
+    }
+    putstr(doc, "superencrypted\n");
+    hs_object(doc, "MESSAGE", env1.b, env1.len);
+    /* "signature" over the [DESC-OUTER] prefix plus every byte before the line
+     * (hsdesc-outer.md:71-79), by the key the certificate certifies */
+    start = doc->len;
+    putstr(doc, "signature ");
+    {
+        tm_buf msg;
+        tm_buf_init(&msg);
+        tm_buf_put(&msg, TM_HS_DESC_SIG_PREFIX, sizeof TM_HS_DESC_SIG_PREFIX - 1);
+        tm_buf_put(&msg, doc->b, start);
+        if (tm_ed25519_sign(s->sign_seed, s->sign_pub, msg.b, msg.len, sig)) {
+            tm_buf_free(&msg);
+            goto done;
+        }
+        tm_buf_free(&msg);
+    }
+    {
+        char *b64 = tm_b64_enc(sig, sizeof sig);
+        putstr(doc, b64);
+        free(b64);
+    }
+    tm_buf_putc(doc, '\n');
+    rc = 0;
+done:
+    tm_buf_free(&l2);
+    tm_buf_free(&env2);
+    tm_buf_free(&l1);
+    tm_buf_free(&env1);
+    tm_buf_free(&cert8);
+    tm_buf_free(&tmp);
+    return rc;
+}
+
+/* the three mesh relays, dressed up as introduction points */
+static void hs_intros_from_mock(tm_mocknet *m, hs_intro *ips, int n) {
+    memset(ips, 0, sizeof(hs_intro) * (size_t)n);
+    for (int i = 0; i < n; i++) {
+        tm_mocknet_relay_ed(m, i, ips[i].ed);
+        tm_mocknet_relay_onion(m, i, ips[i].onion);
+        tm_mocknet_relay_signing(m, i, ips[i].sid);
+        ips[i].ip_be[0] = 127;
+        ips[i].ip_be[1] = 0;
+        ips[i].ip_be[2] = 0;
+        ips[i].ip_be[3] = 1;
+        ips[i].port = tm_mocknet_relay_port(m, i);
+        { /* NSPEC then [00] then [03], the [BUILDING-BLOCKS] order
+           * (docs/torspec/spec/rend-spec/overview.md:152-176) */
+            size_t o = 0;
+            ips[i].link[o++] = 2;
+            ips[i].link[o++] = TOR_LS_IPV4;
+            ips[i].link[o++] = 6;
+            memcpy(ips[i].link + o, ips[i].ip_be, 4);
+            o += 4;
+            ips[i].link[o++] = (uint8_t)(ips[i].port >> 8);
+            ips[i].link[o++] = (uint8_t)(ips[i].port & 0xff);
+            ips[i].link[o++] = TOR_LS_ED25519;
+            ips[i].link[o++] = 32;
+            memcpy(ips[i].link + o, ips[i].ed, 32);
+            o += 32;
+            ips[i].link_len = o;
+        }
+        ips[i].enc[0] = (uint8_t)(0x90 + i);
+        for (size_t k = 1; k < sizeof ips[i].enc; k++)
+            ips[i].enc[k] = (uint8_t)(ips[i].ed[k] ^ (uint8_t)k);
+    }
+}
+
+/* ==================== offline fetch + decrypt over the mocknet ============ */
+
+/* The whole PHASE A + PHASE B client chain, on localhost only: bootstrap on the
+ * mock directory, plan a fetch phase with the library's own [CLIENTFETCH]
+ * planner, fabricate the descriptor the mock HSDir then serves for that blinded
+ * key, and require the bytes to come back and decrypt into the mesh's own
+ * relays. Normative homes:
+ *   docs/torspec/spec/rend-spec/deriving-keys.md  [TIME-PERIODS] [WHERE-HSDESC]
+ *                                                 [CLIENTFETCH] [urls]
+ *   docs/torspec/spec/rend-spec/hsdesc-outer.md   [DESC-OUTER]
+ *   docs/torspec/spec/rend-spec/hsdesc-encrypt.md [HS-DESC-ENC]
+ * A regression here means a real client stops being able to reach a real
+ * service: the fetch would 404, or the envelope would open to garbage. */
+static void t_mocknet_fetch(void) {
+    tm_mocknet *m;
+    tm_bootstrap b;
+    tm_dir ovr[1];
+    hs_service s;
+    hs_intro ips[3];
+    tm_buf doc, got;
+    tm_hs_desc d;
+    tm_hs_service svc;
+    tm_hs_hsdirs cands;
+    uint8_t blinded[32], subcred[32];
+    char addr[TM_HS_ADDR_CAP];
+    uint64_t period = 0;
+    int sigs = 0, rc, ms = 0;
+
+    SCENARIO("the mock HSDir answers GET /tor/hs/3/<z> and the client decrypts the mock's "
+             "introduction points");
+    GIVEN(
+        "a three-relay mesh whose first relay also plays an HSDir, and its fixed v3 service") {
+        tm_mockcfg cfg;
+        memset(&cfg, 0, sizeof cfg);
+        cfg.n_relays = 3;
+        cfg.hsdir = 1; /* relay 1 of the mesh carries HSDir + a directory port */
+        m = tm_mocknet_start(&cfg);
+        T_CHECK(m != NULL);
+        if (!m) return;
+        memset(&b, 0, sizeof b);
+        memset(&d, 0, sizeof d);
+        memset(&svc, 0, sizeof svc);
+        memset(&s, 0, sizeof s);
+        tm_buf_init(&doc);
+        tm_buf_init(&got);
+        ovr[0].ip = tm_mocknet_dir_ip(m);
+        ovr[0].port = tm_mocknet_dir_port(m);
+        tm_dir_set_overrides(ovr, 1);
+        T_EQINT(tm_boot_init(&b), 0);
+        T_EQINT(tm_boot_load_consensus(&b, 0, &sigs), 0);
+        T_CHECK(b.loaded);
+        T_EQINT((int)b.cons.n, 3);
+        T_CHECK(tm_mocknet_hs_dirport(m) != 0);
+        snprintf(addr, sizeof addr, "%s%s", tm_mocknet_hs_addr(m), TM_HS_ONION_SUFFIX);
+        printf("   service=%s hsdir-dirport=%u\n", addr, (unsigned)tm_mocknet_hs_dirport(m));
+    }
+    AND("the fetch planner's own blinded key and subcredential for this consensus") {
+        memset(&cands, 0, sizeof cands);
+        T_EQINT(tm_hs_fetch_phase(&b, addr, 0, &period, blinded, subcred, &cands), TM_HS_OK);
+        T_CHECK(period > 0);
+        THEN("the mock HSDir is among the ranked [WHERE-HSDESC] candidates") {
+            T_CHECK(cands.n >= 1);
+            T_CHECK(cands.idx[0] >= 0 && (size_t)cands.idx[0] < b.cons.n);
+        }
+        AND("this file's blinded signing scalar agrees with the library's blinded key") {
+            hs_service sv;
+            uint8_t b2[32], sc2[32];
+            uint8_t sig[TM_ED_SIG_LEN];
+            const char *msg = "keyblinding cross-check";
+            memset(&sv, 0, sizeof sv);
+            tm_mocknet_hs_identity(m, sv.id_seed, sv.id_pub);
+            sv.period = period;
+            T_EQINT(tm_hs_blind_len(sv.id_pub, period, TM_HS_PERIOD_MINUTES, b2, sc2),
+                    TM_HS_OK);
+            THEN("the planner and the [KEYBLIND] formula name the same directory key") {
+                T_EQBIN(b2, blinded, 32);
+                T_EQBIN(sc2, subcred, 32);
+            }
+            memcpy(sv.blinded, blinded, 32);
+            memcpy(sv.subcred, subcred, 32);
+            AND("a signature by h a mod l verifies under the blinded public key, not the "
+                "identity") {
+                T_EQINT(hs_blinded_sign(&sv, (const uint8_t *)msg, strlen(msg), sig), 0);
+                T_EQINT(tm_ed25519_verify(blinded, msg, strlen(msg), sig), 0);
+                T_CHECK(tm_ed25519_verify(sv.id_pub, msg, strlen(msg), sig) != 0);
+            }
+        }
+    }
+    AND("an independent fabricator builds the descriptor that blinded key indexes") {
+        tm_mocknet_hs_identity(m, s.id_seed, s.id_pub);
+        tm_ed25519_keygen(s.sign_seed, s.sign_pub); /* KP_hs_desc_sign */
+        s.period = period;
+        s.revision = 0x0000000123456789ULL;
+        memcpy(s.blinded, blinded, 32);
+        memcpy(s.subcred, subcred, 32);
+        hs_intros_from_mock(m, ips, 3);
+        T_EQINT(hs_build_doc(&s, ips, 3, &doc), 0);
+        T_CHECK(doc.len > 10240); /* the layer-1 padding is in there */
+        T_CHECK(doc.len < (size_t)TM_HS_DESC_MAX);
+        T_EQINT(tm_mocknet_hs_serve(m, s.blinded, doc.b, doc.len), 0);
+    }
+    AND("the directory answers that URL on the wire, for this z and only this z") {
+        char url[96];
+        tm_buf body;
+        uint8_t wrong[32];
+        int st = 0;
+        tm_buf_init(&body);
+        T_EQINT(tm_hs_url(s.blinded, url, sizeof url), TM_HS_OK);
+        T_EQINT(
+            tm_http_get(tm_mocknet_dir_ip(m), tm_mocknet_hs_dirport(m), url, &body, &st, 3000),
+            0);
+        THEN("the mock HSDir serves exactly the document it was given") {
+            T_EQINT(st, 200);
+            T_EQINT((int)body.len, (int)doc.len);
+            if (body.len == doc.len) T_EQBIN(body.b, doc.b, doc.len);
+        }
+        AND("a blinded key it holds nothing for is a 404, not somebody else's document") {
+            char url2[96];
+            int st2 = 0;
+            tm_buf body2;
+            tm_buf_init(&body2);
+            memcpy(wrong, s.blinded, 32);
+            wrong[0] ^= 0x01;
+            T_EQINT(tm_hs_url(wrong, url2, sizeof url2), TM_HS_OK);
+            T_CHECK(strcmp(url, url2) != 0);
+            /* tm_http_get reports a non-2xx answer as the status code itself
+             * (src/internal/tormin/dirhttp.h), which is what sends a client on
+             * to the next directory (dir-spec/client-operation.md#download-ns) */
+            T_EQINT(tm_http_get(tm_mocknet_dir_ip(m), tm_mocknet_hs_dirport(m), url2, &body2,
+                                &st2, 3000),
+                    404);
+            T_EQINT(st2, 404);
+            T_EQINT((int)body2.len, 0);
+            tm_buf_free(&body2);
+        }
+        tm_buf_free(&body);
+    }
+    WHEN("the client fetches that onion address against the mock network") {
+        int64_t t0 = tm_mono_ms();
+        rc = tm_hs_fetch(addr, &b, &got, 4000);
+        ms = (int)(tm_mono_ms() - t0);
+        THEN("the served document arrives byte for byte, off the wire, quickly") {
+            T_EQINT(rc, TM_HS_OK);
+            T_EQINT((int)got.len, (int)doc.len);
+            if (got.len == doc.len) T_EQBIN(got.b, doc.b, doc.len);
+            T_CHECK(tm_mocknet_hs_requests(m) >= 1);
+            T_CHECK(ms < 5000);
+            printf("   fetch took %d ms for %zu bytes, %d directory requests\n", ms, got.len,
+                   tm_mocknet_hs_requests(m));
+        }
+    }
+    WHEN("the fetched document goes through the parse and decrypt chain") {
+        T_EQINT(tm_hs_desc_parse_outer(got.b, got.len, &d), TM_HS_OK);
+        THEN("the outer layer is version 3, the lifetime is as written and the counter is "
+             "64-bit") {
+            T_EQINT((int)d.version, 3);
+            T_EQINT(d.lifetime_minutes, 90);
+            T_EQINT((long long)d.revision_counter, (long long)0x0000000123456789ULL);
+            T_CHECK(d.has_signing_pub);
+            T_EQBIN(d.signing_pub, s.sign_pub, 32);
+        }
+        AND("the type [08] certificate binds exactly this blinded key and the signature "
+            "verifies") {
+            T_EQINT(tm_hs_desc_check_cert(&d, s.blinded), TM_HS_OK);
+            T_EQINT(tm_hs_desc_verify_sig(&d), TM_HS_OK);
+        }
+        AND("decrypting both layers with the same blinded key and subcredential parses the "
+            "service") {
+            T_EQINT(tm_hs_desc_decrypt(&d, s.blinded, s.subcred, &svc), TM_HS_OK);
+            T_EQINT(svc.n_intro, 3);
+        }
+        THEN("the introduction points are the mock's own relays, address and port included") {
+            T_CHECK(svc.plain_len > 0);
+            for (int i = 0; i < 3 && i < svc.n_intro; i++) {
+                uint8_t ed[32], onion[32];
+                tm_mocknet_relay_ed(m, i, ed);
+                tm_mocknet_relay_onion(m, i, onion);
+                T_CHECK(svc.intro[i].has_ipv4);
+                T_CHECK(svc.intro[i].has_ed);
+                T_CHECK(svc.intro[i].has_onion_key);
+                T_CHECK(svc.intro[i].has_enc_key);
+                T_CHECK(svc.intro[i].has_auth_key);
+                T_EQINT(svc.intro[i].ipv4_port, tm_mocknet_relay_port(m, i));
+                T_EQBIN(svc.intro[i].ed, ed, 32);
+                T_EQBIN(svc.intro[i].onion_key, onion, 32);
+                T_EQBIN(svc.intro[i].enc_key, ips[i].enc, 32);
+                T_EQBIN(svc.intro[i].link, ips[i].link, ips[i].link_len);
+                { /* the [00] specifier really says 127.0.0.1:<that ORPort> */
+                    uint8_t want[4] = {127, 0, 0, 1};
+                    T_EQBIN(svc.intro[i].link + 3, want, 4);
+                    T_EQINT(svc.intro[i].link[1], TOR_LS_IPV4);
+                    T_EQINT(svc.intro[i].link[2], 6);
+                    T_EQINT(svc.intro[i].link[9], TOR_LS_ED25519);
+                    T_EQINT(svc.intro[i].link[10], 32);
+                }
+            }
+        }
+        AND("the ports list survived the round trip") {
+            T_CHECK(svc.has_ports);
+            T_EQINT((int)svc.n_ports, 2);
+            if (svc.n_ports == 2) {
+                T_EQINT(svc.ports[0].lo, 80);
+                T_EQINT(svc.ports[0].hi, 80);
+                T_EQINT(svc.ports[1].lo, 443);
+                T_EQINT(svc.ports[1].hi, 443);
+            }
+        }
+        AND("a different service's descriptor is not interchangeable") {
+            uint8_t other[32];
+            tm_hs_service s2;
+            memset(&s2, 0, sizeof s2);
+            tm_rand(other, 32);
+            T_CHECK(tm_hs_desc_check_cert(&d, other) != TM_HS_OK);
+            T_EQINT(tm_hs_desc_decrypt(&d, other, subcred, &s2), TM_HS_ERR);
+            tm_hs_service_free(&s2);
+        }
+    }
+    tm_buf_free(&doc);
+    tm_buf_free(&got);
+    tm_hs_desc_free(&d);
+    tm_hs_service_free(&svc);
+    tm_boot_free(&b);
+    tm_mocknet_stop(m);
+    tm_dir_set_overrides(NULL, 0);
+}
+
+/* The 404 side of [CLIENTFETCH]: a directory that does not hold this blinded
+ * key's descriptor must send the client on, and never hand out somebody else's
+ * (docs/torspec/spec/rend-spec/deriving-keys.md:236-246, :429-437). */
+static void t_mocknet_404(void) {
+    tm_mocknet *m;
+    tm_bootstrap b;
+    tm_dir ovr[1];
+    tm_buf got;
+    hs_service other;
+    char addr[TM_HS_ADDR_CAP];
+    int sigs = 0;
+
+    SCENARIO("a mock HSDir that holds no descriptor for the blinded key answers 404 and fails");
+    GIVEN("the same mesh, serving nothing") {
+        tm_mockcfg cfg;
+        memset(&cfg, 0, sizeof cfg);
+        cfg.n_relays = 3;
+        cfg.hsdir = 1;
+        m = tm_mocknet_start(&cfg);
+        T_CHECK(m != NULL);
+        if (!m) return;
+        memset(&b, 0, sizeof b);
+        memset(&other, 0, sizeof other);
+        tm_buf_init(&got);
+        ovr[0].ip = tm_mocknet_dir_ip(m);
+        ovr[0].port = tm_mocknet_dir_port(m);
+        tm_dir_set_overrides(ovr, 1);
+        T_EQINT(tm_boot_init(&b), 0);
+        T_EQINT(tm_boot_load_consensus(&b, 0, &sigs), 0);
+        /* a service the mock has never heard of: different identity, different
+         * blinded key, so no slot matches the requested z */
+        tm_ed25519_keygen(other.id_seed, other.id_pub);
+        T_CHECK(tm_hs32_encode(other.id_pub, addr) == TM_HS_OK);
+    }
+    WHEN("the client fetches that unknown service") {
+        int64_t t0 = tm_mono_ms();
+        int rc = tm_hs_fetch(addr, &b, &got, 4000);
+        int ms = (int)(tm_mono_ms() - t0);
+        THEN("the fetch fails after asking the directory, and hands back nothing") {
+            T_EQINT(rc, TM_HS_ERR);
+            T_EQINT((int)got.len, 0);
+            T_CHECK(tm_mocknet_hs_requests(m) >= 1);
+            T_CHECK(ms < 5000);
+            printf("   unserved fetch took %d ms, %d directory request(s)\n", ms,
+                   tm_mocknet_hs_requests(m));
+        }
+    }
+    tm_buf_free(&got);
+    tm_boot_free(&b);
+    tm_mocknet_stop(m);
+    tm_dir_set_overrides(NULL, 0);
+}
+
+/* The fallback the brief allows, kept as its own scenario so the envelope is
+ * cross-validated even if the sockets are unavailable: seal with the library,
+ * open with this file's second implementation, and the other way round. */
+static void t_envelope_crossval(void) {
+    uint8_t sub[32], sd[32], salt[TM_HS_ENV_SALT_LEN];
+    tm_buf plain, mine, theirs, back;
+
+    SCENARIO("this file's envelope implementation and the library's open each other's blobs");
+    GIVEN("a credential, a secret-data blob and a revision counter both sides agree on") {
+        memset(&plain, 0, sizeof plain);
+        memset(&mine, 0, sizeof mine);
+        memset(&theirs, 0, sizeof theirs);
+        memset(&back, 0, sizeof back);
+        tm_buf_init(&plain);
+        tm_buf_init(&mine);
+        tm_buf_init(&theirs);
+        tm_buf_init(&back);
+        tm_rand(sub, 32);
+        tm_rand(sd, 32);
+        for (int i = 0; i < TM_HS_ENV_SALT_LEN; i++)
+            salt[i] = (uint8_t)i;
+        for (int i = 0; i < 4096; i++)
+            tm_buf_putc(&plain, (uint8_t)(i * 7 + 3));
+    }
+    WHEN("this file seals with the [HS-DESC-ENCRYPTION-KEYS] recipe of the page") {
+        T_EQINT(hs_env_seal(plain.b, plain.len, sd, 32, sub, 0x0102030405060708ULL,
+                            TM_HS_L1_STRCONST, salt, &mine),
+                0);
+        THEN("the library's opener recovers the plaintext byte for byte") {
+            T_EQINT(mine.len, (size_t)TM_HS_ENV_OVERHEAD + plain.len);
+            T_EQINT(tm_hs_envelope_open(mine.b, mine.len, sd, 32, sub, 0x0102030405060708ULL,
+                                        TM_HS_L1_STRCONST, &back),
+                    TM_HS_OK);
+            T_EQINT((int)back.len, (int)plain.len);
+            T_EQBIN(back.b, plain.b, plain.len);
+        }
+        AND("the library's own sealer, opened here, agrees too") {
+            tm_buf theirs2;
+            tm_buf_init(&theirs2);
+            tm_buf_free(&back);
+            tm_buf_init(&back);
+            T_EQINT(tm_hs_envelope_seal(plain.b, plain.len, sd, 32, sub, 0x0102030405060708ULL,
+                                        TM_HS_L2_STRCONST, &theirs2),
+                    TM_HS_OK);
+            T_EQINT(hs_env_open(theirs2.b, theirs2.len, sd, 32, sub, 0x0102030405060708ULL,
+                                TM_HS_L2_STRCONST, &back),
+                    0);
+            T_EQBIN(back.b, plain.b, plain.len);
+            tm_buf_free(&theirs2);
+        }
+        AND("a flipped MAC byte is caught before any plaintext is produced") {
+            tm_buf junk;
+            tm_buf_init(&junk);
+            mine.b[mine.len - 1] ^= 0x08;
+            T_CHECK(hs_env_open(mine.b, mine.len, sd, 32, sub, 0x0102030405060708ULL,
+                                TM_HS_L1_STRCONST, &junk) != 0);
+            T_CHECK(tm_hs_envelope_open(mine.b, mine.len, sd, 32, sub, 0x0102030405060708ULL,
+                                        TM_HS_L1_STRCONST, &junk) != TM_HS_OK);
+            T_EQINT((int)junk.len, 0);
+            tm_buf_free(&junk);
+        }
+    }
+    tm_buf_free(&plain);
+    tm_buf_free(&mine);
+    tm_buf_free(&theirs);
+    tm_buf_free(&back);
+}
+
+/* The brief's accepted fallback, kept as a scenario of its own: no sockets at
+ * all, the fabricated document is fed straight into the fetch chain's parse and
+ * decrypt half. It proves the envelope and the inner parse independently of the
+ * mock network, so a firewall or a busy port range can never hide a real
+ * regression in the decryptor (docs/torspec/spec/rend-spec/hsdesc-outer.md,
+ * hsdesc-encrypt.md). */
+static void t_desc_chain_direct(void) {
+    hs_service s;
+    hs_intro ips[2];
+    tm_buf doc;
+    tm_hs_desc d;
+    tm_hs_service svc;
+    uint8_t blinded[32], subcred[32];
+    uint64_t period = tm_hs_period_of_time((int64_t)time(NULL), TM_HS_PERIOD_MINUTES);
+
+    SCENARIO("the fabricated descriptor walks the parse-decrypt chain without any network");
+    GIVEN("a service identity blinded for the current period and two fake intro points") {
+        memset(&s, 0, sizeof s);
+        memset(&d, 0, sizeof d);
+        memset(&svc, 0, sizeof svc);
+        memset(ips, 0, sizeof ips);
+        tm_buf_init(&doc);
+        tm_ed25519_keygen(s.id_seed, s.id_pub);
+        tm_ed25519_keygen(s.sign_seed, s.sign_pub);
+        s.period = period;
+        s.revision = 0x00000000deadbeefULL;
+        T_EQINT(tm_hs_blind_len(s.id_pub, period, TM_HS_PERIOD_MINUTES, blinded, subcred),
+                TM_HS_OK);
+        memcpy(s.blinded, blinded, 32);
+        memcpy(s.subcred, subcred, 32);
+        for (int i = 0; i < 2; i++) {
+            uint8_t priv[32];
+            size_t o = 0;
+            tm_x25519_keygen(priv, ips[i].onion);
+            tm_ed25519_keygen(ips[i].sid_seed, ips[i].ed);
+            memcpy(ips[i].sid, ips[i].ed, 32); /* KP_hs_ipt_sid := the relay id */
+            tm_rand(ips[i].enc, 32);
+            ips[i].ip_be[0] = 203;
+            ips[i].ip_be[1] = 0;
+            ips[i].ip_be[2] = 113;
+            ips[i].ip_be[3] = 23;
+            ips[i].port = (uint16_t)(9001 + i);
+            ips[i].link[o++] = 2;
+            ips[i].link[o++] = TOR_LS_IPV4;
+            ips[i].link[o++] = 6;
+            memcpy(ips[i].link + o, ips[i].ip_be, 4);
+            o += 4;
+            ips[i].link[o++] = (uint8_t)(ips[i].port >> 8);
+            ips[i].link[o++] = (uint8_t)(ips[i].port & 0xff);
+            ips[i].link[o++] = TOR_LS_ED25519;
+            ips[i].link[o++] = 32;
+            memcpy(ips[i].link + o, ips[i].ed, 32);
+            o += 32;
+            ips[i].link_len = o;
+        }
+        T_EQINT(hs_build_doc(&s, ips, 2, &doc), 0);
+    }
+    WHEN("the document is parsed, bound, verified and decrypted") {
+        T_EQINT(tm_hs_desc_parse_outer(doc.b, doc.len, &d), TM_HS_OK);
+        T_EQINT(tm_hs_desc_check_cert(&d, blinded), TM_HS_OK);
+        T_EQINT(tm_hs_desc_verify_sig(&d), TM_HS_OK);
+        T_EQINT(tm_hs_desc_decrypt(&d, blinded, subcred, &svc), TM_HS_OK);
+        THEN("both introduction points come back byte-exact, with their ports") {
+            T_EQINT(svc.n_intro, 2);
+            for (int i = 0; i < 2 && i < svc.n_intro; i++) {
+                T_EQBIN(svc.intro[i].link, ips[i].link, ips[i].link_len);
+                T_EQBIN(svc.intro[i].ed, ips[i].ed, 32);
+                T_EQBIN(svc.intro[i].onion_key, ips[i].onion, 32);
+                T_EQBIN(svc.intro[i].enc_key, ips[i].enc, 32);
+                T_EQBIN(svc.intro[i].auth_key, ips[i].sid, 32);
+                T_EQINT(svc.intro[i].ipv4_port, ips[i].port);
+                /* NSPEC|LSTYPE|LSLEN|addr(4)|port(2)|LSTYPE|LSLEN|key(32)
+                 * (docs/torspec/spec/rend-spec/overview.md:152-176) */
+                T_EQINT(svc.intro[i].link[0], 2);
+                T_EQINT(svc.intro[i].link[3], 203);
+                T_EQINT(svc.intro[i].link[4], 0);
+                T_EQINT(svc.intro[i].link[5], 113);
+                T_EQINT(svc.intro[i].link[6], 23);
+                T_EQINT(svc.intro[i].link[7], (ips[i].port >> 8) & 0xff);
+                T_EQINT(svc.intro[i].link[8], ips[i].port & 0xff);
+            }
+        }
+        AND("the layer-2 plaintext is exactly what this file sealed") {
+            T_CHECK(svc.plain_len > 64);
+            T_CHECK(tm_memmem(svc.plain, svc.plain_len, "introduction-point ",
+                              sizeof "introduction-point " - 1) != NULL);
+        }
+        AND("the 64-bit revision counter and the blinded binding survive") {
+            T_EQINT((long long)d.revision_counter, (long long)0x00000000deadbeefULL);
+            T_EQBIN(d.cert_blinded, blinded, 32);
+            T_EQBIN(d.signing_pub, s.sign_pub, 32);
+        }
+        AND("the same bytes under the previous period's blinded key do not open") {
+            tm_hs_service s2;
+            uint8_t b0[32], sc0[32];
+            memset(&s2, 0, sizeof s2);
+            T_EQINT(tm_hs_blind_len(s.id_pub, period ? period - 1 : 0, TM_HS_PERIOD_MINUTES, b0,
+                                    sc0),
+                    TM_HS_OK);
+            T_CHECK(memcmp(b0, blinded, 32) != 0);
+            T_CHECK(tm_hs_desc_check_cert(&d, b0) != TM_HS_OK);
+            T_EQINT(tm_hs_desc_decrypt(&d, b0, sc0, &s2), TM_HS_ERR);
+            tm_hs_service_free(&s2);
+        }
+    }
+    tm_buf_free(&doc);
+    tm_hs_desc_free(&d);
+    tm_hs_service_free(&svc);
+}
+
 static void tm_tests_run(void) {
     t_public_api();
     t_intro_plain();
     t_g1();
     t_e2e_roundtrip();
     t_envelope();
+    t_envelope_crossval();
+    t_desc_chain_direct();
+    t_mocknet_fetch();
+    t_mocknet_404();
 }
 
 T_MAIN()

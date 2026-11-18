@@ -8,6 +8,7 @@
 #include "tormin/mocknet.h"
 #include "tormin/crypto.h"
 #include "tormin/proto.h"
+#include "tormin/rend.h"
 #include "tormin/util.h"
 #include "mocknet_backend.h"
 
@@ -103,6 +104,16 @@ int mocknet_build_material(mocknet_material *mm, int n_relays) {
     return 0;
 }
 
+/* the fixed onion service the mock HSDir serves: a fresh ed25519 identity and
+ * its base32 address (docs/torspec/spec/rend-spec/encoding-onion-addresses.md).
+ * Everything the service publishes is fabricated by the test that asks for it,
+ * so the mock stays a transport and never a second implementation. */
+int mocknet_hs_material(mocknet_material *mm) {
+    tm_ed25519_keygen(mm->hs.id_seed, mm->hs.id_pub);
+    if (tm_hs32_encode(mm->hs.id_pub, mm->hs.addr) != TM_HS_OK) return -1;
+    return 0;
+}
+
 /* microdescriptor for relay i; writes its digest out */
 size_t mocknet_microdesc(const mock_relay_keys *r, char *out, size_t cap, uint8_t digest[32]) {
     tm_buf b;
@@ -165,17 +176,39 @@ char *mocknet_consensus(const mocknet_material *mm, const size_t *md_len,
         tm_buf d;
         tm_buf_init(&d);
         b64_nopad(&d, r->rsa_digest, 20);
-        snprintf(line, sizeof line, "r M%02d %s 2026-01-01 00:00:00 127.0.0.1 %u 0\n", i + 1,
-                 (char *)d.b, ports[i]);
+        /* the DirPort column is 0 unless this relay publishes a directory port:
+         * the onion-service scenarios give one relay the role, and a client can
+         * only fetch over HTTP from a relay whose DirPort is nonzero
+         * (docs/torspec/spec/dir-spec/consensus-formats.md#item:r) */
+        snprintf(line, sizeof line, "r M%02d %s 2026-01-01 00:00:00 127.0.0.1 %u %u\n", i + 1,
+                 (char *)d.b, ports[i], mm->dirports[i]);
         tm_buf_put(&c, line, strlen(line));
 #ifdef MKCONS_TRACE
         printf("[tr] rline i=%d slen=%zu out=[%s]\n", i, strlen(line), line);
 #endif
         tm_buf_free(&d);
-        const char *flags = i == 0 ? "s Fast Guard Running Stable V2Dir Valid\n"
-                                   : (i + 1 == mm->n ? "s Exit Fast Running Valid\n"
-                                                     : "s Fast Running Valid\n");
-        tm_buf_put(&c, flags, strlen(flags));
+        if (mm->hsdir) {
+            /* [WHERE-HSDESC] ranks HSDirs on KP_relayid_ed
+             * (docs/torspec/spec/rend-spec/deriving-keys.md:165-178). A live
+             * method-38 consensus carries that key only inside the
+             * microdescriptor; the mock publishes the vote-side id line so the
+             * ring can be built from the consensus document alone. */
+            PUT(&c, "id ed25519 ");
+            b64_nopad(&c, r->id_pub, 32);
+            tm_buf_putc(&c, '\n');
+        }
+        {
+            const char *base = i == 0 ? "s Fast Guard Running Stable V2Dir Valid"
+                                      : (i + 1 == mm->n ? "s Exit Fast Running Valid"
+                                                        : "s Fast Running Valid");
+            snprintf(line, sizeof line, "%s%s\n", base, mm->hsdir == i + 1 ? " HSDir" : "");
+            tm_buf_put(&c, line, strlen(line));
+        }
+        if (mm->hsdir == i + 1)
+            /* v3 descriptors live only on relays advertising HSDir=2
+             * (docs/torspec/spec/rend-spec/hsdesc.md:5-8,
+             * tor-spec/subprotocol-versioning.md:47) */
+            PUT(&c, "pr HSDir=2\n");
         PUT(&c, "p accept 80,443,1024-65535\nw Bandwidth=1000000\n");
         tm_buf_put(&c, "m ", 2);
         b64_nopad(&c, md_digest[i], 32);
