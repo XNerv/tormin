@@ -7,9 +7,12 @@
 static void rnd_keys(uint8_t k[92]) { tm_rand(k, 92); }
 
 static void t_onehop(void) {
-    /* tor-spec/routing-relay-cells.md#routing-relay-cells,
-     * tor-spec/relay-cells.md#digest-field */
-    SCENARIO("a one-hop circuit recognizes a relay cell and attributes its reply to hop 1");
+    /* The relay side of a one-hop circuit must recognize the client's RELAY
+     * cell by the forward digest Df, decode the envelope unchanged, and have
+     * its reply attributed to hop 1 by the backward digest. Normative:
+     * https://spec.torproject.org/tor-spec/routing-relay-cells.html +
+     * relay-cells.md#digest-field; a wrong digest chain drops circuits. */
+    SCENARIO("a one-hop circuit recognizes a relay cell by its forward digest and attributes the reply to hop 1");
 
     uint8_t k[92];
     tm_circuit *cl = NULL, *r1 = NULL;
@@ -79,8 +82,11 @@ static void t_onehop(void) {
 }
 
 static void t_threehop(void) {
-    /* tor-spec/routing-relay-cells.md#relaying-forward-at-onion-routers,
-     * tor-spec/relay-cells.md#relay-cells */
+    /* Onion-layered RELAY cells: only the hop a cell is sealed for recognizes
+     * it, earlier hops strip a layer and forward, and going back only the
+     * originator stamps a digest. Normative: https://spec.torproject.org/
+     * tor-spec/routing-relay-cells.html + relay-cells.md: a mis-stamped layer
+     * leaks the payload to an intermediate hop or drops the circuit at hop 2. */
     SCENARIO("on a three-hop circuit only the hop a relay cell is sealed for recognizes it");
 
     uint8_t k1[92], k2[92], k3[92];
@@ -166,15 +172,11 @@ static void t_threehop(void) {
 }
 
 static void t_rolling(void) {
-    /* tor-spec/relay-cells.md#digest-field,
-     * tor-spec/setting-circuit-keys.md#kdf-tor, tor-spec/preliminaries.md#ciphers
-     *
-     * WRAP is checked against direct use of the primitives (rolling AES-CTR plus
-     * a chained SHA-1) instead of a symmetric helper. The spec's all-zero IV is
-     * the *initial* IV: the counter advances 509 bytes for every cell crossing a
-     * hop and is never reset per cell. A per-cell reset would pass a single-cell
-     * scenario and fail from the second cell on, which is what breaks EXTEND2 to
-     * destination hop >= 2. */
+    /* One rolling AES-128-CTR keystream and one chained SHA-1 digest per hop:
+     * every 509-byte cell advances both; the all-zero IV is only the *initial*
+     * IV, never a per-cell reset (a reset passes one cell and breaks EXTEND2
+     * from hop >= 2 on). Normative: https://spec.torproject.org/tor-spec/
+     * relay-cells.html#digest-field + setting-circuit-keys.md; ADR-007. */
     SCENARIO("consecutive cells to one hop advance a single keystream and chain one digest");
 
     uint8_t k[92];

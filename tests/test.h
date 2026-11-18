@@ -6,7 +6,17 @@
  *      WHEN ("a DATA cell is sealed for hop 3")  { ...action... }
  *      THEN ("hops 1 and 2 must not recognize it") { T_CHECK(...); }
  * Step macros print their text and keep executing regardless (assertions are
- * the checks); setup state lives in the enclosing block scope. */
+ * the checks); setup state lives in the enclosing block scope.
+ *
+ * House conventions for every test file (BDD quality contract):
+ *   - each SCENARIO carries a 2-5 line comment block above it: the behavior
+ *     exercised, the spec clause that makes it normative (cite
+ *     https://spec.torproject.org/<book>/<page>.html or the mirrored
+ *     <book>/<page>.md path) and why a regression would hurt;
+ *   - scenario names are descriptive ASCII sentences stating the validated
+ *     contract; step texts are English and precise (GIVEN = preconditions,
+ *     WHEN = the single action under test, THEN = observable outcomes, AND =
+ *     further outcome checks); no localized strings anywhere. */
 #ifndef TM_TEST_H
 #define TM_TEST_H
 #include <stdio.h>

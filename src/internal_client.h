@@ -1,3 +1,4 @@
+#include "tormin/proto.h"
 /* tormin — internal shared definitions between the session core
  * (client.c) and the circuit builder (build.c). NOT public API. */
 #ifndef TORMIN_INTERNAL_CLIENT_H
@@ -36,7 +37,7 @@ struct tm_client {
     uint16_t res_sid;                  /* pending RESOLVE streamID */
     struct tm_stream *streams;
     int ext2_done;                     /* EXTENDED2 capture for builder */
-    uint8_t ext2[512]; size_t ext2_len;
+    uint8_t ext2[EXT2_BODY_BUF]; size_t ext2_len;
     int res_done; uint8_t res_ip[4]; int res_type;   /* RESOLVE capture */
     uint8_t res_name[256]; size_t res_name_len;
 };

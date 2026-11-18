@@ -313,7 +313,7 @@ int tm_stream_write(tm_stream *s, const void *buf, size_t len, size_t *n, int ti
     int64_t t0 = tm_mono_ms();
     while (off < len) {
 /* 11 hdr + 1 reason + 495 data stays under the 509 relay body */
-size_t chunk = len - off > 495 ? 495 : len - off;
+size_t chunk = (size_t)(len - off) > TOR_STREAM_DATA_CHUNK ? TOR_STREAM_DATA_CHUNK : len - off;
 if (s->state >= 2) return -1;
 /* flow-control.md: with a zero package window we MUST stop sending
  * DATA-bearing cells until a SENDME credits the circuit back */

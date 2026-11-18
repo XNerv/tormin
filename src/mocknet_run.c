@@ -539,7 +539,7 @@ static DWORD WINAPI dir_thread(void *arg) {
     while (!m->stop) {
         tm_conn cn; memset(&cn, 0, sizeof cn); cn.fd = TM_SOCK_BAD;
         if (tm_accept_nb(m->dir_listen, &cn) != 1) { Sleep(2); continue; }
-        char req[4096];
+        char req[HTTP_REQ_BUF];
         fd_set r; FD_ZERO(&r); FD_SET((SOCKET)cn.fd, &r);
         struct timeval tv = {2, 0};
         if (select(0, &r, NULL, NULL, &tv) <= 0) { tm_sock_close(cn.fd); continue; }
@@ -670,11 +670,11 @@ void tm_mocknet_stop(tm_mocknet *m) {
     m->stop = m->echo_stop = 1;
     for (int i = 0; i < m->n_relays; i++) {
         m->relays[i].stop = 1;
-        WaitForSingleObject(m->relays[i].thread, 2000);
+        WaitForSingleObject(m->relays[i].thread, MOCK_JOIN_MS);
         CloseHandle(m->relays[i].thread);
     }
-    WaitForSingleObject(m->dir_thread, 2000); CloseHandle(m->dir_thread);
-    WaitForSingleObject(m->echo_thread, 2000); CloseHandle(m->echo_thread);
+    WaitForSingleObject(m->dir_thread, MOCK_JOIN_MS); CloseHandle(m->dir_thread);
+    WaitForSingleObject(m->echo_thread, MOCK_JOIN_MS); CloseHandle(m->echo_thread);
     for (int i = 0; i < m->n_relays; i++) {
         for (int k = 0; k < MR_CHANS; k++) chan_free(&m->relays[i].chans[k]);
         for (int k = 0; k < MR_CIRCS; k++) circ_free(&m->relays[i].circs[k]);

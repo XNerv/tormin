@@ -56,7 +56,7 @@ int tm_http_get(const char *ip, uint16_t port, const char *path,
     }
     if (tm_conn_connect_poll(&c) < 0) { tm_sock_close(c.fd); return -1; }
 
-    char req[4096];   /* batched microdesc URLs (20x43 b64 chars) beat 512 */
+    char req[HTTP_REQ_BUF];   /* batched microdesc URLs (20x43 b64 chars) beat 512 */
     /* Tor dirports are minimal: GET + Host */
     int rl = snprintf(req, sizeof req,
         "GET %s HTTP/1.0\r\nHost: %s:%u\r\n\r\n", path, ip, port);
@@ -124,7 +124,7 @@ int tm_https_get(const char *ip, uint16_t port, const char *path,
     if (hs != TM_TLS_OK) {
         tm_tls_free(t); tm_tlsctx_free(ctx); tm_sock_close(c.fd); return -1;
     }
-    char req[4096];
+    char req[HTTP_REQ_BUF];
     int rl = snprintf(req, sizeof req,
         "GET %s HTTP/1.0\r\nHost: %s:%u\r\nConnection: close\r\n\r\n", path, ip, port);
     int sent = 0;

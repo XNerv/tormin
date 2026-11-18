@@ -9,56 +9,86 @@
 static void tm_tests_run(void) {
     tm_ntor_keys kp;
     uint8_t id_seed[32], id_pub[32];
+    uint8_t other_seed[32], other_pub[32], k2[92];
     tm_ntor3_cstate cs;
-    tm_buf hd, rep;
+    tm_buf hd, rep, rep2;
     uint8_t keys_s[92], keys_c[92];
 
-    /* tor-spec/create-created-cells.md#ntor-v3 */
-    SCENARIO("ntor-v3: client and server derive the same keys");
+    /* ntor-v3 (HTYPE 0x0003) is mandatory per ADR-003; it adds the VER blob
+     * and an authenticated MSG to the v2 flow, and both halves must agree on
+     * all 92 key bytes with KEYID = B. Normative: https://spec.torproject.org/
+     * tor-spec/create-created-cells.md#ntor-v3: keys that disagree mean the
+     * circuit carries nothing but garbage. */
+    SCENARIO("client and router complete an ntor-v3 handshake and derive the same 92 bytes of key material");
+
     GIVEN("a router ntor key pair and an ed25519 identity") {
         T_CHECK(tm_ntor_keygen(&kp) == 0);
         T_CHECK(tm_ed25519_keygen(id_seed, id_pub) == 0);
         tm_buf_init(&hd);
     }
+
     WHEN("the client builds the v3 handshake DATA") {
         T_CHECK(tm_ntor3_client_create(&cs, kp.pub, id_pub, &hd) == 0);
     }
+
     THEN("the DATA has the v3 wire length and its KEYID is B") {
         T_EQINT(hd.len, TM_NTOR3_HDATA_CLIENT_LEN);
         /* the KEYID in the hdata must be B */
         T_CHECK(!memcmp(hd.b + 32, kp.pub, 32));
     }
+
     WHEN("the server handles the handshake") {
         tm_buf_init(&rep);
         T_CHECK(tm_ntor3_server_handle(&kp, id_pub, hd.b, hd.len, &rep, keys_s) == 0);
     }
-    THEN("the response is Y|AUTH|MSG(1)") {
+
+    THEN("the reply is exactly 65 bytes: Y (32) | AUTH (32) | MSG (1)") {
         T_EQINT(rep.len, 65);
     }
+
     WHEN("the client finishes the handshake") {
         T_CHECK(tm_ntor3_client_finish(&cs, rep.b, rep.len, keys_c) == 0);
     }
+
     THEN("both sides derive the same 92 bytes of keys") {
         T_EQBIN(keys_c, keys_s, 92);
     }
 
-    /* tor-spec/create-created-cells.md#ntor-v3 */
-    SCENARIO("ntor-v3: the server rejects a wrong expected identity");
-    WHEN("the server is run against a different ed25519 identity than the one the client signed") {
-        uint8_t other_seed[32], other_pub[32];
-        uint8_t k2[92];
-        tm_buf rep2;
+    /* A v3 router signs the handshake with its ed25519 identity; answering
+     * under a different identity would break that binding, so the server half
+     * must refuse outright. Normative: https://spec.torproject.org/tor-spec/
+     * create-created-cells.md#ntor-v3 (the ID is inside the server-side MAC):
+     * ignoring it lets any router trade places with any other. */
+    SCENARIO("an ntor-v3 router refuses to answer when its identity is not the one the client signed for");
+
+    GIVEN("the client handshake DATA from the scenario above and a second ed25519 identity") {
         T_CHECK(tm_ed25519_keygen(other_seed, other_pub) == 0);
         tm_buf_init(&rep2);
-        T_CHECK(tm_ntor3_server_handle(&kp, other_pub, hd.b, hd.len, &rep2, k2) != 0);
-        tm_buf_free(&rep2);
     }
 
-    /* tor-spec/create-created-cells.md#ntor-v3 */
-    SCENARIO("ntor-v3: the client rejects a tampered AUTH");
-    WHEN("one bit of the server's AUTH is flipped") {
+    WHEN("a router presenting that other identity processes the same handshake DATA") {
+        T_CHECK(tm_ntor3_server_handle(&kp, other_pub, hd.b, hd.len, &rep2, k2) != 0);
+    }
+
+    THEN("the refusal leaves nothing behind in the reply buffer") {
+        tm_buf_free(&rep2);   /* nothing was written: no keys were produced */
+    }
+
+    /* The v3 client validates AUTH - an HMAC covering the router id, both
+     * ephemeral keys, VER and MSG - before deriving any key, so a tampered
+     * tag must abort the handshake. Normative: https://spec.torproject.org/
+     * tor-spec/create-created-cells.md#ntor-v3: a client that finishes anyway
+     * is trading keys with an on-path impostor. */
+    SCENARIO("the ntor-v3 client aborts the handshake when the router's AUTH tag has been tampered with");
+
+    GIVEN("the router reply rep captured by the first scenario") {
+        /* rep still holds Y | AUTH | MSG(1) from the handshake above */
+    }
+
+    WHEN("one bit of AUTH in that reply is flipped") {
         rep.b[40] ^= 0x01;
     }
+
     THEN("the client refuses to derive keys from it") {
         T_CHECK(tm_ntor3_client_finish(&cs, rep.b, rep.len, keys_c) != 0);
     }

@@ -33,7 +33,7 @@ static int rdn(tm_conn *c, tm_buf *rx, void *p, size_t n, int timeout_ms) {
             return 0;
         }
         if (tm_sock_pending_data(c->fd, POLL_STEP_MS) < 0) return -1;
-        uint8_t tmp[4096];
+        uint8_t tmp[RECV_BUF];
         int r = recv((SOCKET)c->fd, (char*)tmp, sizeof tmp, 0);
         if (r > 0) tm_buf_put(rx, tmp, (size_t)r);
         else if (r == 0) return -1;
@@ -91,7 +91,7 @@ static int tm_socks_serve(tm_socks *s, tm_conn *cli, int timeout_ms, tm_buf *rxp
             if (rdn(cli, rxp, host, hl, timeout_ms)) return -1;
             host[hl] = 0;
             uint8_t ip4[4];
-            if (tm_client_resolve(s->cl, host, ip4, 15000)) { wr(cli, fail, 2); return 0; }
+            if (tm_client_resolve(s->cl, host, ip4, SOCKS_WAIT_MS)) { wr(cli, fail, 2); return 0; }
             uint8_t r8[8] = {5, 0, 0, 1, 0, 0, 0, 0};  /* VER|REP|RSV|ATYP4|ADDR */
             memcpy(r8 + 4, ip4, 4);
             return wr(cli, r8, 8);
@@ -103,7 +103,7 @@ static int tm_socks_serve(tm_socks *s, tm_conn *cli, int timeout_ms, tm_buf *rxp
         snprintf(arpa, sizeof arpa, "%u.%u.%u.%u.in-addr.arpa",
                  (unsigned)a4[3], (unsigned)a4[2], (unsigned)a4[1], (unsigned)a4[0]);
         char name[256];
-        if (tm_client_resolve_ptr(s->cl, arpa, name, sizeof name, 15000)) { wr(cli, fail, 2); return 0; }
+        if (tm_client_resolve_ptr(s->cl, arpa, name, sizeof name, SOCKS_WAIT_MS)) { wr(cli, fail, 2); return 0; }
         size_t nl = strlen(name);
         if (nl > 254) nl = 254;
         uint8_t rr[4 + 1 + 254 + 2];
@@ -132,7 +132,7 @@ static int tm_socks_serve(tm_socks *s, tm_conn *cli, int timeout_ms, tm_buf *rxp
     if (tm_socks_ensure_circuit(s, port, timeout_ms)) {
         uint8_t f[2] = {5, 0x05}; wr(cli, f, 2); return 0;
     }
-    tm_stream *st = tm_stream_open(s->cl, host, port, 30000);
+    tm_stream *st = tm_stream_open(s->cl, host, port, OPEN_STREAM_WAIT_MS);
     if (!st) { uint8_t f[2] = {5, 0x05}; wr(cli, f, 2); return 0; }
     uint8_t bound[10] = {5, 0, 0, 1, 0,0,0,0, 0,0};  /* VER|REP|RSV|ATYP|BNDADDR|BNDPORT */
     if (wr(cli, bound, 10)) { tm_stream_close(st); return -1; }
@@ -141,7 +141,7 @@ static int tm_socks_serve(tm_socks *s, tm_conn *cli, int timeout_ms, tm_buf *rxp
      * optimistic payload — forward them before entering the relay loop */
     if (rxp->len > rxp->off) {
         size_t extra = rxp->len - rxp->off, n = 0;
-        tm_stream_write(st, rxp->b + rxp->off, extra, &n, 15000);
+        tm_stream_write(st, rxp->b + rxp->off, extra, &n, SOCKS_WAIT_MS);
         tm_buf_consume(rxp, extra);
     }
 
@@ -149,7 +149,7 @@ static int tm_socks_serve(tm_socks *s, tm_conn *cli, int timeout_ms, tm_buf *rxp
     int64_t t0 = tm_mono_ms();
     for (;;) {
         size_t n;
-        uint8_t buf[4096];
+        uint8_t buf[RECV_BUF];
         if (tm_stream_read(st, buf, sizeof buf, &n, 0) == 0 && n) {
             if (wr(cli, buf, n)) break;
             t0 = tm_mono_ms();
@@ -159,7 +159,7 @@ static int tm_socks_serve(tm_socks *s, tm_conn *cli, int timeout_ms, tm_buf *rxp
         if (rdy > 0) {
             int r = recv((SOCKET)cli->fd, (char*)buf, sizeof buf, 0);
             if (r > 0) {
-                if (tm_stream_write(st, buf, (size_t)r, &n, 15000)) break;
+                if (tm_stream_write(st, buf, (size_t)r, &n, SOCKS_WAIT_MS)) break;
                 t0 = tm_mono_ms();
             } else if (r == 0) break;
             else break;

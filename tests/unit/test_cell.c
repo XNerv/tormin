@@ -2,8 +2,11 @@
 #include "tormin/cell.h"
 
 static void t_fixed(void) {
-    /* tor-spec/cell-packet-format.md#fixed-length-cell,
-     * tor-spec/preliminaries.md#msg-len, tor-spec/cell-packet-format.md#body-padding */
+    /* Every fixed-length cell is framed as CircID + Command + body padded
+     * with NULs to CELL_BODY_LEN (509); CircID is 2 bytes below link proto 4
+     * and 4 bytes from link proto 4 up.
+     * Normative: https://spec.torproject.org/tor-spec/cell-packet-format.html
+     * (fixed-length cells; tor-spec/preliminaries.md#msg-len for the length). */
     SCENARIO("a fixed-length cell carries a 509-byte body and a CircID as wide as its link version");
 
     tm_buf s;
@@ -51,9 +54,12 @@ static void t_fixed(void) {
 }
 
 static void t_varlen(void) {
-    /* tor-spec/cell-packet-format.md#cell-packet-format (variable-length cells and
-     * the VERSIONS exception), tor-spec/negotiating-channels.md#VERSIONS-cells */
-    SCENARIO("variable-length cells state their length in the header and VERSIONS keeps a 2-byte CircID");
+    /* Cells whose Command is >= 128 state their body size in a 2-byte Length
+     * field instead of padding to 509; VERSIONS is the exception that always
+     * uses the v0-style 2-byte CircID, even on a link-4 reader.
+     * Normative: https://spec.torproject.org/tor-spec/negotiating-channels.html
+     * (VERSIONS cells) and tor-spec/cell-packet-format.md#variable-length-cells. */
+    SCENARIO("a variable-length cell states its body size in the header, and a VERSIONS cell keeps a 2-byte CircID even on link 4");
 
     const char *vs = "\x02\x00\x03\x00\x04\x00\x05";   /* opaque bytes: the cell layer does not parse the list */
     tm_buf s;
@@ -99,7 +105,11 @@ static void t_varlen(void) {
 }
 
 static void t_partial(void) {
-    /* tor-spec/cell-packet-format.md#cell-packet-format: cells may straddle records */
+    /* The link is a byte stream, so a cell may straddle reads: the reader must
+     * consume nothing until the cell's final byte has arrived.
+     * Normative: https://spec.torproject.org/tor-spec/cell-packet-format.html.
+     * Why it matters: eating a partial cell desynchronizes the framing and
+     * misparses every later cell on the channel. */
     SCENARIO("an incomplete cell is never consumed before its last byte arrives");
 
     tm_buf full, part;

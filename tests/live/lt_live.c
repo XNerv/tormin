@@ -43,8 +43,12 @@ static int resolve_first(const char *host, char *ip, size_t cap) {
 }
 
 static void tm_tests_run(void) {
-    /* tor-spec/index.md — circuits must hide the client's own address */
-    SCENARIO("The public IP seen through Tor differs from the direct one");
+    /* End-to-end on the real network: bootstrap, a live 3-hop circuit, then
+     * read this host's public address twice - once over Tor, once direct -
+     * and require a difference: circuits must hide the origin from
+     * destinations. Normative: https://spec.torproject.org/tor-spec/index.html.
+     * Environment-dependent: an unreachable network SKIPS, never fails. */
+    SCENARIO("the public address a live three-hop Tor circuit reveals differs from this host's direct address");
     WSADATA wd;
     static tm_bootstrap boot;
     int rc = -1;
@@ -57,12 +61,14 @@ static void tm_tests_run(void) {
         tm_log_level = 3;
         setvbuf(stdout, NULL, _IONBF, 0);
     }
-    WHEN("the client bootstraps: key certificates from the directory authorities") {
+
+    WHEN("the client fetches directory key certificates from the authorities") {
         for (int t = 0; t < 3 && rc; t++) rc = tm_boot_init(&boot);
         if (rc) SKIPPED("no access to the directory authorities (network or ban)");
         printf("   %d authorities known\n", boot.keys.n);
     }
-    AND("a v3 microdesc consensus is fetched") {
+
+    WHEN("the client then fetches a v3 microdesc consensus from the authorities") {
         int sigs = 0;
         rc = -1;
         for (int t = 0; t < 3 && rc; t++) {
@@ -73,6 +79,7 @@ static void tm_tests_run(void) {
         printf("   %zu relays, %d valid signatures\n", boot.cons.n, sigs);
         T_CHECK(sigs >= 4);
     }
+
     WHEN("a 3-hop circuit is built on the real network") {
         cl = tm_client_new(&boot);
         rc = -1;
@@ -82,9 +89,11 @@ static void tm_tests_run(void) {
         }
         if (rc) { tm_client_free(cl); SKIPPED("no usable path (orports blocked?)"); }
     }
+
     THEN("the circuit reports itself up") {
         T_CHECK(tm_client_up(cl));
     }
+
     WHEN("the public IP is fetched over HTTP through Tor") {
         st = tm_stream_open(cl, "checkip.amazonaws.com", 80, 45000);
         T_CHECK(st != NULL);
@@ -110,10 +119,12 @@ static void tm_tests_run(void) {
             tm_stream_close(st);
         }
     }
-    THEN("the Tor-side answer is a plain address, not a JSON/HTML body") {
-        /* the echo service returns just the IP */
+
+    THEN("the Tor-side answer is a bare dotted address, not an HTML or JSON body") {
+        /* the address-echo service answers with just the IP on one line */
         T_CHECK(strchr(via_tor, '.') != NULL && strlen(via_tor) <= 15);
     }
+
     WHEN("the same echo service is fetched directly") {
         char ipn[64];
         if (!resolve_first("checkip.amazonaws.com", ipn, sizeof ipn)) {
@@ -127,6 +138,7 @@ static void tm_tests_run(void) {
             tm_buf_free(&b);
         }
     }
+
     THEN("the address seen through Tor differs from the direct one") {
         printf("   direct IP: %s | via Tor: %s\n", direct, via_tor);
         if (direct[0] && via_tor[0]) T_CHECK(strcmp(direct, via_tor) != 0);

@@ -4,6 +4,7 @@
 #include <stdarg.h>
 #include <ctype.h>
 #include "tormin/util.h"
+#include "tormin/proto.h"
 #ifdef _WIN32
 #include <winsock2.h>
 #include <windows.h>
@@ -48,7 +49,7 @@ void tm_buf_consume(tm_buf *x, size_t n) {
     x->off += n;
     if (x->off == x->len) { x->off = x->len = 0; if (x->b) x->b[0] = 0; }
     /* compact when >4 KiB are consumed and they are over half the buffer */
-    else if (x->off > 4096 && x->off * 2 > x->len) {
+    else if (x->off > BUF_COMPACT_MIN && x->off * 2 > x->len) {
         memmove(x->b, x->b + x->off, x->len - x->off); x->len -= x->off; x->off = 0;
         x->b[x->len] = 0;
     }

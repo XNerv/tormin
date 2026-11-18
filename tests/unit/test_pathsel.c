@@ -12,8 +12,12 @@ static size_t dlen;
 static void tm_tests_run(void) {
     int guards = 0, exits = 0;
 
-    /* dir-spec/consensus-formats.md */
-    SCENARIO("the real consensus fixture loads");
+    /* The selector runs over the consensus captured from the live network, so
+     * the parse must yield a usable relay set before any path claim means
+     * anything. Normative: https://spec.torproject.org/dir-spec/consensus-
+     * formats.html: a missed line type makes relays vanish from selection
+     * and silently thins every pool. */
+    SCENARIO("the captured live consensus fixture loads and parses into a usable relay set");
     GIVEN("a consensus fixture in the test directory") {
         doc = tm_load_file(tm_fixture_dir(), "consensus_live.txt", &dlen);
         T_CHECK(doc != NULL);
@@ -22,12 +26,22 @@ static void tm_tests_run(void) {
     WHEN("the document is parsed") {
         T_CHECK(tm_consensus_parse(&C, doc, dlen) == 0);
     }
+
     THEN("it holds a usable number of relays") {
         T_CHECK(C.n > 1000);
     }
 
-    /* dir-spec/assigning-flags-vote.md */
-    SCENARIO("guards and exits exist in the real consensus");
+    /* A live consensus must carry a usable Guard pool (Guard+Stable+V2Dir+
+     * Fast+Running+Valid) and Exit pool (Exit+Fast) - the raw input of path
+     * selection. Normative: https://spec.torproject.org/dir-spec/assigning-
+     * flags-vote.html: empty pools mean no circuit can ever be built from
+     * real data. */
+    SCENARIO("the live consensus offers guard and exit pools large enough to build paths from");
+
+    GIVEN("the parsed live consensus from the scenario above") {
+        /* C holds the relay set; doc keeps it alive */
+    }
+
     WHEN("every relay is classified by its flags") {
         /* NB: in the microdesc flavor there is no p-line in the consensus —
            the exit policy lives in the microdescriptor and is checked by the
@@ -39,14 +53,24 @@ static void tm_tests_run(void) {
             if (tm_cons_flag(&C, &C.r[i], "Exit") && tm_cons_flag(&C, &C.r[i], "Fast")) exits++;
         }
     }
+
     THEN("both pools are large enough to build paths from") {
         printf("   guards=%d exits=%d of %zu\n", guards, exits, C.n);
         T_CHECK(guards > 100 && exits > 50);
     }
 
-    /* path-spec/path-selection-constraints.md; path-spec/detecting-route-manipulation.md#pathbias */
-    SCENARIO("path pick respects roles, flags and /16 separation (25 trials)");
-    WHEN("a guard, a middle and an exit are picked for port 80, 25 times over") {
+    /* Guards must hold Guard+Stable+V2Dir, middles be neither Guard nor Exit,
+     * exits carry Exit, all on Running+Valid+Fast relays, and no two hops may
+     * share a /16. Normative: https://spec.torproject.org/path-spec/path-
+     * selection-constraints.html + detecting-route-manipulation.md#pathbias:
+     * same-/16 hops collapse to one observable AS - the pathbias failure. */
+    SCENARIO("every guard, middle and exit pick satisfies its role flags and /16-separation over 25 fresh trials");
+
+    GIVEN("the parsed live consensus from the scenarios above") {
+        /* C is the relay set tm_path_pick_one draws from */
+    }
+
+    WHEN("a guard, a middle and an exit are picked for port 80 in 25 independent trials, each pick validated as it is made") {
         for (int trial = 0; trial < 25; trial++) {
             int already[3] = {-1, -1, -1};   /* one slot per role (0..2) — role=2 used to overflow */
             for (int role = 0; role < 3; role++) {
@@ -68,6 +92,11 @@ static void tm_tests_run(void) {
                 already[role] = pick;
             }
         }
+    }
+
+    THEN("no pick violated a role flag or shared a /16 with an earlier hop, or the miss was recorded at that pick") {
+        /* checks run inside the loop so a bad pick cannot poison the /16
+         * bookkeeping of later roles in the same trial */
     }
 }
 T_MAIN()

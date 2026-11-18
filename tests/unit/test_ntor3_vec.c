@@ -19,8 +19,12 @@ static void tm_tests_run(void) {
     tm_buf hd, rep;
     uint8_t keys[92];
 
-    /* tor-spec/create-created-cells.md#ntor-v3 — official KAT material */
-    SCENARIO("ntor-v3: the onionskin equals the official vector");
+    /* Tor's official ntor-v3 vector (upstream src/test/test_ntor_v3.c, python
+     * implementation confirmed with rust): CREATE_DATA built from fixed
+     * x/X/b/ID/VER/CM must equal the published onionskin byte for byte.
+     * Normative: https://spec.torproject.org/tor-spec/create-created-cells.md#ntor-v3.
+     * Golden KAT material below - never edit a single hex digit. */
+    SCENARIO("CREATE_DATA built from the official ntor-v3 vector reproduces the published onionskin byte for byte");
     GIVEN("the official vector's fixed keys, identity and handshake material") {
         hx("4051daa5921cfa2a1c27b08451324919538e79e788a81b38cbed097a5dff454a", b_priv, 32);
         hx("f8307a2bc1870b00b828bb74dbb8fd88e632a6375ab3bcd1ae706aaa8b6cdd1d", B, 32);
@@ -32,13 +36,16 @@ static void tm_tests_run(void) {
         hx("68656c6c6f20776f726c64", cm, 11);
         tm_buf_init(&hd);
     }
-    WHEN("CREATE_DATA is built from exactly these values") {
+
+    WHEN("the client builds CREATE_DATA from exactly the vector's fixed values") {
         T_CHECK(tm_ntor3_client_create_x(&st, x, X, B, ID, ver, 5, cm, 11, &hd) == 0);
     }
-    THEN("the onionskin has the expected length") {
+
+    THEN("the onionskin has the official length") {
         T_EQINT(hd.len, 139);   /* 32*4 + 11 + 32 */
     }
-    AND("it equals the official golden onionskin byte for byte") {
+
+    AND("it equals the golden onionskin byte for byte") {
         uint8_t want_skin[139];
         hx("9fad2af287ef942632833d21f946c6260c33fae6172b60006e86e4a6911753a2"
            "f8307a2bc1870b00b828bb74dbb8fd88e632a6375ab3bcd1ae706aaa8b6cdd1d"
@@ -48,9 +55,18 @@ static void tm_tests_run(void) {
         T_EQBIN(hd.b, want_skin, 139);
     }
 
-    /* tor-spec/create-created-cells.md#ntor-v3 — official KAT material */
-    SCENARIO("ntor-v3: finish reproduces the vector's keys (first 92 bytes of KEYSTREAM)");
-    WHEN("the recorded server reply Y|AUTH|ENC(SM) is replayed and the client finishes") {
+    /* The other half of the same official vector: replaying the recorded
+     * Y | AUTH | ENC(SM) against the fixed client state must yield the
+     * published KEYSTREAM prefix, AUTH validated before anything is used.
+     * Normative: https://spec.torproject.org/tor-spec/create-created-cells.md#ntor-v3.
+     * Golden KAT material below - never edit a single hex digit. */
+    SCENARIO("replaying the vector's recorded server reply yields the official 92 bytes of key material");
+
+    GIVEN("the client state, VER and CM produced from the vector above") {
+        /* st, ver and cm still hold the official fixed values */
+    }
+
+    WHEN("the recorded server reply Y | AUTH | ENC(SM) is replayed to finish the handshake") {
         /* replay of the server side of the handshake — from the same Tor test */
         uint8_t server_hsk[74];
         tm_buf_init(&rep);
@@ -59,7 +75,8 @@ static void tm_tests_run(void) {
            "1202c3e1e87c0d32054c", server_hsk, 74);
         T_CHECK(tm_ntor3_client_finish_x(&st, server_hsk, 74, ver, 5, keys) == 0);
     }
-    THEN("the derived keys equal the official golden KEYSTREAM material") {
+
+    THEN("the derived 92 key bytes equal the official golden KEYSTREAM material") {
         uint8_t want_keys[92];
         hx("9c19b631fd94ed86a817e01f6c80b0743a43f5faebd39cfaa8b00fa8bcc65c3b"
            "feaa403d91acbd68a821bf6ee8504602b094a254392a07737d5662768c7a9fb1"

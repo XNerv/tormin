@@ -3,9 +3,13 @@
 #include "tormin/ntor.h"
 #include "tormin/crypto.h"
 
-/* tor-spec/create-created-cells.md#ntor */
 static void t_handshake(void) {
-    SCENARIO("ntor v2: client and server agree on KEY_SEED and keys");
+    /* ntor (v2) happy path: CREATE data, the router's reply, and both sides
+     * deriving the same 92 key bytes through KDF_TOR over the KEY_SEED.
+     * Normative: https://spec.torproject.org/tor-spec/create-created-cells.html
+     * (tor-spec/create-created-cells.md#ntor): one byte of divergence makes
+     * every cell on the circuit garbage at hop 1. */
+    SCENARIO("client and router complete an ntor v2 handshake and derive identical 92-byte key material");
     tm_ntor_keys onion;
     uint8_t id20[20];
     tm_ntor_cstate cs;
@@ -16,25 +20,32 @@ static void t_handshake(void) {
         tm_rand(id20, 20);
         tm_buf_init(&h1);
     }
+
     WHEN("the client builds the CREATE (ntor) handshake data") {
         T_CHECK(tm_ntor_client_create(&cs, id20, onion.pub, &h1) == 0);
     }
+
     THEN("the client data has the ntor-v2 wire length") {
         T_EQINT(h1.len - h1.off, TM_NTOR_HDATA_CLIENT_LEN);
     }
-    WHEN("the server handles the request") {
+
+    WHEN("the router handles the request and produces its reply") {
         tm_buf_init(&r);
         T_CHECK(tm_ntor_server_handle(&onion, id20, h1.b + h1.off, h1.len - h1.off, &r, ks) == 0);
     }
-    THEN("the server data has the ntor-v2 wire length") {
+
+    THEN("the router reply has the ntor-v2 wire length") {
         T_EQINT(r.len - r.off, TM_NTOR_HDATA_SERVER_LEN);
     }
+
     WHEN("the client finishes the handshake") {
         T_CHECK(tm_ntor_client_finish(&cs, r.b + r.off, r.len - r.off, kc) == 0);
     }
+
     THEN("both sides derive the same 92 bytes of key material") {
         T_EQBIN(kc, ks, 92);
     }
+
     AND("the forward and backward parts really differ") {
         /* Df != Db != Kf != Kb (probabilistic sanity) */
         T_CHECK(memcmp(kc, kc + 20, 20) != 0);
@@ -43,9 +54,13 @@ static void t_handshake(void) {
     tm_buf_free(&h1); tm_buf_free(&r);
 }
 
-/* tor-spec/create-created-cells.md#ntor */
 static void t_reject(void) {
-    SCENARIO("ntor v2: a wrong id, a tampered AUTH or a wrong key id are rejected");
+    /* ntor (v2) negative paths: a mismatching router id, a tampered AUTH, a
+     * flipped ephemeral Y or an unknown onion-key id must abort the handshake,
+     * since the AUTH is an HMAC over RouterID|X|Y. Normative: https://spec.
+     * torproject.org/tor-spec/create-created-cells.html ("ntor"): accepting
+     * any of them hands an impostor intact key material. */
+    SCENARIO("the ntor v2 handshake rejects a wrong router id, a tampered AUTH and an unknown key id");
     tm_ntor_keys onion;
     uint8_t id20[20], id20b[20];
     tm_ntor_cstate cs;
@@ -57,31 +72,39 @@ static void t_reject(void) {
         tm_buf_init(&h1);
         T_CHECK(tm_ntor_client_create(&cs, id20, onion.pub, &h1) == 0);
     }
-    WHEN("a server whose id differs from the one the client believes handles it") {
-        /* server with an ID different from what the client thinks -> failure */
+
+    WHEN("a router whose id is id20b, not the id20 the client believes, handles the request") {
         tm_buf_init(&r);
+    }
+
+    THEN("the handshake is refused before any key material is derived") {
+        /* server with an ID different from what the client thinks -> failure */
         T_CHECK(tm_ntor_server_handle(&onion, id20b, h1.b, h1.len, &r, ks) == -1);
         tm_buf_free(&r);
     }
-    WHEN("the real server answers but its AUTH is tampered") {
-        /* happy path, then tamper the AUTH */
+
+    WHEN("the real router answers, but one bit of its AUTH is then flipped") {
         tm_buf_init(&r);
         T_CHECK(tm_ntor_server_handle(&onion, id20, h1.b, h1.len, &r, ks) == 0);
         r.b[40] ^= 1;
     }
+
     THEN("the client refuses the response") {
         T_CHECK(tm_ntor_client_finish(&cs, r.b, r.len, kc) == -1);
     }
-    AND("the response is restored, then only Y is tampered") {
+
+    WHEN("the tampered AUTH byte is restored and instead the ephemeral Y is flipped") {
         r.b[40] ^= 1;
         /* tamper the reply's Y: must fail AUTH, not just derivation */
         r.b[0] ^= 4;
     }
+
     THEN("the client fails on the AUTH check, not only on the derivation") {
         T_CHECK(tm_ntor_client_finish(&cs, r.b, r.len, kc) == -1);
-        r.b[0] ^= 4;
+        r.b[0] ^= 4;                      /* restore Y for the step below */
     }
-    WHEN("the request names a wrong onion key B") {
+
+    WHEN("a request names an onion key B the router never published") {
         tm_buf_init(&h2);
         tm_buf_put(&h2, id20, 20);
         uint8_t Bbad[32]; tm_rand(Bbad, 32);
@@ -89,15 +112,20 @@ static void t_reject(void) {
         tm_buf_put(&h2, cs.X, 32);
         tm_buf_free(&r); tm_buf_init(&r);
     }
-    THEN("the server cannot find its key and fails") {
+
+    THEN("the router cannot find its key for that id and fails the request") {
         T_CHECK(tm_ntor_server_handle(&onion, id20, h2.b, h2.len, &r, ks) == -1);
     }
     tm_buf_free(&h1); tm_buf_free(&h2); tm_buf_free(&r);
 }
 
-/* tor-spec/create-created-cells.md#ntor */
 static void t_keys_partition(void) {
-    SCENARIO("ntor: key derivation is deterministic for fixed inputs");
+    /* With fixed clamped engineering keys the ntor derivation is a pure
+     * function of (RouterID, B, X, Y): the printed 92 bytes are a regression
+     * golden. Normative: https://spec.torproject.org/tor-spec/create-created-
+     * cells.md#ntor (KEY_SEED, then KDF_TOR): a non-deterministic derivation
+     * would pass locally and fail against real routers. */
+    SCENARIO("with fixed clamped keys the ntor key derivation is deterministic and both sides agree");
     tm_ntor_keys onion;
     uint8_t base[32] = {9}, id20[20];
     tm_ntor_cstate cs;
@@ -118,18 +146,21 @@ static void t_keys_partition(void) {
         memcpy(cs.id_digest, id20, 20); memcpy(cs.B, onion.pub, 32);
         tm_buf_put(&h1, id20, 20); tm_buf_put(&h1, onion.pub, 32); tm_buf_put(&h1, cs.X, 32);
     }
-    WHEN("server and client run the handshake over these fixed values") {
+
+    WHEN("router and client run the handshake over exactly these fixed values") {
         tm_buf_init(&r);
         T_CHECK(tm_ntor_server_handle(&onion, id20, h1.b, h1.len, &r, ks) == 0);
         T_CHECK(tm_ntor_client_finish(&cs, r.b, r.len, kc) == 0);
     }
-    THEN("both sides derive identical keys") {
+
+    THEN("both sides derive identical 92-byte keys") {
         T_EQBIN(kc, ks, 92);
         /* deterministic golden value (printed for the log; any change = regression) */
         hex = tm_hex_enc(kc, 92);
         printf("   deterministic ntor keys: %s\n", hex);
     }
-    AND("the printed key material has the expected hex form") {
+
+    AND("the derived material prints as 184 hex chars, the full 92-byte key set") {
         /* Re-running the server is not comparable: the server's Y is random, so
            AUTH (and a second run's ks2) differ each time even though KEY_SEED
            depends only on the fixed values. Check the format only: */

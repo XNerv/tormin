@@ -107,6 +107,16 @@
 #define CLI_DEFAULT_TIMEOUT_MS 120000 /* --timeout default */
 #define RESOLVE_WAIT_MS        20000 /* CLI: RESOLVE->RESOLVED ceiling */
 #define CONS_GROW_INIT        4096  /* relay-array growth block */
+#define HTTP_REQ_BUF          4096  /* request-line + headers staging */
+#define RECV_BUF              4096  /* socket read staging */
+#define ADDR_BUF              256   /* host text capacity */
+#define URL_BUF               512   /* path + query capacity */
+#define EXT2_BODY_BUF         512   /* EXTENDED2 hdata capture */
+#define BUF_COMPACT_MIN       4096  /* tm_buf compaction threshold */
+#define MOCK_JOIN_MS          2000  /* mock thread join deadline */
+#define SOCKS_WAIT_MS         15000 /* per RESOLVE/DATA wait in socks */
+#define TOR_STREAM_DATA_CHUNK 495   /* conservative DATA chunk (spec max 498) */
+#define TM_SHA1_HEX_LEN       40
 #define TOR_VAR_CELL_BODY_MAX 65535u /* Length field width of variable cells */
 #define TOR_RELAY_DATA_MAX    (TOR_CELL_BODY_LEN - TOR_RELAY_HDR_LEN)
 #define TOR_SECONDS_PER_HOUR  3600

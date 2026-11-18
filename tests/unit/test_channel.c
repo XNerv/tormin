@@ -11,7 +11,11 @@
 #endif
 
 static void t_channel_handshake(void) {
-    /* tor-spec/negotiating-channels.md#negotiating, tor-spec/channels.md#channels */
+    /* Client and responder negotiate the channel over TLS with VERSIONS, CERTS,
+     * AUTH_CHALLENGE and NETINFO, settle on the highest link version both
+     * offer, and only then carry cells. Normative: https://spec.torproject.org/
+     * tor-spec/negotiating-channels.html + tor-spec/channels.md#channels.
+     * A channel stuck short of OPEN drops every circuit at hop 1. */
     SCENARIO("an in-protocol channel opens on the highest common link version and then carries cells both ways");
 
     uint8_t id_seed[32], id_pub[32], sg_seed[32], sg_pub[32], thash[32];
@@ -29,16 +33,13 @@ static void t_channel_handshake(void) {
     uint32_t cid = 0;
     int spins = 0, parsed = 0;
 
-    GIVEN("a relay identity, an online signing key and a self-signed TLS certificate") {
+    GIVEN("a relay identity, an online signing key, a self-signed TLS certificate, and the type 4 + type 5 CERTS cell by which the responder will prove that identity") {
         T_CHECK(tm_ed25519_keygen(id_seed, id_pub) == 0);
         T_CHECK(tm_ed25519_keygen(sg_seed, sg_pub) == 0);
         sctx = tm_tls_server_ctx_selfsigned(&tls_der, &tls_len);
         T_CHECK(sctx != NULL && tls_der != NULL);
         cctx = tm_tls_client_ctx();
         T_CHECK(cctx != NULL);
-    }
-
-    AND("the responder proves that identity with a CERTS cell of types 4 and 5") {
         tm_sha256(tls_der, tls_len, thash);
         tm_buf_init(&c4); tm_buf_init(&c5); tm_buf_init(&certs);
         T_CHECK(tm_torcert_build(&c4, 0x04, 0x01, sg_pub, 0xFFFFFF00u, 1, id_pub,
@@ -137,9 +138,12 @@ static void t_channel_handshake(void) {
 }
 
 static void t_bad_identity(void) {
-    /* tor-spec/channels.md#channels (step 3: an unexpected identity MUST close the
-     * connection), tor-spec/negotiating-channels.md#auth-responder */
-    SCENARIO("a channel whose responder proves another identity never reaches OPEN");
+    /* If the CERTS chain proves an identity other than the one the client
+     * expected from the consensus, the channel must be faulted at once (hand-
+     * shake step 3 is fatal). Normative: https://spec.torproject.org/tor-spec/
+     * negotiating-channels.html (auth-responder) and channels.md#channels: a
+     * client that proceeds anyway is the in-protocol-trust MITM. */
+    SCENARIO("a channel whose responder proves an identity other than the expected one never reaches OPEN");
 
     uint8_t id_seed[32], id_pub[32], sg_seed[32], sg_pub[32], x_seed[32], x_pub[32], thash[32];
     uint8_t *tls_der = NULL; size_t tls_len = 0;

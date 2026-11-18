@@ -54,7 +54,7 @@ static int fetch_via_tor(tm_client *cl, const char *host, uint16_t port,
     if (tm_stream_write(st, req, (size_t)rl, &n, STREAM_WRITE_WAIT_MS)) {
         fprintf(stderr, "write failed\n"); tm_stream_close(st); return -1;
     }
-    uint8_t buf[4096];
+    uint8_t buf[RECV_BUF];
     size_t total = 0;
     for (;;) {
         if (tm_stream_read(st, buf, sizeof buf, &n, STREAM_READ_WAIT_MS)) { fprintf(stderr, "read timeout\n"); tm_stream_close(st); return -1; }
@@ -106,7 +106,7 @@ int main(int argc, char **argv) {
     if (!fetch_url && !resolve_host) build_only = build_only || 1;
     int want = 80;
     if (fetch_url) {
-        char h[256], p[512]; uint16_t pt;
+        char h[ADDR_BUF], p[URL_BUF]; uint16_t pt;
         if (parse_http_url(fetch_url, h, sizeof h, &pt, p, sizeof p)) return 2;
         want = pt;
     }
@@ -121,7 +121,7 @@ int main(int argc, char **argv) {
         if (tm_client_resolve(cl, resolve_host, ip, RESOLVE_WAIT_MS)) { fprintf(stderr, "resolve failed\n"); rc = 1; }
         else printf("%u.%u.%u.%u\n", ip[0], ip[1], ip[2], ip[3]);
     } else if (fetch_url) {
-        char h[256], p[512]; uint16_t pt;
+        char h[ADDR_BUF], p[URL_BUF]; uint16_t pt;
         parse_http_url(fetch_url, h, sizeof h, &pt, p, sizeof p);
         rc = fetch_via_tor(cl, h, pt, p) ? 1 : 0;
     } else if (socks_ep) {
@@ -130,7 +130,8 @@ int main(int argc, char **argv) {
         if (colon) {
             size_t il = (size_t)(colon - socks_ep); if (il >= sizeof ipb) il = sizeof ipb - 1;
             memcpy(ipb, socks_ep, il); ipb[il] = 0; sport = atoi(colon + 1);
-        } else { strcpy(ipb, socks_ep); }
+        } else { size_t el = strlen(socks_ep); if (el >= sizeof ipb) el = sizeof ipb - 1;
+                   memcpy(ipb, socks_ep, el); ipb[el] = 0; }
         uint16_t got = 0;
         tm_sock l = tm_listen(ipb, (uint16_t)sport, &got);
         if (l == TM_SOCK_BAD) { fprintf(stderr, "listen %s:%d failed\n", ipb, sport); return 1; }
