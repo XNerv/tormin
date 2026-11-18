@@ -6,5 +6,7 @@ belong to full descriptors). Path selection that filters by descriptor p
 would exclude every exit.
 Decision: eligibility filters by flags only; the concrete port policy is
 checked against the candidate's microdescriptor p-line (builder stage).
-Links: https://spec.torproject.org/dir-spec/consensus-formats.html ,
-https://spec.torproject.org/dir-spec/microdesc-format.html#item:p
+Links: torspec/spec/dir-spec/consensus-formats.md,
+torspec/spec/dir-spec/computing-microdescriptors.md#item-p (docs-relative; online
+https://spec.torproject.org/dir-spec/consensus-formats.html and
+https://spec.torproject.org/dir-spec/computing-microdescriptors.html)

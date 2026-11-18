@@ -6,5 +6,6 @@ signatures. The netdoc signature objects are RSA PKCS#1 v1.5 block-types
 over the digest itself (as produced by tor-gencert key-certs), not
 DigestInfo-wrapped ASN.1.
 Decision: verify = RSA_public_decrypt raw + SHA-1/SHA-256 digest compare.
-Links: https://spec.torproject.org/dir-spec/tor-spec.txt-2.html (signature
-objects), cert-spec cross-references.
+Links: torspec/spec/dir-spec/consensus-formats.md (signature-object format),
+torspec/spec/cert-spec.md (docs-relative; online
+https://spec.torproject.org/dir-spec/consensus-formats.html)

@@ -62,7 +62,7 @@
 #define TOR_ND_KNOWN_FLAGS_MAX  64
 #define TOR_ND_SIGNATURES_MAX   32
 
-/* microdescriptor items (dir-spec/microdesc-format.md). "onion-key" is the
+/* microdescriptor items (dir-spec/computing-microdescriptors.md). "onion-key" is the
  * canonical first item of every document; batch responses are concatenated
  * documents, so the same item marks the boundaries. */
 #define TOR_MD_FIRST_ITEM       "onion-key"

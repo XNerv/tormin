@@ -7,4 +7,5 @@ specifier must equal the microdescriptor id line of the same relay.
 Decision: always send LS [00] IPv4+port (r-line), [02] SHA1(DER(rsa-id))
 (r-line identity — still distinct per relay in current consensus methods),
 [03] KP_relayid_ed (microdescriptor); order per spec recommendation.
-Links: https://spec.torproject.org/tor-spec/create-created-cells.html#extend-and-extended-messages
+Links: torspec/spec/tor-spec/create-created-cells.md (docs-relative; online
+https://spec.torproject.org/tor-spec/create-created-cells.html#extend-and-extended-messages)

@@ -9,4 +9,5 @@ known (the normal case), ntor v2 otherwise (legacy relays).
 VER: the wire string is 14 bytes ("circuit extend" without NUL) — fixed
 choice for the v3 handshake domain-separation; not normative in the spec,
 verified byte-compatible against the live network and official vectors.
-Links: https://spec.torproject.org/tor-spec/create-created-cells.html#ntor-v3
+Links: torspec/spec/tor-spec/create-created-cells.md (docs-relative; online
+https://spec.torproject.org/tor-spec/create-created-cells.html#ntor-v3)

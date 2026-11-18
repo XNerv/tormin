@@ -7,5 +7,6 @@ without separators.
 Decision: batch ≤ 20 digests per GET, sorted ascending; split documents on
 the canonical "onion-key" first-line invariant; verify each doc's SHA-256
 against the requested digest and discard mismatches.
-Links: https://spec.torproject.org/dir-spec/general-use-http-urls.html#tor-micro-d ,
-https://spec.torproject.org/dir-spec/microdesc-format.html
+Links: torspec/spec/dir-spec/general-use-http-urls.md,
+torspec/spec/dir-spec/computing-microdescriptors.md (docs-relative; online
+https://spec.torproject.org/dir-spec/general-use-http-urls.html#tor-micro-d)

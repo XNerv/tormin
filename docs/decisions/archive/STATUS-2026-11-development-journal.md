@@ -116,11 +116,11 @@
 - socks: separar timeout de poll (5ms) de timeout de protocolo (30s).
 
 ## Cifra de relay cells: IV=0 POR CÉLULA (armadilha histórica, rodada 6)
-- **Spec `preliminaries.md`: "128-bit AES in counter mode, with an IV of all
+- **Spec `torspec/spec/tor-spec/preliminaries.md`: "128-bit AES in counter mode, with an IV of all
   0 bytes"** — o contador **recomeça a cada célula**; estado rolante é só do
   digest. A implementação antiga mantinha `tm_aes*` contínuo entre células:
   mocknet passava (mesmo estado dos dois lados), relay real → digest inválido
-  no EXTEND2 → **DESTROY reason=1 (PROTOCOL)** — `routing-relay-cells.md`:
+  no EXTEND2 → **DESTROY reason=1 (PROTOCOL)** — `torspec/spec/tor-spec/routing-relay-cells.md`:
   unrecognized cell no fim do circuito = erro → DESTROY.
 - Corrigido: `tm_aes128_ctr_cell()` one-shot; hop guarda `kf[16]/kb[16]`.
 - **Regra de ouro da sessão: mock auto-consistente NÃO prova formato de fio.

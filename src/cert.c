@@ -9,7 +9,7 @@
 #define GET16(p) ((uint16_t)(((uint16_t)(p)[0] << 8) | (p)[1]))
 #define GET32(p) (((uint32_t)(p)[0] << 24) | ((uint32_t)(p)[1] << 16) | ((uint32_t)(p)[2] << 8) | (p)[3])
 
-/* Parse a Tor binary certificate (cert-spec/cert-formats.md):
+/* Parse a Tor binary certificate (cert-spec.md):
  * VERSION(1) CERT_TYPE(1) EXPERTIME_HOURS(4) CERT_KEY_TYPE(1)
  * CERTIFIED_KEY(32) <extension list> SIGNATURE(64 last bytes).
  * Only the ext-signed-with-ed25519 extension is retained. */
