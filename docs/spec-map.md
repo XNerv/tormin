@@ -1,9 +1,10 @@
 # Module to specification map
 
-Canonical base: https://spec.torproject.org/ (books: tor-spec, dir-spec,
-cert-spec, path-spec, guard-spec, vanguard-spec, socks-extensions,
-padding-spec, flow-control pages). Local mirror in this repo workspace:
-spec/. Status classes and completeness: see doc-mvp/04-spec-compliance.md.
+Canonical base: https://spec.torproject.org/ — verbatim offline mirror of
+the implemented books lives in docs/spec/ (see docs/spec/README.md for
+provenance). Status classes and per-requirement completeness:
+doc-mvp/04-spec-compliance.md (planning pack) and docs/decisions/ ADRs
+for corner-case rationale.
 
 | Module | Spec pages | Notes |
 |---|---|---|
@@ -17,6 +18,7 @@ spec/. Status classes and completeness: see doc-mvp/04-spec-compliance.md.
 | crypto.c | tor-spec/preliminaries, setting-circuit-keys | AES-CTR streams, HKDF, SHAKE-KDF |
 | circuit.c, build/internal | tor-spec/routing-relay-cells + ADR-007 | rolling keystream layers + digest chaining |
 | build.c | tor-spec/creating-circuits, relay-early | CREATE2 + 2x EXTEND2 in RELAY_EARLY |
+| timeouts/limits | (engineering, not normative) | named in proto.h budgets section |
 | client.c | tor-spec/opening-streams, closing-streams, streams | BEGIN/CONNECTED/DATA/END(1-byte)/SENDME windows (ADR-009) |
 | client.c RESOLVE | tor-spec/remote-hostname-lookup | sid-correlated answers (ADR-009) |
 | destroy paths | tor-spec/tearing-down-circuits | reason NONE always (side-channel rule) |

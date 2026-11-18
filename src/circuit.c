@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include "tormin/circuit.h"
 #include "tormin/crypto.h"
+#include "tormin/ntor.h"
 
 typedef struct {
     uint8_t kf[16];           /* Kf: client->hop */
@@ -30,8 +31,9 @@ struct tm_circuit {
     struct tm_circuit *down;
 };
 
-static hopsec *hop_from_keys(const uint8_t keys[92], hopsec *h) {
+static hopsec *hop_from_keys(const uint8_t keys[TM_NTOR_KEYS_LEN], hopsec *h) {
     memset(h, 0, sizeof *h);
+    /* keys layout: Df(20)|Db(20)|Kf(16)|Kb(16)|nonce(20) (ntor.h) */
     memcpy(h->kf, keys + 40, 16);
     memcpy(h->kb, keys + 56, 16);
     h->d_send = tm_md_new_sha1();
@@ -45,9 +47,9 @@ static hopsec *hop_from_keys(const uint8_t keys[92], hopsec *h) {
         return NULL;
     }
     tm_md_update(h->d_send, keys, 20);        /* Df */
-    tm_md_update(h->d_recv_fwd, keys, 20);    /* Df — checagem lado relay */
+    tm_md_update(h->d_recv_fwd, keys, 20);    /* Df — relay-side forward check */
     tm_md_update(h->d_recv, keys + 20, 20);   /* Db */
-    tm_md_update(h->d_bwd_send, keys + 20, 20); /* Db — carimbo lado relay */
+    tm_md_update(h->d_bwd_send, keys + 20, 20); /* Db — relay-side reply stamp */
     h->f_s = tm_aes_ctr_new(h->kf);
     h->b_s = tm_aes_ctr_new(h->kb);
     if (!h->f_s || !h->b_s) {
@@ -64,7 +66,7 @@ tm_circuit *tm_circuit_new_client(void) {
     return c;
 }
 
-tm_circuit *tm_circuit_new_relay_side(const uint8_t keys[92]) {
+tm_circuit *tm_circuit_new_relay_side(const uint8_t keys[TM_NTOR_KEYS_LEN]) {
     tm_circuit *c = tm_calloc(sizeof *c);
     if (!c) return NULL;
     if (!hop_from_keys(keys, &c->hops[0])) { free(c); return NULL; }
@@ -86,7 +88,8 @@ void tm_circuit_free(tm_circuit *c) {
     free(c);
 }
 
-int tm_circuit_append_hop(tm_circuit *c, const uint8_t keys[92], const uint8_t id20[20]) {
+int tm_circuit_append_hop(tm_circuit *c, const uint8_t keys[TM_NTOR_KEYS_LEN],
+                            const uint8_t id20[20]) {
     if (c->n >= TM_MAX_HOPS) return -1;
     if (!hop_from_keys(keys, &c->hops[c->n])) return -1;
     if (id20) memcpy(c->hops[c->n].id20, id20, 20);
@@ -142,7 +145,7 @@ int tm_circuit_wrap(tm_circuit *c, int dest_hop, uint8_t cmd, uint16_t streamid,
     if (dest_hop < 1 || dest_hop > c->n) return -1;
     size_t before = body_out->len;
     if (tm_relay_encode(body_out, cmd, streamid, data, dl)) return -1;
-    uint8_t *body = body_out->b + before;      /* 509 a partir daqui */
+    uint8_t *body = body_out->b + before;      /* 509 bytes start here */
     if (stamp_digest(c->hops[dest_hop - 1].d_send, body)) return -1;
     /* layers: Kf_dest ... Kf_1 (apply in dest->1 order) */
     for (int i = dest_hop; i >= 1; i--)
@@ -172,7 +175,7 @@ int tm_circuit_unwrap_back(tm_circuit *c, const uint8_t *body, size_t len,
     return 0; /* unrecognized */
 }
 
-/* ---------- lado relay ---------- */
+/* ---------- relay side ---------- */
 
 int tm_circuit_relay_recv_fwd(tm_circuit *c, uint8_t *body, size_t len,
                               uint8_t *plain_out, int *recognized) {

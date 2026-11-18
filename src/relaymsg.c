@@ -1,6 +1,7 @@
 #include <string.h>
 #include "tormin/relaymsg.h"
 #include "tormin/cell.h"
+#include "tormin/proto.h"
 #include "tormin/crypto.h"
 
 int tm_relay_encode(tm_buf *out, uint8_t cmd, uint16_t streamid,
@@ -11,7 +12,7 @@ int tm_relay_encode(tm_buf *out, uint8_t cmd, uint16_t streamid,
     tm_buf_putc(out, cmd);
     tm_buf_put_be(out, 0, 2);                 /* recognized */
     tm_buf_put_be(out, streamid, 2);
-    tm_buf_put_be(out, 0, 4);                 /* digest: preenchido pela camada */
+    tm_buf_put_be(out, 0, 4);   /* digest: stamped later by the onion layer */
     tm_buf_put_be(out, dl, 2);
     if (dl) tm_buf_put(out, data, dl);
     size_t pad = TM_RELAY_BODY_LEN - TM_RELAY_HEADER_LEN - dl;
@@ -32,10 +33,14 @@ int tm_relay_decode(const uint8_t *body, size_t len,
                     uint8_t *cmd, uint16_t *streamid,
                     const uint8_t **data, size_t *dl, int *recognized) {
     if (len < TM_RELAY_HEADER_LEN) return -1;
-    *cmd = body[0];
-    *recognized = (body[1] | body[2]) != 0;
-    *streamid = (uint16_t)((body[3] << 8) | body[4]);
-    size_t l = (size_t)((body[9] << 8) | body[10]);
+    /* relay-cells.md envelope: Command(1)|Recognized(2)|StreamID(2)|
+     * Digest(4)|Length(2) */
+    *cmd = body[TOR_RELAY_CMD_OFF];
+    *recognized = (body[TOR_RELAY_REC_OFF] | body[TOR_RELAY_REC_OFF + 1]) != 0;
+    *streamid = (uint16_t)((body[TOR_RELAY_SID_OFF] << 8) |
+                           body[TOR_RELAY_SID_OFF + 1]);
+    size_t l = (size_t)((body[TOR_RELAY_LEN_OFF] << 8) |
+                        body[TOR_RELAY_LEN_OFF + 1]);
     if (l > len - TM_RELAY_HEADER_LEN) l = len - TM_RELAY_HEADER_LEN;
     *data = body + TM_RELAY_HEADER_LEN;
     *dl = l;

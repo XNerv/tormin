@@ -1,7 +1,10 @@
-﻿#include <stdlib.h>
+#include <stdlib.h>
 #include <string.h>
 #include "tormin/pathsel.h"
 #include "tormin/crypto.h"
+
+/* cap for "do not pick again" lists: 3 roles * a few collision retries */
+#define PATHSEL_BAN_MAX 80
 
 static uint8_t u8rnd(void) { uint8_t b; tm_rand(&b, 1); return b; }
 
@@ -54,7 +57,7 @@ static int eligible(tm_consensus *c, size_t i, int role, uint16_t port,
 static int pick_weighted(tm_consensus *c, int role, uint16_t port,
                          const tm_mdx *mds, int n_mds,
                          const int *banned, int nbanned, int n_sub_ok) {
-    /* pesos cumulativos por bandwidth */
+    /* cumulative weights by bandwidth */
     size_t total_i = 0;
     uint64_t *cum = tm_malloc(sizeof(*cum) * c->n);
     if (!cum) return -1;
@@ -88,9 +91,10 @@ static int is_loopback(const tm_cons_relay *r) { return !strncmp(r->address, "12
 /* role 0=guard 1=middle 2=exit; returns consensus index or -1 */
 int tm_path_pick_one(tm_consensus *cons, int role, uint16_t want_port,
                      const int *already, int n_already) {
-    int ban[80]; int nb = 0;
-    for (int i = 0; i < n_already && nb < 80; i++) if (already[i] >= 0) ban[nb++] = already[i];
-    for (int attempt = 0; attempt < 24; attempt++) {
+    int ban[PATHSEL_BAN_MAX]; int nb = 0;
+    for (int i = 0; i < n_already && nb < PATHSEL_BAN_MAX; i++)
+        if (already[i] >= 0) ban[nb++] = already[i];
+    for (int attempt = 0; attempt < 24; attempt++) {   /* role retry cap */
         int cand = pick_weighted(cons, role, want_port, NULL, 0, ban, nb, 0);
         if (cand < 0) return -1;
         int coll = 0;
@@ -99,7 +103,7 @@ int tm_path_pick_one(tm_consensus *cons, int role, uint16_t want_port,
             if (!is_loopback(cons->r + cand) || !is_loopback(cons->r + ban[k]))
                 if (tm_same_subnet16(&cons->r[cand], &cons->r[ban[k]])) coll = 1;
         if (!coll) return cand;
-        if (nb < 80) ban[nb++] = cand;
+        if (nb < PATHSEL_BAN_MAX) ban[nb++] = cand;
     }
     return -1;
 }
@@ -118,7 +122,7 @@ int tm_path_pick(tm_consensus *cons, const tm_mdx *mds, int n_mds,
             for (int k = 0; k < nb; k++)
                 if (banned[k] >= 0 && tm_same_subnet16(&cons->r[cand], &cons->r[banned[k]])) coll = 1;
             if (!coll) pick = cand;
-            else { banned[nb++] = cand; nb = slot; /* tenta outro */ }
+            else { banned[nb++] = cand; nb = slot; /* then try another */ }
         }
         if (pick < 0) return -1;
         out->idx[slot] = pick;

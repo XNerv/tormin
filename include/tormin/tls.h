@@ -19,7 +19,7 @@ void       tm_tlsctx_free(tm_tlsctx *);
 tm_tls *tm_tls_new(tm_tlsctx *ctx, tm_sock fd, int is_server, const char *sni);
 /* advance handshake/IO; call again when the fd is ready */
 int  tm_tls_handshake(tm_tls *t);
-int  tm_tls_state(tm_tls *t);           /* 1 handshake pendente, 0 ok, -1 erro */
+int  tm_tls_state(tm_tls *t);           /* 1 handshake pending, 0 ok, -1 error */
 tm_sock tm_tls_fd(tm_tls *t);
 const char *tm_tls_version(tm_tls *t);
 /* write (SSL_write); returns bytes written, TM_TLS_AGAIN, TM_TLS_ERR */

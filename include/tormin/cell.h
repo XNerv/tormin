@@ -29,7 +29,7 @@
 typedef struct {
     uint32_t circid;
     uint8_t  cmd;
-    tm_buf   body;      /* sem padding de corpo; sempre NUL-terminado extra */
+    tm_buf   body;      /* no body padding; always one extra NUL terminator */
 } tm_cell;
 
 void tm_cell_init(tm_cell *c);

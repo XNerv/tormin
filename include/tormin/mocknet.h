@@ -10,11 +10,11 @@ typedef struct {
     int n_relays;               /* 1..8 (typical 3) */
 } tm_mockcfg;
 
-/* Malha completa em localhost: dir HTTP mock + N relays + authority RSA fake
+/* Full localhost mesh: mock HTTP dir + N relays + a fake RSA authority
     signing a synthetic consensus over the relays. */
 tm_mocknet *tm_mocknet_start(const tm_mockcfg *cfg);
 void        tm_mocknet_stop(tm_mocknet *m);
-uint16_t    tm_mocknet_echo_port(tm_mocknet *m);      /* alvo TCP p/ streams */
+uint16_t    tm_mocknet_echo_port(tm_mocknet *m);      /* TCP target for streams */
 uint16_t    tm_mocknet_dir_port(tm_mocknet *m);
 const char *tm_mocknet_dir_ip(tm_mocknet *m);
 

@@ -1,4 +1,4 @@
-# executa a validação na rede Tor real (bootstrap + circuito + fetch IP)
+# run the live Tor-network scenario (bootstrap + circuit + public IP fetch)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
 $build = Join-Path $root 'build'

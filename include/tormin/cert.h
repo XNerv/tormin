@@ -38,7 +38,7 @@ int tm_torcert_build(tm_buf *out, uint8_t cert_type, uint8_t key_type,
                      int add_ed_key_ext, const uint8_t ed_key[32],
                      const uint8_t signer_seed[32], const uint8_t signer_pub[32]);
 
-/* item de CERTS cell */
+/* CERTS cell item */
 typedef struct { uint16_t cert_wire_type; tm_buf der; } tm_cert_item;
 int tm_certs_cell_parse(const uint8_t *body, size_t n, tm_cert_item *items, int max, int *count);
 void tm_cert_item_free(tm_cert_item *it);

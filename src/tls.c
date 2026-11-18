@@ -51,10 +51,10 @@ tm_tlsctx *tm_tls_server_ctx_selfsigned(uint8_t **cert_der_out, size_t *len_out)
 
     X509 *x = X509_new();
     if (!x) { EVP_PKEY_free(pk); return NULL; }
-    X509_set_version(x, 2);
+    X509_set_version(x, 2);   /* encodes as X.509 v3 */
     ASN1_INTEGER_set(X509_get_serialNumber(x), 1);
     X509_gmtime_adj(X509_getm_notBefore(x), 0);
-    X509_gmtime_adj(X509_getm_notAfter(x), 60L * 60 * 24 * 365);
+    X509_gmtime_adj(X509_getm_notAfter(x), 60L * 60 * 24 * 365); /* 1 year */
     X509_set_pubkey(x, pk);
     X509_NAME *nm = X509_get_subject_name(x);
     X509_NAME_add_entry_by_txt(nm, "CN", MBSTRING_ASC, (const unsigned char*)"tormin-mock", -1, -1, 0);
@@ -145,7 +145,7 @@ int tm_tls_read(tm_tls *t, tm_buf *out) {
             if (tm_trace & TM_TRACE_WIRE) tm_log(TM_LOG_D, "wire in %d bytes", r);
             if (tm_buf_put(out, tmp, (size_t)r)) return -1;
             if ((size_t)r < sizeof tmp) return r;
-            continue;   /* drena mais */
+            continue;   /* drain more */
         }
         int e = SSL_get_error(t->s, r);
         if (e == SSL_ERROR_WANT_READ || e == SSL_ERROR_WANT_WRITE) return TM_TLS_AGAIN;
@@ -167,7 +167,7 @@ int tm_tls_exporter(tm_tls *t, const char *label, const uint8_t *ctx, size_t cle
 
 void tm_tls_free(tm_tls *t) {
     if (!t) return;
-    if (t->s) SSL_free(t->s);       /* libera bios internos */
-    if (t->peer_der) OPENSSL_free(t->peer_der);  /* alocada por i2d_X509 (heap OpenSSL) */
+    if (t->s) SSL_free(t->s);       /* frees the internal BIOs too */
+    if (t->peer_der) OPENSSL_free(t->peer_der);  /* i2d_X509: OpenSSL heap */
     free(t);
 }

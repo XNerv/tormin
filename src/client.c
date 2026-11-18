@@ -54,7 +54,7 @@ tm_stream *s = find_stream(c, sid);
 if (!s) {
     /* opening-streams: DATA for an unknown stream is a protocol error ->
      * the circuit must be closed */
-    tm_log(TM_LOG_W, "DATA em stream desconhecido %u: derrubando circuito", (unsigned)sid);
+    tm_log(TM_LOG_W, "DATA on unknown stream %u: tearing down circuit", (unsigned)sid);
     c->up = 0; return -1;
 }
 if (dl && s->state < 2) tm_buf_put(&s->rx, d, dl);  /* DATA before CONNECTED is queued */
@@ -89,7 +89,7 @@ return 1;
     case TM_RELAY_TRUNCATED:
 /* tearing-down-circuits: a client told the circuit was truncated answers
  * DESTROY (done by the teardown path when we mark the circuit down) */
-tm_log(TM_LOG_D, "TRUNCATED (hop %d): derrubando circuito", from_hop);
+tm_log(TM_LOG_D, "TRUNCATED (hop %d): tearing down circuit", from_hop);
 c->up = 0;
 return 1;
     case TM_RELAY_EXTENDED2:
@@ -102,15 +102,16 @@ return 1;
 if (sid != c->res_sid) return 1;
     /* spec: answers Type(1)|Len(1)|Value|TTL(4), back to back */
 if (!c->res_done) {
-    size_t o = 0; c->res_type = -2;      /* -2 = nenhuma resposta vista */
+    size_t o = 0; c->res_type = -2;      /* -2 = no answer seen */
     while (o + 2 <= dl && c->res_type == -2) {
         uint8_t t = d[o]; size_t l = d[o + 1];
         if (o + 2 + l + 4 > dl) break;
-        if (t == 0x04 && l == 4) { memcpy(c->res_ip, d + o + 2, 4); c->res_type = 4; }
-        else if (t == 0x00 && l && l < sizeof c->res_name) {
+        if (t == TM_RES_TYPE_IPV4 && l == 4) {
+            memcpy(c->res_ip, d + o + 2, 4); c->res_type = 4;
+        } else if (t == TM_RES_TYPE_HOSTNAME && l && l < sizeof c->res_name) {
             memcpy(c->res_name, d + o + 2, l); c->res_name_len = l; c->res_type = 0;
         }
-        else if (t == 0xF0 || t == 0xF1) { c->res_type = -1; }
+        else if (t == TM_RES_TYPE_ERROR || t == TM_RES_TYPE_ERROR_INV) { c->res_type = -1; }
         o += 2 + l + 4;
     }
     if (c->res_type == -2) c->res_type = -1;
@@ -127,9 +128,9 @@ if (dl >= 3) {
     size_t dlen = ((size_t)d[1] << 8) | d[2];
     if (ver == TM_SENDME_VER0) { /* empty/no-op */ }
     else if (ver == TM_SENDME_VER1) {
-        if (dlen < 20 || dl < 3 + 20 ||
-            !tm_memeq(d + 3, c->trig_fwd, 20)) {
-            tm_log(TM_LOG_W, "SENDME v1 digest incorreto: derrubando circuito");
+        if (dlen < TM_SHA1_LEN || dl < 3 + TM_SHA1_LEN ||
+            !tm_memeq(d + 3, c->trig_fwd, TM_SHA1_LEN)) {
+            tm_log(TM_LOG_W, "SENDME v1 trigger mismatch: tearing down circuit");
             c->up = 0; return -1;
         }
     } else {
@@ -160,7 +161,7 @@ if (r < 0) return -1;
 if (cell.cmd == TM_CMD_RELAY_EARLY) {
     /* relay-early.md: RELAY_EARLY inbound toward the origin is a protocol
      * violation — close the circuit immediately */
-    tm_log(TM_LOG_W, "RELAY_EARLY recebido (violacao de protocolo)");
+    tm_log(TM_LOG_W, "RELAY_EARLY received (protocol violation)");
     if (cell.circid == c->circid) c->up = 0;
 } else if (cell.cmd == TM_CMD_RELAY) {
     if (cell.circid != c->circid) {            /* routing-relay-cells: drop */
@@ -187,12 +188,12 @@ int wait_pred(tm_client *c, int *flag, int timeout_ms) {
     int64_t t0 = tm_mono_ms();
     for (;;) {
 if (*flag) return 0;
-if (pump_once(c, 20) < 0) return -2;
+if (pump_once(c, POLL_STEP_MS) < 0) return -2;
 if (tm_mono_ms() - t0 > timeout_ms) { tm_log(TM_LOG_D, "wait_pred TIMEOUT %dms", timeout_ms); return -1; }
     }
 }
 
-/* ---------- envio de relay cells ---------- */
+/* ---------- sending relay cells ---------- */
 
 uint16_t next_stream_id(tm_client *c) {
     uint16_t id = c->next_sid++;
@@ -208,9 +209,9 @@ static void flow_note_sent_data(tm_client *c) {
 }
 
 static void flow_sendme_v1(tm_client *c) {
-    uint8_t b[3 + 20];
-    b[0] = TM_SENDME_VER1; b[1] = 0; b[2] = 20;
-    memcpy(b + 3, c->trig_bwd, 20);
+    uint8_t b[3 + TM_SHA1_LEN];
+    b[0] = TM_SENDME_VER1; b[1] = 0; b[2] = (uint8_t)TM_SHA1_LEN;
+    memcpy(b + 3, c->trig_bwd, TM_SHA1_LEN);
     tm_buf sb; tm_buf_init(&sb);
     tm_circuit_wrap(c->circ, tm_circuit_nops(c->circ), TM_RELAY_SENDME, 0, b, sizeof b, &sb);
     tm_chan_send_cell(c->chan, c->circid, TM_CMD_RELAY, sb.b, sb.len);
@@ -235,13 +236,9 @@ int send_relay(tm_client *c, int cmd, int dest_hop, uint16_t sid,
 
 /* ---------- stream API ---------- */
 
-
-
-
-
 void tm_client_destroy_circuit(tm_client *c) {
     if (c->chan && c->circid) {
-uint8_t b[1] = { 0 };
+uint8_t b[1] = { 0 };   /* DESTROY reason 0 = NONE (tearing-down-circuits) */
 tm_chan_send_cell(c->chan, c->circid, TM_CMD_DESTROY, b, 1);
     }
     if (c->circ) { tm_circuit_free(c->circ); c->circ = NULL; }
@@ -250,8 +247,6 @@ tm_chan_send_cell(c->chan, c->circid, TM_CMD_DESTROY, b, 1);
 }
 
 int tm_client_up(tm_client *c) { return c->up && pump_once(c, 0) == 0; }
-
-
 
 /* ---------- streams ---------- */
 
@@ -274,19 +269,19 @@ tm_stream *tm_stream_open(tm_client *c, const char *host, uint16_t port, int tim
     s->sid = next_stream_id(c);
     s->next = c->streams; c->streams = s;
 
-    tm_buf b; tm_buf_init(&b);   /* BEGIN (spec opening-streams): "ADDR:PORT" NUL-terminado */
+    tm_buf b; tm_buf_init(&b);   /* BEGIN (opening-streams): "ADDR:PORT", NUL-terminated */
     char ap[300];
     int al = snprintf(ap, sizeof ap, "%s:%u", host, (unsigned)port);
     if (al < 0 || al >= (int)sizeof ap) { tm_buf_free(&b); tm_stream_close(s); return NULL; }
     tm_buf_put(&b, ap, (size_t)al);
-    tm_buf_putc(&b, 0);   /* FLAGS ausente == 0 → omitido */
+    tm_buf_putc(&b, 0);   /* FLAGS absent (== 0) -> omitted */
     int nops = tm_circuit_nops(c->circ);
     if (send_relay(c, TM_RELAY_BEGIN, nops, s->sid, b.b, b.len, 0)) { tm_buf_free(&b); tm_stream_close(s); return NULL; }
     tm_buf_free(&b);
 
     int64_t t0 = tm_mono_ms();
     while (s->state == 0 && tm_mono_ms() - t0 < timeout_ms) {
-if (pump_once(c, 20) < 0) break;
+if (pump_once(c, POLL_STEP_MS) < 0) break;
     }
     if (s->state != 1) {           /* no CONNECTED (END/timeout/down) */
 tm_log(TM_LOG_D, "stream_open failed: state=%d sid=%u", s->state, (unsigned)s->sid);
@@ -307,7 +302,7 @@ if (s->rx.len > s->rx.off) {
     return 0;
 }
 if (s->state >= 2) return 0;      /* EOF */
-if (pump_once(s->cl, 20) < 0) return -1;
+if (pump_once(s->cl, POLL_STEP_MS) < 0) return -1;
 if (tm_mono_ms() - t0 > timeout_ms) { tm_log(TM_LOG_D, "wait_pred TIMEOUT %dms", timeout_ms); return -1; }
     }
 }
@@ -317,12 +312,13 @@ int tm_stream_write(tm_stream *s, const void *buf, size_t len, size_t *n, int ti
     *n = 0;
     int64_t t0 = tm_mono_ms();
     while (off < len) {
+/* 11 hdr + 1 reason + 495 data stays under the 509 relay body */
 size_t chunk = len - off > 495 ? 495 : len - off;
 if (s->state >= 2) return -1;
 /* flow-control.md: with a zero package window we MUST stop sending
  * DATA-bearing cells until a SENDME credits the circuit back */
 while (s->cl->up && s->cl->pack_window == 0) {
-    if (pump_once(s->cl, 50) < 0) return -1;
+    if (pump_once(s->cl, 50) < 0) return -1;  /* slower poll while stalled */
     if (tm_mono_ms() - t0 > timeout_ms) return -1;
 }
 if (!s->cl->up) return -1;

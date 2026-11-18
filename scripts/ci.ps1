@@ -1,6 +1,6 @@
 
-# ci.ps1 — full offline verification gate: build (incl. /W4 sweep), unit+integ,
-# static gates (magic-number & banned-API greps), live scenario if network.
+# ci.ps1 - full verification gate: build, unit+integ,
+# static gates (banned APIs, unnamed literals), live scenario if network.
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
 $fail = 0
@@ -18,9 +18,10 @@ $src = Join-Path $root 'src'
 $bad = Select-String -Path (Join-Path $src '*.c') -Pattern '\bstrcpy\s*\(|\bsprintf\s*\(|\bstrcat\s*\(' |
        Where-Object { $_.Line -notmatch '//' }
 if ($bad) { Write-Host 'BANNED API:'; $bad | ForEach-Object { Write-Host ('  ' + $_.Filename + ':' + $_.LineNumber) }; $fail = 1 }
-$magic = Select-String -Path (Join-Path $src '*.c') -Pattern '(?<!!=)\s(509|514|1018)\b' |
-         Where-Object { $_.Filename -ne 'proto.h' -and $_.Line -notmatch '/\*' }
-if ($magic) { Write-Host 'UNNAMED CELL SIZE LITERALS (use proto.h):'; $magic | ForEach-Object { Write-Host ('  ' + $_.Filename + ':' + $_.LineNumber) } }
+$magic = Select-String -Path (Join-Path $root 'src\*.c'), (Join-Path $root 'src\*.h') `
+    -Pattern '\b(509|514|512|1018|498|30000|25000|15000|12000|5000|2000|1500|4096|65535|3600|495)\b' |
+    Where-Object { $_.Filename -ne 'proto.h' -and $_.Line -notmatch '^\s*(/\*|\*|//)' -and $_.Line -notmatch '/\*.*\*/' }
+if ($magic) { Write-Host 'UNNAMED LITERALS (cite/name them in proto.h):'; $magic | ForEach-Object { Write-Host ('  ' + $_.Filename + ':' + $_.LineNumber + ': ' + $_.Line.Trim().Substring(0, [Math]::Min(70, $_.Line.Trim().Length))) } }
 # live (optional)
 $tcp = New-Object Net.Sockets.TcpClient
 try { $ar = $tcp.BeginConnect('1.1.1.1',443,$null,$null); $up = $ar.AsyncWaitHandle.WaitOne(3000,$false) -and $tcp.Connected } catch { $up = $false }

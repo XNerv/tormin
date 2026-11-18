@@ -26,7 +26,7 @@ void tm_buf_free(tm_buf *x) { free(x->b); tm_buf_init(x); }
 
 int tm_buf_reserve(tm_buf *x, size_t extra) {
     if (x->len + extra <= x->cap) return 0;
-    size_t cap = x->cap ? x->cap * 2 : 256;
+    size_t cap = x->cap ? x->cap * 2 : 256;   /* grow geometrically */
     while (cap < x->len + extra) cap *= 2;
     uint8_t *nb = realloc(x->b, cap);
     if (!nb) return -1;
@@ -47,6 +47,7 @@ void tm_buf_consume(tm_buf *x, size_t n) {
     if (n > x->len - x->off) n = x->len - x->off;
     x->off += n;
     if (x->off == x->len) { x->off = x->len = 0; if (x->b) x->b[0] = 0; }
+    /* compact when >4 KiB are consumed and they are over half the buffer */
     else if (x->off > 4096 && x->off * 2 > x->len) {
         memmove(x->b, x->b + x->off, x->len - x->off); x->len -= x->off; x->off = 0;
         x->b[x->len] = 0;
@@ -99,7 +100,7 @@ static int b64v(int c) {
     return -1;
 }
 char *tm_b64_enc(const uint8_t *p, size_t n) {
-    size_t olen = 4 * ((n + 2) / 3);
+    size_t olen = 4 * ((n + 2) / 3);   /* padded b64 length */
     char *s = tm_malloc(olen + 1);
     if (!s) return NULL;
     size_t j = 0;
@@ -137,7 +138,7 @@ int tm_b64_dec(const char *s, size_t slen, tm_buf *out) {
     } else if (nq == 2) {
         if (tm_buf_putc(out, (uint8_t)((quad[0] << 2) | (quad[1] >> 4)))) return -1;
     } else if (nq == 1) {
-        return -1;                            /* truncado */
+        return -1;                     /* a lone 6-bit remnant: truncated */
     }
     return 0;
 }
@@ -164,6 +165,7 @@ int64_t tm_now_ms(void) {
 #ifdef _WIN32
     FILETIME ft; ULARGE_INTEGER u;
     GetSystemTimeAsFileTime(&ft); u.LowPart = ft.dwLowDateTime; u.HighPart = ft.dwHighDateTime;
+    /* FILETIME ticks (100 ns) since 1601-01-01 -> ms since Unix epoch */
     return (int64_t)((u.QuadPart - 116444736000000000ULL) / 10000);
 #else
     struct timeval tv; gettimeofday(&tv, NULL);
@@ -184,7 +186,7 @@ int64_t tm_mono_ms(void) {
 
 void tm_log(int level, const char *fmt, ...) {
     if (level > tm_log_level) return;
-    static const char *tag[] = {"ERRO", "WARN", "info", "debug"};
+    static const char *tag[] = {"ERROR", "WARN", "info", "debug"};
     fprintf(stderr, "[%s] ", tag[level & 3]);
     va_list ap; va_start(ap, fmt); vfprintf(stderr, fmt, ap); va_end(ap);
     fprintf(stderr, "\n");
@@ -196,6 +198,7 @@ const char *tm_find_line(const char *doc, size_t doclen, const char *kw, size_t 
     while (p < end) {
         const char *nl = memchr(p, '\n', (size_t)(end - p));
         size_t llen = nl ? (size_t)(nl - p + 1) : (size_t)(end - p);
+        /* netdoc: keyword matches at line start, space-terminated */
         if (llen >= klen && !memcmp(p, kw, klen) &&
             (llen == klen || p[klen] == ' ' || p[klen] == '\r' || p[klen] == '\n')) {
             if (linelen) *linelen = llen;
@@ -215,7 +218,10 @@ int tm_parse_portlist(const char *s, tm_port_range **out, size_t *nout) {
     for (;;) {
         while (*p && (*p == ',' || *p == ' ' || *p == '\r' || *p == '\n')) p++;
         if (!*p) break;
-        if (*p < '0' || *p > '9') { if (*p == '*') { p++; continue; } free(r); return -1; }
+        if (*p < '0' || *p > '9') {
+            if (*p == '*') { p++; continue; }   /* "*" = all ports, ignored */
+            free(r); return -1;
+        }
         char *endp;
         long lo = strtol(p, &endp, 10);
         if (endp == p) { free(r); return -1; }

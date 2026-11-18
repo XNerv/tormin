@@ -1,4 +1,4 @@
-﻿/* tormin — TLS channel + in-protocol handshake (link 3/4).
+/* tormin — TLS channel + in-protocol handshake (link 3/4).
  * Spec: tor-spec/negotiating-channels.md, tor-spec/cell-packet-format.md.
  * States: TLS_WAIT -> VERSIONS_WAIT -> CERTS_WAIT -> CHALLENGE_WAIT ->
  *         NETINFO_WAIT -> OPEN. */
@@ -14,9 +14,7 @@
 #include "tormin/crypto.h"
 #include "tormin/tls.h"
 #include "tormin/util.h"
-
-#define CH_VERSIONS_A 3
-#define CH_VERSIONS_B 4
+#include "tormin/proto.h"
 
 struct tm_chan {
     tm_tls *tls;
@@ -33,7 +31,7 @@ struct tm_chan {
     size_t certs_len;
     int netinfo_sent;
     uint32_t cid_rand;
-    uint32_t peer_ip4;   /* BE; 0 = desconhecido → other_addr vazio */
+    uint32_t peer_ip4;   /* BE; 0 = unknown -> empty other_addr */
     int has_ip4;
 };
 
@@ -72,16 +70,19 @@ static int queue_cell_raw(tm_chan *c, uint32_t cid, uint8_t cmd, const void *b, 
 }
 
 static int send_versions(tm_chan *c) {
-    static const uint8_t v[] = { 0x00, CH_VERSIONS_A, 0x00, CH_VERSIONS_B };
+    static const uint8_t v[] = { 0x00, TOR_LINK_VERSION_MIN,
+                                 0x00, TOR_LINK_VERSION_MAX };
     return queue_cell_raw(c, 0, TM_CMD_VERSIONS, v, sizeof v);
 }
 
 static int parse_versions(const uint8_t *b, size_t n, int *best) {
+    /* VERSIONS body: a sequence of 2-octet version numbers */
     if (n == 0 || n % 2) return -1;
     *best = 0;
     for (size_t i = 0; i + 1 < n; i += 2) {
         int v = (b[i] << 8) | b[i + 1];
-        if ((v == CH_VERSIONS_A || v == CH_VERSIONS_B) && v > *best) *best = v;
+        if ((v == TOR_LINK_VERSION_MIN || v == TOR_LINK_VERSION_MAX) &&
+            v > *best) *best = v;
     }
     return *best ? 0 : -1;
 }
@@ -104,7 +105,7 @@ static int send_netinfo(tm_chan *c) {
         ni[10] = 0;                              /* n_my_addrs */
         n = 11;
     } else {
-        ni[4] = 0; ni[5] = 0; ni[6] = 0;         /* sem endereço */
+        ni[4] = 0; ni[5] = 0; ni[6] = 0;         /* no address known */
         n = 7;
     }
     return queue_cell_raw(c, 0, TM_CMD_NETINFO, ni, (size_t)n);
@@ -123,7 +124,8 @@ static int send_auth_challenge(tm_chan *c) {
 static int try_flush(tm_chan *c) {
     int guard = 0;
     while (c->outq.len > c->outq.off) {
-        if (++guard > 10000) { fprintf(stderr, "[flush] trava w-loop\n"); return -1; }
+        /* watchdog: a healthy flush drains in a handful of iterations */
+        if (++guard > 10000) { fprintf(stderr, "[flush] write loop stalled\n"); return -1; }
         int w = tm_tls_write(c->tls, c->outq.b + c->outq.off, c->outq.len - c->outq.off);
         if (w == TM_TLS_AGAIN) return 0;
         if (w < 0) { c->st = TM_CH_ERR; return -1; }
@@ -151,7 +153,7 @@ int tm_chan_pump(tm_chan *c) {
         try_flush(c);
         return c->st;
     }
-    /* TLS ok: puxar bytes */
+    /* TLS done: pull bytes */
     int r = tm_tls_read(c->tls, &c->rx);
     if (r == TM_TLS_ERR) { c->st = TM_CH_ERR; return c->st; }
 
@@ -172,7 +174,7 @@ int tm_chan_pump(tm_chan *c) {
             c->link_ver = best;
             c->link4 = best >= 4;
             if (c->is_server) {
-                /* responder: manda VERSIONS, CERTS, AUTH_CHALLENGE, NETINFO */
+                /* responder: sends VERSIONS, CERTS, AUTH_CHALLENGE, NETINFO */
                 send_versions(c);
                 if (c->certs_body)
                     queue_cell_raw(c, 0, TM_CMD_CERTS, c->certs_body, c->certs_len);
@@ -242,8 +244,10 @@ uint32_t tm_chan_new_circid(tm_chan *c) {
     uint32_t v;
     do {
         tm_rand(&v, 4);
+        /* Initiator circuit ids have the high-order bit set; link4 ids are
+           32 bits, link3 ids 16 bits (tor-spec/cell-packet-format.md). */
         if (c->link4 || v > 0xffff) {
-            v &= 0x7fffffff; v |= 0x80000000;  /* cliente (initiator): MSB=1 */
+            v &= 0x7fffffff; v |= 0x80000000;  /* client (initiator): MSB=1 */
         } else {
             v &= 0x7fff; v |= 0x8000;
         }

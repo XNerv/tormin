@@ -11,16 +11,16 @@
 typedef struct {
     char nick[24];
     uint8_t digest[20];           /* SHA1(DER K_rsa relay) (r-line, hex) */
-    uint8_t ed_pub[32];           /* id-line; zero se ausente */
+    uint8_t ed_pub[32];           /* id-line; zero if absent */
     int has_ed;
     char address[64];
     uint16_t orport;
     uint8_t mdigest[32];          /* m-line: SHA-256 digest of the microdescriptor */
-    uint64_t bw;                  /* w-line, Kbit/s (0 = desconhecida) */
+    uint64_t bw;                  /* w-line, Kbit/s (0 = unknown) */
     uint64_t flagbits;            /* positional mask from known-flags */
     tm_port_range *accept; size_t n_accept;
     tm_port_range *reject; size_t n_reject;
-    int is_exitsit;               /* cache: permite 80 e 443 */
+    int is_exitsit;               /* cached: allows ports 80 and 443 */
 } tm_cons_relay;
 
 typedef struct {
@@ -30,7 +30,7 @@ typedef struct {
     const char *flag_names[64]; int n_flags;
     tm_cons_relay *r; size_t n, cap;
     const char *doc; size_t dlen;
-    /* assinaturas */
+    /* signatures */
     struct {
         uint8_t identity[20], signing[20];
         int sha256;

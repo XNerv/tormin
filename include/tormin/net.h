@@ -6,7 +6,7 @@
 typedef uintptr_t tm_sock;
 #define TM_SOCK_BAD ((tm_sock)~(uintptr_t)0)
 
-int  tm_net_init(void);                 /* WSAStartup idempotente */
+int  tm_net_init(void);                 /* WSAStartup, idempotent */
 
 typedef struct { tm_sock fd; int connecting; uint32_t ip_be; uint16_t port; } tm_conn;
 int  tm_conn_connect_nb(tm_conn *c, const char *dotted_ip, uint16_t port);
@@ -14,12 +14,12 @@ int  tm_conn_connect_nb(tm_conn *c, const char *dotted_ip, uint16_t port);
 int  tm_conn_connect_poll(tm_conn *c);
 
 tm_sock tm_listen(const char *dotted_ip, uint16_t port, uint16_t *bound_port_out);
-int  tm_accept_nb(tm_sock listener, tm_conn *out);   /* 1 aceito, 0 nada, -1 erro */
+int  tm_accept_nb(tm_sock listener, tm_conn *out);   /* 1 accepted, 0 nothing, -1 error */
 
 void tm_sock_close(tm_sock s);
-int  tm_sock_pending_data(tm_sock s, int timeout_ms); /* select p/ leitura */
+int  tm_sock_pending_data(tm_sock s, int timeout_ms); /* select for readability */
 
-/* utilidades ipv4 */
+/* IPv4 utilities */
 int  tm_ip4_parse(const char *dotted, uint32_t *out_be);
 int  tm_ip4_format(uint32_t ip_be, char *out, size_t cap);
 #endif

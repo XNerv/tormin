@@ -4,15 +4,17 @@
 #include <stdint.h>
 #include "tormin/util.h"
 #include "tormin/relaymsg.h"
+#include "tormin/ntor.h"   /* TM_NTOR_KEYS_LEN for keys[] params */
 
 #define TM_MAX_HOPS 8
 
-/* Lado cliente: N camadas. */
+/* Client side: N layers. */
 typedef struct tm_circuit tm_circuit;
 
 tm_circuit *tm_circuit_new_client(void);
 void        tm_circuit_free(tm_circuit *c);
-int         tm_circuit_append_hop(tm_circuit *c, const uint8_t keys[92],
+int         tm_circuit_append_hop(tm_circuit *c,
+                            const uint8_t keys[TM_NTOR_KEYS_LEN],
                                   const uint8_t id20[20]);
 int         tm_circuit_nops(const tm_circuit *c);
 /* Full 20-byte running digest at hop (1-based): dir 0=d_send, 1=d_recv,
@@ -34,11 +36,11 @@ int tm_circuit_unwrap_back(tm_circuit *c, const uint8_t *body, size_t len,
                            int *from_hop, uint8_t *plain_out /*509*/);
 
 /* ---- relay side (mock/integration) ----
-   One layer: the handshake keys with the client (keys[92] of ntor_server).
-   Encapsula circuitos downstream via ->down. */
-tm_circuit *tm_circuit_new_relay_side(const uint8_t keys[92]);
-/* Descasca Kf_self: 1=desta camada reconhecida (plaintext em plain_out),
- * 0=pass-through (body alterada = camada removida), -1 erro */
+   One layer: the handshake keys with the client (the keys[92] blob of ntor_server_handle).
+   Encapsulates downstream circuits via ->down. */
+tm_circuit *tm_circuit_new_relay_side(const uint8_t keys[TM_NTOR_KEYS_LEN]);
+/* Peels Kf_self: 1=this layer recognized (plaintext in plain_out),
+ * 0=pass-through (body modified = layer removed), -1 error */
 int tm_circuit_relay_recv_fwd(tm_circuit *c, uint8_t *body, size_t len,
                               uint8_t *plain_out, int *recognized);
 /* Apply the Kb layer on a backward cell (originated here or below).

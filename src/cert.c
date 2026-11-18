@@ -4,13 +4,18 @@
 #include "tormin/cert.h"
 #include "tormin/crypto.h"
 #include "tormin/util.h"
+#include "tormin/proto.h"
 
 #define GET16(p) ((uint16_t)(((uint16_t)(p)[0] << 8) | (p)[1]))
 #define GET32(p) (((uint32_t)(p)[0] << 24) | ((uint32_t)(p)[1] << 16) | ((uint32_t)(p)[2] << 8) | (p)[3])
 
+/* Parse a Tor binary certificate (cert-spec/cert-formats.md):
+ * VERSION(1) CERT_TYPE(1) EXPERTIME_HOURS(4) CERT_KEY_TYPE(1)
+ * CERTIFIED_KEY(32) <extension list> SIGNATURE(64 last bytes).
+ * Only the ext-signed-with-ed25519 extension is retained. */
 int tm_torcert_parse(const uint8_t *der, size_t n, tm_torcert *c) {
     memset(c, 0, sizeof *c);
-    if (n < 40) return -1;
+    if (n < TOR_CERT_MIN_DER) return -1;
     size_t p = 0;
     c->version = der[p++];
     if (c->version != TM_CERT_VERSION) return -1;
@@ -18,7 +23,7 @@ int tm_torcert_parse(const uint8_t *der, size_t n, tm_torcert *c) {
     c->expires_hours = GET32(der + p); p += 4;
     c->key_type = der[p++];
     memcpy(c->certified, der + p, 32); p += 32;
-    uint8_t next = der[p++];
+    uint8_t next = der[p++];   /* N_EXTENSIONS; later replaced by next-list offsets */
     for (int i = 0; i < next; i++) {
         if (p + 4 > n) return -1;
         uint16_t el = GET16(der + p); p += 2;
@@ -33,13 +38,13 @@ int tm_torcert_parse(const uint8_t *der, size_t n, tm_torcert *c) {
             }
         }
         p += el;
-        if (i + 1 < next) {
+        if (i + 1 < next) {            /* jump to the next extension list */
             if (p >= n) return -1;
-            next = der[p++];
+            next = der[p++]; /* cert-spec: byte addresses the following list */
         }
     }
-    if (n < p + 64) return -1;
-    c->sig = der + n - 64;
+    if (n < p + TOR_CERT_SIG_LEN) return -1;
+    c->sig = der + n - TOR_CERT_SIG_LEN;
     return 0;
 }
 
@@ -50,7 +55,7 @@ int tm_torcert_verify(const uint8_t *der, size_t n, const uint8_t *signer_pub) {
         if (!c.has_ext_ed_key) return -1;
         signer_pub = c.ext_ed_key;
     }
-    return tm_ed25519_verify(signer_pub, der, n - 64, c.sig);
+    return tm_ed25519_verify(signer_pub, der, n - TOR_CERT_SIG_LEN, c.sig);
 }
 
 int tm_torcert_build(tm_buf *out, uint8_t cert_type, uint8_t key_type,
@@ -72,10 +77,10 @@ int tm_torcert_build(tm_buf *out, uint8_t cert_type, uint8_t key_type,
     } else {
         tm_buf_putc(out, 0);
     }
-    uint8_t sig[64];
+    uint8_t sig[TOR_CERT_SIG_LEN];
     if (tm_ed25519_sign(signer_seed, signer_pub, out->b + start, out->len - start, sig))
         return -1;
-    tm_buf_put(out, sig, 64);
+    tm_buf_put(out, sig, TOR_CERT_SIG_LEN);
     return 0;
 }
 
@@ -96,7 +101,7 @@ int tm_certs_cell_parse(const uint8_t *body, size_t n, tm_cert_item *items, int 
         (*count)++;
         p += len;
     }
-    return 0;                                     /* octetos extras ignorados */
+    return 0;                                     /* trailing bytes ignored */
 bad:
     for (int j = 0; j < *count; j++) tm_cert_item_free(&items[j]);
     *count = 0;
@@ -127,10 +132,10 @@ int tm_verify_relay_identity(const uint8_t *body, size_t len,
     size_t l4 = 0, l5 = 0;
     for (int i = 0; i < cnt; i++) {
         /* negotiating-channels: at most ONE certificate per CertType */
-        if (items[i].cert_wire_type == 4) {
+        if (items[i].cert_wire_type == TM_CERTTYPE_IDENTITY_V_SIGNING) {
             if (d4) goto done;
             d4 = items[i].der.b; l4 = items[i].der.len;
-        } else if (items[i].cert_wire_type == 5) {
+        } else if (items[i].cert_wire_type == TM_CERTTYPE_SIGNING_V_TLS_CERT) {
             if (d5) goto done;
             d5 = items[i].der.b; l5 = items[i].der.len;
         }
@@ -140,18 +145,19 @@ int tm_verify_relay_identity(const uint8_t *body, size_t len,
     if (c4.cert_type != TM_CERTTYPE_IDENTITY_V_SIGNING) goto done;
     if (c4.key_type != TM_KEYTYPE_ED25519) goto done;    /* cert-spec CERT_KEY_TYPE */
     if (!c4.has_ext_ed_key) goto done;
-    /* assinatura do cert4 pela identidade mestra; e a identidade mestra deve ser a esperada */
-    if (tm_ed25519_verify(c4.ext_ed_key, d4, l4 - 64, c4.sig)) goto done;
+    /* type-4 must be signed by the master identity, which must match the
+     * identity expected from the consensus (negotiating-channels) */
+    if (tm_ed25519_verify(c4.ext_ed_key, d4, l4 - TOR_CERT_SIG_LEN, c4.sig)) goto done;
     if (memcmp(c4.ext_ed_key, expected_id_ed, 32)) goto done;
     if (tm_torcert_parse(d5, l5, &c5)) goto done;
     if (c5.cert_type != TM_CERTTYPE_SIGNING_V_TLS_CERT) goto done;
     if (c5.key_type != TM_KEYTYPE_SHA256_X509) goto done;
     /* cert-spec: expires_hours is hours since the epoch; an expired
      * certificate MUST NOT be accepted */
-    { uint32_t now_h = (uint32_t)(time(NULL) / 3600);
+    { uint32_t now_h = (uint32_t)(time(NULL) / TOR_SECONDS_PER_HOUR);
       if (c4.expires_hours <= now_h || c5.expires_hours <= now_h) goto done; }
-    if (tm_ed25519_verify(c4.certified, d5, l5 - 64, c5.sig)) goto done;
-    /* certified key do cert5 = SHA-256 do DER do certificado TLS */
+    if (tm_ed25519_verify(c4.certified, d5, l5 - TOR_CERT_SIG_LEN, c5.sig)) goto done;
+    /* type-5 certifies SHA-256 of the TLS certificate DER (cert binding) */
     uint8_t h[32];
     if (tm_sha256(tls_der, tls_len, h)) goto done;
     if (memcmp(h, c5.certified, 32)) goto done;

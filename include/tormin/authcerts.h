@@ -21,7 +21,7 @@ extern const int tm_n_fallbacks;
 
 /* one authority key, extracted from /tor/keys/all */
 typedef struct {
-    uint8_t fingerprint[20];        /* item fingerprint (== v3ident p/ v3) */
+    uint8_t fingerprint[20];        /* fingerprint item (== v3ident for v3) */
     tm_buf  id_der;                 /* PKCS#1 DER dir-identity-key  */
     tm_buf  sign_der;               /* PKCS#1 DER dir-signing-key   */
     uint8_t id_digest[20];          /* SHA1(DER(identity)) */

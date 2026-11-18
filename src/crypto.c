@@ -1,4 +1,4 @@
-﻿#include <stdlib.h>
+#include <stdlib.h>
 #include <string.h>
 #include "tormin/crypto.h"
 #include "tormin/util.h"
@@ -24,9 +24,9 @@ static int digest_one(const EVP_MD *md, const void *m, size_t n, uint8_t *out, u
     if (EVP_Digest(m, n, out, &ol, md, NULL) != 1 || ol != cap) return -1;
     return 0;
 }
-int tm_sha1(const void *m, size_t n, uint8_t out[20])   { return digest_one(EVP_sha1(), m, n, out, 20); }
-int tm_sha256(const void *m, size_t n, uint8_t out[32]) { return digest_one(EVP_sha256(), m, n, out, 32); }
-int tm_sha3_256(const void *m, size_t n, uint8_t out[32]) { return digest_one(EVP_sha3_256(), m, n, out, 32); }
+int tm_sha1(const void *m, size_t n, uint8_t out[TM_SHA1_LEN])     { return digest_one(EVP_sha1(), m, n, out, TM_SHA1_LEN); }
+int tm_sha256(const void *m, size_t n, uint8_t out[TM_SHA256_LEN])  { return digest_one(EVP_sha256(), m, n, out, TM_SHA256_LEN); }
+int tm_sha3_256(const void *m, size_t n, uint8_t out[TM_SHA256_LEN]) { return digest_one(EVP_sha3_256(), m, n, out, TM_SHA256_LEN); }
 
 int tm_shake256(const void *m, size_t n, uint8_t *out, size_t outlen) {
     EVP_MD_CTX *c = EVP_MD_CTX_new();
@@ -47,8 +47,8 @@ static tm_md *md_new(const EVP_MD *t, int outlen) {
     if (!h->c || EVP_DigestInit_ex(h->c, t, NULL) != 1) { tm_md_free(h); return NULL; }
     return h;
 }
-tm_md *tm_md_new_sha1(void)     { return md_new(EVP_sha1(), 20); }
-tm_md *tm_md_new_sha3_256(void) { return md_new(EVP_sha3_256(), 32); }
+tm_md *tm_md_new_sha1(void)     { return md_new(EVP_sha1(), TM_SHA1_LEN); }
+tm_md *tm_md_new_sha3_256(void) { return md_new(EVP_sha3_256(), TM_SHA256_LEN); }
 int tm_md_update(tm_md *h, const void *m, size_t n) {
     if (!n) return 0;
     return EVP_DigestUpdate(h->c, m, n) == 1 ? 0 : -1;
@@ -78,7 +78,7 @@ void tm_md_free(tm_md *h) { if (!h) return; if (h->c) EVP_MD_CTX_free(h->c); fre
 
 int tm_hmac_sha256(const uint8_t *key, size_t klen, const void *m, size_t n, uint8_t out[32]) {
     unsigned l = 0;
-    if (!HMAC(EVP_sha256(), key, (int)klen, m, n, out, &l) || l != 32) return -1;
+    if (!HMAC(EVP_sha256(), key, (int)klen, m, n, out, &l) || l != TM_SHA256_LEN) return -1;
     return 0;
 }
 
@@ -111,9 +111,10 @@ int tm_mac_sha3(const uint8_t *key, size_t klen, const void *m, size_t n, uint8_
     tm_md *h = tm_md_new_sha3_256();
     if (!h) return -1;
     uint8_t lb[8];
-    for (int i = 0; i < 8; i++) lb[i] = (uint8_t)(klen >> (8 * (7 - i)));
+    for (int i = 0; i < 8; i++)
+        lb[i] = (uint8_t)(klen >> (8 * (7 - i)));  /* klen as u64 big-endian */
     int rc = tm_md_update(h, lb, 8) || tm_md_update(h, key, klen) ||
-             tm_md_update(h, m, n) || tm_md_final(h, out, 32);
+             tm_md_update(h, m, n) || tm_md_final(h, out, TM_SHA256_LEN);
     tm_md_free(h);
     return rc;
 }
@@ -122,6 +123,7 @@ struct tm_aes { EVP_CIPHER_CTX *c; };
 int tm_aes_ctr_oneshot(const uint8_t key[32], uint8_t *out, const uint8_t *in, size_t n) {
     EVP_CIPHER_CTX *cx = EVP_CIPHER_CTX_new();
     int l = 0, rc = -1;
+    /* NULL IV: all-zero initial block; one-shot, no rolling state */
     if (cx && EVP_EncryptInit_ex(cx, EVP_aes_256_ctr(), NULL, key, NULL) == 1 &&
         EVP_EncryptUpdate(cx, out, &l, in, (int)n) == 1) { l += 0; rc = 0; }
     if (rc == 0 && n != (size_t)l) rc = -1;
@@ -132,7 +134,8 @@ tm_aes *tm_aes_ctr_new(const uint8_t key[16]) {
     tm_aes *a = tm_calloc(sizeof *a);
     if (!a) return NULL;
     a->c = EVP_CIPHER_CTX_new();
-    static const uint8_t iv[16] = {0};
+    static const uint8_t iv[16] = {0};   /* AES-CTR block width */
+    /* zero IV; the ctx keeps counting across calls (rolling keystream) */
     if (!a->c || EVP_EncryptInit_ex(a->c, EVP_aes_128_ctr(), NULL, key, iv) != 1) {
         tm_aes_ctr_free(a); return NULL;
     }
@@ -218,10 +221,10 @@ int tm_ed25519_sign(const uint8_t seed[32], const uint8_t pub[32],
     EVP_PKEY *k = ed_from(seed, 32, 0);
     if (!k) return -1;
     EVP_MD_CTX *mc = EVP_MD_CTX_new();
-    size_t sl = 64;
+    size_t sl = TM_ED_SIG_LEN;
     int rc = -1;
     if (mc && EVP_DigestSignInit(mc, NULL, NULL, NULL, k) > 0 &&
-        EVP_DigestSign(mc, sig, &sl, m, n) > 0 && sl == 64) rc = 0;
+        EVP_DigestSign(mc, sig, &sl, m, n) > 0 && sl == TM_ED_SIG_LEN) rc = 0;
     if (mc) EVP_MD_CTX_free(mc);
     EVP_PKEY_free(k);
     return rc;
@@ -233,7 +236,7 @@ int tm_ed25519_verify(const uint8_t pub[32], const void *m, size_t n, const uint
     EVP_MD_CTX *mc = EVP_MD_CTX_new();
     int rc = -1;
     if (mc && EVP_DigestVerifyInit(mc, NULL, NULL, NULL, k) > 0 &&
-        EVP_DigestVerify(mc, sig, 64, m, n) == 1) rc = 0;
+        EVP_DigestVerify(mc, sig, TM_ED_SIG_LEN, m, n) == 1) rc = 0;
     if (mc) EVP_MD_CTX_free(mc);
     EVP_PKEY_free(k);
     return rc;
@@ -253,14 +256,15 @@ static int rsa_p1_verify(const uint8_t *pub_der, size_t dlen,
         if (EVP_DigestVerify(c, sig, slen, m, n) == 1) rc = 0; /* PKCS1-v1_5 + DigestInfo */
     }
     if (c) EVP_MD_CTX_free(c);
-    EVP_PKEY_free(k);                       /* liberta rsa */
+    EVP_PKEY_free(k);        /* takes ownership: also frees rsa */
     if (rc == 0) return 0;
-    /* Esquema legado Tor: PKCS1-type1 sobre o digest CRU (sem DigestInfo ASN.1).
-       Authorities sign that way (tor-gencert: RSA_private_encrypt(DIGEST_LEN,...)). */
+    /* Tor legacy scheme: PKCS1 type-1 over the RAW digest (no ASN.1
+       DigestInfo). Authorities sign that way (tor-gencert uses
+       RSA_private_encrypt over the bare digest). */
     pp = pub_der;
     rsa = d2i_RSAPublicKey(NULL, &pp, (long)dlen);
     if (!rsa) return -1;
-    uint8_t dig[64], rec[1024];
+    uint8_t dig[64], rec[1024];   /* rsa: room for moduli up to 8192 bits */
     unsigned dl = 0;
     if (EVP_Digest(m, n, dig, &dl, md, NULL) == 1 && dl <= sizeof dig) {
         int r = RSA_public_decrypt((int)slen, sig, rec, rsa, RSA_PKCS1_PADDING);

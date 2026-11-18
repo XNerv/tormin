@@ -13,7 +13,7 @@
 #define TM_RELAY_HEADER_LEN 11   /* cmd|recog|strid|digest|len */
 #define TM_RELAY_BODY_LEN   509
 
-/* comandos */
+/* commands */
 #define TM_RELAY_SENDME      5   /* relay-cells table: 5 */
 #define TM_RELAY_BEGIN       1
 #define TM_RELAY_DATA        2
@@ -47,6 +47,12 @@
 #define TM_END_REASON_TORPROTOCOL   13
 #define TM_END_REASON_NOTDIRECTORY  14
 
+/* RESOLVED answer types (spec/remote-hostname-lookup.md section 4) */
+#define TM_RES_TYPE_ERROR       0xF0
+#define TM_RES_TYPE_ERROR_INV   0xF1   /* invalid/unsupported: same handling */
+#define TM_RES_TYPE_HOSTNAME    0x00   /* PTR answer: hostname */
+#define TM_RES_TYPE_IPV4        0x04   /* A answer: 4-octet IPv4 */
+
 /* Build a 509-byte body with digest=0 and recognized=0. */
 int tm_relay_encode(tm_buf *out, uint8_t cmd, uint16_t streamid,
                     const void *data, size_t dl);
@@ -54,6 +60,6 @@ int tm_relay_encode(tm_buf *out, uint8_t cmd, uint16_t streamid,
 int tm_relay_decode(const uint8_t *body, size_t len,
                     uint8_t *cmd, uint16_t *streamid,
                     const uint8_t **data, size_t *dl, int *recognized);
-/* Localiza/ajusta os 4 bytes de digest no corpo de 509 (offset 5..8) */
+/* The 4 digest bytes inside the 509-byte body (offsets 5..8) */
 #define TM_RELAY_DIGEST_OFF 5
 #endif

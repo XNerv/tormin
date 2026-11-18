@@ -1,6 +1,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "tormin/cell.h"
+#include "tormin/proto.h"
 
 void tm_cell_init(tm_cell *c) { c->circid = 0; c->cmd = 0; tm_buf_init(&c->body); }
 void tm_cell_free(tm_cell *c) { tm_buf_free(&c->body); }
@@ -48,12 +49,12 @@ int tm_cell_read(tm_buf *s, int link4, tm_cell *out) {
 int tm_cell_write(tm_buf *out, int link4, uint32_t cid, uint8_t cmd,
                   const void *body, size_t blen) {
     int cidlen = link4 ? 4 : 2;
-    if (cmd == TM_CMD_VERSIONS) cidlen = 2;   /* sempre v0 */
+    if (cmd == TM_CMD_VERSIONS) cidlen = 2;   /* always v0 framing */
     uint8_t h[7];
     for (int i = 0; i < cidlen; i++) h[i] = (uint8_t)(cid >> (8 * (cidlen - 1 - i)));
     h[cidlen] = cmd;
     if (TM_IS_VARLEN(cmd)) {
-        if (blen > 65535) return -1;
+        if (blen > TOR_VAR_CELL_BODY_MAX) return -1;
         h[cidlen+1] = (uint8_t)(blen >> 8);
         h[cidlen+2] = (uint8_t)blen;
         if (tm_buf_put(out, h, cidlen + 3)) return -1;

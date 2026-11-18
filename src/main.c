@@ -1,4 +1,4 @@
-/* tormin — CLI: bootstrap + circuito + SOCKS5 ou fetch HTTP via Tor */
+/* tormin — CLI: bootstrap + circuit + SOCKS5 or HTTP fetch via Tor */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "tormin/util.h"
+#include "tormin/proto.h"
 #include "tormin/bootstrap.h"
 #include "tormin/client.h"
 #include "tormin/socks.h"
@@ -21,7 +22,7 @@ static void usage(void) {
         "  --fetch URL       GET http://host[:port][/path] via Tor, print\n"
         "  --resolve HOST    print IPv4 resolved by the exit via Tor\n"
         "  --build-only      bootstrap + circuit, then stay alive\n"
-        "  --timeout MS      global timeout (ms, default 120000)\n"
+        "  --timeout MS      global timeout (ms, default " "120000)\n"
         "  --trace cells|wire   protocol tracing (stderr, debug level)\n"
         "  -q / -v           quiet / verbose\n");
 }
@@ -43,20 +44,20 @@ static int parse_http_url(const char *url, char *host, size_t hcap,
 
 static int fetch_via_tor(tm_client *cl, const char *host, uint16_t port,
                         const char *path) {
-    tm_stream *st = tm_stream_open(cl, host, port, 30000);
+    tm_stream *st = tm_stream_open(cl, host, port, OPEN_STREAM_WAIT_MS);
     if (!st) { fprintf(stderr, "failed to open stream to %s:%u\n", host, port); return -1; }
     char req[1024];
     int rl = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: %s\r\n"
                       "User-Agent: tormin-mvp\r\nConnection: close\r\n\r\n",
                       path, host);
     size_t n;
-    if (tm_stream_write(st, req, (size_t)rl, &n, 20000)) {
+    if (tm_stream_write(st, req, (size_t)rl, &n, STREAM_WRITE_WAIT_MS)) {
         fprintf(stderr, "write failed\n"); tm_stream_close(st); return -1;
     }
     uint8_t buf[4096];
     size_t total = 0;
     for (;;) {
-        if (tm_stream_read(st, buf, sizeof buf, &n, 25000)) { fprintf(stderr, "read timeout\n"); tm_stream_close(st); return -1; }
+        if (tm_stream_read(st, buf, sizeof buf, &n, STREAM_READ_WAIT_MS)) { fprintf(stderr, "read timeout\n"); tm_stream_close(st); return -1; }
         if (!n) break;
         fwrite(buf, 1, n, stdout);
         total += n;
@@ -68,7 +69,7 @@ static int fetch_via_tor(tm_client *cl, const char *host, uint16_t port,
 
 int main(int argc, char **argv) {
     const char *socks_ep = NULL, *fetch_url = NULL, *resolve_host = NULL;
-    int build_only = 0, timeout = 120000;
+    int build_only = 0, timeout = CLI_DEFAULT_TIMEOUT_MS;
     tm_log_level = 2;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--socks")) socks_ep = argv[++i];
@@ -109,7 +110,7 @@ int main(int argc, char **argv) {
         if (parse_http_url(fetch_url, h, sizeof h, &pt, p, sizeof p)) return 2;
         want = pt;
     }
-    fprintf(stderr, "montando circuito 3-hop (guard→middle→exit)...\n");
+    fprintf(stderr, "building 3-hop circuit (guard -> middle -> exit)...\n");
     if (tm_client_build(cl, (uint16_t)want, timeout)) {
         fprintf(stderr, "failed to build a circuit\n"); return 1;
     }
@@ -117,14 +118,14 @@ int main(int argc, char **argv) {
     int rc = 0;
     if (resolve_host) {
         uint8_t ip[4];
-        if (tm_client_resolve(cl, resolve_host, ip, 20000)) { fprintf(stderr, "resolve failed\n"); rc = 1; }
+        if (tm_client_resolve(cl, resolve_host, ip, RESOLVE_WAIT_MS)) { fprintf(stderr, "resolve failed\n"); rc = 1; }
         else printf("%u.%u.%u.%u\n", ip[0], ip[1], ip[2], ip[3]);
     } else if (fetch_url) {
         char h[256], p[512]; uint16_t pt;
         parse_http_url(fetch_url, h, sizeof h, &pt, p, sizeof p);
         rc = fetch_via_tor(cl, h, pt, p) ? 1 : 0;
     } else if (socks_ep) {
-        char ipb[64]; int sport = 9150;
+        char ipb[64]; int sport = 9150;   /* default endpoint, see usage() */
         const char *colon = strrchr(socks_ep, ':');
         if (colon) {
             size_t il = (size_t)(colon - socks_ep); if (il >= sizeof ipb) il = sizeof ipb - 1;
@@ -136,12 +137,12 @@ int main(int argc, char **argv) {
         tm_socks *sk = tm_socks_new(cl);
         fprintf(stderr, "SOCKS5 on %s:%u (Ctrl-C to quit)\n", ipb, got);
         for (;;) {
-            if (tm_socks_serve_once(sk, l, 1000) < 0) { fprintf(stderr, "socks loop erro\n"); break; }
+            if (tm_socks_serve_once(sk, l, 1000) < 0) { fprintf(stderr, "socks loop error\n"); break; }
         }
         tm_socks_free(sk);
         tm_sock_close(l);
     } else {
-        fprintf(stderr, "circuito pronto (devastroy em 3s)\n");
+        fprintf(stderr, "circuit ready (destroy in 3s)\n");
         Sleep(3000);
     }
     tm_client_destroy_circuit(cl);

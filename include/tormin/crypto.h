@@ -22,8 +22,8 @@ typedef struct tm_md tm_md; /* incremental */
 tm_md *tm_md_new_sha1(void);
 tm_md *tm_md_new_sha3_256(void);
 int    tm_md_update(tm_md *h, const void *m, size_t n);
-int    tm_md_final(tm_md *h, uint8_t *out, size_t cap); /* 20 ou 32; CONSOME o estado */
-/* estado intacto; usa clone interno (digest corrente p/ rolling digests) */
+int    tm_md_final(tm_md *h, uint8_t *out, size_t cap); /* 20 or 32; CONSUMES the state */
+/* keeps state intact; internal clone (current digest for rolling digests) */
 int    tm_md_digest_now(tm_md *h, uint8_t *out, size_t cap);
 tm_md *tm_md_clone(const tm_md *h);
 void   tm_md_free(tm_md *h);
@@ -60,7 +60,7 @@ int tm_ed25519_sign(const uint8_t seed[32], const uint8_t pub[32],
 int tm_ed25519_verify(const uint8_t pub[32],
                      const void *m, size_t n, const uint8_t sig[64]);
 
-/* RSA (PKCS#1 v1.5) sobre DER RSAPublicKey */
+/* RSA (PKCS#1 v1.5) over DER RSAPublicKey */
 int tm_rsa_p1_sha1_verify(const uint8_t *pub_der, size_t dlen,
                           const void *m, size_t n,
                           const uint8_t *sig, size_t slen);
@@ -71,5 +71,5 @@ int tm_rsa_p1_sha256_verify(const uint8_t *pub_der, size_t dlen,
 /* DER digest helpers */
 int tm_sha1_der_rsa(const uint8_t *rsapub_der_pkcs1, size_t n, uint8_t out[20]);
 
-/* base64 de chaves etc. ficam em util */
+/* key base64 etc. live in util */
 #endif

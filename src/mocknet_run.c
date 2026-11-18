@@ -1,4 +1,4 @@
-/* mocknet_run — threads: dir HTTP mock + relays mock + eco TCP.
+/* mocknet_run — threads: dir HTTP mock + relays mock + echo TCP.
    Depends on the build backend: mocknet_backend.h (material + docs). */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -21,6 +21,7 @@
 #include "tormin/util.h"
 #include "tormin/net.h"
 #include "tormin/tls.h"
+#include "tormin/proto.h"
 #include "mocknet_backend.h"
 
 #define MR_CHANS 32
@@ -140,7 +141,7 @@ static m_relay *relay_by_ed(const uint8_t ed[32]) {
     return NULL;
 }
 
-/* ---------- envio p/ cima/baixo ---------- */
+/* ---------- send up / send down ---------- */
 
 static int send_back_up(mcirc *K, uint8_t cmd, uint16_t sid,
                         const void *data, size_t dl, int originated) {
@@ -173,7 +174,7 @@ static mchan *chan_to(m_relay *R, const char *ip, uint16_t port, const uint8_t e
     if (tm_conn_connect_nb(&cn, ip, port) < 0) { chan_free(m); return NULL; }
     int64_t t0 = tm_mono_ms();
     while (tm_conn_connect_poll(&cn) == 0) {
-        if (tm_mono_ms() - t0 > 5000) { chan_free(m); return NULL; }
+        if (tm_mono_ms() - t0 > 5000) { chan_free(m); return NULL; }  /* connect */
         tm_sock_pending_data(cn.fd, 10);
     }
     if (tm_conn_connect_poll(&cn) < 0) { chan_free(m); return NULL; }
@@ -201,13 +202,13 @@ static int do_extend(mcirc *K, const uint8_t *d, size_t dl) {
         if (p + 2 > d + dl) return -1;                 /* LS header bound */
         uint8_t lt = p[0]; size_t ll = p[1]; p += 2;
         if (p + ll > d + dl) return -1;                     /* LS payload bound */
-        if (lt == 0x00 && ll == 6) {
+        if (lt == TOR_LS_IPV4 && ll == 6) {
             uint32_t a; memcpy(&a, p, 4);
             snprintf(ip, sizeof ip, "%u.%u.%u.%u", p[0], p[1], p[2], p[3]);
             (void)a;
             port = (uint16_t)((p[4] << 8) | p[5]);
-        } else if (lt == 0x02 && ll == 20) memcpy(rsa_dig, p, 20);
-        else if (lt == 0x03 && ll == 32) memcpy(ed, p, 32);
+        } else if (lt == TOR_LS_DIGEST && ll == 20) memcpy(rsa_dig, p, TM_SHA1_LEN);
+        else if (lt == TOR_LS_ED25519 && ll == 32) memcpy(ed, p, TM_ED_PUB_LEN);
         p += ll;
     }
     if (p + 4 > d + dl) return -1;
@@ -222,9 +223,9 @@ static int do_extend(mcirc *K, const uint8_t *d, size_t dl) {
     if (!K->down) return -1;
     /* wait for the downstream channel handshake (blocking: mock) */
     int64_t t0 = tm_mono_ms();
-    while (tm_chan_state(K->down->ch) != TM_CH_OPEN && tm_mono_ms() - t0 < 15000) {
+    while (tm_chan_state(K->down->ch) != TM_CH_OPEN && tm_mono_ms() - t0 < 15000) {  /* budget */
         tm_chan_pump(K->down->ch);
-        tm_sock_pending_data(tm_chan_fd(K->down->ch), 5);
+        tm_sock_pending_data(tm_chan_fd(K->down->ch), 5);   /* tight local poll */
     }
     if (tm_chan_state(K->down->ch) != TM_CH_OPEN) { chan_free(K->down); K->down = NULL; return -1; }
     K->down_cid = tm_chan_new_circid(K->down->ch);
@@ -232,7 +233,7 @@ static int do_extend(mcirc *K, const uint8_t *d, size_t dl) {
     /* ntor client state kept only for transport symmetry */
     (void)htype; (void)rsa_dig;
     /* CREATE2 with the ORIGINAL HTYPE|HLEN|HDATA (pure transport) */
-    uint8_t cb[600];
+    uint8_t cb[600];   /* HTYPE|HLEN + up to one full cell of hdata */
     size_t off = (size_t)(hdata - d) - 4;
     if (hlen + 4 > sizeof cb) return -1;
     memcpy(cb, d + off, hlen + 4);
@@ -266,11 +267,11 @@ static int handle_relay_recognized(mcirc *K, const uint8_t *body) {
     case TM_RELAY_EXTEND2:
         return do_extend(K, d, dl);
     case TM_RELAY_BEGIN: {
-        /* spec: corpo = "ADDR:PORT" NUL-terminado (+FLAGS opcional) */
+        /* spec: body = "ADDR:PORT" NUL-terminated (+ optional FLAGS) */
         char host[256] = {0};
         size_t n = 0;
         while (n < dl && d[n] && n < 250) { host[n] = (char)d[n]; n++; }
-        if (!n || n >= dl) return -1;   /* sem NUL dentro de dl → malformado */
+        if (!n || n >= dl) return -1;   /* no NUL inside dl -> malformed */
         char *colon = strrchr(host, ':');
         if (!colon) return -1;
         *colon = 0;
@@ -319,7 +320,7 @@ static int handle_relay_recognized(mcirc *K, const uint8_t *body) {
         return 0;
     }
     case TM_RELAY_RESOLVE: {
-        /* spec: hostname NUL-terminado; resposta: lista de respostas Type|Len|Value|TTL(4) */
+        /* spec: NUL-terminated hostname; answer = list of Type|Len|Value|TTL(4) */
         char host[256] = {0};
         size_t n = 0;
         while (n < dl && d[n] && n < 250) { host[n] = (char)d[n]; n++; }
@@ -327,12 +328,12 @@ static int handle_relay_recognized(mcirc *K, const uint8_t *body) {
         struct hostent *he = gethostbyname(host);
         uint8_t rep[16];
         if (he && he->h_addrtype == AF_INET) {
-            rep[0] = 0x04; rep[1] = 4;                 /* IPv4, len 4 */
+            rep[0] = TM_RES_TYPE_IPV4; rep[1] = 4;          /* A record, len 4 */
             memcpy(rep + 2, he->h_addr, 4);
             rep[6] = 0; rep[7] = 0; rep[8] = 0; rep[9] = 5;  /* TTL 5 */
             send_back_up(K, TM_RELAY_RESOLVED, sid, rep, 10, 1);
         } else {
-            rep[0] = 0xF0; rep[1] = 0;               /* transient error */
+            rep[0] = TM_RES_TYPE_ERROR; rep[1] = 0;         /* transient error */
             send_back_up(K, TM_RELAY_RESOLVED, sid, rep, 2, 1);
         }
         return 0;
@@ -352,23 +353,25 @@ static void deliver_channel(m_relay *R, mchan *m) {
     while (m->ch && tm_chan_state(m->ch) == TM_CH_OPEN &&
            (r = tm_chan_next_cell(m->ch, &cell)) == 1) {
         if (cell.cmd == TM_CMD_CREATE2) {
-            /* novo circuito (originador = cliente ou relay acima) */
+            /* new circuit (originator = client or upstream relay) */
             const uint8_t *h = cell.body.b;
             uint16_t ht = cell.body.len >= 2 ? (uint16_t)((h[0] << 8) | h[1]) : 0;
-            if (cell.body.len >= 4 && (ht == 0x0002 || ht == 0x0003)) {
+            if (cell.body.len >= 4 &&
+                (ht == TOR_HTYPE_NTOR || ht == TOR_HTYPE_NTOR_V3)) {
                 size_t hl = (size_t)((h[2] << 8) | h[3]);
                 if (cell.body.len >= 4 + hl) {
                     mcirc *K = circ_alloc(R);
-                    uint8_t keys[92];
+                    uint8_t keys[TM_NTOR_KEYS_LEN];
                     tm_buf rep; tm_buf_init(&rep);
                     mock_relay_keys *kk = R->keys;
                     tm_ntor_keys onion;
                     memcpy(onion.priv, kk->onion_priv, 32);
                     memcpy(onion.pub, kk->onion_pub, 32);
-                    int hrc = ht == 0x0003
+                    int hrc = ht == TOR_HTYPE_NTOR_V3
                         ? tm_ntor3_server_handle(&onion, kk->id_pub, h + 4, hl, &rep, keys)
                         : tm_ntor_server_handle(&onion, kk->rsa_digest, h + 4, hl, &rep, keys);
-                    if (K && hrc == 0) {                        K->up = m; K->up_cid = cell.circid;
+                    if (K && hrc == 0) {
+                        K->up = m; K->up_cid = cell.circid;
                         K->self = tm_circuit_new_relay_side(keys);
                         tm_buf out; tm_buf_init(&out);
                         tm_buf_put_be(&out, rep.len, 2);
@@ -386,7 +389,7 @@ static void deliver_channel(m_relay *R, mchan *m) {
                 }
             }
         } else if (cell.cmd == TM_CMD_CREATED2) {
-            /* resposta p/ EXTEND2 pendente em algum circuito */
+            /* answer to a pending EXTEND2 somewhere in the mesh */
             for (int i = 0; i < MR_CIRCS; i++) {
                 mcirc *K = &R->circs[i];
                 if (K->used && K->pending_ext && K->down == m && K->down_cid == cell.circid) {
@@ -398,13 +401,11 @@ static void deliver_channel(m_relay *R, mchan *m) {
                         er = send_back_up(K, TM_RELAY_EXTENDED2, 0, cell.body.b, 2 + hl2, 1);
                     break;
                 }
-                if (K->used && K->pending_ext && K->down == m) {
-                    }
             }
         } else if (cell.cmd == TM_CMD_RELAY || cell.cmd == TM_CMD_RELAY_EARLY) {
             mcirc *K = circ_find(R, m, cell.circid);
             if (!K) K = circ_find_down(R, m, cell.circid);
-            if (!K) { /* circuito desconhecido */ }
+            if (!K) { /* unknown circuit: drop */ }
             else if (K->up == m) {
         /* cell coming from above (client side) */
                 uint8_t buf[TM_RELAY_BODY_LEN], plain[TM_RELAY_BODY_LEN];
@@ -453,7 +454,7 @@ static void pump_streams(m_relay *R) {
         fd_set r; FD_ZERO(&r); FD_SET(st->sock, &r);
         struct timeval tv = {0, 0};
         if (select(0, &r, NULL, NULL, &tv) > 0) {
-            uint8_t buf[495];
+            uint8_t buf[495];   /* fits one DATA cell */
             int n = recv(st->sock, (char*)buf, sizeof buf, 0);
             if (n > 0) {
                 send_back_up(st->circ, TM_RELAY_DATA, st->sid, buf, (size_t)n, 1);
@@ -494,7 +495,7 @@ static DWORD WINAPI relay_thread(void *arg) {
             FD_SET((SOCKET)R->chans[i].con.fd, &rf);
             if ((int)R->chans[i].con.fd > maxfd) maxfd = (int)R->chans[i].con.fd;
         }
-        struct timeval tv = {0, 5000};
+        struct timeval tv = {0, 5000};   /* 5 ms poll slice */
         select(maxfd + 1, &rf, NULL, NULL, &tv);
         accept_chans(R);
         for (int i = 0; i < MR_CHANS; i++)
@@ -513,14 +514,17 @@ static m_relay *relay_init(m_relay *R, int idx, mocknet_material *mm, uint16_t p
     R->listen = tm_listen("127.0.0.1", port, &gotp);
     R->keys->orport = gotp ? gotp : port;
     R->srvctx = tm_tls_server_ctx_selfsigned(&R->tls_der, &R->tls_len);
-    /* cadeia de certificados */
+    /* certificate chain: identity->signing, signing->TLS-cert hash */
     uint8_t thash[32]; tm_sha256(R->tls_der, R->tls_len, thash);
     tm_buf c4, c5, certs; tm_buf_init(&c4); tm_buf_init(&c5); tm_buf_init(&certs);
-    tm_torcert_build(&c4, 0x04, 0x01, R->keys->sg_pub, 0xFFFFFF00u, 1,
+    tm_torcert_build(&c4, TM_CERTTYPE_IDENTITY_V_SIGNING, TM_KEYTYPE_ED25519,
+                     R->keys->sg_pub, 0xFFFFFF00u /* far-future expiry h */, 1,
                      R->keys->id_pub, R->keys->id_seed, R->keys->id_pub);
-    tm_torcert_build(&c5, 0x05, 0x03, thash, 0xFFFFFF00u, 0, NULL,
+    tm_torcert_build(&c5, TM_CERTTYPE_SIGNING_V_TLS_CERT, TM_KEYTYPE_SHA256_X509,
+                     thash, 0xFFFFFF00u, 0, NULL,
                      R->keys->sg_seed, R->keys->sg_pub);
-    tm_cert_wire_item items[2] = { {4, c4.b, c4.len}, {5, c5.b, c5.len} };
+    tm_cert_wire_item items[2] = { {TM_CERTTYPE_IDENTITY_V_SIGNING, c4.b, c4.len},
+                                   {TM_CERTTYPE_SIGNING_V_TLS_CERT, c5.b, c5.len} };
     tm_certs_cell_build(&certs, items, 2);
     R->certs_len = certs.len < sizeof R->certs ? certs.len : sizeof R->certs;
     memcpy(R->certs, certs.b, R->certs_len);
@@ -547,20 +551,20 @@ static DWORD WINAPI dir_thread(void *arg) {
         char *eop = strchr(path, ' ');
         if (eop) *eop = 0;
         const char *body = NULL; size_t blen = 0; int status = 404;
-        if (!strcmp(path, "/tor/status-vote/current/consensus-microdesc")) {
+        if (!strcmp(path, TOR_DIR_CONSENSUS_MD)) {
             body = m->cons; blen = m->cons_len; status = 200;
-        } else if (!strcmp(path, "/tor/keys/all")) {
+        } else if (!strcmp(path, TOR_DIR_KEYS_ALL)) {
             body = m->keys_doc; blen = m->keys_len; status = 200;
-        } else if (!strncmp(path, "/tor/micro/d/", 13)) {
-            /* digestes em BASE64 sem padding, separados por '-' (formato real) */
-            const char *q = path + 13;
+        } else if (!strncmp(path, TOR_DIR_MICRO_PREFIX, sizeof TOR_DIR_MICRO_PREFIX - 1)) {
+            /* unpadded BASE64 digests, "-"-separated (dir-spec) */
+            const char *q = path + sizeof TOR_DIR_MICRO_PREFIX - 1;
             tm_buf bb; tm_buf_init(&bb);
             while (*q) {
                 const char *tok = q;
                 while (*q && *q != '-') q++;
                 size_t tl = (size_t)(q - tok);
                 if (*q == '-') q++;
-                if (tl >= 43 && tl <= 44) {
+                if (tl >= 43 && tl <= 44) {   /* b64 of one SHA-256 digest */
                     tm_buf dg; tm_buf_init(&dg);
                     if (tm_b64_dec(tok, tl, &dg) == 0 && dg.len == 32) {
                         for (int i = 0; i < MOCK_MAX_RELAYS; i++) {
@@ -574,6 +578,7 @@ static DWORD WINAPI dir_thread(void *arg) {
                 }
             }
             if (bb.len) {
+                /* single live body ptr for this thread: free the previous reply */
                 static char *dyn; free(dyn); dyn = (char*)bb.b; tm_buf_init(&bb);
                 body = dyn; blen = dyn ? strlen(dyn) : 0; status = blen ? 200 : 404;
             }
@@ -599,7 +604,7 @@ static DWORD WINAPI echo_thread(void *arg) {
         struct sockaddr_in sa; int sl = sizeof sa;
         SOCKET s = accept((SOCKET)m->echo_listen, (struct sockaddr*)&sa, &sl);
         if (s == INVALID_SOCKET) continue;
-        u_long nb = 0;   /* blocking p/ eco simples */
+        u_long nb = 0;   /* blocking mode for the simple echo */
         ioctlsocket(s, FIONBIO, &nb);
         char buf[8192];
         for (;;) {
@@ -650,13 +655,13 @@ tm_mocknet *tm_mocknet_start(const tm_mockcfg *cfg) {
     uint16_t dp = 0;
     m->dir_listen = tm_listen("127.0.0.1", 0, &dp);
     m->dir_port = dp;
-    /* echo */
+    /* stream echo target */
     m->echo_listen = (SOCKET)tm_listen("127.0.0.1", 0, &m->echo_port);
     for (int i = 0; i < m->n_relays; i++)
         m->relays[i].thread = CreateThread(NULL, 0, relay_thread, &m->relays[i], 0, NULL);
     m->dir_thread = CreateThread(NULL, 0, dir_thread, m, 0, NULL);
     m->echo_thread = CreateThread(NULL, 0, echo_thread, m, 0, NULL);
-    Sleep(50);
+    Sleep(50);   /* grace for thread startup */
     return m;
 }
 

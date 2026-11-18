@@ -86,7 +86,7 @@ int tm_conn_connect_poll(tm_conn *c) {
     struct timeval tv = {0, 0};
     int r = select(0, NULL, &w, NULL, &tv);
     if (r <= 0) {
-        /* ver erro pendente de qualquer forma */
+        /* check for a pending error anyway */
         int err = 0; socklen_t el = sizeof err;
         getsockopt((SOCKET)c->fd, SOL_SOCKET, SO_ERROR, (char*)&err, &el);
         if (!err) return 0;

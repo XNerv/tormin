@@ -1,12 +1,16 @@
-﻿#include <stdio.h>
+#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include "tormin/dirhttp.h"
 #include "tormin/net.h"
 #include "tormin/tls.h"
+#include "tormin/proto.h"
 #ifdef _WIN32
 #include <winsock2.h>
 #endif
+
+/* sentinel: body length unknown, read until the connection closes */
+#define HTTP_READ_UNTIL_EOF 0x7FFFFFFF
 
 static const tm_dir *g_ovr;
 static int g_novr;
@@ -33,11 +37,11 @@ static void http_headers(tm_buf *raw, size_t *hdr_end, int *content_len, int *st
     char proto[16] = {0};
     sscanf(h, "HTTP/%15s %d", proto, st);
     char *cl = strstr(h, "\r\nContent-Length:");
-    if (cl) *content_len = atoi(cl + 17);
+    if (cl) *content_len = atoi(cl + sizeof "\r\nContent-Length:" - 1);
     char *cc = strstr(h, "\r\nConnection:");
-    if (cc && strstr(cc, "close")) *content_len = 0x7FFFFFFF;
+    if (cc && strstr(cc, "close")) *content_len = HTTP_READ_UNTIL_EOF;
     if (*content_len < 0 && (assume_close_delimited || !strncmp(proto, "1.0", 3)))
-        *content_len = 0x7FFFFFFF;   /* HTTP/1.0 sem CL = ate EOF */
+        *content_len = HTTP_READ_UNTIL_EOF;  /* HTTP/1.0 w/o CL: read to EOF */
     free(h);
 }
 
@@ -52,7 +56,7 @@ int tm_http_get(const char *ip, uint16_t port, const char *path,
     }
     if (tm_conn_connect_poll(&c) < 0) { tm_sock_close(c.fd); return -1; }
 
-    char req[4096];   /* URLs de lote (microdesc b64×20) passam de 512 */
+    char req[4096];   /* batched microdesc URLs (20x43 b64 chars) beat 512 */
     /* Tor dirports are minimal: GET + Host */
     int rl = snprintf(req, sizeof req,
         "GET %s HTTP/1.0\r\nHost: %s:%u\r\n\r\n", path, ip, port);
@@ -63,7 +67,7 @@ int tm_http_get(const char *ip, uint16_t port, const char *path,
         int n = send((SOCKET)c.fd, req + sent, rl - sent, 0);
         if (n > 0) sent += n;
         else if (n < 0 && WSAGetLastError() != WSAEWOULDBLOCK) { tm_sock_close(c.fd); return -1; }
-        else tm_sock_pending_data(c.fd, 10);
+        else tm_sock_pending_data(c.fd, 10);   /* short spin; deadline rules */
     }
 
     tm_buf raw; tm_buf_init(&raw);
@@ -74,7 +78,7 @@ int tm_http_get(const char *ip, uint16_t port, const char *path,
         if (rdy < 0) break;
         if (rdy == 0) {
             if (!header_done) continue;
-            if (content_len >= 0 && content_len != 0x7FFFFFFF &&
+            if (content_len >= 0 && content_len != HTTP_READ_UNTIL_EOF &&
                 (int)(raw.len - hdr_end) >= content_len) break;
             if (eof) break;
             continue;
@@ -85,7 +89,7 @@ int tm_http_get(const char *ip, uint16_t port, const char *path,
         if (n == 0) { eof = 1; if (!header_done) break; }
         else tm_buf_put(&raw, tmp, (size_t)n);
         http_headers(&raw, &hdr_end, &content_len, &st, &header_done, 0);
-        if (header_done && (eof || (content_len != 0x7FFFFFFF && content_len >= 0 &&
+        if (header_done && (eof || (content_len != HTTP_READ_UNTIL_EOF && content_len >= 0 &&
                                     (int)(raw.len - hdr_end) >= content_len))) break;
     }
     tm_sock_close(c.fd);
@@ -139,7 +143,7 @@ int tm_https_get(const char *ip, uint16_t port, const char *path,
         if (r == TM_TLS_AGAIN) { tm_sock_pending_data(c.fd, 20); continue; }
         if (r < 0) eof = 1;
         http_headers(&raw, &hdr_end, &content_len, &st, &header_done, 1);
-        if (header_done && (eof || (content_len != 0x7FFFFFFF &&
+        if (header_done && (eof || (content_len != HTTP_READ_UNTIL_EOF &&
                                     (int)(raw.len - hdr_end) >= content_len))) break;
     }
     tm_tls_free(t); tm_tlsctx_free(ctx); tm_sock_close(c.fd);

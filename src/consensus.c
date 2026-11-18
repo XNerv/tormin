@@ -93,16 +93,17 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
     if (!(p = tm_find_line(doc, len, TOR_ND_VOTE_STATUS, &linelen))) return -1;
     if (strncmp(p, TOR_ND_VOTE_STATUS " consensus", sizeof(TOR_ND_VOTE_STATUS) + 9)) return -1;
     p = tm_find_line(doc, len, TOR_ND_CONSENSUS_METHOD, &linelen);
-    if (p) c->method = atoi(p + 17);
+    if (p) c->method = atoi(p + sizeof TOR_ND_CONSENSUS_METHOD);
     if ((p = tm_find_line(doc, len, TOR_ND_VALID_AFTER, &linelen)))
-        if (parse_netdoc_datetime(p + 12, &c->valid_after)) return -1;
+        if (parse_netdoc_datetime(p + sizeof TOR_ND_VALID_AFTER, &c->valid_after)) return -1;
     if ((p = tm_find_line(doc, len, TOR_ND_FRESH_UNTIL, &linelen)))
-        parse_netdoc_datetime(p + 12, &c->fresh_until);
+        parse_netdoc_datetime(p + sizeof TOR_ND_FRESH_UNTIL, &c->fresh_until);
     if ((p = tm_find_line(doc, len, TOR_ND_VALID_UNTIL, &linelen)))
-        if (parse_netdoc_datetime(p + 12, &c->valid_until)) return -1;
+        if (parse_netdoc_datetime(p + sizeof TOR_ND_VALID_UNTIL, &c->valid_until)) return -1;
     if (!(p = tm_find_line(doc, len, TOR_ND_KNOWN_FLAGS, &linelen))) return -1;
-    if (linelen < 12) return -1;      /* bare keyword -> no payload; avoid size_t underflow */
-    split_flags(c, p + 12, linelen - 12);
+    if (linelen < sizeof TOR_ND_KNOWN_FLAGS) return -1;  /* bare kw: no payload */
+    split_flags(c, p + sizeof TOR_ND_KNOWN_FLAGS,
+              linelen - sizeof TOR_ND_KNOWN_FLAGS);
     /* relays: walk the r/ lines */
     const char *q = doc, *end = doc + len;
     while (q < end) {
@@ -124,8 +125,8 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
                 strncpy(r->nick, name, sizeof r->nick - 1);
                 tm_buf d; tm_buf_init(&d);
                 tm_b64_dec(idb64, strlen(idb64), &d);
-                int okd = (d.len == 20);
-                if (okd) memcpy(r->digest, d.b, 20);
+                int okd = (d.len == TM_SHA1_LEN);
+                if (okd) memcpy(r->digest, d.b, TM_SHA1_LEN);
                 tm_buf_free(&d);
                 if (!okd) { c->n--; break; }
                 strncpy(r->address, ip, sizeof r->address - 1);
@@ -146,8 +147,9 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
             tm_cons_relay *r = cur_relay(c);
             const char *bw = (const char*)tm_memmem(q, ll, TOR_ND_BANDWIDTH, sizeof(TOR_ND_BANDWIDTH) - 1);
             if (r && bw) {
-                unsigned long long v = strtoull(bw + 10, NULL, 10);
-                const char *unit = bw + 10;
+                const char *val = bw + sizeof(TOR_ND_BANDWIDTH) - 1;  /* after "Bandwidth=" */
+                unsigned long long v = strtoull(val, NULL, 10);
+                const char *unit = val;
                 while (*unit && *unit >= '0' && *unit <= '9') unit++;
                 if (*unit == 'G') v *= 1000000; else if (*unit == 'M') v *= 1000;
                 r->bw = v;
@@ -159,22 +161,22 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
                 while (e < ll && q[e] != ' ' && q[e] != '\r') e++;
                 tm_buf d; tm_buf_init(&d);
                 tm_b64_dec(q + s, e - s, &d);
-                if (d.len == 32) memcpy(r->mdigest, d.b, 32);
-            else if (d.len == 20) { /* legacy sha1 m-line: unsupported */ }
+                if (d.len == TM_SHA256_LEN) memcpy(r->mdigest, d.b, TM_SHA256_LEN);
+                else if (d.len == TM_SHA1_LEN) { /* legacy sha1 m-line: unsupported */ }
                 tm_buf_free(&d);
             }
         } else if (ll >= 4 && q[0] == 'i' && q[1] == 'd' && q[2] == ' ' && q[3] == 'e') {
             /* id ed25519 b64 */
             tm_cons_relay *r = cur_relay(c);
             if (r) {
-                size_t s = 11, e = s;
+                size_t s = 11, e = s;   /* "id ed25519 " = 11-char prefix */
                 while (e < ll && q[e] != ' ' && q[e] != '\r' && q[e] != '\n') e++;
                 tm_buf d; tm_buf_init(&d);
                 tm_b64_dec(q + s, e - s, &d);
-                if (d.len == 32) { memcpy(r->ed_pub, d.b, 32); r->has_ed = 1; }
+                if (d.len == TM_ED_PUB_LEN) { memcpy(r->ed_pub, d.b, TM_ED_PUB_LEN); r->has_ed = 1; }
                 tm_buf_free(&d);
             }
-        } else if (ll >= 2 && q[0] == 'p' && q[1] == ' ' && ll > 9 && !strncmp(q, "p accept", 8) /* full-descriptor form */) {
+        } else if (ll >= 2 && q[0] == 'p' && q[1] == ' ' && ll > 9 && !strncmp(q, TOR_MD_P_ACCEPT, 8) /* full-descriptor form */) {
             tm_cons_relay *r = cur_relay(c);
             if (r) {
                 tm_port_range *prs; size_t np;
@@ -187,7 +189,7 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
                     free(prs);
                 }
             }
-        } else if (ll >= 2 && q[0] == 'p' && q[1] == ' ' && ll > 9 && !strncmp(q, "p reject", 8)) {
+        } else if (ll >= 2 && q[0] == 'p' && q[1] == ' ' && ll > 9 && !strncmp(q, TOR_MD_P_REJECT, 8)) {
             tm_cons_relay *r = cur_relay(c);
             if (r) {
                 tm_port_range *prs; size_t np;
@@ -199,24 +201,27 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
                     free(prs);
                 }
             }
-        } else if (ll >= 20 && q[0] == 'd' && !strncmp(q, TOR_ND_SIGNATURE, sizeof(TOR_ND_SIGNATURE) - 1)) {
+        } else if (ll >= sizeof TOR_ND_SIGNATURE && q[0] == 'd' &&
+                   !strncmp(q, TOR_ND_SIGNATURE, sizeof(TOR_ND_SIGNATURE) - 1)) {
             if (c->nsig < TOR_ND_SIGNATURES_MAX) {
             /* document hash: everything up to the FIRST occurrence of
                the keyword "directory-signature" plus one space */
                 if (c->signed_prefix_len == 0)
-                    c->signed_prefix_len = (size_t)(q - doc) + 19 + 1;
+                    c->signed_prefix_len = (size_t)(q - doc) + sizeof TOR_ND_SIGNATURE; /* kw + 1 space */
                 int sha256 = 0;
-                size_t t1 = 20, te = 20;
+                size_t t1 = sizeof TOR_ND_SIGNATURE, te = t1;  /* after kw+SP */
                 while (te < ll && q[te] != ' ') te++;
                 size_t s2;
-                if (te - t1 == 6 && !strncmp(q + t1, TOR_ND_ALG_SHA256, 6)) { sha256 = 1; s2 = te + 1; }
+                if (te - t1 == 6 && !strncmp(q + t1, TOR_ND_ALG_SHA256, sizeof(TOR_ND_ALG_SHA256) - 1)) {
+                    sha256 = 1; s2 = te + 1;
+                }
                 else s2 = t1;
                 size_t i = s2;
                 while (i < ll && q[i] != ' ' && q[i] != '\r') i++;
                 char hx[64] = {0};
-                size_t hlen = i - s2; if (hlen > 40) hlen = 40;
+                size_t hlen = i - s2; if (hlen > 40) hlen = 40;  /* 40-hex fp */
                 memcpy(hx, q + s2, hlen);
-                if (tm_hex_dec(hx, 40, c->sigs[c->nsig].identity, 20) != 20) {
+                if (tm_hex_dec(hx, 40, c->sigs[c->nsig].identity, TM_SHA1_LEN) != TM_SHA1_LEN) {
                     return -1;
                 }
                 s2 = ++i;
@@ -224,7 +229,7 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
                 memset(hx, 0, sizeof hx);
                 hlen = i - s2; if (hlen > 40) hlen = 40;
                 memcpy(hx, q + s2, hlen);
-                if (tm_hex_dec(hx, 40, c->sigs[c->nsig].signing, 20) != 20) return -1;
+                if (tm_hex_dec(hx, 40, c->sigs[c->nsig].signing, TM_SHA1_LEN) != TM_SHA1_LEN) return -1;
                 c->sigs[c->nsig].sha256 = sha256;
                 /* the SIGNATURE object lives on the following lines */
                 const char *cp = q + ll + 1;
@@ -233,8 +238,8 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
                 while (cp < end) {
                     const char *cnl = memchr(cp, '\n', (size_t)(end - cp));
                     size_t cl = cnl ? (size_t)(cnl - cp) : (size_t)(end - cp);
-                    if (cl >= 11 && !strncmp(cp, "-----BEGIN ", 11)) { seen = 1; cp += cl + 1; continue; }
-                    if (seen && cl >= 9 && !strncmp(cp, "-----END ", 9)) { cp += cl + 1; break; }
+                    if (cl >= 11 && !strncmp(cp, TOR_PEM_BEGIN " ", 11)) { seen = 1; cp += cl + 1; continue; }
+                    if (seen && cl >= 9 && !strncmp(cp, TOR_PEM_END " ", 9)) { cp += cl + 1; break; }
                     if (seen) tm_b64_dec(cp, cl, &sig);
                     cp += cl + 1;
                 }
@@ -252,6 +257,7 @@ static int consensus_parse_inner(tm_consensus *c, const char *doc, size_t len) {
     /* cache exit-policy 80/443 */
     for (size_t i = 0; i < c->n; i++) {
         tm_cons_relay *r = &c->r[i];
+        /* "exitsite" proxy policy: plain HTTP + HTTPS permitted */
         r->is_exitsit = tm_exit_allows(r, 80) && tm_exit_allows(r, 443);
     }
     return 0;
@@ -285,7 +291,7 @@ int tm_consensus_verify(tm_consensus *c, const tm_authkeys *keys) {
         if (ki < 0) continue;
         const tm_authkey *k = &keys->keys[ki];
         if (memcmp(k->sign_digest, c->sigs[i].signing, 20)) continue;
-        /* assinatura PKCS1 (sha1 ou sha256) sobre o prefixo assinado */
+        /* PKCS1 signature (sha1 or sha256) over the signed prefix */
         int ok = c->sigs[i].sha256
             ? tm_rsa_p1_sha256_verify(k->sign_der.b, k->sign_der.len,
                                        c->doc, c->signed_prefix_len,

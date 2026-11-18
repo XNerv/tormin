@@ -11,6 +11,7 @@
 #include <string.h>
 #include "tormin/cache.h"
 #include "tormin/util.h"
+#include "tormin/proto.h"
 
 static char g_dir[MAX_PATH * 2];
 
@@ -23,7 +24,7 @@ static void cache_dir(char *out, size_t cap) {
     else {
         char tmp[MAX_PATH] = {0};
         GetTempPathA(sizeof tmp, tmp);
-        snprintf(out, cap, "%stormin-cache", tmp);
+        snprintf(out, cap, "%s" TOR_CACHE_SUBDIR, tmp);
     }
     _mkdir(out);                       /* exists => error ignored */
 }
@@ -49,7 +50,7 @@ int tm_cache_get(const char *name, tm_buf *out) {
     cache_file(p, sizeof p, name);
     FILE *f = fopen(p, "rb");
     if (!f) return -1;
-    uint8_t b[8192];
+    uint8_t b[TOR_CACHE_CHUNK];
     size_t rd;
     while ((rd = fread(b, 1, sizeof b, f)) > 0)
         if (tm_buf_put(out, b, rd)) { fclose(f); return -1; }

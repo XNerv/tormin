@@ -7,6 +7,7 @@
 #include <openssl/evp.h>
 #include "tormin/mocknet.h"
 #include "tormin/crypto.h"
+#include "tormin/proto.h"
 #include "tormin/util.h"
 #include "mocknet_backend.h"
 
@@ -94,18 +95,21 @@ int mocknet_build_material(mocknet_material *mm, int n_relays) {
         tm_x25519_keygen(priv, r->onion_pub);
         memcpy(r->onion_priv, priv, 32);
         tm_rand(r->rsa_digest, 20);
-        r->orport = 0; /* preenchido pelo run */
+        r->orport = 0; /* filled in by mocknet_run */
     }
     return 0;
 }
 
-/* microdesc p/ relay i; devolve digest */
+/* microdescriptor for relay i; writes its digest out */
 size_t mocknet_microdesc(const mock_relay_keys *r, char *out, size_t cap, uint8_t digest[32]) {
     tm_buf b; tm_buf_init(&b);
     PUT(&b, "onion-key\n");        /* mandatory first item (spec) */
-    tm_buf_put(&b, "ntor-onion-key ", 15); b64_nopad(&b, r->onion_pub, 32);
-    tm_buf_put(&b, "\nid ed25519 ", 12); b64_nopad(&b, r->id_pub, 32);
-    tm_buf_put(&b, "\nid rsa1024 ", 12); b64_nopad(&b, r->rsa_digest, 20);
+    tm_buf_put(&b, TOR_MD_NTOR_ONION_KEY, sizeof TOR_MD_NTOR_ONION_KEY - 1);
+    b64_nopad(&b, r->onion_pub, 32);
+    tm_buf_put(&b, "\n" TOR_MD_ID_ED25519, sizeof("\n" TOR_MD_ID_ED25519) - 1);
+    b64_nopad(&b, r->id_pub, 32);
+    tm_buf_put(&b, "\n" TOR_MD_ID_RSA1024, sizeof("\n" TOR_MD_ID_RSA1024) - 1);
+    b64_nopad(&b, r->rsa_digest, 20);
     PUT(&b, "\np accept 1-65535\n");
     if (b.len + 1 > cap) { tm_buf_free(&b); return 0; }
     memcpy(out, b.b, b.len); out[b.len] = 0;
@@ -120,7 +124,9 @@ char *mocknet_consensus(const mocknet_material *mm, const size_t *md_len,
                         const uint8_t (*md_digest)[32], const uint16_t *ports,
                         size_t *out_len) {
     char t_after[20], t_fresh[20], t_until[20];
-    iso_time(t_after, -3600); iso_time(t_fresh, 3600); iso_time(t_until, 7200);
+    iso_time(t_after, -TOR_SECONDS_PER_HOUR);
+    iso_time(t_fresh, TOR_SECONDS_PER_HOUR);
+    iso_time(t_until, 2 * TOR_SECONDS_PER_HOUR);
     tm_buf c; tm_buf_init(&c);
     PUT(&c, "network-status-version 3 microdesc\n"
             "vote-status consensus\nconsensus-method 38\n");
@@ -153,19 +159,19 @@ char *mocknet_consensus(const mocknet_material *mm, const size_t *md_len,
                             : (i + 1 == mm->n ? "s Exit Fast Running Valid\n"
                                               : "s Fast Running Valid\n");
         tm_buf_put(&c, flags, strlen(flags));
-        tm_buf_put(&c, "p accept 80,443,1024-65535\nw Bandwidth=1000000\n", 47);
+        PUT(&c, "p accept 80,443,1024-65535\nw Bandwidth=1000000\n");
         tm_buf_put(&c, "m ", 2);
         b64_nopad(&c, md_digest[i], 32);
         tm_buf_put(&c, "\n", 1);
     }
     /* signed part = everything up to "directory-signature " (keyword + space;
        the literal token "sha256" stays OUT of the hash, per dir-spec) */
-    tm_buf_put(&c, "directory-signature ", 20);
+    PUT(&c, TOR_ND_SIGNATURE " ");
     {
         uint8_t sig[1024];
         uint8_t dig[32];
         size_t signed_len = c.len;
-        tm_buf_put(&c, "sha256 ", 7);
+        PUT(&c, TOR_ND_ALG_SHA256 " ");
         tm_sha256(c.b, signed_len, dig);
         int r = RSA_private_encrypt(32, dig, sig, mm->auth_sign, RSA_PKCS1_PADDING);
         if (r <= 0) { tm_buf_free(&c); return NULL; }
@@ -188,35 +194,35 @@ char *mocknet_consensus(const mocknet_material *mm, const size_t *md_len,
 char *mocknet_keys_all(const mocknet_material *mm, size_t *out_len) {
     tm_buf k; tm_buf_init(&k);
     char line[128];
-    tm_buf_put(&k, "dir-key-certificate-version 3\n", 30);
+    PUT(&k, TOR_ND_KEY_CERT_VERSION " 3\n");
     char *h = tm_hex_enc(mm->auth_id_fp, 20);
     snprintf(line, sizeof line, "fingerprint %s\n", h); free(h);
     tm_buf_put(&k, line, strlen(line));
     char iso[20];
-    iso_time(iso, -86400 * 30);
-    snprintf(line, sizeof line, "dir-key-published %s\n", iso);
+    iso_time(iso, -(24 * TOR_SECONDS_PER_HOUR) * 30);
+    snprintf(line, sizeof line, "dir-key-published %s\n", iso);   /* -30d */
     tm_buf_put(&k, line, strlen(line));
-    iso_time(iso, 86400 * 300);
-    snprintf(line, sizeof line, "dir-key-expires %s\n", iso);
+    iso_time(iso, (24 * TOR_SECONDS_PER_HOUR) * 300);
+    snprintf(line, sizeof line, TOR_ND_KEY_EXPIRES " %s\n", iso);   /* +300d */
     tm_buf_put(&k, line, strlen(line));
     uint8_t der[2048]; size_t l;
     l = rsa_pub_der(mm->auth_id, der, sizeof der);
     pem_obj(&k, "dir-identity-key", der, l);
     l = rsa_pub_der(mm->auth_sign, der, sizeof der);
     pem_obj(&k, "dir-signing-key", der, l);
-    /* crosscert: signing assina SHA1(DER identity) */
+    /* crosscert: the signing key signs SHA1(DER(identity)) */
     {
         uint8_t dig[20], sig[1024];
         l = rsa_pub_der(mm->auth_id, der, sizeof der);
         tm_sha1(der, l, dig);
         int r = RSA_private_encrypt(20, dig, sig, mm->auth_sign, RSA_PKCS1_PADDING);
-        tm_buf_put(&k, "dir-key-crosscert\n", 18);
+        PUT(&k, "dir-key-crosscert\n");
         sig_obj(&k, sig, (size_t)r, "ID SIGNATURE");
     }
     /* certification: the identity key signs from the start through the
        line "dir-key-certification" itself (netdoc canonical prefix) */
     {
-        tm_buf_put(&k, "dir-key-certification\n", 22);
+        PUT(&k, TOR_ND_KEY_CERTIFICATION "\n");
         uint8_t dig[20], sig[1024];
         tm_sha1(k.b, k.len, dig);
         int r = RSA_private_encrypt(20, dig, sig, mm->auth_id, RSA_PKCS1_PADDING);

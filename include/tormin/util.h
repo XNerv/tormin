@@ -18,15 +18,15 @@ int   tm_buf_put(tm_buf *x, const void *p, size_t n);
 int   tm_buf_putc(tm_buf *x, uint8_t c);
 int   tm_buf_put_be(tm_buf *x, uint64_t v, int nbytes);
 void  tm_buf_consume(tm_buf *x, size_t n);          /* drop n prefix bytes */
-int   tm_buf_get(tm_buf *x, void *p, size_t n);      /* consome; 0 se insuficiente */
+int   tm_buf_get(tm_buf *x, void *p, size_t n);      /* consumes; 0 if insufficient */
 int   tm_buf_get_be(tm_buf *x, uint64_t *v, int nbytes);
 
 /* codec */
 int   tm_hex_dec(const char *hex, size_t hexlen, uint8_t *out, size_t outcap);
 char *tm_hex_enc(const uint8_t *p, size_t n);        /* malloc, lowercase */
-int   tm_b64_dec(const char *s, size_t slen, tm_buf *out); /* aceita sem padding */
-char *tm_b64_enc(const uint8_t *p, size_t n);        /* sem padding, \n-incluso? NÃO: limpo */
-int   tm_b64_dec_wrapped(const char *s, size_t slen, tm_buf *out); /* linhas 64col */
+int   tm_b64_dec(const char *s, size_t slen, tm_buf *out); /* accepts input without padding */
+char *tm_b64_enc(const uint8_t *p, size_t n);        /* no padding, no trailing newline: clean */
+int   tm_b64_dec_wrapped(const char *s, size_t slen, tm_buf *out); /* 64-col lines */
 
 /* misc */
 /* constant-time equality: for keyed comparisons (SENDME digests, AUTH) */
@@ -44,7 +44,7 @@ extern int tm_log_level;
 /* netdoc line helpers */
 const char *tm_find_line(const char *doc, size_t doclen, const char *kw, size_t *linelen);
 
-/* splitting de portas "80,443,600-700" */
+/* port list parsing, e.g. "80,443,600-700" */
 typedef struct { uint16_t lo, hi; } tm_port_range;
 int tm_parse_portlist(const char *s, tm_port_range **out, size_t *nout);
 int tm_portlist_allows(const tm_port_range *r, size_t n, uint16_t port);

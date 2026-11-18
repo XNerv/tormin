@@ -100,9 +100,20 @@
 #define BUILD_MAX_ATTEMPTS       12 /* circuit-build retries per call */
 #define CANDIDATE_POOL          64  /* sampled candidates per role */
 #define CANDIDATE_PICK_TRIALS  400  /* weighted sampling give-up limit */
+#define CREATED2_WAIT_MS       25000 /* first-hop handshake ceiling */
+#define OPEN_STREAM_WAIT_MS    30000 /* CLI: BEGIN->CONNECTED ceiling */
+#define STREAM_WRITE_WAIT_MS   20000 /* CLI: DATA send window */
+#define STREAM_READ_WAIT_MS    25000 /* CLI: response read ceiling */
+#define CLI_DEFAULT_TIMEOUT_MS 120000 /* --timeout default */
+#define RESOLVE_WAIT_MS        20000 /* CLI: RESOLVE->RESOLVED ceiling */
 #define CONS_GROW_INIT        4096  /* relay-array growth block */
 #define TOR_VAR_CELL_BODY_MAX 65535u /* Length field width of variable cells */
-#define TOR_RELAY_DATA_MAX    (TOR_CELL_BODY_LEN - TOR_RELAY_HEADER_LEN)
+#define TOR_RELAY_DATA_MAX    (TOR_CELL_BODY_LEN - TOR_RELAY_HDR_LEN)
 #define TOR_SECONDS_PER_HOUR  3600
+
+/* cert-spec/cert-formats: ed25519 signature tail of every Tor certificate;
+ * TOR_CERT_MIN_DER is the smallest structurally possible certificate. */
+#define TOR_CERT_SIG_LEN 64
+#define TOR_CERT_MIN_DER 40
 
 #endif /* TORMIN_PROTO_H */

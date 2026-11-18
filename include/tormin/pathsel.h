@@ -10,11 +10,11 @@ typedef struct {
     tm_microdesc *md[3];
 } tm_path;
 
-    /* microdescriptors already fetched (aligned with cons->r by idx) */
+/* microdescriptors already fetched (aligned with cons->r by idx) */
 typedef struct { int idx; tm_microdesc md; } tm_mdx;
 
 /* choose guard/middle/exit by flags, exit port policy,
-   keys ntor presentes, sem repetir relay nem /16, ponderado por bandwidth */
+   present ntor keys, no relay or /16 reuse, weighted by bandwidth */
 int tm_path_pick(tm_consensus *cons, const tm_mdx *mds, int n_mds,
                  uint16_t want_port, tm_path *out);
 

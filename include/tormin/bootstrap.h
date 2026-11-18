@@ -14,7 +14,7 @@ typedef struct {
 } tm_bootstrap;
 
 /* override for integration tests (mock dir on localhost) — see dirhttp.h */
-int tm_boot_init(tm_bootstrap *b);            /* keys via fetch (ou override) */
+int tm_boot_init(tm_bootstrap *b);            /* keys via fetch (or override) */
 int tm_boot_load_consensus(tm_bootstrap *b, int timeout_ms, int *sigs_ok);
 /* fetch microdescriptors for the given relay indices (parallel arrays) */
 int tm_boot_fetch_mds(tm_bootstrap *b, const int *idx, int n, tm_microdesc *out);

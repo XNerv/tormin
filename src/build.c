@@ -24,8 +24,8 @@ static int open_channel(tm_client *c, const char *ip, uint16_t port, const uint8
     if (tm_conn_connect_nb(&cn, ip, port) < 0) return -1;
     int64_t t0 = tm_mono_ms();
     while (tm_conn_connect_poll(&cn) == 0) {
-if (tm_mono_ms() - t0 > 15000) { tm_sock_close(cn.fd); return -1; }
-tm_sock_pending_data(cn.fd, 20);
+if (tm_mono_ms() - t0 > CH_CONNECT_TIMEOUT_MS) { tm_sock_close(cn.fd); return -1; }
+tm_sock_pending_data(cn.fd, POLL_STEP_MS);
     }
     if (tm_conn_connect_poll(&cn) < 0) { tm_sock_close(cn.fd); return -1; }
     tm_tls *tls = tm_tls_new(c->tlsctx, cn.fd, 0, NULL);
@@ -34,7 +34,7 @@ tm_sock_pending_data(cn.fd, 20);
     if (!ch) { tm_tls_free(tls); tm_sock_close(cn.fd); return -1; }
     uint32_t ipbe = 0;
     if (!tm_ip4_parse(ip, &ipbe)) tm_chan_set_peer_ipv4(ch, ipbe);
-    while (tm_mono_ms() - t0 < 25000) {
+    while (tm_mono_ms() - t0 < CH_SETUP_TIMEOUT_MS) {
 int st = tm_chan_pump(ch);
 if (st == TM_CH_OPEN) { c->chan = ch; return 0; }
 if (st == TM_CH_ERR) { tm_chan_free(ch); return -1; }
@@ -57,10 +57,10 @@ tm_buf_free(&hd); return -1;
     tm_buf body; tm_buf_init(&body);
     /* link specifiers in spec-preferred order [00],[02],[03] —
      * tor-spec/create-created-cells.md#EXTEND */
-    tm_buf_putc(&body, 3);
+    tm_buf_putc(&body, 3);   /* N_LINK_SPECIFIERS */
     tm_buf_putc(&body, TOR_LS_IPV4); tm_buf_putc(&body, 6);
     uint32_t ipbe = 0; tm_ip4_parse(target->address, &ipbe);
-    tm_buf_put(&body, &ipbe, 4);
+    tm_buf_put(&body, &ipbe, 4);   /* raw octets: already network order */
     tm_buf_put_be(&body, target->orport, 2);
     tm_buf_putc(&body, TOR_LS_DIGEST); tm_buf_putc(&body, 20);
     tm_buf_put(&body, target->digest, 20);  /* r-line identity = SHA1(DER(rsa)) */
@@ -82,17 +82,17 @@ tm_buf_free(&hd); return -1;
     int early = 1;
     if (send_relay(c, TM_RELAY_EXTEND2, dest, 0, body.b, body.len, early)) { tm_buf_free(&body); return -1; }
     tm_buf_free(&body);
-    int wr = wait_pred(c, &c->ext2_done, 30000);
-    if (wr) { tm_log(TM_LOG_D, "ext dest=%d wait=%d em %lldms", dest, wr,
+    int wr = wait_pred(c, &c->ext2_done, EXTEND_WAIT_MS);
+    if (wr) { tm_log(TM_LOG_D, "ext dest=%d wait=%d in %lldms", dest, wr,
                      (long long)(tm_mono_ms()-ts0)); return -1; }
     /* EXTENDED2 body = HLEN(2)|HDATA */
     if (c->ext2_len < 2) return -1;
     size_t hl = (size_t)((c->ext2[0] << 8) | c->ext2[1]);
     if (c->ext2_len < 2 + hl) return -1;
-    uint8_t keys[92];
+    uint8_t keys[TM_NTOR_KEYS_LEN];
     int frc = use3 ? tm_ntor3_client_finish(&cs3, c->ext2 + 2, hl, keys)
      : tm_ntor_client_finish(&cs, c->ext2 + 2, hl, keys);
-    tm_log(TM_LOG_D, "EXTENDED2 dest=%d hl=%zu finish_rc=%d em %lldms", dest, hl,
+    tm_log(TM_LOG_D, "EXTENDED2 dest=%d hl=%zu finish_rc=%d in %lldms", dest, hl,
            frc, (long long)(tm_mono_ms()-ts0));
     if (frc) return -1;
     return tm_circuit_append_hop(c->circ, keys, tmd->rsa_id_digest);
@@ -100,7 +100,7 @@ tm_buf_free(&hd); return -1;
 
 int tm_client_build(tm_client *c, uint16_t want_port, int timeout_ms) {
     int64_t deadline = tm_mono_ms() + timeout_ms;
-    for (int attempt = 0; attempt < 12; attempt++) {
+    for (int attempt = 0; attempt < BUILD_MAX_ATTEMPTS; attempt++) {
 tm_cons_relay *sel[3] = {0,0,0};
 tm_microdesc md[3]; memset(md, 0, sizeof md);
 int fail = 0;
@@ -108,13 +108,13 @@ for (int role = 0; role < 3 && !fail; role++) {
     /* 64 weighted candidates per role (no mds) and ONE batched search
        per URL of b64 digests - avoids one connection per candidate
        under directory rate limiting */
-    int cand[64]; int nc = 0;
+    int cand[CANDIDATE_POOL]; int nc = 0;
     int banacc[3], nb2 = 0;
     for (int k = 0; k < 3; k++) if (sel[k]) banacc[nb2++] = (int)(sel[k] - c->boot->cons.r);
-    for (int g = 0; g < 400 && nc < 64; g++) {
-int all[67]; int nall = 0;
-for (int k = 0; k < nb2 && nall < 67; k++) all[nall++] = banacc[k];
-for (int k = 0; k < nc && nall < 67; k++) all[nall++] = cand[k];
+    for (int g = 0; g < CANDIDATE_PICK_TRIALS && nc < CANDIDATE_POOL; g++) {
+int all[CANDIDATE_POOL + 3]; int nall = 0;  /* bans + already sampled */
+for (int k = 0; k < nb2 && nall < CANDIDATE_POOL + 3; k++) all[nall++] = banacc[k];
+for (int k = 0; k < nc && nall < CANDIDATE_POOL + 3; k++) all[nall++] = cand[k];
 int p = tm_path_pick_one(&c->boot->cons, role, want_port, all, nall);
 if (p < 0) break;
 int dup = 0;
@@ -138,7 +138,7 @@ for (int t = 0; t < nc; t++) tm_microdesc_free(&ms[t]);
 free(ms);
 fail = 1; break;
     }
-    tm_log(TM_LOG_D, "role %d: %d candidatos, tc=%d ok", role, nc, tc);
+    tm_log(TM_LOG_D, "role %d: %d candidates, tc=%d ok", role, nc, tc);
     sel[role] = &c->boot->cons.r[cand[tc]];
     md[role] = ms[tc];
     for (int t = 0; t < nc; t++) if (t != tc) tm_microdesc_free(&ms[t]);
@@ -179,9 +179,9 @@ if (tm_chan_send_cell(c->chan, c->circid, TM_CMD_CREATE2, cb.b, cb.len)) {
 tm_buf_free(&cb);
 
     /* wait for CREATED2 */
-uint8_t keys[92]; int got = 0, bad = 0;
+uint8_t keys[TM_NTOR_KEYS_LEN]; int got = 0, bad = 0;
 int64_t t0 = tm_mono_ms();
-while (!got && !bad && tm_mono_ms() - t0 < 25000) {
+while (!got && !bad && tm_mono_ms() - t0 < CREATED2_WAIT_MS) {
     tm_chan_pump(c->chan);
     tm_cell cell;
     int r = tm_chan_next_cell(c->chan, &cell);
@@ -190,8 +190,9 @@ if ((cell.cmd == TM_CMD_RELAY || cell.cmd == TM_CMD_RELAY_EARLY) && !got) {
     uint8_t pl[TM_RELAY_BODY_LEN]; int fh = 0;
     if (tm_circuit_unwrap_back(c->circ, cell.body.b, TM_RELAY_BODY_LEN, &fh, pl) == 1) {
 uint8_t rc2; uint16_t s2; const uint8_t *dd; size_t dl2; int rec2;
+/* first-hop create failure: an unrecognized relay cell (creating-circuits) */
 if (tm_relay_decode(pl, sizeof pl, &rc2, &s2, &dd, &dl2, &rec2) == 0 &&
-    rc2 == 2 && !rec2) {
+    rc2 == TM_RELAY_DATA && !rec2) {
     tm_log(TM_LOG_D, "CREATE_FAILED hop1 reason=%d", dd[0]);
     bad = 1; break;
 }
@@ -203,25 +204,25 @@ if (cell.cmd == TM_CMD_CREATED2 && cell.circid == c->circid && cell.body.len >= 
     if (cell.body.len >= 2 + hl)
 frc = use3 ? tm_ntor3_client_finish(&cs3, cell.body.b + 2, hl, keys)
    : tm_ntor_client_finish(&cs, cell.body.b + 2, hl, keys);
-    tm_log(TM_LOG_D, "CREATED2 de %s: hl=%zu bodylen=%zu finish_rc=%d",
+    tm_log(TM_LOG_D, "CREATED2 from %s: hl=%zu bodylen=%zu finish_rc=%d",
    sel[0]->nick, hl, cell.body.len, frc);
     if (frc == 0) got = 1; else bad = 1;
-} else if (cell.cmd == TM_CMD_DESTROY) { tm_log(TM_LOG_D, "DESTROY de %s cid=%08x", sel[0]->nick, cell.circid); bad = 1; }
-else tm_log(TM_LOG_D, "cmd=%d cid=%08x durante espera CREATED2", cell.cmd, cell.circid);
+} else if (cell.cmd == TM_CMD_DESTROY) { tm_log(TM_LOG_D, "DESTROY from %s cid=%08x", sel[0]->nick, cell.circid); bad = 1; }
+        else tm_log(TM_LOG_D, "cell cmd=%d cid=%08x while awaiting CREATED2", cell.cmd, cell.circid);
 tm_cell_free(&cell);
     } else {
 if (tm_chan_pump(c->chan) == TM_CH_ERR) bad = 1;
 tm_sock_pending_data(tm_chan_fd(c->chan), 10);
     }
 }
-if (!got) { tm_log(TM_LOG_D, "CREATED2 ausente de %s", sel[0]->nick); tm_client_destroy_circuit(c); continue; }
+if (!got) { tm_log(TM_LOG_D, "CREATED2 missing from %s", sel[0]->nick); tm_client_destroy_circuit(c); continue; }
 if (tm_circuit_append_hop(c->circ, keys, c->md[0].rsa_id_digest)) {
     tm_client_destroy_circuit(c); continue;
 }
 c->up = 1;
 c->pack_window = c->deliv_window = TM_CIRC_WINDOW;   /* flow-control default */
 c->out_data = c->in_data = 0;
-memset(c->trig_fwd, 0, 20); memset(c->trig_bwd, 0, 20);
+memset(c->trig_fwd, 0, TM_SHA1_LEN); memset(c->trig_bwd, 0, TM_SHA1_LEN);
 if (extend_hop(c, 2, c->hops[1], &c->md[1])) {
     tm_log(TM_LOG_D, "extend to middle failed (%s)", c->hops[1]->nick);
     tm_client_destroy_circuit(c); continue;
@@ -230,7 +231,7 @@ if (extend_hop(c, 3, c->hops[2], &c->md[2])) {
     tm_log(TM_LOG_D, "extend to exit failed (%s)", c->hops[2]->nick);
     tm_client_destroy_circuit(c); continue;
 }
-tm_log(TM_LOG_N, "circuito: %s → %s → %s",
+tm_log(TM_LOG_N, "circuit: %s -> %s -> %s",
        c->hops[0]->nick, c->hops[1]->nick, c->hops[2]->nick);
 return 0;
     }

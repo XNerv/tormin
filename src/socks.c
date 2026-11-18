@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include "tormin/socks.h"
 #include "tormin/util.h"
+#include "tormin/proto.h"
 #ifdef _WIN32
 #include <winsock2.h>
 #endif
@@ -31,7 +32,7 @@ static int rdn(tm_conn *c, tm_buf *rx, void *p, size_t n, int timeout_ms) {
             tm_buf_consume(rx, n);
             return 0;
         }
-        if (tm_sock_pending_data(c->fd, 20) < 0) return -1;
+        if (tm_sock_pending_data(c->fd, POLL_STEP_MS) < 0) return -1;
         uint8_t tmp[4096];
         int r = recv((SOCKET)c->fd, (char*)tmp, sizeof tmp, 0);
         if (r > 0) tm_buf_put(rx, tmp, (size_t)r);
@@ -76,12 +77,12 @@ static int tm_socks_serve(tm_socks *s, tm_conn *cli, int timeout_ms, tm_buf *rxp
     int cmd = g[1];
     int atyp = g[3];
 
-    if (cmd == 0xF0 || cmd == 0xF1) {
+    if (cmd == TM_SOCKS_CMD_RESOLVE || cmd == TM_SOCKS_CMD_RESOLVE_PTR) {
         /* socks-extensions.md: F0 RESOLVE carries a DOMAIN name and answers
          * with BND.ADDR = IPv4; F1 RESOLVE_PTR carries an IPv4 and answers
          * with a domain name. Failures: rep 0x05 (host unreachable). */
         uint8_t fail[2] = {5, 0x05};
-        if (cmd == 0xF0) {
+        if (cmd == TM_SOCKS_CMD_RESOLVE) {
             if (atyp != 3) return -1;
             char host[256] = {0};
             uint8_t hl;
@@ -91,7 +92,7 @@ static int tm_socks_serve(tm_socks *s, tm_conn *cli, int timeout_ms, tm_buf *rxp
             host[hl] = 0;
             uint8_t ip4[4];
             if (tm_client_resolve(s->cl, host, ip4, 15000)) { wr(cli, fail, 2); return 0; }
-            uint8_t r8[8] = {5, 0, 0, 1, 0, 0, 0, 0};
+            uint8_t r8[8] = {5, 0, 0, 1, 0, 0, 0, 0};  /* VER|REP|RSV|ATYP4|ADDR */
             memcpy(r8 + 4, ip4, 4);
             return wr(cli, r8, 8);
         }
@@ -111,7 +112,9 @@ static int tm_socks_serve(tm_socks *s, tm_conn *cli, int timeout_ms, tm_buf *rxp
         rr[5 + nl] = 0; rr[5 + nl + 1] = 0;      /* BND.PORT = 0 */
         return wr(cli, rr, 5 + nl + 2);
     }
-    if (cmd != 1) { uint8_t f[2] = {5, 0x07}; wr(cli, f, 2); return 0; }
+    if (cmd != TM_SOCKS_CMD_CONNECT) {          /* 0x07: cmd not supported */
+        uint8_t f[2] = {5, 0x07}; wr(cli, f, 2); return 0;
+    }
 
     char host[256] = {0};
     uint16_t port = 0;
@@ -131,7 +134,7 @@ static int tm_socks_serve(tm_socks *s, tm_conn *cli, int timeout_ms, tm_buf *rxp
     }
     tm_stream *st = tm_stream_open(s->cl, host, port, 30000);
     if (!st) { uint8_t f[2] = {5, 0x05}; wr(cli, f, 2); return 0; }
-    uint8_t bound[10] = {5, 0, 0, 1, 0,0,0,0, 0,0};
+    uint8_t bound[10] = {5, 0, 0, 1, 0,0,0,0, 0,0};  /* VER|REP|RSV|ATYP|BNDADDR|BNDPORT */
     if (wr(cli, bound, 10)) { tm_stream_close(st); return -1; }
 
     /* socks-extensions.md: bytes that arrived with the CONNECT request are
@@ -152,7 +155,7 @@ static int tm_socks_serve(tm_socks *s, tm_conn *cli, int timeout_ms, tm_buf *rxp
             t0 = tm_mono_ms();
         }
         if (tm_stream_eof(st)) break;
-        int rdy = tm_sock_pending_data(cli->fd, 20);
+        int rdy = tm_sock_pending_data(cli->fd, POLL_STEP_MS);
         if (rdy > 0) {
             int r = recv((SOCKET)cli->fd, (char*)buf, sizeof buf, 0);
             if (r > 0) {
