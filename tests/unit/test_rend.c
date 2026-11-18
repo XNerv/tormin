@@ -1,4 +1,4 @@
-/* test_rend - v3 onion service PHASE A scenarios: the address encoding and its
+/* test_rend - v3 onion service PHASE A + PHASE B scenarios: the address encoding and its
    checksum/torsion rules, the time-period arithmetic, KEYBLIND blinding with
    its subcredential, the HSDir hash-ring selection and the cleartext descriptor
    layer. No network: every value is computed here or fed from a synthetic
@@ -18,6 +18,8 @@
 #include "tormin/crypto.h"
 #include "tormin/util.h"
 #include "tormin/cert.h"
+#include "tormin/ntor.h"
+#include "tormin/rend_e2e.h"
 #include "tormin/proto.h"
 
 /* The three example addresses published in
@@ -747,6 +749,130 @@ static void t_fetch_degrades(void) {
     tm_buf_free(&out);
 }
 
+static void t_inner(void) {
+    /* PHASE B: the layer-2 plaintext grammar
+     * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:353-480) plus the
+     * lenient "ports" line (not listed in the vendored page; flagged in the
+     * PHASE B report). Unknown lines are ignored (hsdesc-encrypt.md:513-516). */
+    uint8_t onionkey[32], enckey[32], ipt_sid[32], ed[32], link[1 + 2 + 6 + 2 + 32];
+    uint8_t der09[512];
+    tm_buf b, ls, plain, cert;
+    tm_hs_service svc;
+    size_t o = 0;
+    char *b64, *b64c;
+
+    SCENARIO("the layer-2 parser recovers intro points, keys and the lenient ports line");
+    GIVEN("a plaintext with one full introduction-point block and a ports line") {
+        memset(&svc, 0, sizeof svc);
+        tm_rand(onionkey, 32);
+        tm_rand(enckey, 32);
+        tm_rand(ipt_sid, 32);
+        tm_rand(ed, 32);
+        link[o++] = 2; /* NSPEC: IPv4 + ed25519 (rend-spec/overview.md:152-176) */
+        link[o++] = TOR_LS_IPV4;
+        link[o++] = 6;
+        link[o++] = 203;
+        link[o++] = 0;
+        link[o++] = 113;
+        link[o++] = 7;
+        link[o++] = (uint8_t)(9001 >> 8);
+        link[o++] = (uint8_t)(9001 & 0xff);
+        link[o++] = TOR_LS_ED25519;
+        link[o++] = 32;
+        memcpy(link + o, ed, 32);
+        o += 32;
+        /* the [09] auth-key certificate: subject = KP_hs_ipt_sid, signer =
+         * descriptor signing key (docs/torspec/spec/cert-spec.md:187) */
+        {
+            uint8_t sign_seed[32], sign_pub[32];
+            tm_ed25519_keygen(sign_seed, sign_pub);
+            tm_buf_init(&cert);
+            T_EQINT(tm_torcert_build(&cert, 0x09, TM_KEYTYPE_ED25519, ipt_sid, 0x7fffffffu, 1,
+                                     sign_pub, sign_seed, sign_pub),
+                    0);
+        }
+        tm_buf_init(&ls);
+        tm_buf_put(&ls, link, o);
+        b64 = tm_b64_enc(ls.b, ls.len);
+        b64c = tm_b64_enc(cert.b, cert.len);
+        tm_buf_free(&ls);
+        tm_buf_init(&b);
+        tm_buf_put(&b, onionkey, 32);
+        char *b64o = tm_b64_enc(b.b, b.len);
+        tm_buf_free(&b);
+        tm_buf_init(&b);
+        tm_buf_put(&b, enckey, 32);
+        char *b64e = tm_b64_enc(b.b, b.len);
+        tm_buf_free(&b);
+        tm_buf_init(&plain);
+        putstr(&plain, "create2-formats 2\n"); /* ignored item (:268-286) */
+        putstr(&plain, "ports 80,443,1024-1048\n");
+        putstr(&plain, "introduction-point ");
+        putstr(&plain, b64);
+        putstr(&plain, "\nonion-key ntor ");
+        putstr(&plain, b64o);
+        putstr(&plain, "\nauth-key\n-----BEGIN ED25519 CERT-----\n");
+        putstr(&plain, b64c);
+        putstr(&plain, "\n-----END ED25519 CERT-----\nenc-key ntor ");
+        putstr(&plain, b64e);
+        putstr(&plain, "\nenc-key-cert\n-----BEGIN ED25519 CERT-----\n");
+        putstr(&plain, b64c);
+        putstr(&plain, "\n-----END ED25519 CERT-----\nsingle-onion-service\n");
+        free(b64);
+        free(b64c);
+        free(b64o);
+        free(b64e);
+        tm_buf_free(&cert);
+        THEN("the intro point fields come back byte-exact and the ports list is live") {
+            T_EQINT(tm_hs_desc_parse_inner(plain.b, plain.len, &svc), TM_HS_OK);
+            T_EQINT(svc.n_intro, 1);
+            T_CHECK(svc.has_ports);
+            T_EQINT(svc.n_ports, 3);
+            T_EQINT(svc.intro[0].link_len, o);
+            T_EQBIN(svc.intro[0].link, link, o);
+            T_CHECK(svc.intro[0].has_ipv4);
+            T_EQINT(svc.intro[0].ipv4_port, 9001);
+            T_CHECK(svc.intro[0].has_ed);
+            T_EQBIN(svc.intro[0].ed, ed, 32);
+            T_CHECK(svc.intro[0].has_onion_key);
+            T_EQBIN(svc.intro[0].onion_key, onionkey, 32);
+            T_CHECK(svc.intro[0].has_enc_key);
+            T_EQBIN(svc.intro[0].enc_key, enckey, 32);
+            T_CHECK(svc.intro[0].has_auth_key);
+            T_EQBIN(svc.intro[0].auth_key, ipt_sid, 32);
+        }
+        AND("a garbage link-specifier base64 fails the parse, not the service") {
+            tm_hs_service bad;
+            memset(&bad, 0, sizeof bad);
+            T_EQINT(
+                tm_hs_desc_parse_inner((const uint8_t *)"introduction-point @@@\n", 24, &bad),
+                TM_HS_ERR);
+            tm_hs_service_free(&bad);
+        }
+        tm_hs_service_free(&svc);
+        tm_buf_free(&plain);
+    }
+}
+
+static void t_ports_allows(void) {
+    /* the ports list feeds tm_portlist_allows (util.h); ranges included */
+    tm_port_range *r = NULL;
+    size_t n = 0;
+    SCENARIO("the parsed ports list answers the stream-admission question");
+    GIVEN("the list 80,443,1024-1048") {
+        T_EQINT(tm_parse_portlist("80,443,1024-1048", &r, &n), 0);
+        T_EQINT(n, 3);
+        THEN("80, 443 and 1030 are allowed while 22 and 1049 are not") {
+            T_CHECK(tm_portlist_allows(r, n, 80));
+            T_CHECK(tm_portlist_allows(r, n, 443));
+            T_CHECK(tm_portlist_allows(r, n, 1030));
+            T_CHECK(!tm_portlist_allows(r, n, 22));
+            T_CHECK(!tm_portlist_allows(r, n, 1049));
+        }
+        free(r);
+    }
+}
+
 static void tm_tests_run(void) {
     t_address();
     t_period();
@@ -754,6 +880,8 @@ static void tm_tests_run(void) {
     t_url();
     t_hsdirs();
     t_desc();
+    t_inner();
+    t_ports_allows();
     t_fetch_degrades();
 }
 

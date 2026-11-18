@@ -51,6 +51,15 @@ int tm_mac_sha3(const uint8_t *key, size_t klen, const void *m, size_t n, uint8_
 typedef struct tm_aes tm_aes;
 int tm_aes_ctr_oneshot(const uint8_t key[32], uint8_t *out, const uint8_t *in, size_t n);
 tm_aes *tm_aes_ctr_new(const uint8_t key[16]);
+/* AES-256-CTR rolling stream, zero initial IV: the onion-service end-to-end
+ * Kf/Kb ciphers (rend-spec/overview.md:86-87,117 instantiate STREAM with
+ * AES256-CTR; rendezvous-protocol.md:100-107 expands Kf/Kb to 32 bytes). */
+tm_aes *tm_aes256_ctr_new(const uint8_t key[32]);
+/* AES-256-CTR one-shot with an explicit initial counter block: the descriptor
+ * envelope STREAM(SECRET_IV,SECRET_KEY)
+ * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:560). */
+int tm_aes256_ctr_iv(const uint8_t key[32], const uint8_t iv[16], uint8_t *out,
+                     const uint8_t *in, size_t n);
 int tm_aes128_ctr_cell(const uint8_t key16[16], const uint8_t *in, uint8_t *out, size_t n);
 int tm_aes_ctr_crypt(tm_aes *a, const uint8_t *in, size_t n, uint8_t *out);
 void tm_aes_ctr_free(tm_aes *a);

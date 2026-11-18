@@ -10,7 +10,7 @@ $fail = 0
 & (Join-Path $root 'scripts\build.cmd')
 if ($LASTEXITCODE) { Write-Host 'BUILD FAILED'; exit 1 }
 Push-Location (Join-Path $root 'build')
-$ctest = 'C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\ctest.exe'
+$ctest = 'C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\ctest.exe'-j 8 
 & $ctest -L unit 2>&1 | Out-Null
 if ($LASTEXITCODE) { Write-Host 'UNIT FAILED'; $fail = 1 }
 & $ctest -L integ 2>&1 | Out-Null

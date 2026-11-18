@@ -152,13 +152,17 @@ int tm_microdesc_fetch(const uint8_t (*digests)[32], int n, tm_microdesc *out, i
     }
     int done = 0;
     while (done < nm) {
-        /* keep the URL short: at most 20 digests per GET (spec cap: 92;
-         * docs/torspec/spec/dir-spec/directory-cache-operation.md#download-md-from-auth) */
-        int batch = nm - done < 20 ? nm - done : 20;
+        /* keep the URL short: the spec cap is 92 digests per URL
+         * (docs/torspec/spec/dir-spec/directory-cache-operation.md:246-251);
+         * 64 balances server URL limits against round trips
+         * (docs/torspec/spec/dir-spec/general-use-http-urls.md#micro) */
+        int batch = nm - done < 64 ? nm - done : 64;
         char url[64 * 44 + 32];
-        uint8_t bd[20][32];
+        uint8_t bd[64][32];
         for (int i = 0; i < batch; i++)
             memcpy(bd[i], digests[miss[done + i]], 32);
+        /* response bodies grow with the batch: the parse loop below finds
+         * each document by its own digest, so order and count stay generic */
         /* docs/torspec/spec/dir-spec/general-use-http-urls.md:
          * we emit them in ascending order: servers MUST accept any
          * order (docs/torspec/spec/dir-spec/general-use-http-urls.md), and a

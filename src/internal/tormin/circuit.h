@@ -39,6 +39,23 @@ int tm_circuit_wrap(tm_circuit *c, int dest_hop /*1-based*/, uint8_t cmd, uint16
 int tm_circuit_unwrap_back(tm_circuit *c, const uint8_t *body, size_t len, int *from_hop,
                            uint8_t *plain_out /*509*/);
 
+/* Cells whose destination lives beyond the last hop (the onion service on a
+ * joined rendezvous circuit): stamp nothing, apply Kf_n..Kf_1 to a body the
+ * caller already sealed end-to-end
+ * (docs/torspec/spec/rend-spec/rendezvous-protocol.md:111-117). body: 509. */
+int tm_circuit_layer_forward(tm_circuit *c, uint8_t *body509);
+/* The same idea inbound: peel Kb_1..Kb_N into plain_out with no digest
+ * recognition; the caller then opens the end-to-end layer. */
+int tm_circuit_strip_back(tm_circuit *c, const uint8_t *body, uint8_t *plain_out);
+/* tm_circuit_unwrap_back, but the fully stripped body is always written to
+ * plain_out even when no hop recognizes it: cells sealed beyond the last hop
+ * (the service on a joined circuit) must reach the end-to-end layer after the
+ * circuit streams have advanced (docs/torspec/spec/rend-spec/
+ * rendezvous-protocol.md:114-116). Returns 1 recognized (from_hop set),
+ * 0 stripped-but-unrecognized, -1 error. */
+int tm_circuit_unwrap_back_ex(tm_circuit *c, const uint8_t *body, size_t len, int *from_hop,
+                              uint8_t *plain_out);
+
 /* ---- relay side (mock/integration) ----
    One layer: the handshake keys with the client (the keys[92] blob of ntor_server_handle).
    Encapsulates downstream circuits via ->down. */

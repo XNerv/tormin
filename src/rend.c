@@ -73,6 +73,9 @@ static int ge_is_identity(tm_curve *cv, const tm_ge *g, int *out);
 static int hs_checksum(const uint8_t pubkey32[32], uint8_t out2[2]);
 static int hs_payload_verify(const uint8_t raw[35], uint8_t pubkey32[32]);
 static int hs_desc_served_ok(const tm_buf *body, const uint8_t blinded[32]);
+static int hsdirs_rank(const tm_consensus *c, uint64_t period, const uint8_t blinded[32],
+                       const uint8_t *sr32, int anon, const uint8_t (*eds)[32],
+                       tm_hs_hsdirs *out);
 static int pem_object(const uint8_t *doc, size_t len, const uint8_t *from, const char *label,
                       const uint8_t **out_raw, size_t *out_len);
 static const uint8_t *line_arg(const uint8_t *line, size_t llen, size_t skip, size_t *alen);
@@ -611,8 +614,33 @@ int tm_hs_hsdir_srv(const tm_consensus *c, const uint8_t **out, const uint8_t **
 
 int tm_hs_hsdirs_fetch(const tm_consensus *c, uint64_t period, const uint8_t blinded[32],
                        const uint8_t *sr32, tm_hs_hsdirs *out) {
+    return hsdirs_rank(c, period, blinded, sr32, 0, NULL, out);
+}
+
+int tm_hs_hsdirs_fetch_anon(const tm_consensus *c, uint64_t period, const uint8_t blinded[32],
+                            const uint8_t *sr32, tm_hs_hsdirs *out) {
+    return hsdirs_rank(c, period, blinded, sr32, 1, NULL, out);
+}
+
+int tm_hs_hsdirs_fetch_anon_ed(const tm_consensus *c, uint64_t period,
+                               const uint8_t blinded[32], const uint8_t *sr32,
+                               const uint8_t (*eds)[32], tm_hs_hsdirs *out) {
+    return hsdirs_rank(c, period, blinded, sr32, 1, eds, out);
+}
+
+static int hsdirs_rank(const tm_consensus *c, uint64_t period, const uint8_t blinded[32],
+                       const uint8_t *sr32, int anon, const uint8_t (*eds)[32],
+                       tm_hs_hsdirs *out) {
     int rc = TM_HS_ERR, n = 0, chosen = 0;
     hs_node *nodes = NULL;
+    /* eds[i] gives the ed25519 identity of consensus relay i, or all zeros
+     * when unknown. A consensus at method 38 may carry no id ed25519 lines
+     * (docs/torspec/spec/dir-spec/converting-to-ed25519.md; the identity then
+     * reaches the client only inside the microdescriptor
+     * docs/torspec/spec/dir-spec/computing-microdescriptors.md:312-325), and
+     * the client-side engine supplies the table from fetched microdescriptors.
+     * eds == NULL keeps the historical rule: the consensus's own has_ed. */
+    (void)eds;
     uint8_t srv[32], pl[8], pn[8];
     tm_buf b;
     tm_buf_init(&b);
@@ -651,19 +679,35 @@ int tm_hs_hsdirs_fetch(const tm_consensus *c, uint64_t period, const uint8_t bli
          * consensus whose pr lines say nothing (hsdir_proto 0) is taken at the
          * flag's word. */
         if (c->r[i].hsdir_proto && c->r[i].hsdir_proto < 2) continue;
-        if (!c->r[i].has_ed) continue;
-        b.len = 0;
-        /* hs_relay_index(node) = SHA3_256("node-idx" | node_identity |
-         * shared_random_value | INT_8(period_num) | INT_8(period_length))
-         * (docs/torspec/spec/rend-spec/deriving-keys.md:169-174) */
-        tm_buf_put(&b, "node-idx", sizeof "node-idx" - 1);
-        tm_buf_put(&b, c->r[i].ed_pub, 32);
-        tm_buf_put(&b, srv, 32);
-        tm_buf_put(&b, pn, 8);
-        tm_buf_put(&b, pl, 8);
-        if (sha3_blob(b.b, b.len, nodes[n].idx)) goto done;
-        nodes[n].relay = (int)i;
-        n++;
+        {
+            /* node_identity for the ring: from the eds table when given
+             * (microdescriptor-supplied), else the consensus id line itself
+             * (deriving-keys.md:177: "node_identity is the ed25519 identity
+             * key") */
+            const uint8_t *node_id = eds ? eds[i] : c->r[i].ed_pub;
+            int known = 1;
+            if (eds) {
+                uint8_t acc = 0;
+                for (int k = 0; k < 32; k++)
+                    acc |= node_id[k];
+                known = acc != 0;
+            } else {
+                known = c->r[i].has_ed;
+            }
+            if (!known) continue; /* cannot place the relay on the ring */
+            b.len = 0;
+            /* hs_relay_index(node) = SHA3_256("node-idx" | node_identity |
+             * shared_random_value | INT_8(period_num) | INT_8(period_length))
+             * (docs/torspec/spec/rend-spec/deriving-keys.md:169-174) */
+            tm_buf_put(&b, "node-idx", sizeof "node-idx" - 1);
+            tm_buf_put(&b, node_id, 32);
+            tm_buf_put(&b, srv, 32);
+            tm_buf_put(&b, pn, 8);
+            tm_buf_put(&b, pl, 8);
+            if (sha3_blob(b.b, b.len, nodes[n].idx)) goto done;
+            nodes[n].relay = (int)i;
+            n++;
+        }
     }
     if (!n) {
         rc = TM_HS_OK; /* no HSDir relays at all: the caller reports failure */
@@ -708,17 +752,39 @@ int tm_hs_hsdirs_fetch(const tm_consensus *c, uint64_t period, const uint8_t bli
      * the remaining HSDir-flagged relays in ring order
      * (docs/torspec/spec/rend-spec/deriving-keys.md:196-246). Only relays that
      * publish a directory port can answer a plain-HTTP directory request at all
-     * (consensus-formats.md item:r: "DirPort ... or 0 for 'none'"); asking
-     * through a circuit's BEGIN_DIR instead is PHASE B work. */
+     * (consensus-formats.md item:r: "DirPort ... or 0 for 'none'"); over the
+     * anonymous BEGIN_DIR route (anon != 0) every HSDir answers, DirPort or
+     * not (docs/torspec/spec/tor-spec/opening-streams.md#opening-a-directory-stream,
+     * PHASE B). */
     for (int i = 0; i < n && chosen < TM_HS_HSDIRS_MAX; i++) {
         int dup = 0;
-        if (!c->r[nodes[i].relay].dirport) continue;
+        if (!anon && !c->r[nodes[i].relay].dirport) continue;
         for (int s = 0; s < chosen; s++)
             if (out->idx[s] == nodes[i].relay) dup = 1;
         if (dup) continue;
         out->idx[chosen] = nodes[i].relay;
         out->replica[chosen] = 0;
         chosen++;
+    }
+    if (eds) {
+        /* relays whose identity no microdescriptor was available for: keep
+         * them in the anonymous fallback sweep, unranked (they may still hold
+         * a copy; a 404 costs one one-hop circuit) */
+        for (size_t i = 0; i < c->n && chosen < TM_HS_HSDIRS_MAX; i++) {
+            uint8_t acc = 0;
+            int dup = 0;
+            if (!tm_cons_flag((tm_consensus *)c, &c->r[i], "HSDir")) continue;
+            if (c->r[i].hsdir_proto && c->r[i].hsdir_proto < 2) continue;
+            for (int k = 0; k < 32; k++)
+                acc |= eds[i][k];
+            if (acc) continue; /* already in the ranked pool */
+            for (int s2 = 0; s2 < chosen; s2++)
+                if (out->idx[s2] == (int)i) dup = 1;
+            if (dup) continue;
+            out->idx[chosen] = (int)i;
+            out->replica[chosen] = 0;
+            chosen++;
+        }
     }
     out->n = chosen;
     rc = TM_HS_OK;
@@ -820,6 +886,47 @@ int tm_hs_fetch(const char *onion_address, tm_bootstrap *boot, tm_buf *out_desc,
         }
     }
     return TM_HS_ERR;
+}
+
+int tm_hs_fetch_phase(tm_bootstrap *boot, const char *onion_address, int phase,
+                      uint64_t *period_out, uint8_t blinded[32], uint8_t subcred[32],
+                      tm_hs_hsdirs *out) {
+    return tm_hs_fetch_phase_ed(boot, onion_address, phase, period_out, blinded, subcred, NULL,
+                                out);
+}
+
+int tm_hs_fetch_phase_ed(tm_bootstrap *boot, const char *onion_address, int phase,
+                         uint64_t *period_out, uint8_t blinded[32], uint8_t subcred[32],
+                         const uint8_t (*eds)[32], tm_hs_hsdirs *out) {
+    /* One [CLIENTFETCH]/[OVERLAPPING-DESCS] phase of the fetch plan, in the
+     * same order tm_hs_fetch uses for the HTTP path
+     * (docs/torspec/spec/rend-spec/deriving-keys.md:108-123,236-246):
+     * phase 0 = current period + current SRV, phase 1 = current period +
+     * neighbour SRV (when one exists), phase 2 = previous period, phase 3 =
+     * next period. Time values come from the consensus, never the clock
+     * (deriving-keys.md:132-134). Candidates keep the [WHERE-HSDESC] ring
+     * ranking but with the DirPort filter lifted: every fetch here goes over
+     * a BEGIN_DIR circuit (deriving-keys.md:434-435, PHASE B). */
+    uint8_t pub[32];
+    const uint8_t *srp = NULL, *sralt = NULL;
+    const uint8_t *sr;
+    uint64_t tp, per;
+    int br;
+    if (!boot || !onion_address || !blinded || !subcred || !out) return TM_HS_ERR;
+    if (phase < 0 || phase > 3) return TM_HS_ERR;
+    if (tm_hs32_decode(onion_address, pub) != TM_HS_OK) return TM_HS_ERR;
+    if (!boot->loaded || boot->cons.n == 0) return TM_HS_ERR;
+    tp = tm_hs_period_of_time(boot->cons.valid_after, TM_HS_PERIOD_MINUTES);
+    if (tm_hs_hsdir_srv(&boot->cons, &srp, &sralt) != TM_HS_OK) return TM_HS_ERR;
+    sr = (phase == 1 && sralt) ? sralt : srp;
+    per = (phase == 0 || phase == 1) ? tp : (phase == 2 ? (tp ? tp - 1 : 0) : tp + 1);
+    if (phase == 2 && tp == 0) return TM_HS_ERR; /* nothing before the first period */
+    br = tm_hs_blind_len(pub, per, TM_HS_PERIOD_MINUTES, blinded, subcred);
+    if (br != TM_HS_OK) return br;
+    if (tm_hs_hsdirs_fetch_anon_ed(&boot->cons, per, blinded, sr, eds, out) != TM_HS_OK)
+        return TM_HS_ERR;
+    if (period_out) *period_out = per;
+    return TM_HS_OK;
 }
 
 /* --- outer descriptor ([DESC-OUTER]) -------------------------------------- */

@@ -159,6 +159,20 @@ int tm_hs_hsdir_srv(const tm_consensus *c, const uint8_t **out, const uint8_t **
  * the SR-less disaster value. TM_HS_OK (with out->n possibly 0) / TM_HS_ERR. */
 int tm_hs_hsdirs_fetch(const tm_consensus *c, uint64_t period, const uint8_t blinded[32],
                        const uint8_t *sr32, tm_hs_hsdirs *out);
+/* Same [WHERE-HSDESC] ranking but with the fallback set UNfiltered by
+ * DirPort: on the anonymous BEGIN_DIR route every HSDir answers
+ * (docs/torspec/spec/tor-spec/opening-streams.md#opening-a-directory-stream;
+ * PHASE B). */
+int tm_hs_hsdirs_fetch_anon(const tm_consensus *c, uint64_t period, const uint8_t blinded[32],
+                            const uint8_t *sr32, tm_hs_hsdirs *out);
+/* One fetch phase of the [CLIENTFETCH] plan (see tm_hs_fetch): phase 0 is
+ * the current period with the paired SRV, 1 the same period with the other
+ * SRV, 2 the previous period, 3 the next. Outputs the blinded key,
+ * subcredential and ranked candidate set for that phase.
+ * TM_HS_OK / TM_HS_ERR / TM_HS_ERR_NOBLIND. */
+int tm_hs_fetch_phase(tm_bootstrap *boot, const char *onion_address, int phase,
+                      uint64_t *period_out, uint8_t blinded[32], uint8_t subcred[32],
+                      tm_hs_hsdirs *out);
 
 /* --- descriptor fetch -------------------------------------------------- */
 /* [urls]: GET /tor/hs/3/<z>, z = base64(blinded public key), no ".z" suffix

@@ -185,6 +185,33 @@ int tm_aes128_ctr_cell(const uint8_t key16[16], const uint8_t *in, uint8_t *out,
     EVP_CIPHER_CTX_free(c);
     return rc;
 }
+tm_aes *tm_aes256_ctr_new(const uint8_t key[32]) {
+    /* zero IV; the ctx keeps counting across calls, like tm_aes_ctr_new
+     * (rend-spec/overview.md:117, rendezvous-protocol.md:110-117) */
+    tm_aes *a = tm_calloc(sizeof *a);
+    if (!a) return NULL;
+    a->c = EVP_CIPHER_CTX_new();
+    static const uint8_t iv[16] = {0};
+    if (!a->c || EVP_EncryptInit_ex(a->c, EVP_aes_256_ctr(), NULL, key, iv) != 1) {
+        tm_aes_ctr_free(a);
+        return NULL;
+    }
+    return a;
+}
+
+int tm_aes256_ctr_iv(const uint8_t key[32], const uint8_t iv[16], uint8_t *out,
+                     const uint8_t *in, size_t n) {
+    /* STREAM(iv, k) XOR of [HS-DESC-ENCRYPTION-KEYS], hsdesc-encrypt.md:560 */
+    EVP_CIPHER_CTX *cx = EVP_CIPHER_CTX_new();
+    int l = 0, l2 = 0, rc = -1;
+    if (cx && EVP_EncryptInit_ex(cx, EVP_aes_256_ctr(), NULL, key, iv) == 1 &&
+        EVP_EncryptUpdate(cx, out, &l, in, (int)n) == 1 &&
+        EVP_EncryptFinal_ex(cx, out + l, &l2) == 1 && l2 == 0 && (size_t)l == n)
+        rc = 0;
+    EVP_CIPHER_CTX_free(cx);
+    return rc;
+}
+
 int tm_aes_ctr_crypt(tm_aes *a, const uint8_t *in, size_t n, uint8_t *out) {
     int ol = 0;
     if (EVP_EncryptUpdate(a->c, out, &ol, in, (int)n) != 1 || (size_t)ol != n) return -1;

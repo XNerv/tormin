@@ -15,6 +15,7 @@
 #include "tormin/client.h"
 #include "tormin/bootstrap.h"
 #include "tormin/socks.h"
+#include "tormin/rend_client.h"
 #include "tormin/net.h"
 #include "tormin/util.h"
 #include "tormin/proto.h"
@@ -50,6 +51,15 @@ static void fail(tormin *t, const char *msg) {
     if (!t) return;
     strncpy(t->err, msg, sizeof t->err - 1);
     t->err[sizeof t->err - 1] = 0;
+}
+
+/* bridge for src/app/onion.c: the bootstrap state and the error setter */
+tm_bootstrap *tormin_boot_ref(tormin *t) {
+    return t ? &t->boot : NULL;
+}
+
+void tormin_fail(tormin *t, const char *msg) {
+    fail(t, msg);
 }
 
 const char *tormin_last_error(const tormin *t) {
@@ -125,7 +135,9 @@ int tormin_stream_write(tormin_stream *s, const void *data, int len, int *writte
                         int timeout_ms) {
     if (!s || len < 0) return -1;
     size_t n = 0;
-    int rc = tm_stream_write((tm_stream *)s, data, (size_t)len, &n, timeout_ms);
+    int rc = tm_hsstream_is(s)
+                 ? tm_hsstream_write((tm_hsstream *)s, data, (size_t)len, &n, timeout_ms)
+                 : tm_stream_write((tm_stream *)s, data, (size_t)len, &n, timeout_ms);
     if (written) *written = (int)n;
     return rc;
 }
@@ -133,13 +145,19 @@ int tormin_stream_write(tormin_stream *s, const void *data, int len, int *writte
 int tormin_stream_read(tormin_stream *s, void *buf, int cap, int *n, int timeout_ms) {
     if (!s || cap < 0) return -1;
     size_t got = 0;
-    int rc = tm_stream_read((tm_stream *)s, buf, (size_t)cap, &got, timeout_ms);
+    int rc = tm_hsstream_is(s)
+                 ? tm_hsstream_read((tm_hsstream *)s, buf, (size_t)cap, &got, timeout_ms)
+                 : tm_stream_read((tm_stream *)s, buf, (size_t)cap, &got, timeout_ms);
     if (n) *n = (int)got;
     return rc;
 }
 
 void tormin_stream_close(tormin_stream *s) {
-    if (s) tm_stream_close((tm_stream *)s);
+    if (!s) return;
+    if (tm_hsstream_is(s))
+        tm_hsstream_close((tm_hsstream *)s);
+    else
+        tm_stream_close((tm_stream *)s);
 }
 
 int tormin_resolve(tormin *t, const char *host, char *out, int out_cap, int timeout_ms) {

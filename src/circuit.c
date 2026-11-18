@@ -206,6 +206,53 @@ int tm_circuit_unwrap_back(tm_circuit *c, const uint8_t *body, size_t len, int *
     return 0; /* unrecognized */
 }
 
+int tm_circuit_unwrap_back_ex(tm_circuit *c, const uint8_t *body, size_t len, int *from_hop,
+                              uint8_t *plain_out) {
+    if (len != TM_RELAY_BODY_LEN) return -1;
+    uint8_t work[TM_RELAY_BODY_LEN];
+    memcpy(work, body, len);
+    *from_hop = 0;
+    for (int i = 1; i <= c->n; i++) {
+        if (tm_aes_ctr_crypt(c->hops[i - 1].b_s, work, TM_RELAY_BODY_LEN, work)) return -1;
+        int recognized;
+        uint8_t cmd;
+        uint16_t sid;
+        const uint8_t *d;
+        size_t dl;
+        if (tm_relay_decode(work, TM_RELAY_BODY_LEN, &cmd, &sid, &d, &dl, &recognized) == 0 &&
+            !recognized) {
+            int ok = check_digest(&c->hops[i - 1].d_recv, work);
+            if (ok) {
+                memcpy(plain_out, work, TM_RELAY_BODY_LEN);
+                *from_hop = i;
+                return 1;
+            }
+        }
+    }
+    memcpy(plain_out, work, TM_RELAY_BODY_LEN);
+    return 0; /* stripped; the end-to-end layer, if any, is the caller's */
+}
+
+int tm_circuit_layer_forward(tm_circuit *c, uint8_t *body509) {
+    /* all circuit layers, no digest stamp: the destination is beyond the
+     * last hop (rend-spec/rendezvous-protocol.md:111-113 "then with all of
+     * the keys for the ORs in Alice's side of the circuit") */
+    for (int i = c->n; i >= 1; i--)
+        if (tm_aes_ctr_crypt(c->hops[i - 1].f_s, body509, TM_RELAY_BODY_LEN, body509))
+            return -1;
+    return 0;
+}
+
+int tm_circuit_strip_back(tm_circuit *c, const uint8_t *body, uint8_t *plain_out) {
+    /* peel Kb_1..Kb_N without recognition (rendezvous-protocol.md:114-116:
+     * the circuit-side decryption comes first, the end-to-end Kb follows) */
+    memcpy(plain_out, body, TM_RELAY_BODY_LEN);
+    for (int i = 1; i <= c->n; i++)
+        if (tm_aes_ctr_crypt(c->hops[i - 1].b_s, plain_out, TM_RELAY_BODY_LEN, plain_out))
+            return -1;
+    return 0;
+}
+
 /* ---------- relay side ---------- */
 
 int tm_circuit_relay_recv_fwd(tm_circuit *c, uint8_t *body, size_t len, uint8_t *plain_out,

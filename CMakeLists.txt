@@ -46,7 +46,7 @@ foreach(t ${UNIT_TESTS})
 endforeach()
 
 option(TORMIN_LIVE "registrar testes que exigem rede Tor real (lt_live) no ctest" OFF)
-foreach(kind tests/integ/it_mocknet.c tests/live/lt_live.c)
+foreach(kind tests/integ/it_mocknet.c tests/live/lt_live.c tests/live/lt_onion.c)
   if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${kind}")
     get_filename_component(n ${kind} NAME_WE)
     add_executable(${n} ${kind})

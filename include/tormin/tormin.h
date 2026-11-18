@@ -98,6 +98,33 @@ int tormin_http_get(tormin *t, const char *url, char *buf, int buf_cap, int *sta
  * by SIGINT. Blocks. Returns 0 after a clean shutdown, -1 on bind failure. */
 int tormin_serve_socks(tormin *t, const char *addr, uint16_t port);
 
+/* ---- v3 onion services (client side) ---- */
+
+typedef struct tormin_onion tormin_onion; /* one rendezvous with a service */
+
+/* Connect to a v3 onion service: resolve the descriptor ANONYMOUSLY over
+ * one-hop BEGIN_DIR circuits (docs/torspec/spec/rend-spec/deriving-keys.md:434),
+ * decrypt both descriptor layers, establish a rendezvous circuit
+ * (rend-spec/rendezvous-protocol.md#EST_REND_POINT), introduce via an
+ * introduction circuit (rend-spec/introduction-protocol.md#SEND_INTRO1) and
+ * finish the hs-ntor handshake (rend-spec/rendezvous-protocol.md#JOIN_REND).
+ * timeout_ms bounds the whole pipeline. NULL on failure; consult
+ * tormin_last_error(), which names the failing stage: fetch, decrypt,
+ * rendezvous, intro, handshake or stream. */
+tormin_onion *tormin_onion_open(tormin *t, const char *onion_addr_with_dotonion,
+                                int timeout_ms);
+/* Close all circuits of this rendezvous and release the handle. 0 always. */
+int tormin_onion_close(tormin_onion *o);
+/* Open a stream to the service on port: BEGIN ":<port>" with an empty target
+ * address on the joined rendezvous circuit
+ * (docs/torspec/spec/rend-spec/managing-streams.md#send-begin). The returned
+ * handle works with tormin_stream_read/write/close. NULL on failure. */
+tormin_stream *tormin_onion_connect(tormin_onion *o, uint16_t port, int timeout_ms);
+/* Canonical service id: 56 base32 characters + ".onion"
+ * (docs/torspec/spec/rend-spec/encoding-onion-addresses.md). Never NULL on a
+ * live handle. */
+const char *tormin_onion_service_id(const tormin_onion *o);
+
 /* ---- errors ---- */
 
 /* NULL, or a short human-readable message about the last failure in this
