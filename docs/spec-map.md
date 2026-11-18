@@ -1,8 +1,11 @@
 # Module to specification map
 
-Canonical base: https://spec.torproject.org/ — verbatim offline mirror of
-the implemented books lives in docs/spec/ (see docs/spec/README.md for
-provenance). Status classes and per-requirement completeness:
+Canonical base: https://spec.torproject.org/ . The full torspec
+repository (https://gitlab.torproject.org/tpo/core/torspec.git) is vendored
+verbatim at docs/torspec/ (books under docs/torspec/spec/) — cloned 2026-11-17 at commit
+f23d829e701eadf7ae969e30d4483d64a3776ba1, with only the .git directory
+removed; treat that tree as read-only and refresh it by re-cloning. Per-
+requirement status classes and completeness: doc-mvp/04-spec-compliance.md
 doc-mvp/04-spec-compliance.md (planning pack) and docs/decisions/ ADRs
 for corner-case rationale.
 

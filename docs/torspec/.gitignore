@@ -1,0 +1,22 @@
+# Editor droppings
+\#*\#
+.#*
+*~
+*.swp
+# C stuff
+*.o
+# Diff droppings
+*.orig
+*.rej
+
+# OS X folder cruft
+.DS_Store
+
+# mdbook build dir
+/build
+
+# generated html (reorganized from the build dir)
+/html
+
+# bin/check_links output
+/html.link-check
