@@ -21,13 +21,14 @@ void tm_cache_set_dir(const char *dir) {
 }
 
 static void cache_dir(char *out, size_t cap) {
-    if (g_dir[0]) { snprintf(out, cap, "%s", g_dir); }
-    else {
+    if (g_dir[0]) {
+        snprintf(out, cap, "%s", g_dir);
+    } else {
         char tmp[MAX_PATH] = {0};
         GetTempPathA(sizeof tmp, tmp);
         snprintf(out, cap, "%s" TOR_CACHE_SUBDIR, tmp);
     }
-    _mkdir(out);                       /* exists => error ignored */
+    _mkdir(out); /* exists => error ignored */
 }
 
 static void cache_file(char *out, size_t cap, const char *name) {
@@ -54,7 +55,10 @@ int tm_cache_get(const char *name, tm_buf *out) {
     uint8_t b[TOR_CACHE_CHUNK];
     size_t rd;
     while ((rd = fread(b, 1, sizeof b, f)) > 0)
-        if (tm_buf_put(out, b, rd)) { fclose(f); return -1; }
+        if (tm_buf_put(out, b, rd)) {
+            fclose(f);
+            return -1;
+        }
     fclose(f);
     return out->len ? 0 : -1;
 }

@@ -6,7 +6,7 @@
 #include "tormin/microdesc.h"
 
 typedef struct {
-    char *doc;                    /* consensus text (signed over this buffer) */
+    char *doc; /* consensus text (signed over this buffer) */
     size_t doc_len;
     tm_consensus cons;
     tm_authkeys keys;
@@ -14,7 +14,7 @@ typedef struct {
 } tm_bootstrap;
 
 /* override for integration tests (mock dir on localhost) — see dirhttp.h */
-int tm_boot_init(tm_bootstrap *b);            /* keys via fetch (or override) */
+int tm_boot_init(tm_bootstrap *b); /* keys via fetch (or override) */
 /* fetch or refresh the consensus, verified against the authority keys */
 int tm_boot_load_consensus(tm_bootstrap *b, int timeout_ms, int *sigs_ok);
 /* fetch microdescriptors for the given relay indices (parallel arrays) */
@@ -28,6 +28,6 @@ void tm_boot_free(tm_bootstrap *b);
 int tm_boot_mock_install(tm_bootstrap *b, const char *consensus_doc, size_t clen,
                          const char *keys_doc, size_t klen);
 
-#include "tormin/cache.h"   /* on-disk directory-document cache */
+#include "tormin/cache.h" /* on-disk directory-document cache */
 
 #endif

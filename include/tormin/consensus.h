@@ -11,34 +11,40 @@
 /* dynamic flag bits: position within the known-flags line */
 typedef struct {
     char nick[24];
-    uint8_t digest[20];           /* SHA1(DER K_rsa relay) (r-line, hex) */
-    uint8_t ed_pub[32];           /* id-line; zero if absent */
+    uint8_t digest[20]; /* SHA1(DER K_rsa relay) (r-line, hex) */
+    uint8_t ed_pub[32]; /* id-line; zero if absent */
     int has_ed;
     char address[64];
     uint16_t orport;
-    uint8_t mdigest[32];          /* m-line: SHA-256 digest of the microdescriptor */
-    uint64_t bw;                  /* w-line, Kbit/s (0 = unknown) */
-    uint64_t flagbits;            /* positional mask from known-flags */
-    tm_port_range *accept; size_t n_accept;
-    tm_port_range *reject; size_t n_reject;
-    int is_exitsit;               /* cached: allows ports 80 and 443 */
+    uint8_t mdigest[32]; /* m-line: SHA-256 digest of the microdescriptor */
+    uint64_t bw;         /* w-line, Kbit/s (0 = unknown) */
+    uint64_t flagbits;   /* positional mask from known-flags */
+    tm_port_range *accept;
+    size_t n_accept;
+    tm_port_range *reject;
+    size_t n_reject;
+    int is_exitsit; /* cached: allows ports 80 and 443 */
 } tm_cons_relay;
 
 typedef struct {
     int method;
-    int64_t valid_after, fresh_until, valid_until;   /* unix UTC */
+    int64_t valid_after, fresh_until, valid_until; /* unix UTC */
     char known_flags[512];
-    const char *flag_names[64]; int n_flags;
-    tm_cons_relay *r; size_t n, cap;
-    const char *doc; size_t dlen;
+    const char *flag_names[64];
+    int n_flags;
+    tm_cons_relay *r;
+    size_t n, cap;
+    const char *doc;
+    size_t dlen;
     /* signatures */
     struct {
         uint8_t identity[20], signing[20];
         int sha256;
-        const uint8_t *sig; size_t sig_len;
+        const uint8_t *sig;
+        size_t sig_len;
     } sigs[32];
     int nsig;
-    size_t signed_prefix_len;      /* up to "directory-signature" + 1 space */
+    size_t signed_prefix_len; /* up to "directory-signature" + 1 space */
 } tm_consensus;
 
 /* empty consensus */
@@ -46,14 +52,14 @@ void tm_consensus_init(tm_consensus *c);
 /* release doc, relays, and signature storage */
 void tm_consensus_free(tm_consensus *c);
 /* parse a consensus netdoc into c; 0 on success */
-int  tm_consensus_parse(tm_consensus *c, const char *doc, size_t len);
+int tm_consensus_parse(tm_consensus *c, const char *doc, size_t len);
 /* 1 if relay r carries the named flag */
-int  tm_cons_flag(tm_consensus *c, const tm_cons_relay *r, const char *name);
+int tm_cons_flag(tm_consensus *c, const tm_cons_relay *r, const char *name);
 /* number of valid signatures from known authorities */
-int  tm_consensus_verify(tm_consensus *c, const tm_authkeys *keys);
+int tm_consensus_verify(tm_consensus *c, const tm_authkeys *keys);
 /* relay lookup by ed25519 identity / by index */
 tm_cons_relay *tm_consensus_find_ed(tm_consensus *c, const uint8_t ed[32]);
 /* 1 if the relay policy allows connecting to port */
-int  tm_exit_allows(const tm_cons_relay *r, uint16_t port);
+int tm_exit_allows(const tm_cons_relay *r, uint16_t port);
 
 #endif

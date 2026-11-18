@@ -23,16 +23,16 @@ struct tm_chan {
     int st;
     int link_ver;
     int link4;
-    tm_buf rx;        /* post-TLS byte stream */
-    tm_buf outq;      /* cells awaiting socket writes */
+    tm_buf rx;   /* post-TLS byte stream */
+    tm_buf outq; /* cells awaiting socket writes */
     uint8_t expected_ed[32];
     uint8_t challenge[32];
     uint8_t signing_pub[32];
-    const uint8_t *certs_body;  /* responder */
+    const uint8_t *certs_body; /* responder */
     size_t certs_len;
     int netinfo_sent;
     uint32_t cid_rand;
-    uint32_t peer_ip4;   /* BE; 0 = unknown -> empty other_addr */
+    uint32_t peer_ip4; /* BE; 0 = unknown -> empty other_addr */
     int has_ip4;
 };
 
@@ -44,8 +44,10 @@ void tm_chan_set_peer_ipv4(tm_chan *c, uint32_t be) {
 tm_chan *tm_chan_new_client(tm_tls *tls, const uint8_t expected_ed25519[32]) {
     tm_chan *c = tm_calloc(sizeof *c);
     if (!c) return NULL;
-    c->tls = tls; c->st = TM_CH_TLS;
-    tm_buf_init(&c->rx); tm_buf_init(&c->outq);
+    c->tls = tls;
+    c->st = TM_CH_TLS;
+    tm_buf_init(&c->rx);
+    tm_buf_init(&c->outq);
     if (expected_ed25519) memcpy(c->expected_ed, expected_ed25519, 32);
     c->cid_rand = (uint32_t)tm_now_ms();
     tm_rand(&c->cid_rand, 4);
@@ -55,24 +57,33 @@ tm_chan *tm_chan_new_client(tm_tls *tls, const uint8_t expected_ed25519[32]) {
 tm_chan *tm_chan_new_responder(tm_tls *tls, const uint8_t *certs_body, size_t certs_len) {
     tm_chan *c = tm_calloc(sizeof *c);
     if (!c) return NULL;
-    c->tls = tls; c->st = TM_CH_TLS; c->is_server = 1;
-    tm_buf_init(&c->rx); tm_buf_init(&c->outq);
-    c->certs_body = certs_body; c->certs_len = certs_len;
+    c->tls = tls;
+    c->st = TM_CH_TLS;
+    c->is_server = 1;
+    tm_buf_init(&c->rx);
+    tm_buf_init(&c->outq);
+    c->certs_body = certs_body;
+    c->certs_len = certs_len;
     tm_rand(&c->cid_rand, 4);
     return c;
 }
 
-int tm_chan_state(tm_chan *c) { return c->st; }
-int tm_chan_link_ver(tm_chan *c) { return c->link_ver; }
-tm_sock tm_chan_fd(tm_chan *c) { return tm_tls_fd(c->tls); }
+int tm_chan_state(tm_chan *c) {
+    return c->st;
+}
+int tm_chan_link_ver(tm_chan *c) {
+    return c->link_ver;
+}
+tm_sock tm_chan_fd(tm_chan *c) {
+    return tm_tls_fd(c->tls);
+}
 
 static int queue_cell_raw(tm_chan *c, uint32_t cid, uint8_t cmd, const void *b, size_t n) {
     return tm_cell_write(&c->outq, c->link4, cid, cmd, b, n);
 }
 
 static int send_versions(tm_chan *c) {
-    static const uint8_t v[] = { 0x00, TOR_LINK_VERSION_MIN,
-                                 0x00, TOR_LINK_VERSION_MAX };
+    static const uint8_t v[] = {0x00, TOR_LINK_VERSION_MIN, 0x00, TOR_LINK_VERSION_MAX};
     return queue_cell_raw(c, 0, TM_CMD_VERSIONS, v, sizeof v);
 }
 
@@ -83,8 +94,7 @@ static int parse_versions(const uint8_t *b, size_t n, int *best) {
     *best = 0;
     for (size_t i = 0; i + 1 < n; i += 2) {
         int v = (b[i] << 8) | b[i + 1];
-        if ((v == TOR_LINK_VERSION_MIN || v == TOR_LINK_VERSION_MAX) &&
-            v > *best) *best = v;
+        if ((v == TOR_LINK_VERSION_MIN || v == TOR_LINK_VERSION_MAX) && v > *best) *best = v;
     }
     return *best ? 0 : -1;
 }
@@ -102,16 +112,23 @@ static int send_netinfo(tm_chan *c) {
      * clients SHOULD send zero TIME (anti-fingerprinting); relays send the
      * real clock */
     uint32_t tt = c->is_server ? (uint32_t)time(NULL) : 0u;
-    ni[0] = (uint8_t)(tt >> 24); ni[1] = (uint8_t)(tt >> 16);
-    ni[2] = (uint8_t)(tt >> 8);  ni[3] = (uint8_t)tt;
+    ni[0] = (uint8_t)(tt >> 24);
+    ni[1] = (uint8_t)(tt >> 16);
+    ni[2] = (uint8_t)(tt >> 8);
+    ni[3] = (uint8_t)tt;
     if (c->has_ip4) {
-        ni[4] = 4; ni[5] = 4;                    /* IPV4, 4 bytes */
-        ni[6] = (uint8_t)(c->peer_ip4 >> 24); ni[7] = (uint8_t)(c->peer_ip4 >> 16);
-        ni[8] = (uint8_t)(c->peer_ip4 >> 8);  ni[9] = (uint8_t)c->peer_ip4;
-        ni[10] = 0;                              /* n_my_addrs */
+        ni[4] = 4;
+        ni[5] = 4; /* IPV4, 4 bytes */
+        ni[6] = (uint8_t)(c->peer_ip4 >> 24);
+        ni[7] = (uint8_t)(c->peer_ip4 >> 16);
+        ni[8] = (uint8_t)(c->peer_ip4 >> 8);
+        ni[9] = (uint8_t)c->peer_ip4;
+        ni[10] = 0; /* n_my_addrs */
         n = 11;
     } else {
-        ni[4] = 0; ni[5] = 0; ni[6] = 0;         /* no address known */
+        ni[4] = 0;
+        ni[5] = 0;
+        ni[6] = 0; /* no address known */
         n = 7;
     }
     return queue_cell_raw(c, 0, TM_CMD_NETINFO, ni, (size_t)n);
@@ -134,11 +151,20 @@ static int try_flush(tm_chan *c) {
     int guard = 0;
     while (c->outq.len > c->outq.off) {
         /* watchdog: a healthy flush drains in a handful of iterations */
-        if (++guard > 10000) { fprintf(stderr, "[flush] write loop stalled\n"); return -1; }
+        if (++guard > 10000) {
+            fprintf(stderr, "[flush] write loop stalled\n");
+            return -1;
+        }
         int w = tm_tls_write(c->tls, c->outq.b + c->outq.off, c->outq.len - c->outq.off);
         if (w == TM_TLS_AGAIN) return 0;
-        if (w < 0) { c->st = TM_CH_ERR; return -1; }
-        if (w == 0) { fprintf(stderr, "[flush] w==0\n"); return -1; }
+        if (w < 0) {
+            c->st = TM_CH_ERR;
+            return -1;
+        }
+        if (w == 0) {
+            fprintf(stderr, "[flush] w==0\n");
+            return -1;
+        }
         tm_buf_consume(&c->outq, (size_t)w);
     }
     return 0;
@@ -164,22 +190,36 @@ int tm_chan_pump(tm_chan *c) {
     }
     /* TLS done: pull bytes */
     int r = tm_tls_read(c->tls, &c->rx);
-    if (r == TM_TLS_ERR) { c->st = TM_CH_ERR; return c->st; }
+    if (r == TM_TLS_ERR) {
+        c->st = TM_CH_ERR;
+        return c->st;
+    }
 
     for (;;) {
-        if (c->st == TM_CH_OPEN) break;      /* cells: tm_chan_next_cell path */
+        if (c->st == TM_CH_OPEN) break; /* cells: tm_chan_next_cell path */
         tm_cell cell;
         int link4_now = c->link_ver >= 4;
         int pr = tm_cell_read(&c->rx, link4_now, &cell);
         if (pr == 0) break;
-        if (pr < 0) { c->st = TM_CH_ERR; return c->st; }
+        if (pr < 0) {
+            c->st = TM_CH_ERR;
+            return c->st;
+        }
         if (tm_trace & TM_TRACE_CELLS)
             tm_log(TM_LOG_D, "hs cell: st=%d cmd=%d len=%zu", c->st, cell.cmd, cell.body.len);
 
         if (c->st == TM_CH_VERSIONS_WAIT) {
-            if (cell.cmd != TM_CMD_VERSIONS) { tm_cell_free(&cell); c->st = TM_CH_ERR; return c->st; }
+            if (cell.cmd != TM_CMD_VERSIONS) {
+                tm_cell_free(&cell);
+                c->st = TM_CH_ERR;
+                return c->st;
+            }
             int best = 0;
-            if (parse_versions(cell.body.b, cell.body.len, &best)) { tm_cell_free(&cell); c->st = TM_CH_ERR; return c->st; }
+            if (parse_versions(cell.body.b, cell.body.len, &best)) {
+                tm_cell_free(&cell);
+                c->st = TM_CH_ERR;
+                return c->st;
+            }
             c->link_ver = best;
             c->link4 = best >= 4;
             if (c->is_server) {
@@ -190,43 +230,62 @@ int tm_chan_pump(tm_chan *c) {
                 send_auth_challenge(c);
                 send_netinfo(c);
                 c->netinfo_sent = 1;
-                c->st = TM_CH_NETINFO_WAIT;   /* wait for the initiator NETINFO */
+                c->st = TM_CH_NETINFO_WAIT; /* wait for the initiator NETINFO */
             } else {
                 c->st = TM_CH_CERTS_WAIT;
             }
             tm_cell_free(&cell);
         } else if (c->st == TM_CH_CERTS_WAIT) {
-            if (cell.cmd != TM_CMD_CERTS) { tm_cell_free(&cell); c->st = TM_CH_ERR; return c->st; }
+            if (cell.cmd != TM_CMD_CERTS) {
+                tm_cell_free(&cell);
+                c->st = TM_CH_ERR;
+                return c->st;
+            }
             size_t plen = 0;
             const uint8_t *pder = tm_tls_peer_cert_der(c->tls, &plen);
-            int rv = tm_verify_relay_identity(cell.body.b, cell.body.len,
-                                              pder, plen, c->expected_ed, c->signing_pub);
+            int rv = tm_verify_relay_identity(cell.body.b, cell.body.len, pder, plen,
+                                              c->expected_ed, c->signing_pub);
             tm_cell_free(&cell);
-            if (rv) { c->st = TM_CH_ERR; return c->st; }
+            if (rv) {
+                c->st = TM_CH_ERR;
+                return c->st;
+            }
             c->st = TM_CH_CHALLENGE_WAIT;
         } else if (c->st == TM_CH_CHALLENGE_WAIT) {
             if (cell.cmd == TM_CMD_AUTH_CHALLENGE) {
                 /* the client does NOT authenticate: an initiator without a
                    relay identity MUST NOT send AUTHENTICATE */
                 tm_cell_free(&cell);
-            } else if (cell.cmd != TM_CMD_NETINFO) { tm_cell_free(&cell); c->st = TM_CH_ERR; return c->st; }
-            else { /* NETINFO without challenge: proceed */ tm_cell_free(&cell); }
+            } else if (cell.cmd != TM_CMD_NETINFO) {
+                tm_cell_free(&cell);
+                c->st = TM_CH_ERR;
+                return c->st;
+            } else { /* NETINFO without challenge: proceed */
+                tm_cell_free(&cell);
+            }
             if (!c->netinfo_sent) {
-                send_netinfo(c);                    /* clients never authenticate */
+                send_netinfo(c); /* clients never authenticate */
                 c->netinfo_sent = 1;
             }
             c->st = TM_CH_NETINFO_WAIT;
             continue;
         } else if (c->st == TM_CH_NETINFO_WAIT) {
-            if (cell.cmd != TM_CMD_NETINFO) { tm_cell_free(&cell); c->st = TM_CH_ERR; return c->st; }
+            if (cell.cmd != TM_CMD_NETINFO) {
+                tm_cell_free(&cell);
+                c->st = TM_CH_ERR;
+                return c->st;
+            }
             tm_cell_free(&cell);
-            c->st = TM_CH_OPEN;   /* both roles have now sent and received
-                                     NETINFO */
+            c->st = TM_CH_OPEN; /* both roles have now sent and received
+                                   NETINFO */
         } else {
             tm_cell_free(&cell);
             break;
         }
-        if (try_flush(c) < 0) { c->st = TM_CH_ERR; return c->st; }
+        if (try_flush(c) < 0) {
+            c->st = TM_CH_ERR;
+            return c->st;
+        }
     }
     return c->st;
 }
@@ -245,8 +304,8 @@ int tm_chan_next_cell(tm_chan *c, tm_cell *out) {
 }
 
 void tm_chan_dbg(tm_chan *c, int n) {
-    fprintf(stderr, "[ch%d] st=%d rx=%zu off=%zu outq=%zu tls=%d\n", n, c->st,
-            c->rx.len, c->rx.off, c->outq.len - c->outq.off, tm_tls_state(c->tls));
+    fprintf(stderr, "[ch%d] st=%d rx=%zu off=%zu outq=%zu tls=%d\n", n, c->st, c->rx.len,
+            c->rx.off, c->outq.len - c->outq.off, tm_tls_state(c->tls));
 }
 
 uint32_t tm_chan_new_circid(tm_chan *c) {
@@ -258,9 +317,11 @@ uint32_t tm_chan_new_circid(tm_chan *c) {
            (docs/torspec/spec/tor-spec/create-created-cells.md#choosing-circid;
            widths: docs/torspec/spec/tor-spec/cell-packet-format.md#circid). */
         if (c->link4 || v > 0xffff) {
-            v &= 0x7fffffff; v |= 0x80000000;  /* client (initiator): MSB=1 */
+            v &= 0x7fffffff;
+            v |= 0x80000000; /* client (initiator): MSB=1 */
         } else {
-            v &= 0x7fff; v |= 0x8000;
+            v &= 0x7fff;
+            v |= 0x8000;
         }
     } while (v == 0);
     (void)c->cid_rand;
@@ -271,6 +332,6 @@ void tm_chan_free(tm_chan *c) {
     if (!c) return;
     tm_buf_free(&c->rx);
     tm_buf_free(&c->outq);
-    tm_tls_free(c->tls);        /* the channel owns its TLS session */
+    tm_tls_free(c->tls); /* the channel owns its TLS session */
     free(c);
 }

@@ -1,0 +1,25 @@
+# tormin house style — see docs/CODING_STYLE.md
+BasedOnStyle: LLVM
+Language: Cpp
+IndentWidth: 4
+ContinuationIndentWidth: 4
+ColumnLimit: 96
+UseTab: Never
+BreakBeforeBraces: Attach
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: false
+AllowShortCaseLabelsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+AllowShortFunctionsOnASingleLine: Empty
+IndentCaseLabels: true
+PointerAlignment: Right
+ReflowComments: true
+AlignTrailingComments: true
+KeepEmptyLinesAtTheStartOfBlocks: false
+MaxEmptyLinesToKeep: 1
+SortIncludes: false
+BinPackArguments: true
+BinPackParameters: true
+SpaceBeforeParens: ControlStatements
+ConstructorInitializerIndentWidth: 4
+DerivePointerAlignment: false

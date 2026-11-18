@@ -61,39 +61,53 @@ int tm_conn_connect_nb(tm_conn *c, const char *ip, uint16_t port) {
     tm_sock s = (tm_sock)(uintptr_t)socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s == TM_SOCK_BAD) return -1;
     set_nb(s);
-    struct sockaddr_in sa; memset(&sa, 0, sizeof sa);
+    struct sockaddr_in sa;
+    memset(&sa, 0, sizeof sa);
     sa.sin_family = AF_INET;
     sa.sin_port = htons(port);
-    if (tm_ip4_parse(ip, &c->ip_be)) { closesocket_((SOCKET)s); return -1; }
+    if (tm_ip4_parse(ip, &c->ip_be)) {
+        closesocket_((SOCKET)s);
+        return -1;
+    }
     memmove(&sa.sin_addr.s_addr, &c->ip_be, 4);
     c->port = port;
-    int r = connect((SOCKET)s, (struct sockaddr*)&sa, sizeof sa);
-    if (r == 0) { c->fd = s; c->connecting = 0; return 1; }
+    int r = connect((SOCKET)s, (struct sockaddr *)&sa, sizeof sa);
+    if (r == 0) {
+        c->fd = s;
+        c->connecting = 0;
+        return 1;
+    }
 #ifdef _WIN32
     if (WSAGetLastError() != WSAEWOULDBLOCK && WSAGetLastError() != WSAEINPROGRESS) {
-        closesocket_((SOCKET)s); return -1;
+        closesocket_((SOCKET)s);
+        return -1;
     }
 #else
     /* EINPROGRESS ok */
 #endif
-    c->fd = s; c->connecting = 1;
+    c->fd = s;
+    c->connecting = 1;
     return 0;
 }
 
 int tm_conn_connect_poll(tm_conn *c) {
     if (!c->connecting) return c->fd == TM_SOCK_BAD ? -1 : 1;
-    fd_set w; FD_ZERO(&w); FD_SET((SOCKET)c->fd, &w);
+    fd_set w;
+    FD_ZERO(&w);
+    FD_SET((SOCKET)c->fd, &w);
     struct timeval tv = {0, 0};
     int r = select(0, NULL, &w, NULL, &tv);
     if (r <= 0) {
         /* check for a pending error anyway */
-        int err = 0; socklen_t el = sizeof err;
-        getsockopt((SOCKET)c->fd, SOL_SOCKET, SO_ERROR, (char*)&err, &el);
+        int err = 0;
+        socklen_t el = sizeof err;
+        getsockopt((SOCKET)c->fd, SOL_SOCKET, SO_ERROR, (char *)&err, &el);
         if (!err) return 0;
         return -1;
     }
-    int err = 0; socklen_t el = sizeof err;
-    getsockopt((SOCKET)c->fd, SOL_SOCKET, SO_ERROR, (char*)&err, &el);
+    int err = 0;
+    socklen_t el = sizeof err;
+    getsockopt((SOCKET)c->fd, SOL_SOCKET, SO_ERROR, (char *)&err, &el);
     if (err) return -1;
     c->connecting = 0;
     return 1;
@@ -104,17 +118,26 @@ tm_sock tm_listen(const char *ip, uint16_t port, uint16_t *got) {
     tm_sock s = (tm_sock)(uintptr_t)socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s == TM_SOCK_BAD) return TM_SOCK_BAD;
     int on = 1;
-    setsockopt((SOCKET)s, SOL_SOCKET, SO_REUSEADDR, (char*)&on, sizeof on);
-    struct sockaddr_in sa; memset(&sa, 0, sizeof sa);
+    setsockopt((SOCKET)s, SOL_SOCKET, SO_REUSEADDR, (char *)&on, sizeof on);
+    struct sockaddr_in sa;
+    memset(&sa, 0, sizeof sa);
     sa.sin_family = AF_INET;
     sa.sin_port = htons(port);
-    if (ip) tm_ip4_parse(ip, (uint32_t*)&sa.sin_addr.s_addr);
-    else sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (bind((SOCKET)s, (struct sockaddr*)&sa, sizeof sa)) { closesocket_((SOCKET)s); return TM_SOCK_BAD; }
-    if (listen((SOCKET)s, 16)) { closesocket_((SOCKET)s); return TM_SOCK_BAD; }
+    if (ip)
+        tm_ip4_parse(ip, (uint32_t *)&sa.sin_addr.s_addr);
+    else
+        sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind((SOCKET)s, (struct sockaddr *)&sa, sizeof sa)) {
+        closesocket_((SOCKET)s);
+        return TM_SOCK_BAD;
+    }
+    if (listen((SOCKET)s, 16)) {
+        closesocket_((SOCKET)s);
+        return TM_SOCK_BAD;
+    }
     if (got) {
         socklen_t sl = sizeof sa;
-        getsockname((SOCKET)s, (struct sockaddr*)&sa, &sl);
+        getsockname((SOCKET)s, (struct sockaddr *)&sa, &sl);
         *got = ntohs(sa.sin_port);
     }
     set_nb(s);
@@ -122,8 +145,9 @@ tm_sock tm_listen(const char *ip, uint16_t port, uint16_t *got) {
 }
 
 int tm_accept_nb(tm_sock listener, tm_conn *out) {
-    struct sockaddr_in sa; socklen_t sl = sizeof sa;
-    SOCKET c = accept((SOCKET)listener, (struct sockaddr*)&sa, &sl);
+    struct sockaddr_in sa;
+    socklen_t sl = sizeof sa;
+    SOCKET c = accept((SOCKET)listener, (struct sockaddr *)&sa, &sl);
     if (c == INVALID_SOCKET) {
 #ifdef _WIN32
         int e = WSAGetLastError();
@@ -151,9 +175,15 @@ void tm_sock_close(tm_sock s) {
 }
 
 int tm_sock_pending_data(tm_sock s, int timeout_ms) {
-    fd_set r; FD_ZERO(&r); FD_SET((SOCKET)s, &r);
+    fd_set r;
+    FD_ZERO(&r);
+    FD_SET((SOCKET)s, &r);
     struct timeval tv, *ptv = NULL;
-    if (timeout_ms >= 0) { tv.tv_sec = timeout_ms / 1000; tv.tv_usec = (timeout_ms % 1000) * 1000; ptv = &tv; }
+    if (timeout_ms >= 0) {
+        tv.tv_sec = timeout_ms / 1000;
+        tv.tv_usec = (timeout_ms % 1000) * 1000;
+        ptv = &tv;
+    }
     /* Windows: nfds must be 0 (handles are not small ints) */
     return select(0, &r, NULL, NULL, ptv);
 }

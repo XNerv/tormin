@@ -5,23 +5,23 @@
 #include "tormin/ntor.h"
 
 typedef struct {
-    uint8_t kf[16];           /* Kf: client->hop */
-    uint8_t kb[16];           /* Kb: hop->client */
+    uint8_t kf[16]; /* Kf: client->hop */
+    uint8_t kb[16]; /* Kb: hop->client */
     /* AES-128-CTR per (hop,direction) is a ROLLING keystream: the IV starts
- * at zero but the counter advances 509 bytes for every cell CROSSING
- * this hop; it is NEVER reset per cell (docs/torspec/spec/tor-spec/preliminaries.md:
- * "with an IV of all 0 bytes" = initial IV; relay_crypto_tor1.c model).
- * A per-cell reset only coincides on the first cell of each layer, so
- * it self-tests green and fails at dest>=2 on the real network. */
-    tm_aes *f_s;              /* stream Kf (forward: client->exit) */
-    tm_aes *b_s;              /* stream Kb (backward: exit->client) */
-    tm_md  *d_send;           /* Df seed: client-side send state for this hop */
-    tm_md  *d_recv;           /* Db seed: hop->client cells recognized here;
-                                 * at a relay: verifying cells from the
-                                 * client actually uses d_recv_fwd (Df);
-                                 * docs/torspec/spec/tor-spec/relay-cells.md#digest-field */
-    tm_md  *d_recv_fwd;       /* relay side: forward check (seeded Df) */
-    tm_md  *d_bwd_send;       /* relay side: stamps replies (seeded Db) */
+     * at zero but the counter advances 509 bytes for every cell CROSSING
+     * this hop; it is NEVER reset per cell (docs/torspec/spec/tor-spec/preliminaries.md:
+     * "with an IV of all 0 bytes" = initial IV; relay_crypto_tor1.c model).
+     * A per-cell reset only coincides on the first cell of each layer, so
+     * it self-tests green and fails at dest>=2 on the real network. */
+    tm_aes *f_s;       /* stream Kf (forward: client->exit) */
+    tm_aes *b_s;       /* stream Kb (backward: exit->client) */
+    tm_md *d_send;     /* Df seed: client-side send state for this hop */
+    tm_md *d_recv;     /* Db seed: hop->client cells recognized here;
+                        * at a relay: verifying cells from the
+                        * client actually uses d_recv_fwd (Df);
+                        * docs/torspec/spec/tor-spec/relay-cells.md#digest-field */
+    tm_md *d_recv_fwd; /* relay side: forward check (seeded Df) */
+    tm_md *d_bwd_send; /* relay side: stamps replies (seeded Db) */
     uint8_t id20[20];
 } hopsec;
 
@@ -43,19 +43,22 @@ static hopsec *hop_from_keys(const uint8_t keys[TM_NTOR_KEYS_LEN], hopsec *h) {
     h->d_recv_fwd = tm_md_new_sha1();
     h->d_bwd_send = tm_md_new_sha1();
     if (!h->d_send || !h->d_recv || !h->d_recv_fwd || !h->d_bwd_send) {
-        tm_md_free(h->d_send); tm_md_free(h->d_recv);
-        tm_md_free(h->d_recv_fwd); tm_md_free(h->d_bwd_send);
+        tm_md_free(h->d_send);
+        tm_md_free(h->d_recv);
+        tm_md_free(h->d_recv_fwd);
+        tm_md_free(h->d_bwd_send);
         memset(h, 0, sizeof *h);
         return NULL;
     }
-    tm_md_update(h->d_send, keys, 20);        /* Df */
-    tm_md_update(h->d_recv_fwd, keys, 20);    /* Df — relay-side forward check */
-    tm_md_update(h->d_recv, keys + 20, 20);   /* Db */
+    tm_md_update(h->d_send, keys, 20);          /* Df */
+    tm_md_update(h->d_recv_fwd, keys, 20);      /* Df — relay-side forward check */
+    tm_md_update(h->d_recv, keys + 20, 20);     /* Db */
     tm_md_update(h->d_bwd_send, keys + 20, 20); /* Db — relay-side reply stamp */
     h->f_s = tm_aes_ctr_new(h->kf);
     h->b_s = tm_aes_ctr_new(h->kb);
     if (!h->f_s || !h->b_s) {
-        tm_aes_ctr_free(h->f_s); tm_aes_ctr_free(h->b_s);
+        tm_aes_ctr_free(h->f_s);
+        tm_aes_ctr_free(h->b_s);
         h->f_s = h->b_s = NULL;
         return NULL;
     }
@@ -71,7 +74,10 @@ tm_circuit *tm_circuit_new_client(void) {
 tm_circuit *tm_circuit_new_relay_side(const uint8_t keys[TM_NTOR_KEYS_LEN]) {
     tm_circuit *c = tm_calloc(sizeof *c);
     if (!c) return NULL;
-    if (!hop_from_keys(keys, &c->hops[0])) { free(c); return NULL; }
+    if (!hop_from_keys(keys, &c->hops[0])) {
+        free(c);
+        return NULL;
+    }
     c->n = 1;
     return c;
 }
@@ -91,7 +97,7 @@ void tm_circuit_free(tm_circuit *c) {
 }
 
 int tm_circuit_append_hop(tm_circuit *c, const uint8_t keys[TM_NTOR_KEYS_LEN],
-                            const uint8_t id20[20]) {
+                          const uint8_t id20[20]) {
     if (c->n >= TM_MAX_HOPS) return -1;
     if (!hop_from_keys(keys, &c->hops[c->n])) return -1;
     if (id20) memcpy(c->hops[c->n].id20, id20, 20);
@@ -99,22 +105,36 @@ int tm_circuit_append_hop(tm_circuit *c, const uint8_t keys[TM_NTOR_KEYS_LEN],
     return 0;
 }
 
-int tm_circuit_nops(const tm_circuit *c) { return c->n; }
+int tm_circuit_nops(const tm_circuit *c) {
+    return c->n;
+}
 
 int tm_circuit_digest_at(const tm_circuit *c, int hop, int dir, uint8_t out[20]) {
     if (hop < 1 || hop > c->n) return -1;
     tm_md *s;
     switch (dir) {
-    case 0: s = c->hops[hop - 1].d_send; break;        /* client -> hop chain */
-    case 1: s = c->hops[hop - 1].d_recv; break;        /* hop -> client chain */
-    case 2: s = c->hops[hop - 1].d_recv_fwd; break;    /* relay: fwd cells in */
-    default: s = c->hops[hop - 1].d_bwd_send; break;   /* relay: cells out to client */
+        case 0:
+            s = c->hops[hop - 1].d_send;
+            break; /* client -> hop chain */
+        case 1:
+            s = c->hops[hop - 1].d_recv;
+            break; /* hop -> client chain */
+        case 2:
+            s = c->hops[hop - 1].d_recv_fwd;
+            break; /* relay: fwd cells in */
+        default:
+            s = c->hops[hop - 1].d_bwd_send;
+            break; /* relay: cells out to client */
     }
     return tm_md_digest_now(s, out, 20);
 }
 
-void tm_circuit_set_down(tm_circuit *c, struct tm_circuit *d) { c->down = d; }
-struct tm_circuit *tm_circuit_get_down(tm_circuit *c) { return c->down; }
+void tm_circuit_set_down(tm_circuit *c, struct tm_circuit *d) {
+    c->down = d;
+}
+struct tm_circuit *tm_circuit_get_down(tm_circuit *c) {
+    return c->down;
+}
 
 /* stamp digest (state s) into the 509-byte body; s advances on the
    zeroed body: docs/torspec/spec/tor-spec/relay-cells.md#digest-field */
@@ -138,8 +158,12 @@ static int check_digest(tm_md **s, const uint8_t *body509) {
     int ok = tm_md_update(st, tmp, TM_RELAY_BODY_LEN) == 0 &&
              tm_md_digest_now(st, full, sizeof full) == 0 &&
              !memcmp(full, body509 + TM_RELAY_DIGEST_OFF, 4);
-    if (ok) { tm_md_free(*s); *s = st; }
-    else    { tm_md_free(st); }
+    if (ok) {
+        tm_md_free(*s);
+        *s = st;
+    } else {
+        tm_md_free(st);
+    }
     return ok ? 1 : 0;
 }
 
@@ -148,7 +172,7 @@ int tm_circuit_wrap(tm_circuit *c, int dest_hop, uint8_t cmd, uint16_t streamid,
     if (dest_hop < 1 || dest_hop > c->n) return -1;
     size_t before = body_out->len;
     if (tm_relay_encode(body_out, cmd, streamid, data, dl)) return -1;
-    uint8_t *body = body_out->b + before;      /* 509 bytes start here */
+    uint8_t *body = body_out->b + before; /* 509 bytes start here */
     if (stamp_digest(c->hops[dest_hop - 1].d_send, body)) return -1;
     /* layers: Kf_dest ... Kf_1 (apply in dest->1 order);
      * docs/torspec/spec/tor-spec/routing-relay-cells.md#routing-relay-cells */
@@ -157,15 +181,18 @@ int tm_circuit_wrap(tm_circuit *c, int dest_hop, uint8_t cmd, uint16_t streamid,
     return 0;
 }
 
-int tm_circuit_unwrap_back(tm_circuit *c, const uint8_t *body, size_t len,
-                            int *from_hop, uint8_t *plain_out) {
+int tm_circuit_unwrap_back(tm_circuit *c, const uint8_t *body, size_t len, int *from_hop,
+                           uint8_t *plain_out) {
     if (len != TM_RELAY_BODY_LEN) return -1;
     uint8_t work[TM_RELAY_BODY_LEN];
     memcpy(work, body, len);
     for (int i = 1; i <= c->n; i++) {
         if (tm_aes_ctr_crypt(c->hops[i - 1].b_s, work, TM_RELAY_BODY_LEN, work)) return -1;
         int recognized;
-        uint8_t cmd; uint16_t sid; const uint8_t *d; size_t dl;
+        uint8_t cmd;
+        uint16_t sid;
+        const uint8_t *d;
+        size_t dl;
         if (tm_relay_decode(work, TM_RELAY_BODY_LEN, &cmd, &sid, &d, &dl, &recognized) == 0 &&
             !recognized) {
             int ok = check_digest(&c->hops[i - 1].d_recv, work);
@@ -181,14 +208,17 @@ int tm_circuit_unwrap_back(tm_circuit *c, const uint8_t *body, size_t len,
 
 /* ---------- relay side ---------- */
 
-int tm_circuit_relay_recv_fwd(tm_circuit *c, uint8_t *body, size_t len,
-                              uint8_t *plain_out, int *recognized) {
+int tm_circuit_relay_recv_fwd(tm_circuit *c, uint8_t *body, size_t len, uint8_t *plain_out,
+                              int *recognized) {
     if (len != TM_RELAY_BODY_LEN) return -1;
     *recognized = 0;
     /* strip Kf_self (the outer layer the client put on for us);
        docs/torspec/spec/tor-spec/routing-relay-cells.md */
     if (tm_aes_ctr_crypt(c->hops[0].f_s, body, TM_RELAY_BODY_LEN, body)) return -1;
-    uint8_t cmd; uint16_t sid; const uint8_t *d; size_t dl;
+    uint8_t cmd;
+    uint16_t sid;
+    const uint8_t *d;
+    size_t dl;
     int rec;
     if (tm_relay_decode(body, TM_RELAY_BODY_LEN, &cmd, &sid, &d, &dl, &rec) == 0 && !rec) {
         if (check_digest(&c->hops[0].d_recv_fwd, body)) {

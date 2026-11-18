@@ -7,7 +7,8 @@
 #include "tormin/proto.h"
 
 #define GET16(p) ((uint16_t)(((uint16_t)(p)[0] << 8) | (p)[1]))
-#define GET32(p) (((uint32_t)(p)[0] << 24) | ((uint32_t)(p)[1] << 16) | ((uint32_t)(p)[2] << 8) | (p)[3])
+#define GET32(p)                                                                               \
+    (((uint32_t)(p)[0] << 24) | ((uint32_t)(p)[1] << 16) | ((uint32_t)(p)[2] << 8) | (p)[3])
 
 /* Parse a Tor binary certificate (docs/torspec/spec/cert-spec.md):
  * VERSION(1) CERT_TYPE(1) EXPERTIME_HOURS(4) CERT_KEY_TYPE(1)
@@ -20,13 +21,16 @@ int tm_torcert_parse(const uint8_t *der, size_t n, tm_torcert *c) {
     c->version = der[p++];
     if (c->version != TM_CERT_VERSION) return -1;
     c->cert_type = der[p++];
-    c->expires_hours = GET32(der + p); p += 4;
+    c->expires_hours = GET32(der + p);
+    p += 4;
     c->key_type = der[p++];
-    memcpy(c->certified, der + p, 32); p += 32;
-    uint8_t next = der[p++];   /* N_EXTENSIONS; later replaced by next-list offsets */
+    memcpy(c->certified, der + p, 32);
+    p += 32;
+    uint8_t next = der[p++]; /* N_EXTENSIONS; later replaced by next-list offsets */
     for (int i = 0; i < next; i++) {
         if (p + 4 > n) return -1;
-        uint16_t el = GET16(der + p); p += 2;
+        uint16_t el = GET16(der + p);
+        p += 2;
         uint8_t et = der[p++];
         uint8_t fl = der[p++];
         if (p + el > n) return -1;
@@ -38,7 +42,7 @@ int tm_torcert_parse(const uint8_t *der, size_t n, tm_torcert *c) {
             }
         }
         p += el;
-        if (i + 1 < next) {            /* jump to the next extension list */
+        if (i + 1 < next) { /* jump to the next extension list */
             if (p >= n) return -1;
             next = der[p++]; /* next-list byte (legacy chained form); the
                               * ed-certs of docs/torspec/spec/cert-spec.md carry a
@@ -61,9 +65,9 @@ int tm_torcert_verify(const uint8_t *der, size_t n, const uint8_t *signer_pub) {
 }
 
 int tm_torcert_build(tm_buf *out, uint8_t cert_type, uint8_t key_type,
-                     const uint8_t certified[32], uint32_t expires_hours,
-                     int add_ed_key_ext, const uint8_t ed_key[32],
-                     const uint8_t signer_seed[32], const uint8_t signer_pub[32]) {
+                     const uint8_t certified[32], uint32_t expires_hours, int add_ed_key_ext,
+                     const uint8_t ed_key[32], const uint8_t signer_seed[32],
+                     const uint8_t signer_pub[32]) {
     size_t start = out->len;
     tm_buf_putc(out, TM_CERT_VERSION);
     tm_buf_putc(out, cert_type);
@@ -71,10 +75,10 @@ int tm_torcert_build(tm_buf *out, uint8_t cert_type, uint8_t key_type,
     tm_buf_putc(out, key_type);
     tm_buf_put(out, certified, 32);
     if (add_ed_key_ext) {
-        tm_buf_putc(out, 1);              /* N_EXTENSIONS */
-        tm_buf_put_be(out, 32, 2);        /* ExtLen */
+        tm_buf_putc(out, 1);       /* N_EXTENSIONS */
+        tm_buf_put_be(out, 32, 2); /* ExtLen */
         tm_buf_putc(out, TM_CERTEXT_SIGNED_WITH_ED25519_KEY);
-        tm_buf_putc(out, 1);              /* AFFECTS_VALIDATION */
+        tm_buf_putc(out, 1); /* AFFECTS_VALIDATION */
         tm_buf_put(out, ed_key, 32);
     } else {
         tm_buf_putc(out, 0);
@@ -86,7 +90,8 @@ int tm_torcert_build(tm_buf *out, uint8_t cert_type, uint8_t key_type,
     return 0;
 }
 
-int tm_certs_cell_parse(const uint8_t *body, size_t n, tm_cert_item *items, int max, int *count) {
+int tm_certs_cell_parse(const uint8_t *body, size_t n, tm_cert_item *items, int max,
+                        int *count) {
     if (n < 1) return -1;
     size_t cnt = body[0];
     size_t p = 1;
@@ -94,25 +99,30 @@ int tm_certs_cell_parse(const uint8_t *body, size_t n, tm_cert_item *items, int 
     for (size_t i = 0; i < cnt; i++) {
         /* CERTS cell entry header: Type(1) Len(2);
            docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells */
-        if (p + 3 > n) goto bad;                   /* Type(1) Len(2) */
-        uint16_t wt = body[p]; p += 1;
-        uint16_t len = GET16(body + p); p += 2;
+        if (p + 3 > n) goto bad; /* Type(1) Len(2) */
+        uint16_t wt = body[p];
+        p += 1;
+        uint16_t len = GET16(body + p);
+        p += 2;
         if (p + len > n) goto bad;
-        if ((int)*count >= max) goto bad;          /* too many to track: error */
+        if ((int)*count >= max) goto bad; /* too many to track: error */
         items[*count].cert_wire_type = wt;
         tm_buf_init(&items[*count].der);
         tm_buf_put(&items[*count].der, body + p, len);
         (*count)++;
         p += len;
     }
-    return 0;                                     /* trailing bytes ignored */
+    return 0; /* trailing bytes ignored */
 bad:
-    for (int j = 0; j < *count; j++) tm_cert_item_free(&items[j]);
+    for (int j = 0; j < *count; j++)
+        tm_cert_item_free(&items[j]);
     *count = 0;
     return -1;
 }
 
-void tm_cert_item_free(tm_cert_item *it) { tm_buf_free(&it->der); }
+void tm_cert_item_free(tm_cert_item *it) {
+    tm_buf_free(&it->der);
+}
 
 int tm_certs_cell_build(tm_buf *out, const tm_cert_wire_item *items, int n) {
     tm_buf_putc(out, (uint8_t)n);
@@ -124,9 +134,8 @@ int tm_certs_cell_build(tm_buf *out, const tm_cert_wire_item *items, int n) {
     return 0;
 }
 
-int tm_verify_relay_identity(const uint8_t *body, size_t len,
-                             const uint8_t *tls_der, size_t tls_len,
-                             const uint8_t expected_id_ed[32],
+int tm_verify_relay_identity(const uint8_t *body, size_t len, const uint8_t *tls_der,
+                             size_t tls_len, const uint8_t expected_id_ed[32],
                              uint8_t out_signing_pub[32]) {
     tm_cert_item items[8];
     int cnt = 0, rc = -1;
@@ -138,16 +147,18 @@ int tm_verify_relay_identity(const uint8_t *body, size_t len,
         /* docs/torspec/spec/tor-spec/negotiating-channels.md: at most ONE cert per type */
         if (items[i].cert_wire_type == TM_CERTTYPE_IDENTITY_V_SIGNING) {
             if (d4) goto done;
-            d4 = items[i].der.b; l4 = items[i].der.len;
+            d4 = items[i].der.b;
+            l4 = items[i].der.len;
         } else if (items[i].cert_wire_type == TM_CERTTYPE_SIGNING_V_TLS_CERT) {
             if (d5) goto done;
-            d5 = items[i].der.b; l5 = items[i].der.len;
+            d5 = items[i].der.b;
+            l5 = items[i].der.len;
         }
     }
     if (!d4 || !d5) goto done;
     if (tm_torcert_parse(d4, l4, &c4)) goto done;
     if (c4.cert_type != TM_CERTTYPE_IDENTITY_V_SIGNING) goto done;
-    if (c4.key_type != TM_KEYTYPE_ED25519) goto done;    /* docs/torspec/spec/cert-spec.md */
+    if (c4.key_type != TM_KEYTYPE_ED25519) goto done; /* docs/torspec/spec/cert-spec.md */
     if (!c4.has_ext_ed_key) goto done;
     /* type-4 must be signed by the master identity, which must match the
      * identity from the consensus: docs/torspec/spec/tor-spec/negotiating-channels.md */
@@ -158,8 +169,10 @@ int tm_verify_relay_identity(const uint8_t *body, size_t len,
     if (c5.key_type != TM_KEYTYPE_SHA256_X509) goto done;
     /* docs/torspec/spec/cert-spec.md: expires_hours is hours since the epoch;
      * an expired certificate MUST NOT be accepted */
-    { uint32_t now_h = (uint32_t)(time(NULL) / TOR_SECONDS_PER_HOUR);
-      if (c4.expires_hours <= now_h || c5.expires_hours <= now_h) goto done; }
+    {
+        uint32_t now_h = (uint32_t)(time(NULL) / TOR_SECONDS_PER_HOUR);
+        if (c4.expires_hours <= now_h || c5.expires_hours <= now_h) goto done;
+    }
     if (tm_ed25519_verify(c4.certified, d5, l5 - TOR_CERT_SIG_LEN, c5.sig)) goto done;
     /* type-5 certifies SHA-256 of the TLS certificate DER (cert binding):
      * docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells */
@@ -169,6 +182,7 @@ int tm_verify_relay_identity(const uint8_t *body, size_t len,
     if (out_signing_pub) memcpy(out_signing_pub, c4.certified, 32);
     rc = 0;
 done:
-    for (int i = 0; i < cnt; i++) tm_cert_item_free(&items[i]);
+    for (int i = 0; i < cnt; i++)
+        tm_cert_item_free(&items[i]);
     return rc;
 }

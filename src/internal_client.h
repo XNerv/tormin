@@ -12,7 +12,7 @@
 struct tm_stream {
     tm_client *cl;
     uint16_t sid;
-    int state;      /* 0=new, 1=connected, 2=remote END, 3=closed */
+    int state; /* 0=new, 1=connected, 2=remote END, 3=closed */
     tm_buf rx;
     int end_reason;
     struct tm_stream *next;
@@ -21,7 +21,7 @@ struct tm_stream {
 struct tm_client {
     tm_bootstrap *boot;
     tm_tlsctx *tlsctx;
-    tm_chan *chan;                     /* single channel to the guard */
+    tm_chan *chan; /* single channel to the guard */
     tm_circuit *circ;
     tm_cons_relay *hops[3];
     tm_microdesc md[3];
@@ -34,12 +34,16 @@ struct tm_client {
     uint32_t pack_window, deliv_window;
     uint32_t out_data, in_data;
     uint8_t trig_fwd[20], trig_bwd[20];
-    uint16_t res_sid;                  /* pending RESOLVE streamID */
+    uint16_t res_sid; /* pending RESOLVE streamID */
     struct tm_stream *streams;
-    int ext2_done;                     /* EXTENDED2 capture for builder */
-    uint8_t ext2[EXT2_BODY_BUF]; size_t ext2_len;
-    int res_done; uint8_t res_ip[4]; int res_type;   /* RESOLVE capture */
-    uint8_t res_name[256]; size_t res_name_len;
+    int ext2_done; /* EXTENDED2 capture for builder */
+    uint8_t ext2[EXT2_BODY_BUF];
+    size_t ext2_len;
+    int res_done;
+    uint8_t res_ip[4];
+    int res_type; /* RESOLVE capture */
+    uint8_t res_name[256];
+    size_t res_name_len;
 };
 
 /* session-core helpers reused by the builder */
@@ -48,8 +52,8 @@ int pump_once(tm_client *c, int wait_ms);
 /* pump until *flag is set or timeout_ms elapses */
 int wait_pred(tm_client *c, int *flag, int timeout_ms);
 /* wrap and send one relay message (early -> RELAY_EARLY) */
-int send_relay(tm_client *c, int cmd, int dest_hop, uint16_t sid,
-               const void *data, size_t dl, int early);
+int send_relay(tm_client *c, int cmd, int dest_hop, uint16_t sid, const void *data, size_t dl,
+               int early);
 /* next streamID for this client */
 uint16_t next_stream_id(tm_client *c);
 #endif

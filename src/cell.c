@@ -3,8 +3,14 @@
 #include "tormin/cell.h"
 #include "tormin/proto.h"
 
-void tm_cell_init(tm_cell *c) { c->circid = 0; c->cmd = 0; tm_buf_init(&c->body); }
-void tm_cell_free(tm_cell *c) { tm_buf_free(&c->body); }
+void tm_cell_init(tm_cell *c) {
+    c->circid = 0;
+    c->cmd = 0;
+    tm_buf_init(&c->body);
+}
+void tm_cell_free(tm_cell *c) {
+    tm_buf_free(&c->body);
+}
 
 int tm_cell_read(tm_buf *s, int link4, tm_cell *out) {
     size_t avail = s->len - s->off;
@@ -12,21 +18,23 @@ int tm_cell_read(tm_buf *s, int link4, tm_cell *out) {
     if (avail < (size_t)(cidlen + 1)) return 0;
     const uint8_t *p = s->b + s->off;
     uint32_t cid = 0;
-    for (int i = 0; i < cidlen; i++) cid = (cid << 8) | p[i];
+    for (int i = 0; i < cidlen; i++)
+        cid = (cid << 8) | p[i];
     uint8_t cmd = p[cidlen];
     size_t need;
     if (TM_IS_VARLEN(cmd) && cmd != TM_CMD_VERSIONS) {
         if (avail < (size_t)(cidlen + 1 + 2)) return 0;
-        size_t blen = ((size_t)p[cidlen+1] << 8) | p[cidlen+2];
+        size_t blen = ((size_t)p[cidlen + 1] << 8) | p[cidlen + 2];
         need = cidlen + 1 + 2 + blen;
         if (avail < need) return 0;
         tm_cell_init(out);
-        out->circid = cid; out->cmd = cmd;
+        out->circid = cid;
+        out->cmd = cmd;
         tm_buf_put(&out->body, p + cidlen + 3, blen);
     } else if (cmd == TM_CMD_VERSIONS) {
         /* VERSIONS is always sent with link-v0 framing (2-byte CircID):
            docs/torspec/spec/tor-spec/cell-packet-format.md */
-        if (avail < (size_t)(2 + 1 + 2)) return 0;   /* v0 framing: 2B circid */
+        if (avail < (size_t)(2 + 1 + 2)) return 0; /* v0 framing: 2B circid */
         size_t blen = ((size_t)p[3] << 8) | p[4];
         need = 2 + 1 + 2 + blen;
         if (avail < need) return 0;
@@ -38,7 +46,8 @@ int tm_cell_read(tm_buf *s, int link4, tm_cell *out) {
         need = (size_t)(1 + cidlen + TM_CELL_BODY_LEN);
         if (avail < need) return 0;
         tm_cell_init(out);
-        out->circid = cid; out->cmd = cmd;
+        out->circid = cid;
+        out->cmd = cmd;
         size_t blen = TM_CELL_BODY_LEN;
         /* do not stall on junk cells with an all-zero body: keep 509;
            decoders look at their own fields */
@@ -48,17 +57,18 @@ int tm_cell_read(tm_buf *s, int link4, tm_cell *out) {
     return 1;
 }
 
-int tm_cell_write(tm_buf *out, int link4, uint32_t cid, uint8_t cmd,
-                  const void *body, size_t blen) {
+int tm_cell_write(tm_buf *out, int link4, uint32_t cid, uint8_t cmd, const void *body,
+                  size_t blen) {
     int cidlen = link4 ? 4 : 2;
-    if (cmd == TM_CMD_VERSIONS) cidlen = 2;   /* always v0 framing */
+    if (cmd == TM_CMD_VERSIONS) cidlen = 2; /* always v0 framing */
     uint8_t h[7];
-    for (int i = 0; i < cidlen; i++) h[i] = (uint8_t)(cid >> (8 * (cidlen - 1 - i)));
+    for (int i = 0; i < cidlen; i++)
+        h[i] = (uint8_t)(cid >> (8 * (cidlen - 1 - i)));
     h[cidlen] = cmd;
     if (TM_IS_VARLEN(cmd)) {
         if (blen > TOR_VAR_CELL_BODY_MAX) return -1;
-        h[cidlen+1] = (uint8_t)(blen >> 8);
-        h[cidlen+2] = (uint8_t)blen;
+        h[cidlen + 1] = (uint8_t)(blen >> 8);
+        h[cidlen + 2] = (uint8_t)blen;
         if (tm_buf_put(out, h, cidlen + 3)) return -1;
         if (blen && tm_buf_put(out, body, blen)) return -1;
     } else {
