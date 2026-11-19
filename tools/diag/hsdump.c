@@ -7,6 +7,14 @@
 #include "tormin/rend.h"
 #include "tormin/rend_e2e.h"
 
+static const char *hx(const uint8_t *k) {
+    static char buf[8][68];
+    static int slot;
+    char *b = buf[slot++ & 7];
+    for (int y = 0; y < 32; y++)
+        snprintf(b + 2 * y, 3, "%02x", (unsigned)k[y]);
+    return b;
+}
 int main(int argc, char **argv) {
     if (argc < 3) {
         fprintf(stderr, "usage: hsdump file onion [period]\n");
@@ -54,6 +62,9 @@ int main(int argc, char **argv) {
                 for (int y = 0; y < 32 && svc.intro[q].has_ed; y++)
                     o2 += (size_t)snprintf(hexb + o2, sizeof hexb - o2, "%02x",
                                            svc.intro[q].ed[y]);
+                printf("   keys enc=%s\n        auth=%s\n        onion=%s\n",
+                       hx(svc.intro[q].enc_key), hx(svc.intro[q].auth_key),
+                       hx(svc.intro[q].onion_key));
                 printf("intro[%d] ed=%s linklen=%zu ipv4=%d:%d\n", q,
                        svc.intro[q].has_ed ? hexb : "-", svc.intro[q].link_len,
                        (int)svc.intro[q].has_ipv4, (int)svc.intro[q].ipv4_port);

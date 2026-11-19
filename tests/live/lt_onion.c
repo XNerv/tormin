@@ -30,15 +30,15 @@
  * library-internal by docs/CODING_STYLE.md rule 10 and their home would be
  * src/internal/tormin/rend_client.h, which this file's author does not own, so
  * the prototypes are stated here instead of edited in there. */
-int tm_hs_fetch_set_budget(int ms);            /* one deadline for every attempt */
-int tm_hs_fetch_set_probe_cap(int n);          /* attempts per run, ranked only */
-void tm_hs_fetch_stats_reset(void);            /* forget a previous run */
+int tm_hs_fetch_set_budget(int ms);   /* one deadline for every attempt */
+int tm_hs_fetch_set_probe_cap(int n); /* attempts per run, ranked only */
+void tm_hs_fetch_stats_reset(void);   /* forget a previous run */
 int tm_hs_fetch_stats(int i, const char **name, long *count, long long *total_ms,
-                      long long *max_ms);      /* row i of the table, -1 past it */
+                      long long *max_ms); /* row i of the table, -1 past it */
 
 #define ONION_ADDR "torchdeedp3i2jigzjdmfpn5ttjhthh5wbmda2rr3jvqjg5p77c54dqd.onion"
-#define LT_BUDGET_MS 210000 /* 210 s for the whole cycle: the watchdog gets 240 */
-#define LT_PROBE_MAX 3      /* HSDirs probed per run, top-ranked candidates only */
+#define LT_BUDGET_MS 210000   /* 210 s for the whole cycle: the watchdog gets 240 */
+#define LT_PROBE_MAX 3        /* HSDirs probed per run, top-ranked candidates only */
 #define LT_BOOTSTRAP_MS 60000 /* one bootstrap attempt, still inside the budget */
 #define LT_MIN_START_MS 15000 /* never start a phase with less than this left */
 
@@ -129,7 +129,11 @@ static void tm_tests_run(void) {
         }
         printf("   --- onion attempt %d (budget left %lld ms) ---\n", attempts,
                (long long)lt_left_ms());
-        o = tormin_onion_open(t, ONION_ADDR, lt_left_ms() > 60000 ? 60000 : (int)lt_left_ms());
+        /* 90 s per onion attempt: a fetch is md_fetch 1.5s x3 + circuit build
+         * + 20 s INTRODUCE_ACK wait + the RENDEZVOUS2 leg, and live17 showed
+         * the 60 s cap expiring mid-intro (due_in went negative). The global
+         * LT_BUDGET_MS stays 210 s; only the per-attempt ceiling moves. */
+        o = tormin_onion_open(t, ONION_ADDR, lt_left_ms() > 90000 ? 90000 : (int)lt_left_ms());
         if (!o) {
             printf("   OPEN FAILED after %lld ms: %s\n", (long long)(GetTickCount64() - t0),
                    tormin_last_error(t) ? tormin_last_error(t) : "?");
@@ -162,7 +166,7 @@ static void tm_tests_run(void) {
             total = 0;
             while (total < sizeof buf - 1) {
                 if (tormin_stream_read(s, buf + total, (int)(sizeof buf - 1 - total), &n,
-                                      lt_ms(20000)))
+                                       lt_ms(20000)))
                     break;
                 if (n <= 0) break;
                 total += (size_t)n;

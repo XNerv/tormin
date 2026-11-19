@@ -63,7 +63,7 @@
  * the bottom of this file are declared where they are used
  * (tests/live/lt_onion.c). */
 #define HS_ATTEMPT_CAP_MS 25000 /* hard wall-clock cap for ONE fetch attempt */
-#define HS_PROBE_CELL_LOG 8     /* inbound cells logged per attempt */
+#define HS_PROBE_CELL_LOG 24    /* inbound cells logged per attempt/circuit */
 #define HS_HEAD_LOG 24          /* bytes of the first DATA line echoed */
 
 /* Rows of the summary table tm_hs_fetch_stats() hands back: the timed stages
@@ -126,6 +126,7 @@ typedef struct tm_oc {
     tm_chan *ch;
     tm_circuit *circ;
     uint32_t cid;
+    int g_i, m_i; /* consensus indexes of hop 1 and hop 2, -1 while unset */
     int nops;
     int rp_flag;   /* this circuit terminates at our rendezvous point */
     int is_dir;    /* one-hop directory circuit
@@ -151,7 +152,11 @@ typedef struct tm_oc {
     int ack_status;
     int ev_established;
     int ev_rend2;
-    uint8_t rend2[128];
+    /* HANDSHAKE_INFO arrives padded toward the legacy 168-byte RENDEZVOUS
+     * body rule: 64 real bytes + random pad
+     * (docs/torspec/spec/rend-spec/rendezvous-protocol.md:134-137), so 148 is
+     * the normal live length - an old 128-byte buffer dropped it in silence. */
+    uint8_t rend2[TM_RELAY_BODY_LEN];
     size_t rend2_len;
     struct tm_hsstream *streams;
     /* fetch-attempt instrumentation: one probe explains and bounds itself */
@@ -195,8 +200,15 @@ struct tm_hsclient {
     uint8_t rp_link[TM_HS_LINK_MAX];       /* RP link block echoed in INTRODUCE1
                                             * (introduction-protocol.md:422-426) */
     size_t rp_link_len;
-    uint8_t rp_onion[32]; /* KP_ntor of the RP: the ONION_KEY
-                           * (introduction-protocol.md:454-460) */
+    uint8_t rp_onion[32];  /* KP_ntor of the RP: the ONION_KEY
+                            * (introduction-protocol.md:454-460) */
+    int rp_idx;            /* consensus index of the live RP, -1 until one stands */
+    int rp_prev;           /* the RP of the last open attempt: never picked twice
+                            * in a row (rendezvous-protocol.md:34-38 asks a fresh
+                            * rendezvous per connection attempt) */
+    int ban[HS_TRIED_MAX]; /* relays this client already used as an HSDir or on
+                            * an introduction path: never an RP (see pick_rp) */
+    int n_ban;
     tm_hs_ntor_client ntor;
     uint8_t (*hseds)[32]; /* consensus-indexed ed25519 identities of the HSDir
                            * relays, learned from their microdescriptors: the
@@ -505,6 +517,7 @@ tm_hsclient *tm_hsclient_new(tm_bootstrap *boot) {
     tm_hsclient *c = tm_calloc(sizeof *c);
     if (!c) return NULL;
     c->boot = boot;
+    c->rp_idx = c->rp_prev = -1;
     c->next_sid = 1;
     c->tlsctx = tm_tls_client_ctx();
     if (!c->tlsctx) {
@@ -541,6 +554,7 @@ static tm_oc *oc_alloc(tm_hsclient *c) {
         tm_oc *oc = &c->ocs[i];
         if (!oc->in_use) {
             memset(oc, 0, sizeof *oc);
+            oc->g_i = oc->m_i = -1;
             oc->cli = c;
             oc->in_use = 1;
             tm_buf_init(&oc->created);
@@ -691,7 +705,12 @@ static void relay_dispatch(tm_oc *oc, const uint8_t *plain, int from_hop) {
     size_t dl;
     int rec;
     struct tm_hsstream *s;
-    if (tm_relay_decode(plain, TM_RELAY_BODY_LEN, &cmd, &sid, &d, &dl, &rec)) return;
+    if (tm_relay_decode(plain, TM_RELAY_BODY_LEN, &cmd, &sid, &d, &dl, &rec)) {
+        if (hs_probe_want_cell(oc)) {
+            hs_probe_log(oc, "rx_undecoded", "hop=%d why=relay_header", from_hop);
+        }
+        return;
+    }
     if (hs_probe_want_cell(oc)) {
         hs_probe_log(oc, "rx", "cmd=%s(%u) sid=%u hop=%d recognized=%d len=%zu",
                      hs_relay_name(cmd), (unsigned)cmd, (unsigned)sid, from_hop, rec, dl);
@@ -797,11 +816,29 @@ static void relay_dispatch(tm_oc *oc, const uint8_t *plain, int from_hop) {
         case TM_HSRELAY_RENDEZVOUS2:
             /* RP -> client with the service's HANDSHAKE_INFO = SERVER_PK|AUTH
              * (docs/torspec/spec/rend-spec/rendezvous-protocol.md:70-71,
-             * rend-spec/overview.md:222-226) */
-            if (dl <= sizeof oc->rend2) {
+             * rend-spec/overview.md:222-226). Live services pad the field
+             * toward the old 168-byte RENDEZVOUS body (rendezvous-protocol.md:
+             * 134-137), so dl = 148 is normal; tm_hs_ntor_client_finish reads
+             * SERVER_PK and AUTH at their own offsets and ignores the tail. */
+            if (dl >= 64 && dl <= sizeof oc->rend2) {
+                char hxa[3 * 32 + 1], hxb[3 * 32 + 1];
+                size_t i;
+                /* both named parts in full, for offline audit against
+                 * test-vectors.md G.1 (rendezvous-protocol.md:73-88) */
+                for (i = 0; i < 32; i++) {
+                    snprintf(hxa + 3 * i, 4, "%02x ", d[i]);
+                    snprintf(hxb + 3 * i, 4, "%02x ", d[32 + i]);
+                }
+                tm_log(TM_LOG_D, "onion: RENDEZVOUS2 %zu B SERVER_PK=[%s] AUTH=[%s] tail=%zu",
+                       dl, hxa, hxb, dl - 64);
                 memcpy(oc->rend2, d, dl);
                 oc->rend2_len = dl;
                 oc->ev_rend2 = 1;
+            } else if (dl < 64) {
+                tm_log(TM_LOG_W, "RENDEZVOUS2 body %zu too short for SERVER_PK|AUTH", dl);
+            } else {
+                tm_log(TM_LOG_W, "RENDEZVOUS2 body %zu exceeds %u-byte cap", dl,
+                       (unsigned)sizeof oc->rend2);
             }
             return;
         case TM_RELAY_TRUNCATED:
@@ -810,6 +847,12 @@ static void relay_dispatch(tm_oc *oc, const uint8_t *plain, int from_hop) {
             oc->dead = 1;
             return;
         default:
+            /* every HS relay command 32..40 (rend-spec/overview.md:188-245)
+             * that no arm above handled must say so, decoded or not */
+            if (cmd >= 32 && cmd <= 40) {
+                tm_log(TM_LOG_W, "onion: unhandled HS relay command %u, %zu bytes, hop %d",
+                       (unsigned)cmd, dl, from_hop);
+            }
             return;
     }
 }
@@ -865,8 +908,11 @@ static int pump_once_all(tm_hsclient *c, int wait_ms) {
                 tm_cell_free(&cell);
                 continue; /* routing-relay-cells.md: foreign CircIDs drop */
             }
-            if (oc->probe_id && cell.cmd != TM_CMD_RELAY && cell.cmd != TM_CMD_RELAY_EARLY &&
+            if (cell.cmd != TM_CMD_RELAY && cell.cmd != TM_CMD_RELAY_EARLY &&
                 hs_probe_want_cell(oc)) {
+                /* no probe_id test here: the RP circuit runs with probe_id 0
+                 * and live16's "zero inbound cells" was partly this log hiding
+                 * CREATED2/DESTROY/padding from it */
                 /* the channel-level view: CREATED2, DESTROY and the padding
                  * that is all a stalled attempt ever shows */
                 hs_probe_log(oc, "rx_cell", "cmd=%s(%u) sid=- circid=%08x body=%zu",
@@ -1148,7 +1194,7 @@ static int cons_link_block(tm_cons_relay *r, tm_microdesc *md, uint8_t out[TM_HS
 static int hs_build_three(tm_hsclient *c, tm_oc *oc, int final_idx, const tm_hs_intro *ip_link,
                           int store_rp, int timeout_ms) {
     tm_consensus *cons = &c->boot->cons;
-    int banned[3];
+    int banned[4];
     int nb = 0;
     int guard_i, middle_i;
     tm_microdesc md0, md1, mdF;
@@ -1164,13 +1210,21 @@ static int hs_build_three(tm_hsclient *c, tm_oc *oc, int final_idx, const tm_hs_
         link_len = ip_link->link_len;
     }
     banned[nb++] = final_idx;
+    /* the rendezvous point must never reappear as a hop of an introduction
+     * circuit (and vice versa): the two circuits meet at the RP by design
+     * (rendezvous-protocol.md:24-48), a shared relay would collapse that
+     * separation. store_rp==1 means THIS circuit is the RP one: no ban. */
+    if (!store_rp && c->rp_idx >= 0 && c->rp_idx != final_idx && nb < 4)
+        banned[nb++] = c->rp_idx;
     guard_i = tm_path_pick_one(cons, 0, 0, banned, nb); /* guard: pathsel role 0 */
     if (guard_i < 0) {
         tm_log(TM_LOG_D, "build3: no guard");
         return -1;
     }
     banned[nb++] = guard_i;
+    oc->g_i = guard_i;
     middle_i = tm_path_pick_one(cons, 1, 0, banned, nb); /* middle: role 1 */
+    oc->m_i = middle_i;
     if (middle_i < 0) {
         tm_log(TM_LOG_D, "build3: no middle");
         return -1;
@@ -1273,10 +1327,16 @@ static int hs_build_three(tm_hsclient *c, tm_oc *oc, int final_idx, const tm_hs_
             goto done;
         }
         if (store_rp) {
+            /* captured AFTER the third extend succeeded: `link` is the FINAL
+             * hop's (the RP's) link-specifier block from cons_link_block(f,..)
+             * above and mdF is the RP's microdescriptor - never mlink/mid1
+             * (task suspect (a); rendezvous fields:
+             * introduction-protocol.md:412-427 + :454-460) */
             oc->rp_flag = 1;
             memcpy(c->rp_link, link, link_len);
             c->rp_link_len = link_len;
             memcpy(c->rp_onion, mdF.ntor_onion, 32);
+            c->rp_idx = c->rp_prev = final_idx;
         }
         (void)timeout_ms;
         rc = 0;
@@ -1505,6 +1565,11 @@ static int hs_fetch_anon(tm_hsclient *c, int timeout_ms) {
             char url[96];
             if (in_tried(tried, ntried, idx)) continue;
             if (ntried < HS_TRIED_MAX) tried[ntried++] = idx;
+            /* every directory in the fetch sweep is linked to this service
+             * ([WHERE-HSDESC] election, deriving-keys.md:151-192): never let
+             * one of them become our rendezvous point */
+            if (!in_tried(c->ban, c->n_ban, idx) && c->n_ban < HS_TRIED_MAX)
+                c->ban[c->n_ban++] = idx;
             if (tm_mono_ms() > deadline) {
                 hs_row_add(HS_CT_BUDGET, 0);
                 hs_run_log(t0, "budget_stop", "reason=deadline candidates_left=%d", cand.n - i);
@@ -1735,21 +1800,64 @@ static int hs_fetch_anon(tm_hsclient *c, int timeout_ms) {
 static tm_cons_relay *pick_rp(tm_hsclient *c, int *idx_out) {
     /* protocol-overview.md:25-26: "chooses a Tor node at random to be its
      * rendezvous point"; rend-spec/selecting-nodes-picknodes.md is a TODO
-     * stub, so eligibility follows the pathsel Running/Valid/Fast floor
-     * (docs/torspec/spec/path-spec/path-selection-constraints.md; the
-     * Guard/Stable requirements do NOT apply to a rendezvous point). */
+     * stub, so eligibility keeps the pathsel Running/Valid floor
+     * (docs/torspec/spec/path-spec/path-selection-constraints.md) and adds
+     * Stable: the rendezvous lives long enough for the service to build its
+     * side, which is exactly what the Stable flag means there.
+     *
+     * Reuse is the sharper constraint. The RP must never be:
+     *   - a relay this client already used for the descriptor fetch — the
+     *     [WHERE-HSDESC] directories are ranked on the blinded id and are
+     *     linked to the service by construction (deriving-keys.md:151-192);
+     *   - a hop of an earlier introduction circuit or one of the descriptor's
+     *     introduction points (introduction-protocol.md:24-29) — those relays
+     *     already see this client's cells;
+     *   - the previous attempt's RP (rendezvous-protocol.md:34-38 asks a
+     *     fresh cookie AND rendezvous per connection attempt: rotation).
+     * A coincidental overlap is unlikely, but every ban below is free at
+     * 9607 relays, so we simply never take the risk. */
     tm_consensus *cons = &c->boot->cons;
     int *pool = tm_calloc(cons->n * sizeof *pool); /* zeroed like calloc */
     int n = 0, rc = -1;
     if (!pool) return NULL;
     for (size_t i = 0; i < cons->n; i++) {
+        int k, is_intro = 0;
         if (!tm_cons_flag(cons, &cons->r[i], "Running")) continue;
         if (!tm_cons_flag(cons, &cons->r[i], "Valid")) continue;
-        if (!tm_cons_flag(cons, &cons->r[i], "Fast")) continue;
+        if (!tm_cons_flag(cons, &cons->r[i], "Stable")) continue;
         if (tm_cons_flag(cons, &cons->r[i], "BadExit")) continue;
+        if ((int)i == c->rp_prev || (int)i == c->rp_idx) continue;
+        if (in_tried(c->ban, c->n_ban, (int)i)) continue;
         /* the ed25519 identity (channel LinkAuth) is confirmed from the
          * relay's microdescriptor during construction: a method 38 consensus
          * carries no id lines (converting-to-ed25519.md; PHASE B) */
+        if (c->have_svc) {
+            /* an introduction point of THIS service: matched by the [02]
+             * legacy digest (every consensus relay has one) or by the [00]
+             * IPv4:port the link block itself advertises
+             * (rend-spec/overview.md:152-176) */
+            for (k = 0; k < c->svc.n_intro && !is_intro; k++) {
+                const tm_hs_intro *ip = &c->svc.intro[k];
+                size_t p = 1;
+                while (p + 2 <= ip->link_len) {
+                    uint8_t lt = ip->link[p], ll = ip->link[p + 1];
+                    if (p + 2 + ll > ip->link_len) break;
+                    if (lt == TOR_LS_DIGEST && ll == 20 &&
+                        !memcmp(ip->link + p + 2, cons->r[i].digest, 20)) {
+                        is_intro = 1;
+                        break;
+                    }
+                    p += 2 + ll;
+                }
+                if (!is_intro && ip->has_ipv4) {
+                    uint32_t a = 0;
+                    if (!tm_ip4_parse(cons->r[i].address, &a) && a == ip->ipv4_be &&
+                        cons->r[i].orport == ip->ipv4_port)
+                        is_intro = 1;
+                }
+            }
+            if (is_intro) continue;
+        }
         pool[n++] = (int)i;
     }
     if (n) {
@@ -1779,7 +1887,20 @@ static int hs_establish_rp(tm_hsclient *c, int timeout_ms) {
             oc_destroy(oc);
             continue;
         }
-        oc->probing = 1; /* narrate the RP circuit while RENDEZVOUS2 is due */
+        oc->probing = 1;             /* narrate the RP circuit while RENDEZVOUS2 is due */
+        oc->probe_t0 = tm_mono_ms(); /* without this the elapsed= column prints
+                                      * the raw monotonic clock (~131400000ms
+                                      * in live17); probe_deadline stays 0, so
+                                      * the RP waits on the caller's budget
+                                      * only, never on the 25 s fetch cap */
+        oc->probe_cells = 0;
+        oc->probe_end_logged = 0;
+        hs_probe_wait(oc, "rendezvous_established");
+        /* cookie: generated AFTER the RP circuit stands and BEFORE both the
+         * ESTABLISH_RENDEZVOUS below and every INTRODUCE1 (hs_introduce reads
+         * the same c->cookie bytes) - exactly the order [EST_REND_POINT]
+         * wants (rendezvous-protocol.md:26-38; no second tm_rand touches it:
+         * task suspect (c) verified clean) */
         tm_rand(c->cookie, sizeof c->cookie); /* fresh cookie per attempt
                                                * (rendezvous-protocol.md:35-38) */
         /* ESTABLISH_RENDEZVOUS carries the 20-byte cookie
@@ -1790,6 +1911,7 @@ static int hs_establish_rp(tm_hsclient *c, int timeout_ms) {
             oc_destroy(oc);
             continue;
         }
+        hs_probe_wait(oc, "rendezvous_established");
         if (hs_wait(c, oc, &oc->ev_established, 20000)) {
             fail_at(c, TM_HSSTAGE_RENDEZVOUS, "no RENDEZVOUS_ESTABLISHED from RP");
             oc_destroy(oc);
@@ -1873,7 +1995,20 @@ static int hs_introduce(tm_hsclient *c, const tm_hs_intro *ip, int timeout_ms) {
      * used verbatim (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:381-384),
      * reached through a guard and a middle hop (introduction-protocol.md:24-29) */
     if (hs_build_three(c, ioc, final_idx, r ? NULL : ip, 0, timeout_ms)) {
+        fail_at(c, TM_HSSTAGE_INTRO, "intro circuit build failed (point %d)",
+                (int)(ip - c->svc.intro));
         goto done;
+    }
+    /* book the whole introduction path: no later RP pick may reuse one of
+     * these relays (introduction-protocol.md:24-29; see pick_rp) */
+    {
+        int b3[3];
+        b3[0] = ioc->g_i;
+        b3[1] = ioc->m_i;
+        b3[2] = final_idx;
+        for (int bi = 0; bi < 3; bi++)
+            if (b3[bi] >= 0 && !in_tried(c->ban, c->n_ban, b3[bi]) && c->n_ban < HS_TRIED_MAX)
+                c->ban[c->n_ban++] = b3[bi];
     }
     tm_microdesc_free(&md);
     /* plaintext = cookie | no extensions | RP ntor key | RP link block | PAD */
@@ -1903,9 +2038,20 @@ static int hs_introduce(tm_hsclient *c, const tm_hs_intro *ip, int timeout_ms) {
      * (docs/torspec/spec/rend-spec/introduction-protocol.md:298-302) */
     oc_destroy(ioc);
     if (!rp) return -1;
-    if (hs_wait(c, rp, &rp->ev_rend2, timeout_ms > 30000 ? 30000 : timeout_ms)) {
-        fail_at(c, TM_HSSTAGE_HANDSHAKE, "no RENDEZVOUS2 from the service");
-        return -1;
+    /* the intro point has ACKed and the intro circuit is gone: everything
+     * now rides on the service building its side to our RP and the RP
+     * forwarding HANDSHAKE_INFO (rendezvous-protocol.md:53-71) */
+    hs_probe_wait(rp, "rendezvous2_wait");
+    /* the wait keeps at least 30 s when the caller's budget still holds it:
+     * live17 ran this with due_in=-18ms, i.e. the open() deadline had already
+     * passed while the intro phase was burning 60 s on builds and ACKs */
+    {
+        int rw = timeout_ms > 30000 ? 30000 : timeout_ms;
+        if (rw < 1000) rw = 1000;
+        if (hs_wait(c, rp, &rp->ev_rend2, rw)) {
+            fail_at(c, TM_HSSTAGE_HANDSHAKE, "no RENDEZVOUS2 from the service");
+            return -1;
+        }
     }
     if (tm_hs_ntor_client_finish(&c->ntor, rp->rend2, rp->rend2_len)) {
         fail_at(c, TM_HSSTAGE_HANDSHAKE, "hs-ntor AUTH verification failed");
