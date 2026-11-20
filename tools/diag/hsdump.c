@@ -1,11 +1,11 @@
 /* hsdump - offline forensic: run the outer parse chain against a captured
  * descriptor. Usage: hsdump <file> <onion56[.onion]> [period]
- * Links torminlib; prints each stage rc and the fields the spec defines. */
+ * Links the tormin library; prints each stage rc and the fields the spec defines. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "tormin/rend.h"
-#include "tormin/rend_e2e.h"
+#include "../../sources/tormin/protocol/rend-spec/rend.h"
+#include "../../sources/tormin/protocol/rend-spec/rend_e2e.h"
 
 static const char *hx(const uint8_t *k) {
     static char buf[8][68];

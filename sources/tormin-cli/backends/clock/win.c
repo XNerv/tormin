@@ -1,0 +1,32 @@
+/* tormin reference clock backend: QueryPerformanceCounter + Sleep (Windows).
+ * Implements tormin_clock (include/tormin/tormin.h section 2). */
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <stdint.h>
+#include "tormin/tormin.h"
+
+static int64_t clk_now_ms(void) {
+    static LARGE_INTEGER freq;
+    LARGE_INTEGER t;
+    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&t);
+    return (int64_t)(t.QuadPart * 1000 / freq.QuadPart);
+}
+
+static int64_t clk_wall_ms(void) {
+    FILETIME ft;
+    ULARGE_INTEGER u;
+    GetSystemTimeAsFileTime(&ft);
+    u.LowPart = ft.dwLowDateTime;
+    u.HighPart = ft.dwHighDateTime;
+    /* 100ns ticks since 1601 -> ms since 1970 */
+    return (int64_t)((u.QuadPart - 116444736000000000ULL) / 10000ULL);
+}
+
+static void clk_sleep_ms(int ms) {
+    if (ms > 0) Sleep((DWORD)ms);
+}
+
+const tormin_clock tormin_clock_windows = {clk_now_ms, clk_wall_ms, clk_sleep_ms};

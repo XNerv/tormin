@@ -25,19 +25,28 @@ mixed-ABI binaries that crash with CRT heap-corruption reports.
 
 ## Use
 
-    build\tormin.exe --socks 127.0.0.1:9150      :: serve SOCKS5 (curl -x, apps)
-    build\tormin.exe --fetch http://example.com/ :: one-shot GET through Tor
-    build\tormin.exe --resolve example.com       :: resolve via the exit
-    build\tormin.exe --build-only                :: circuit only, then wait
+    build\tormin-cli.exe --socks 127.0.0.1:9150          :: serve SOCKS5 (curl -x, apps)
+    build\tormin-cli.exe --fetch http://example.com/     :: one-shot GET through Tor
+    build\tormin-cli.exe --resolve example.com           :: resolve via the exit
+    build\tormin-cli.exe --build-only                    :: circuit only, then wait
     Flags: --timeout MS, --trace cells|wire, -q, -v
 
 ## Layout
 
-    include/tormin/tormin.h   THE public API (one header; opaque types only)
-    src/internal/tormin/      private headers (wire formats, crypto, dirs)
-    src/                      protocol + directory implementation
-    src/app/                  public API implementation and the CLI
-    tests/                    BDD scenarios: unit/, integ/, live/, fixtures/
+    include/tormin/tormin.h   THE public API (one header; interfaces in section 2)
+    sources/tormin/
+      tormin.c                public API implementation (the facade)
+      protocol/               Tor protocol implementation, pure C99 (its README explains)
+        common/               cross-book: wire-constant registry (proto.h), util, net
+        tor-spec/             tor-spec book: cells, channels/TLS, crypto, ntor,
+                              circuits, streams (headers beside each module)
+        dir-spec/             dir-spec book: certs, consensus, microdescs, dirhttp,
+                              bootstrap, cache, fallback dirs, exit policy
+        path-spec/            path-spec (+guard-spec) book: path/guard selection
+        rend-spec/            rend-spec book: v3 onion services
+        ext-spec/             loose docs (socks-extensions, http-connect): SOCKS5
+    sources/tormin-cli/       the command-line program (public header only)
+    tests/                    BDD scenarios: unit/, integ/, live/, fixtures/, support/
     tools/                    generators and diagnostics (never compiled in)
     docs/                     spec map, ADRs, doxygen, coding style
     docs/torspec/             read-only vendored torspec clone
@@ -57,7 +66,7 @@ mixed-ABI binaries that crash with CRT heap-corruption reports.
 ## Documentation
 
     docs/spec-map.md                     module <-> specification anchors
-    docs/decisions/index.md              ADR-001..010 (protocol corner cases)
+    docs/decisions/index.md              ADR-001..013 (protocol corner cases)
     doxygen docs/doxygen/Doxyfile        -> docs/api/html/
 
 ## Security model & known limits

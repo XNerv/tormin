@@ -1,0 +1,100 @@
+---
+name: c-security-audit
+description: Audit C code against CERT C + MISRA/Po10 subsets; emit findings matrix.
+whenToUse: When auditing a C/C++ project for memory safety, determinism, or validation.
+---
+
+# C security conformance audit
+
+Profile source of truth: `profiles/c-security.json` (6 detection families with rules,
+regexes and severities). Concrete recipes with real examples:
+`references/detections/*.md`. Deterministic agentless gate: `scripts/audit.ps1`
+(Windows) or `scripts/audit.sh` (POSIX) — one JSON finding per line; run these
+first: they are free and never hallucinate.
+
+## Output contract (every run ends with both)
+
+1. Findings JSON: `{file, line, rule, cwe, severity, evidence, verdict}` —
+   `verdict` is `pending` after fan-out, then `confirmed` or `false-positive`.
+2. A compliance matrix (proposed at `docs/COMPLIANCE.md`): rule -> status ->
+   finding/deviation, with an explicit justification column per deviation
+   (MISRA-style). Never ship a matrix with an empty deviations block — silence
+   reads as compliance.
+
+## Phase 1 — Recon (read-only)
+
+Inventory before judging: build system and the compiler flags actually in
+effect (not the ones docs claim), language standard, third-party dependencies
+and who owns memory/crypto, and the trust-boundary map — every entry point that
+reads network, disk, IPC, or argv. A parser of a signed document is still
+untrusted input. Record which static gates already exist (CI greps, formatters,
+API bans); later phases must not re-report what a gate enforces.
+
+## Phase 2 — Ruleset (adapt the profile)
+
+Load `profiles/c-security.json`, then adapt: disable families or regions an
+existing project gate already enforces; set the allocator whitelist to the
+project's actual allocation seam; turn documented deviations into matrix rows
+instead of findings. Keep the adapted profile diff next to the report — every
+profile edit must stay traceable to why.
+
+## Phase 3 — Fan-out (one auditor per detection family)
+
+If a parallel delegation tool is available, spawn one auditor per detection
+family concurrently, each restricted to that family's recipe file and returning
+findings in the output-contract schema; otherwise iterate the families
+sequentially in your own context. Auditors are read-only: they quote the exact
+line as evidence and never propose fixes — fixes come only in phase 5, so a
+finding can never be "fixed" before it was confirmed.
+
+## Phase 4 — Adversarial verification (one per finding)
+
+For every finding, an independent verifier is instructed to REFUTE it: read the
+surrounding function, check whether a project gate or an earlier fix already
+covers it, check reachability from a real trust boundary, and only then keep
+it. Mark refuted items `false-positive` with the reason — they belong in the
+report; suppressing them silently is how audits lose trust.
+
+## Phase 5 — Matrix + fixes
+
+Merge confirmed findings into the compliance matrix. For each one, add the
+minimal fix and a regression guard (compiler flag, tidy check, CI grep gate, or
+unit/fuzz test) — a finding without a gate is a finding that comes back. Order
+fixes by trust boundary, not by file order.
+
+## Myths to avoid
+
+- clang-tidy's `cert-*` group is mostly C++; for C the value is in
+  `bugprone-*`, `clang-analyzer-*` and the few real C checks such as
+  `cert-err34-c` (atoi-class catches).
+- There is no `cppcheck --addon=cert`; the open-source addon is `misra` and it
+  covers only a subset of MISRA C:2012 (full coverage is a commercial product).
+  Verify against the installed version before claiming MISRA coverage.
+- "Zero dynamic allocation" (MISRA Dir 4.12) is usually the wrong literal
+  policy where large or variable-size documents are parsed; adopt the
+  controlled-allocation policy instead (single allocator seam, caps named at
+  protocol limits, no self-assign `realloc`, fail-closed on allocation
+  failure). The profile encodes this in `dir4.12_policy`.
+- A grep of patterns is partial recall, not proof: it finds syntax, not
+  semantics. Confirmed absence needs warning-as-error lanes, sanitizers and
+  fuzzing of every parsing entry point — recommend them even when out of
+  scope for the run.
+- Function-pointer and `goto` bans are opinions, not safety requirements;
+  MISRA does not ban function pointers wholesale. Respect the project's own
+  enforced style and audit against this profile, not folklore.
+
+## Harness adapters
+
+Orchestration verbs above are capability statements. Mapping to mechanisms:
+
+- Parallel auditor fan-out — DSH: `subagent`/`workflow`; Claude Code: Task
+  tool + `.claude/agents`; AGENTS.md-only harnesses: sequential in-context
+  loop; plain CI: `scripts/audit.*` once per family.
+- Steering a running auditor — DSH: `send_message`/`list_agents`; Claude Code:
+  continue the child; elsewhere: not available.
+- Loading this skill — DSH scans the `.agents/skills` roots; Claude Code uses
+  the same SKILL.md format under `.claude/skills`; other harnesses: point
+  here from `AGENTS.md`.
+- Deterministic pre-pass — any harness or bare CI: run the audit script; its
+  JSON feeds phase 3 directly, and agent findings must add to it, never
+  contradict it without phase-4 evidence.

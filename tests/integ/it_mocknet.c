@@ -8,14 +8,14 @@
 #include <windows.h>
 #include <stdlib.h>
 #include <string.h>
-#include "test.h"
-#include "tormin/util.h"
-#include "tormin/mocknet.h"
-#include "tormin/bootstrap.h"
-#include "tormin/dirhttp.h"
-#include "tormin/client.h"
-#include "tormin/socks.h"
-#include "tormin/net.h"
+#include "../test.h"
+#include "../../sources/tormin/protocol/common/util.h"
+#include "../support/mocknet.h"
+#include "../../sources/tormin/protocol/dir-spec/bootstrap.h"
+#include "../../sources/tormin/protocol/dir-spec/dirhttp.h"
+#include "../../sources/tormin/protocol/tor-spec/client.h"
+#include "../../sources/tormin/protocol/ext-spec/socks.h"
+#include "../../sources/tormin/protocol/common/net.h"
 
 typedef struct { char req[64]; char expect[64]; tm_socks *s; tm_sock l; volatile int done; } socks_arg;
 

@@ -2,8 +2,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "tormin/consensus.h"
-#include "tormin/util.h"
+#include "../../sources/tormin/protocol/dir-spec/consensus.h"
+#include "../../sources/tormin/protocol/common/util.h"
 
 int main(int argc, char **argv) {
     size_t n;

@@ -5,11 +5,11 @@
 #include <time.h>
 #include <openssl/rsa.h>
 #include <openssl/evp.h>
-#include "tormin/mocknet.h"
-#include "tormin/crypto.h"
-#include "tormin/proto.h"
-#include "tormin/rend.h"
-#include "tormin/util.h"
+#include "mocknet.h"
+#include "../../sources/tormin/protocol/tor-spec/crypto.h"
+#include "../../sources/tormin/protocol/common/proto.h"
+#include "../../sources/tormin/protocol/rend-spec/rend.h"
+#include "../../sources/tormin/protocol/common/util.h"
 #include "mocknet_backend.h"
 
 static void b64_nopad(tm_buf *b, const uint8_t *p, size_t n) {

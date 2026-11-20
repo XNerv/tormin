@@ -2,9 +2,9 @@
    rejection of tampering. No official vectors are published for it, so the
    client and server halves are exercised as a pair and compared. */
 #include <string.h>
-#include "test.h"
-#include "tormin/ntor.h"
-#include "tormin/crypto.h"
+#include "../test.h"
+#include "../../sources/tormin/protocol/tor-spec/ntor.h"
+#include "../../sources/tormin/protocol/tor-spec/crypto.h"
 
 static void tm_tests_run(void) {
     tm_ntor_keys kp;

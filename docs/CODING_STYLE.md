@@ -4,7 +4,7 @@ One standard, mechanically enforced: K&R C, 4-space indent, 96-column
 limit, formatting owned by clang-format 19 with the repository's
 .clang-format file. To format a file (or the tree):
 
-    clang-format -i src/*.c src/*.h include/tormin/*.h
+    clang-format -i (Get-ChildItem sources,include -Recurse -Include *.c,*.h) include/tormin/*.h
 
 Human rules clang-format cannot enforce:
 
@@ -22,10 +22,12 @@ Human rules clang-format cannot enforce:
 7. Order within a file: file banner with spec citations, includes,
    constants, types, forward declarations, static helpers, public
    functions (roughly call-graph order, top-down).
-8. No goto where the flow can be structured: linearize error paths with
-   allocation-free check helpers plus early returns, or a single cleanup
-   done in one place by a wrapper. The do{...}while(0) + break idiom is
-   acceptable for multi-step blocks that cannot become a helper.
+8. No goto, no labels, anywhere in the tree. Structure error paths
+   instead: allocation-free check helpers with early returns, or one
+   cleanup block run exactly once by a wrapper. The do{...}while(0) +
+   break idiom is the standard for multi-step blocks (where break would
+   exit the wrong scope - inside a loop or switch - use a local bail
+   flag instead). The CI greps for goto and fails the build on a hit.
 9. No tabs, no trailing whitespace, no lines over 96 columns
    (string literals that must stay long carry a trailing //ok comment
    only where splitting would change bytes).
@@ -33,4 +35,5 @@ Human rules clang-format cannot enforce:
 10. Public surface is include/tormin/tormin.h alone: opaque types, C99
     stdint/stddef only, no OpenSSL, no sockets, no wire structs. New
     functionality lands behind that header; everything else stays in
-    src/internal/tormin/. scripts/api_proof.ps1 enforces it.
+    headers beside the module implementation under sources/tormin/protocol/.
+    scripts/api_proof.ps1 enforces it.

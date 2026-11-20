@@ -10,12 +10,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "test.h"
-#include "tormin/bootstrap.h"
-#include "tormin/client.h"
-#include "tormin/dirhttp.h"
-#include "tormin/net.h"
-#include "tormin/util.h"
+#include "../test.h"
+#include "../../sources/tormin/protocol/dir-spec/bootstrap.h"
+#include "../../sources/tormin/protocol/tor-spec/client.h"
+#include "../../sources/tormin/protocol/dir-spec/dirhttp.h"
+#include "../../sources/tormin/protocol/common/net.h"
+#include "../../sources/tormin/protocol/common/util.h"
 
 static void trim(char *s) {
     size_t l = strlen(s);

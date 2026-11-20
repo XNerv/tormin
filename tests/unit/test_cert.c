@@ -1,6 +1,6 @@
-#include "test.h"
-#include "tormin/cert.h"
-#include "tormin/crypto.h"
+#include "../test.h"
+#include "../../sources/tormin/protocol/tor-spec/cert.h"
+#include "../../sources/tormin/protocol/tor-spec/crypto.h"
 
 static void t_build_parse(void) {
     /* A type-4 Ed25519 certificate must parse back with its fields intact and

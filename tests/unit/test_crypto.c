@@ -1,7 +1,7 @@
 /* test_crypto — cryptographic primitives as required by the Tor specs. */
-#include "test.h"
-#include "tormin/crypto.h"
-#include "tormin/util.h"
+#include "../test.h"
+#include "../../sources/tormin/protocol/tor-spec/crypto.h"
+#include "../../sources/tormin/protocol/common/util.h"
 #include <openssl/evp.h>
 #include <openssl/kdf.h>
 #include <openssl/params.h>

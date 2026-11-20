@@ -1,7 +1,8 @@
 /* tormin - a minimal Tor client library.
  *
  * This is the ONLY public header. Everything else in the tree is internal
- * (src/internal/): wire formats, crypto, directory parsing, path selection.
+ * (headers sit beside each module under sources/tormin/protocol/): wire formats, crypto,
+ * directory parsing, path selection.
  * No OpenSSL, no sockets, no protocol structs appear here; C99 types only.
  *
  * Typical use:
@@ -130,6 +131,166 @@ const char *tormin_onion_service_id(const tormin_onion *o);
 /* NULL, or a short human-readable message about the last failure in this
  * thread of client use. Valid until the next call on the same tormin. */
 const char *tormin_last_error(const tormin *t);
+
+/* =========================================================================
+ * Section 2 — BACKEND INTERFACES
+ *
+ * tormin touches the network, the clock, the filesystem, cryptography and
+ * TLS ONLY through the function tables below. The product libraries ship NO
+ * implementation: IMPLEMENTATION IS REQUIRED by the embedder (ADR-013,
+ * CODING_STYLE rule 10). Reference implementations, one file per interface,
+ * live in sources/tormin-cli/backends/ and are aggregated in
+ * tormin_interfaces_reference (link them, or provide your own tables).
+ *
+ * Every table pointer and every function pointer below MUST be non-NULL
+ * unless documented optional. All callbacks run on the single thread that
+ * drives the library. OUT buffers marked "malloc" are allocated with
+ * malloc() and released by the caller with free(). C99 types only.
+ * ========================================================================= */
+
+typedef uintptr_t tormin_handle; /* opaque transport handle; 0 = invalid */
+
+/* Network transport: nonblocking TCP, IPv4 dotted literals. */
+typedef struct tormin_transport {
+    /* Startup (socket library init). Idempotent; 0 on success, -1 fails. */
+    int (*init)(void);
+    /* Start a nonblocking connect. 1 connected already, 0 in progress,
+     * -1 error. */
+    int (*dial)(tormin_handle *out, const char *ip, uint16_t port);
+    /* Poll a connect started with 0: 0 still connecting, 1 ok, -1 failed. */
+    int (*dial_poll)(tormin_handle h);
+    /* Bind+listen on ip:port (port 0 = ephemeral; ip NULL = loopback).
+     * Returns the listener handle, 0 on error; *bound reports the port. */
+    tormin_handle (*listen)(const char *ip, uint16_t port, uint16_t *bound);
+    /* Nonblocking accept: 1 accepted (handle + peer filled), 0 nothing
+     * pending, -1 error. peer_ip_be uses the same convention as
+     * dotted-quad parsing: the first octet is the low byte. */
+    int (*accept)(tormin_handle listener, tormin_handle *out, uint32_t *peer_ip_be,
+                  uint16_t *peer_port);
+    /* Wait readable: 1 yes, 0 timeout, -1 error. timeout_ms < 0 = poll. */
+    int (*readable)(tormin_handle h, int timeout_ms);
+    /* Write: bytes accepted (> 0), 0 would block, -1 error. */
+    int (*send)(tormin_handle h, const void *buf, int len);
+    /* Read: bytes delivered (> 0), 0 would-block, -1 error, -2 peer closed
+     * (orderly EOF). */
+    int (*recv)(tormin_handle h, void *buf, int cap);
+    /* Close and release the handle. */
+    void (*close)(tormin_handle h);
+    /* OPTIONAL escape hatch: the underlying OS socket as an int, for TLS
+     * backends that attach file descriptors. */
+    int (*native)(tormin_handle h);
+} tormin_transport;
+
+/* Time. */
+typedef struct tormin_clock {
+    int64_t (*now_ms)(void);  /* monotonic clock, milliseconds */
+    int64_t (*wall_ms)(void); /* wall clock, ms since Unix epoch */
+    void (*sleep_ms)(int ms);
+} tormin_clock;
+
+/* Key/value document storage (directory caches; survive restarts). */
+typedef struct tormin_store {
+    /* Persist `data` under `name` (0 ok, -1 error). */
+    int (*put)(const char *name, const void *data, size_t len);
+    /* Load `name`: 0 ok (malloc OUT), -1 absent or error. */
+    int (*get)(const char *name, void **data, size_t *len);
+    /* OPTIONAL relocate storage root (NULL = backend default). */
+    void (*set_dir)(const char *dir);
+} tormin_store;
+
+/* Cryptographic primitives, byte-level (tor-spec/preliminaries.md). */
+typedef struct tormin_crypto {
+    /* CSPRNG: the contract is fail-stop — a backend that cannot deliver
+     * entropy MUST abort, never return weak material
+     * (tor-spec/preliminaries.md#random-values). */
+    void (*rand)(void *p, size_t n); /* CSPRNG */
+    int (*sha1)(const void *m, size_t n, uint8_t out[20]);
+    int (*sha256)(const void *m, size_t n, uint8_t out[32]);
+    int (*sha3_256)(const void *m, size_t n, uint8_t out[32]);
+    int (*shake256)(const void *m, size_t n, uint8_t *out, size_t outlen);
+    int (*hmac_sha256)(const uint8_t *key, size_t klen, const void *m, size_t n,
+                       uint8_t out[32]);
+    /* HKDF-SHA256 Expand only (tor-spec/setting-circuit-keys.md#kdf-rfc5869) */
+    int (*hkdf_sha256_expand)(const uint8_t *prk, size_t plen, const uint8_t *info, size_t ilen,
+                              uint8_t *out, size_t outlen);
+    /* Incremental digests. algo: 0 = SHA-1, 1 = SHA3-256. */
+    void *(*md_new)(int algo);
+    int (*md_update)(void *h, const void *m, size_t n);
+    int (*md_final)(void *h, uint8_t *out, size_t cap); /* no further update;
+                                                          md_now/md_clone for
+                                                          repeat reads */
+    int (*md_now)(void *h, uint8_t *out, size_t cap);   /* keeps h live */
+    void *(*md_clone)(const void *h);
+    void (*md_free)(void *h);
+    /* AES-CTR keystreams. keylen 16 or 32; zero initial counter. */
+    void *(*aes_new)(const uint8_t *key, int keylen);
+    int (*aes_crypt)(void *a, const uint8_t *in, size_t n, uint8_t *out);
+    void (*aes_free)(void *a);
+    int (*aes256_ctr_iv)(const uint8_t key[32], const uint8_t iv[16], uint8_t *out,
+                         const uint8_t *in, size_t n);
+    /* X25519 (tor-spec/preliminaries.md#x25519) */
+    int (*x25519_keygen)(uint8_t priv[32], uint8_t pub[32]);
+    int (*x25519)(uint8_t out[32], const uint8_t priv[32], const uint8_t pub[32]);
+    /* Ed25519 over a 32-byte seed + public key (rend-spec/deriving-keys.md) */
+    int (*ed25519_keygen)(uint8_t seed[32], uint8_t pub[32]);
+    int (*ed25519_sign)(const uint8_t seed[32], const uint8_t pub[32], const void *m, size_t n,
+                        uint8_t sig[64]);
+    int (*ed25519_verify)(const uint8_t pub[32], const void *m, size_t n,
+                          const uint8_t sig[64]);
+    /* RSA PKCS#1 v1.5 verify over a DER RSAPublicKey; hash: 0 = SHA-1,
+     * 1 = SHA-256 (tor-spec/preliminaries.md#rsa-digest). */
+    int (*rsa_verify)(int hash_alg, const uint8_t *der, size_t dlen, const void *m, size_t n,
+                      const uint8_t *sig, size_t slen);
+    /* Ed25519 group arithmetic for onion services: 0 torsion-free
+     * (rend-spec/deriving-keys.md#check-torsion-free); blinded [h](s*B)
+     * point encode (keyblinding-scheme.md#blindedkeys). */
+    int (*ed25519_no_torsion)(const uint8_t pub[32]);
+    int (*ed25519_blind)(const uint8_t pub[32], const uint8_t *s, size_t slen, uint8_t out[32]);
+} tormin_crypto;
+
+/* TLS sessions (tor-spec/negotiating-channels.md), transport-handle based. */
+typedef struct tormin_tls {
+    /* Reusable client context (alpn/ciphers per spec). */
+    void *(*ctx_client)(void);
+    /* Server context with a fresh self-signed cert; DER malloc OUT. */
+    void *(*ctx_server_selfsigned)(uint8_t **der, size_t *len);
+    void (*ctx_free)(void *c);
+    /* Wrap a transport handle as client (sni may be NULL) or server. */
+    void *(*session)(void *ctx, tormin_handle sock, int is_server, const char *sni);
+    int (*handshake)(void *t); /* advance; call while state()==1 */
+    int (*state)(void *t);     /* 1 pending, 0 complete, -1 error */
+    const char *(*version)(void *t);
+    int (*write)(void *t, const void *p, size_t n); /* bytes, 0 again, -1 */
+    int (*read)(void *t, void *buf, int cap);       /* bytes, 0 none, -1 */
+    const uint8_t *(*peer_der)(void *t, size_t *len);
+    /* TLS key material exporter (tor-spec/negotiating-channels.md#tls
+     * KEY CERTAIN; works for TLS1.2 PRF and TLS1.3 exporter alike). */
+    int (*exporter)(void *t, const char *label, const uint8_t *ctx, size_t clen, size_t want,
+                    uint8_t *out);
+    void (*free)(void *t);
+} tormin_tls;
+
+typedef struct tormin_interfaces {
+    const tormin_transport *transport;
+    const tormin_clock *clock;
+    const tormin_store *store;
+    const tormin_crypto *crypto;
+    const tormin_tls *tls;
+} tormin_interfaces;
+
+/* Register the backend tables before any other call; all five are
+ * REQUIRED. Re-registering the same complete bundle is idempotent. */
+int tormin_set_interfaces(const tormin_interfaces *backends);
+
+/* Reference bundle (winsock, files, win clock, OpenSSL crypto+TLS); present
+ * when the reference backend objects are linked. */
+extern const tormin_interfaces tormin_interfaces_reference;
+/* Individual reference tables, for embedders that mix and match. */
+extern const tormin_transport tormin_transport_winsock;
+extern const tormin_clock tormin_clock_windows;
+extern const tormin_store tormin_store_fs;
+extern const tormin_crypto tormin_crypto_openssl;
+extern const tormin_tls tormin_tls_openssl;
 
 #ifdef __cplusplus
 }

@@ -1,7 +1,7 @@
 /* test_pathsel — path selection over the real consensus (fixtures). */
-#include "test.h"
-#include "tormin/pathsel.h"
-#include "tormin/util.h"
+#include "../test.h"
+#include "../../sources/tormin/protocol/path-spec/pathsel.h"
+#include "../../sources/tormin/protocol/common/util.h"
 #include <stdlib.h>
 #include <string.h>
 

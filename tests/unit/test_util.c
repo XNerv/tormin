@@ -1,6 +1,6 @@
 /* test_util — buffer, encoding and parsing helpers used across the stack. */
-#include "test.h"
-#include "tormin/util.h"
+#include "../test.h"
+#include "../../sources/tormin/protocol/common/util.h"
 
 static void t_buf(void) {
     /* The shared byte buffer must append and read N-octet big-endian integers
@@ -8,7 +8,8 @@ static void t_buf(void) {
      * never grow the live region. Normative: https://spec.torproject.org/tor-
      * spec/preliminaries.md#notation-and-encoding: byte-order mistakes
      * misparse every wire field in the stack. */
-    SCENARIO("the byte buffer stores big-endian integers in wire order and compacts consumed data");
+    SCENARIO(
+        "the byte buffer stores big-endian integers in wire order and compacts consumed data");
     tm_buf x;
     uint64_t v;
     uint8_t out[4];
@@ -17,7 +18,7 @@ static void t_buf(void) {
     }
 
     WHEN("bytes and big-endian integers are appended") {
-        uint8_t seed[] = {1,2,3};
+        uint8_t seed[] = {1, 2, 3};
         T_CHECK(tm_buf_put(&x, seed, 3) == 0);
         T_CHECK(tm_buf_put_be(&x, 0x0102, 2) == 0);
         T_CHECK(tm_buf_put_be(&x, 0xdeadbeefULL, 4) == 0);
@@ -60,7 +61,8 @@ static void t_hex(void) {
      * length, non-hex digits) must be refused, never truncated. Normative:
      * https://spec.torproject.org/dir-spec/server-descriptor-format.md#item:
      * fingerprint + tor-spec/preliminaries.md#notation-and-encoding. */
-    SCENARIO("the hex codec round-trips mixed-case input to lowercase output and refuses malformed strings");
+    SCENARIO("the hex codec round-trips mixed-case input to lowercase output and refuses "
+             "malformed strings");
     uint8_t b[8];
     char *h;
     WHEN("a mixed-case 16-character hex string is decoded") {
@@ -89,15 +91,24 @@ static void t_b64(void) {
      * bytes. Normative: https://spec.torproject.org/dir-spec/netdoc.html
      * ("netdoc-syntax"; dir-spec/netdoc.md#netdoc-syntax; RFC 4648 vectors).
      * A padding bug here drops the last byte of every digest it touches. */
-    SCENARIO("base64 matches the RFC 4648 vectors and decodes padded, unpadded and line-wrapped input");
+    SCENARIO("base64 matches the RFC 4648 vectors and decodes padded, unpadded and "
+             "line-wrapped input");
     /* RFC 4648 vectors: "" "f" "fo" "foo" "foob" "fooba" "foobar" */
-    const struct { const char *raw, *enc; } v[] = {
-        {"", ""}, {"f", "Zg=="}, {"fo", "Zm8="}, {"foo", "Zm9v"},
-        {"foob", "Zm9vYg=="}, {"fooba", "Zm9vYmE="}, {"foobar", "Zm9vYmFy"},
+    const struct {
+        const char *raw, *enc;
+    } v[] = {
+        {"", ""},
+        {"f", "Zg=="},
+        {"fo", "Zm8="},
+        {"foo", "Zm9v"},
+        {"foob", "Zm9vYg=="},
+        {"fooba", "Zm9vYmE="},
+        {"foobar", "Zm9vYmFy"},
     };
     tm_buf out;
     GIVEN("the RFC 4648 sample strings and their encodings") {
-        tm_buf_init(&out); tm_buf_free(&out);
+        tm_buf_init(&out);
+        tm_buf_free(&out);
     }
 
     WHEN("each sample is encoded, decoded padded, and decoded unpadded") {
@@ -111,8 +122,10 @@ static void t_b64(void) {
             if (out.len == strlen(v[i].raw)) T_EQBIN(out.b, v[i].raw, out.len);
             tm_buf_free(&out);
             /* without padding (Tor style: '=' removed) */
-            char nopad[16]; int j = 0;
-            for (const char *p = v[i].enc; *p; p++) if (*p != '=') nopad[j++] = *p;
+            char nopad[16];
+            int j = 0;
+            for (const char *p = v[i].enc; *p; p++)
+                if (*p != '=') nopad[j++] = *p;
             tm_buf_init(&out);
             T_CHECK(tm_b64_dec(nopad, (size_t)j, &out) == 0);
             T_EQINT(out.len, strlen(v[i].raw));
@@ -171,7 +184,8 @@ static void t_findline(void) {
         T_CHECK(p && p[2] == 'F');
     }
 
-    AND("a prefix word must not match another keyword's line: \"r\" matches \"r \" but not \"router\"") {
+    AND("a prefix word must not match another keyword's line: \"r\" matches \"r \" but not "
+        "\"router\"") {
         T_CHECK(tm_find_line(doc2, strlen(doc2), "r", &ll) == NULL);
     }
 }
@@ -182,8 +196,10 @@ static void t_portlist(void) {
      * them. Normative: https://spec.torproject.org/dir-spec/server-descriptor-
      * format.md#item:accept: a boundary off by one lets streams through
      * ports the exit never promised to serve. */
-    SCENARIO("a parsed port list admits exactly the listed ports and range members and refuses everything else");
-    tm_port_range *r; size_t n;
+    SCENARIO("a parsed port list admits exactly the listed ports and range members and refuses "
+             "everything else");
+    tm_port_range *r;
+    size_t n;
     WHEN("a mixed list of single ports and ranges is parsed") {
         T_CHECK(tm_parse_portlist("80,443,600-700,1024-65535", &r, &n) == 0);
     }
@@ -201,7 +217,51 @@ static void t_portlist(void) {
     free(r);
 }
 
+static void t_num(void) {
+    /* Every decimal number the stack takes (Content-Length, ports, CIDR bits,
+     * consensus method) crosses from hostile text into a machine value here.
+     * A permissive parser silently invents zeros or wraps overflows.
+     * Normative: CERT INT32-C / CWE-475 - garbage must fail closed, never be
+     * guessed. */
+    SCENARIO("the decimal parser accepts bounded unsigned slices and refuses sign, garbage and "
+             "overflow");
+    uint64_t v;
+    WHEN("plain digits with surrounding blanks are parsed") {
+        T_CHECK(tm_parse_num(" 42\r\n", 5, 0, 100, &v) == 0 && v == 42);
+        T_CHECK(tm_parse_num("00042", 5, 0, 100, &v) == 0 && v == 42);
+    }
+
+    THEN("values outside the declared bounds are refused") {
+        T_CHECK(tm_parse_num("101", 3, 0, 100, &v) == -1);
+        T_CHECK(tm_parse_num("42", 2, 43, 100, &v) == -1);
+    }
+
+    WHEN("the text is not a plain unsigned number") {
+        T_CHECK(tm_parse_num("", 0, 0, 9, &v) == -1);
+        T_CHECK(tm_parse_num(" ", 1, 0, 9, &v) == -1);
+        T_CHECK(tm_parse_num("abc", 3, 0, 9, &v) == -1);
+        T_CHECK(tm_parse_num("-1", 2, 0, 99, &v) == -1);
+        T_CHECK(tm_parse_num("+1", 2, 0, 99, &v) == -1);
+        T_CHECK(tm_parse_num("12x", 3, 0, 99, &v) == -1);
+        T_CHECK(tm_parse_num("1.5", 3, 0, 99, &v) == -1);
+        T_CHECK(tm_parse_num("1 2", 3, 0, 99, &v) == -1);
+        T_CHECK(tm_parse_num("0x1f", 4, 0, 99, &v) == -1);
+    }
+
+    THEN("decimal overflow fails closed instead of wrapping") {
+        char big[40];
+        memset(big, '9', sizeof big - 1);
+        big[sizeof big - 1] = 0;
+        T_CHECK(tm_parse_num(big, sizeof big - 1, 0, UINT64_MAX, &v) == -1);
+    }
+}
+
 static void tm_tests_run(void) {
-    t_buf(); t_hex(); t_b64(); t_findline(); t_portlist();
+    t_buf();
+    t_hex();
+    t_b64();
+    t_findline();
+    t_portlist();
+    t_num();
 }
 T_MAIN()

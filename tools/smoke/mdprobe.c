@@ -1,4 +1,4 @@
-﻿/* mdprobe — exercita tm_microdesc_fetch (parser novo) no formato b64 real */
+/* mdprobe — exercita tm_microdesc_fetch (parser novo) no formato b64 real */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -7,8 +7,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "tormin/util.h"
-#include "tormin/microdesc.h"
+#include "../../sources/tormin/protocol/common/util.h"
+#include "../../sources/tormin/protocol/dir-spec/microdesc.h"
 
 int main(int argc, char **argv) {
     WSADATA w; WSAStartup(MAKEWORD(2,2), &w);

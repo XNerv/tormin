@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
-#include "tormin/util.h"
+#include "../../sources/tormin/protocol/common/util.h"
 
 #define PUT(b, s) tm_buf_put(b, s, strlen(s))
 

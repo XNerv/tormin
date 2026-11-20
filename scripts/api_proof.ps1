@@ -9,8 +9,13 @@ $dev = '"' + (Join-Path $vs 'Common7\Tools\VsDevCmd.bat') + '"'
 $src = Join-Path $root 'build\_api_proof.c'
 Set-Content -Path $src -Value '#include <stdio.h>
 #include "tormin/tormin.h"
-int main(void){ printf("%s\n", tormin_version()); return tormin_init() ? 1 : 0; }' -Encoding ASCII
-$argline = 'call ' + $dev + ' -arch=amd64 -no_logo && cl /nologo /MDd /Tc ' + $src + ' /I ' + (Join-Path $root 'include') + ' ' + (Join-Path $root 'build\torminlib.lib') + ' /link ' + (Join-Path $root 'third_party\libssl.lib') + ' ' + (Join-Path $root 'third_party\libcrypto.lib') + ' ws2_32.lib crypt32.lib /OUT:' + (Join-Path $root 'build\_api_proof.exe')
+int main(void){ printf("%s\n", tormin_version());
+  if (tormin_set_interfaces(&tormin_interfaces_reference)) return 2;
+  return tormin_init() ? 1 : 0; }' -Encoding ASCII
+$argline = 'call ' + $dev + ' -arch=amd64 -no_logo && cl /nologo /MDd /I ' + (Join-Path $root 'include') + ' /I ' + (Join-Path $root 'third_party\src\openssl-3.2.3\include') +
+  ' /Tc ' + $src +
+  ' ' + (Join-Path $root 'build\tormin.lib') + ' ' + (Join-Path $root 'build\tormin_backends.lib') + ' /link ' + (Join-Path $root 'third_party\libssl.lib') + ' ' + (Join-Path $root 'third_party\libcrypto.lib') +
+  ' ws2_32.lib crypt32.lib /OUT:' + (Join-Path $root 'build\_api_proof.exe')
 $env:PATH = (Join-Path $root 'third_party\bin') + ';' + $env:PATH
 cmd /c $argline 2>&1 | Out-Null
 if (-not (Test-Path ($src -replace '\.c$','.exe'))) {

@@ -2,9 +2,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../../src/mocknet_backend.h"
-#include "tormin/crypto.h"
-#include "tormin/util.h"
+#include "../../tests/support/mocknet_backend.h"
+#include "../../sources/tormin/protocol/tor-spec/crypto.h"
+#include "../../sources/tormin/protocol/common/util.h"
 
 int main(void) {
     static mocknet_material mm;

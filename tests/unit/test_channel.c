@@ -1,10 +1,10 @@
-#include "test.h"
+#include "../test.h"
 #include <stdlib.h>
-#include "tormin/channel.h"
-#include "tormin/cert.h"
-#include "tormin/crypto.h"
-#include "tormin/net.h"
-#include "tormin/tls.h"
+#include "../../sources/tormin/protocol/tor-spec/channel.h"
+#include "../../sources/tormin/protocol/tor-spec/cert.h"
+#include "../../sources/tormin/protocol/tor-spec/crypto.h"
+#include "../../sources/tormin/protocol/common/net.h"
+#include "../../sources/tormin/protocol/tor-spec/tls.h"
 #include <openssl/crypto.h>   /* OPENSSL_free, a macro over CRYPTO_free */
 #ifdef _WIN32
 #include <winsock2.h>

@@ -1,0 +1,18 @@
+# Audit-lane config (docs/COMPLIANCE.md). Advisory only: ci.ps1 never fails on
+# clang-tidy output; the hard gates stay in ci.ps1 + .agents/skills/c-security-audit.
+# Note: clang-tidy's cert-* set is mostly C++; for C we keep the -c members and
+# lean on clang-analyzer/bugprone, which cover the CERT-derived checkers.
+Checks: >
+  -*,
+  bugprone-*,
+  clang-analyzer-*,
+  cert-err34-c,
+  cert-msc32-c,
+  misc-*,
+  -bugprone-easily-swappable-parameters,
+  -misc-unused-parameters,
+  -misc-include-cleaner,
+  -misc-header-include-cycle,
+  -clang-analyzer-optin.performance.Padding
+WarningsAsErrors: ''
+HeaderFilterRegex: 'sources/tormin/.*'

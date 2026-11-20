@@ -4,8 +4,8 @@
  * resolve into the vendored clone (docs/torspec/spec/...). Getting these
  * wrong silently mis-routes streams or leaks them to private space. */
 #include <string.h>
-#include "test.h"
-#include "tormin/policy.h"
+#include "../test.h"
+#include "../../sources/tormin/protocol/dir-spec/policy.h"
 
 static uint32_t ip(const char *a, const char *b, const char *c, const char *d) {
     return ((uint32_t)atoi(a) << 24) | ((uint32_t)atoi(b) << 16) | ((uint32_t)atoi(c) << 8) |
@@ -125,6 +125,11 @@ static void t_safety(void) {
             tm_policy_free(&p);
             tm_policy_init(&p);
             T_CHECK(tm_policy_add(&p, 1, "1.2.3.4/33:80") != 0);
+            tm_policy_free(&p);
+            tm_policy_init(&p);
+            /* the strict parser must not turn junk into atoi's silent 0
+             * (= /0, the whole address space): the pattern is rejected */
+            T_CHECK(tm_policy_add(&p, 1, "1.2.3.4/abc:80") != 0);
         }
     }
     WHEN("a microdescriptor had no p-line at all") {

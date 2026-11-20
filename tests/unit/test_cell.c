@@ -1,5 +1,5 @@
-#include "test.h"
-#include "tormin/cell.h"
+#include "../test.h"
+#include "../../sources/tormin/protocol/tor-spec/cell.h"
 
 static void t_fixed(void) {
     /* Every fixed-length cell is framed as CircID + Command + body padded

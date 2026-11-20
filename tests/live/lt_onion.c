@@ -22,13 +22,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "test.h"
+#include "../test.h"
 #include "tormin/tormin.h"
-#include "tormin/util.h" /* tm_argc via test.h */
+#include "../../sources/tormin/protocol/common/util.h" /* tm_argc via test.h */
 
-/* The descriptor-fetch diagnostics live in src/rend_client.c. They are
+/* The descriptor-fetch diagnostics live in sources/tormin/protocol/rend-spec/rend_client.c. They are
  * library-internal by docs/CODING_STYLE.md rule 10 and their home would be
- * src/internal/tormin/rend_client.h, which this file's author does not own, so
+ * sources/tormin/protocol/rend-spec/rend_client.h, which this file's author does not own, so
  * the prototypes are stated here instead of edited in there. */
 int tm_hs_fetch_set_budget(int ms);   /* one deadline for every attempt */
 int tm_hs_fetch_set_probe_cap(int n); /* attempts per run, ranked only */
@@ -41,6 +41,10 @@ int tm_hs_fetch_stats(int i, const char **name, long *count, long long *total_ms
 #define LT_PROBE_MAX 3        /* HSDirs probed per run, top-ranked candidates only */
 #define LT_BOOTSTRAP_MS 60000 /* one bootstrap attempt, still inside the budget */
 #define LT_MIN_START_MS 15000 /* never start a phase with less than this left */
+#define LT_PAGE_MAX (1024 * 1024) /* the delimited page may grow to 1 MiB */
+
+static char *buf;      /* accumulating response; grown as pages arrive */
+static size_t buf_cap;
 
 static int64_t g_run0; /* GetTickCount64() at the start of the run */
 
@@ -75,7 +79,6 @@ static void print_stage_table(int attempts) {
 
 static void tm_tests_run(void) {
     SCENARIO("a live client reaches the acceptance onion service over v3 rendezvous");
-    static char buf[8192];
     WSADATA wd;
     tormin *t = NULL;
     tormin_onion *o = NULL;
@@ -152,7 +155,7 @@ static void tm_tests_run(void) {
         }
         {
             const char *req = "GET / HTTP/1.0\r\nHost: " ONION_ADDR "\r\n\r\n";
-            int w = 0, n = 0;
+            int w = 0;
             if (tormin_stream_write(s, req, (int)strlen(req), &w, lt_ms(20000)) ||
                 w != (int)strlen(req)) {
                 printf("   WRITE FAILED: %s\n",
@@ -164,12 +167,25 @@ static void tm_tests_run(void) {
                 continue;
             }
             total = 0;
-            while (total < sizeof buf - 1) {
-                if (tormin_stream_read(s, buf + total, (int)(sizeof buf - 1 - total), &n,
+            for (;;) {
+                int n = 0;
+                if (total + 8192 + 1 > buf_cap) { /* room for the next read */
+                    size_t want = buf_cap ? buf_cap * 2 : 16384;
+                    char *more;
+                    if (want > (size_t)LT_PAGE_MAX) want = (size_t)LT_PAGE_MAX;
+                    more = (char *)realloc(buf, want);
+                    if (!more) break;
+                    buf = more;
+                    buf_cap = want;
+                }
+                if (tormin_stream_read(s, buf + total, (int)(buf_cap - total - 1), &n,
                                        lt_ms(20000)))
                     break;
                 if (n <= 0) break;
                 total += (size_t)n;
+                if ((int64_t)total + 2 >= (int64_t)buf_cap &&
+                    buf_cap >= (size_t)LT_PAGE_MAX)
+                    break; /* page exceeds the 1 MiB cap: stop, say so */
             }
             buf[total] = 0;
             tormin_stream_close(s);
@@ -193,6 +209,45 @@ static void tm_tests_run(void) {
         } else {
             printf("   LAST FAILURE STAGE: %s\n",
                    tormin_last_error(t) ? tormin_last_error(t) : "(no error string)");
+        }
+    }
+
+    SCENARIO("the HTML page arrives between clear delimiters");
+    if (!ok) {
+        SKIPPED("no complete response captured above to split");
+    } else {
+        const char *sep = NULL, *b;
+        size_t i, blen;
+        GIVEN("the rendezvous attempt captured one full HTTP/1.0 response") {
+            for (i = 0; i + 3 < total; i++) /* RFC 7230 CRLF-CRLF header end */
+                if (!memcmp(buf + i, "\r\n\r\n", 4)) {
+                    sep = buf + i + 4;
+                    break;
+                }
+            if (!sep) /* tolerate bare-LF servers, still an HTTP framing fact */
+                for (i = 0; i + 1 < total; i++)
+                    if (buf[i] == '\n' && buf[i + 1] == '\n') {
+                        sep = buf + i + 2;
+                        break;
+                    }
+        }
+        WHEN("the header block is separated from the page") {
+            T_CHECK(sep != NULL);
+            b = sep ? sep : buf;
+            blen = sep ? total - (size_t)(b - buf) : 0;
+            printf("\n   ---- headers (%zu bytes) ----\n", sep ? (size_t)(b - buf) : 0);
+            fwrite(buf, 1, sep ? (size_t)(b - buf) : total, stdout);
+            printf("\n   ---- HTML page begins (%zu bytes%s) ----\n", blen,
+                   (int64_t)total + 2 >= (int64_t)buf_cap &&
+                           buf_cap >= (size_t)LT_PAGE_MAX
+                       ? ", capped at LT_PAGE_MAX"
+                       : "");
+            fwrite(b, 1, blen, stdout);
+            printf("\n   ---- HTML page ends ----\n\n");
+            THEN("the page is markup, not an error or an empty block") {
+                T_CHECK(blen > 0);
+                T_CHECK(memchr(b, '<', blen) != NULL); /* markup present */
+            }
         }
     }
     if (t) tormin_free(t);

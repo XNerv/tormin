@@ -3,10 +3,10 @@
    The golden material below is official KAT data — keep it bit-exact;
    only comments and step structure may change. */
 #include <string.h>
-#include "test.h"
-#include "tormin/ntor.h"
-#include "tormin/crypto.h"
-#include "tormin/util.h"
+#include "../test.h"
+#include "../../sources/tormin/protocol/tor-spec/ntor.h"
+#include "../../sources/tormin/protocol/tor-spec/crypto.h"
+#include "../../sources/tormin/protocol/common/util.h"
 
 static void hx(const char *hex, uint8_t *out, size_t n) {
     T_CHECK(tm_hex_dec(hex, strlen(hex), out, n) == (int)n);

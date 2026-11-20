@@ -13,14 +13,14 @@
      docs/torspec/spec/rend-spec/shared-random.md           [client-disaster] */
 #include <string.h>
 #include <stdlib.h>
-#include "test.h"
-#include "tormin/rend.h"
-#include "tormin/crypto.h"
-#include "tormin/util.h"
-#include "tormin/cert.h"
-#include "tormin/ntor.h"
-#include "tormin/rend_e2e.h"
-#include "tormin/proto.h"
+#include "../test.h"
+#include "../../sources/tormin/protocol/rend-spec/rend.h"
+#include "../../sources/tormin/protocol/tor-spec/crypto.h"
+#include "../../sources/tormin/protocol/common/util.h"
+#include "../../sources/tormin/protocol/tor-spec/cert.h"
+#include "../../sources/tormin/protocol/tor-spec/ntor.h"
+#include "../../sources/tormin/protocol/rend-spec/rend_e2e.h"
+#include "../../sources/tormin/protocol/common/proto.h"
 
 /* The three example addresses published in
  * docs/torspec/spec/rend-spec/encoding-onion-addresses.md:19-23, with the
@@ -141,13 +141,13 @@ static void t_address(void) {
     }
     WHEN("an address whose checksum byte was flipped is decoded") {
         char bad[TM_HS_B32_LEN + 1];
-        strcpy(bad, KAT_ADDR_0);
+        snprintf(bad, sizeof bad, "%s", KAT_ADDR_0);
         bad[54] = bad[54] == 'a' ? 'b' : 'a'; /* inside the CHECKSUM window */
         T_EQINT(tm_hs32_decode(bad, pub), TM_HS_ERR);
     }
     THEN("a genuinely different checksum payload is refused too") {
         char bad[TM_HS_B32_LEN + 1];
-        strcpy(bad, KAT_ADDR_0);
+        snprintf(bad, sizeof bad, "%s", KAT_ADDR_0);
         bad[TM_HS_B32_LEN - 1] = 'q'; /* the version nibble, not a checksum byte */
         T_CHECK(tm_hs32_decode(bad, pub) != TM_HS_OK);
     }

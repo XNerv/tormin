@@ -5,9 +5,9 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <stdio.h>
-#include "tormin/dirhttp.h"
-#include "tormin/util.h"
-#include "tormin/net.h"
+#include "../../sources/tormin/protocol/dir-spec/dirhttp.h"
+#include "../../sources/tormin/protocol/common/util.h"
+#include "../../sources/tormin/protocol/common/net.h"
 
 int main(int argc, char **argv) {
     WSADATA w; WSAStartup(MAKEWORD(2,2), &w);

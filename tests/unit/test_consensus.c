@@ -1,9 +1,9 @@
 /* test_consensus — consensus and authority key-certificate parsing on the
    captured fixtures (tm_fixture_dir()). */
-#include "test.h"
-#include "tormin/consensus.h"
-#include "tormin/authcerts.h"
-#include "tormin/crypto.h"
+#include "../test.h"
+#include "../../sources/tormin/protocol/dir-spec/consensus.h"
+#include "../../sources/tormin/protocol/dir-spec/authcerts.h"
+#include "../../sources/tormin/protocol/tor-spec/crypto.h"
 
 static void t_parse(void) {
     /* The captured v3 consensus must parse end to end: preamble numbers, the

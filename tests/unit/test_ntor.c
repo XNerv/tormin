@@ -1,7 +1,7 @@
 /* test_ntor — the "ntor" (v2) circuit-extension handshake. */
-#include "test.h"
-#include "tormin/ntor.h"
-#include "tormin/crypto.h"
+#include "../test.h"
+#include "../../sources/tormin/protocol/tor-spec/ntor.h"
+#include "../../sources/tormin/protocol/tor-spec/crypto.h"
 
 static void t_handshake(void) {
     /* ntor (v2) happy path: CREATE data, the router's reply, and both sides

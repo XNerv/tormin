@@ -11,19 +11,19 @@
 #include <windows.h>
 #include <openssl/rsa.h>
 #include <openssl/evp.h>
-#include "tormin/mocknet.h"
-#include "tormin/channel.h"
-#include "tormin/circuit.h"
-#include "tormin/relaymsg.h"
-#include "tormin/policy.h"
-#include "tormin/ntor.h"
-#include "tormin/cert.h"
-#include "tormin/crypto.h"
-#include "tormin/util.h"
-#include "tormin/net.h"
-#include "tormin/tls.h"
-#include "tormin/proto.h"
-#include "tormin/rend.h"
+#include "mocknet.h"
+#include "../../sources/tormin/protocol/tor-spec/channel.h"
+#include "../../sources/tormin/protocol/tor-spec/circuit.h"
+#include "../../sources/tormin/protocol/tor-spec/relaymsg.h"
+#include "../../sources/tormin/protocol/dir-spec/policy.h"
+#include "../../sources/tormin/protocol/tor-spec/ntor.h"
+#include "../../sources/tormin/protocol/tor-spec/cert.h"
+#include "../../sources/tormin/protocol/tor-spec/crypto.h"
+#include "../../sources/tormin/protocol/common/util.h"
+#include "../../sources/tormin/protocol/common/net.h"
+#include "../../sources/tormin/protocol/tor-spec/tls.h"
+#include "../../sources/tormin/protocol/common/proto.h"
+#include "../../sources/tormin/protocol/rend-spec/rend.h"
 #include "mocknet_backend.h"
 
 #define MR_CHANS 32

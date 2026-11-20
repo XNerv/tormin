@@ -1,7 +1,7 @@
-#include "test.h"
-#include "tormin/circuit.h"
-#include "tormin/relaymsg.h"
-#include "tormin/crypto.h"
+#include "../test.h"
+#include "../../sources/tormin/protocol/tor-spec/circuit.h"
+#include "../../sources/tormin/protocol/tor-spec/relaymsg.h"
+#include "../../sources/tormin/protocol/tor-spec/crypto.h"
 
 /* Per-hop key material from the ntor handshake: Df = keys[0..20), Db = keys[20..40), forward AES-128 key Kf = keys[40..56). */
 static void rnd_keys(uint8_t k[92]) { tm_rand(k, 92); }

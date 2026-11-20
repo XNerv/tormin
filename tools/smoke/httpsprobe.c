@@ -6,8 +6,8 @@
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include "tormin/dirhttp.h"
-#include "tormin/util.h"
+#include "../../sources/tormin/protocol/dir-spec/dirhttp.h"
+#include "../../sources/tormin/protocol/common/util.h"
 
 int main(int argc, char **argv) {
     WSADATA w; WSAStartup(MAKEWORD(2,2), &w);
