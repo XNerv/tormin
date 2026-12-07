@@ -3,25 +3,37 @@
 #include "../../sources/tormin/protocol/tor-spec/relaymsg.h"
 #include "../../sources/tormin/protocol/tor-spec/crypto.h"
 
-/* Per-hop key material from the ntor handshake: Df = keys[0..20), Db = keys[20..40), forward AES-128 key Kf = keys[40..56). */
-static void rnd_keys(uint8_t k[92]) { tm_rand(k, 92); }
+/* Per-hop key material from the ntor handshake: Df = keys[0..20), Db =
+ * keys[20..40), forward AES-128 key Kf = keys[40..56). */
+static void
+rnd_keys (uint8_t k[92])
+{
+    tm_rand(k, 92);
+}
 
-static void t_onehop(void) {
+static void
+t_onehop (void)
+{
     /* The relay side of a one-hop circuit must recognize the client's RELAY
      * cell by the forward digest Df, decode the envelope unchanged, and have
      * its reply attributed to hop 1 by the backward digest. Normative:
      * https://spec.torproject.org/tor-spec/routing-relay-cells.html +
      * relay-cells.md#digest-field; a wrong digest chain drops circuits. */
-    SCENARIO("a one-hop circuit recognizes a relay cell by its forward digest and attributes the reply to hop 1");
+    SCENARIO("a one-hop circuit recognizes a relay cell by its forward digest "
+             "and attributes the reply to hop 1");
 
-    uint8_t k[92];
-    tm_circuit *cl = NULL, *r1 = NULL;
-    tm_buf body, back;
-    uint8_t plain[509], b2[509], plain2[509];
-    uint8_t cmd; uint16_t sid; const uint8_t *d; size_t dl;
-    int rec = 0, r = 0, from = 0;
+    uint8_t         k[92];
+    tm_circuit *    cl = NULL, *r1 = NULL;
+    tm_buf          body, back;
+    uint8_t         plain[509], b2[509], plain2[509];
+    uint8_t         cmd;
+    uint16_t        sid;
+    const uint8_t * d;
+    size_t          dl;
+    int             rec = 0, r = 0, from = 0;
 
-    GIVEN("a client circuit whose single hop is the relay under test") {
+    GIVEN("a client circuit whose single hop is the relay under test")
+    {
         rnd_keys(k);
         cl = tm_circuit_new_client();
         T_CHECK(tm_circuit_append_hop(cl, k, NULL) == 0);
@@ -30,74 +42,104 @@ static void t_onehop(void) {
         tm_buf_init(&back);
     }
 
-    WHEN("the client seals a RELAY DATA cell for hop 1") {
-        T_CHECK(tm_circuit_wrap(cl, 1, TM_RELAY_DATA, 7, "hello", 5, &body) == 0);
-        T_EQINT(body.len - body.off, 509);        /* CELL_BODY_LEN: preliminaries.md#msg-len */
+    WHEN("the client seals a RELAY DATA cell for hop 1")
+    {
+        T_CHECK(tm_circuit_wrap(cl, 1, TM_RELAY_DATA, 7, "hello", 5, &body) ==
+                0);
+        T_EQINT(body.len - body.off,
+                509); /* CELL_BODY_LEN: preliminaries.md#msg-len */
     }
 
-    THEN("the relay strips its layer and recognizes the cell through its forward digest") {
+    THEN("the relay strips its layer and recognizes the cell through its "
+         "forward digest")
+    {
         T_CHECK(tm_circuit_relay_recv_fwd(r1, body.b, 509, plain, &rec) == 1);
         T_EQINT(rec, 1);
     }
 
-    AND("the decrypted envelope carries the command, stream ID and data as sent") {
+    AND("the decrypted envelope carries the command, stream ID and data as "
+        "sent")
+    {
         T_CHECK(tm_relay_decode(plain, 509, &cmd, &sid, &d, &dl, &r) == 0);
-        T_EQINT(cmd, TM_RELAY_DATA); T_EQINT(sid, 7); T_EQINT(dl, 5);
-        r = 0;                                     /* 'recognized' is not asserted here */
+        T_EQINT(cmd, TM_RELAY_DATA);
+        T_EQINT(sid, 7);
+        T_EQINT(dl, 5);
+        r = 0; /* 'recognized' is not asserted here */
         T_EQBIN(d, "hello", 5);
     }
 
-    WHEN("the relay originates a DATA reply, stamped with its backward digest") {
+    WHEN("the relay originates a DATA reply, stamped with its backward digest")
+    {
         T_CHECK(tm_relay_encode(&back, TM_RELAY_DATA, 7, "world", 5) == 0);
         memcpy(b2, back.b, 509);
         T_CHECK(tm_circuit_relay_send_back(r1, b2, 509, 1) == 0);
     }
 
-    THEN("the client recognizes the reply and learns that hop 1 sent it") {
-        /* routing-relay-cells.md#routing-to-the-origin: first matching hop is the sender */
+    THEN("the client recognizes the reply and learns that hop 1 sent it")
+    {
+        /* routing-relay-cells.md#routing-to-the-origin: first matching hop is
+         * the sender */
         T_CHECK(tm_circuit_unwrap_back(cl, b2, 509, &from, plain2) == 1);
         T_EQINT(from, 1);
     }
 
-    AND("the payload survived the backward layer") {
+    AND("the payload survived the backward layer")
+    {
         T_CHECK(tm_relay_decode(plain2, 509, &cmd, &sid, &d, &dl, &r) == 0);
-        T_EQINT(cmd, TM_RELAY_DATA); T_EQINT(dl, 5);
+        T_EQINT(cmd, TM_RELAY_DATA);
+        T_EQINT(dl, 5);
         T_EQBIN(d, "world", 5);
     }
 
-    WHEN("a cell is corrupted in transit before the relay decrypts it") {
-        tm_buf_free(&body); tm_buf_init(&body);
+    WHEN("a cell is corrupted in transit before the relay decrypts it")
+    {
+        tm_buf_free(&body);
+        tm_buf_init(&body);
         T_CHECK(tm_circuit_wrap(cl, 1, TM_RELAY_DATA, 8, "abc", 3, &body) == 0);
         body.b[100] ^= 0x10;
     }
 
-    THEN("the digest check fails and the relay forwards it unrecognized") {
-        /* relay-cells.md#relay-cells: unrecognized bytes must not enter the running digest */
+    THEN("the digest check fails and the relay forwards it unrecognized")
+    {
+        /* relay-cells.md#relay-cells: unrecognized bytes must not enter the
+         * running digest */
         T_CHECK(tm_circuit_relay_recv_fwd(r1, body.b, 509, plain, &rec) == 0);
         T_EQINT(rec, 0);
     }
 
-    tm_buf_free(&body); tm_buf_free(&back);
-    tm_circuit_free(cl); tm_circuit_free(r1);
+    tm_buf_free(&body);
+    tm_buf_free(&back);
+    tm_circuit_free(cl);
+    tm_circuit_free(r1);
 }
 
-static void t_threehop(void) {
+static void
+t_threehop (void)
+{
     /* Onion-layered RELAY cells: only the hop a cell is sealed for recognizes
      * it, earlier hops strip a layer and forward, and going back only the
      * originator stamps a digest. Normative: https://spec.torproject.org/
      * tor-spec/routing-relay-cells.html + relay-cells.md: a mis-stamped layer
-     * leaks the payload to an intermediate hop or drops the circuit at hop 2. */
-    SCENARIO("on a three-hop circuit only the hop a relay cell is sealed for recognizes it");
+     * leaks the payload to an intermediate hop or drops the circuit at hop 2.
+     */
+    SCENARIO("on a three-hop circuit only the hop a relay cell is sealed for "
+             "recognizes it");
 
-    uint8_t k1[92], k2[92], k3[92];
-    tm_circuit *cl = NULL, *r1 = NULL, *r2 = NULL, *r3 = NULL;
-    tm_buf body;
-    uint8_t plain[509];
-    uint8_t cmd; uint16_t sid; const uint8_t *d; size_t dl;
-    int rec = 0, r = 0, from = 0;
+    uint8_t         k1[92], k2[92], k3[92];
+    tm_circuit *    cl = NULL, *r1 = NULL, *r2 = NULL, *r3 = NULL;
+    tm_buf          body;
+    uint8_t         plain[509];
+    uint8_t         cmd;
+    uint16_t        sid;
+    const uint8_t * d;
+    size_t          dl;
+    int             rec = 0, r = 0, from = 0;
 
-    GIVEN("a client circuit of three hops and a relay-side instance per hop") {
-        rnd_keys(k1); rnd_keys(k2); rnd_keys(k3);
+    GIVEN("a client circuit of three hops and a relay-side instance per hop")
+    {
+        rnd_keys(k1);
+        rnd_keys(k2);
+        rnd_keys(k3);
         cl = tm_circuit_new_client();
         T_CHECK(tm_circuit_append_hop(cl, k1, NULL) == 0);
         T_CHECK(tm_circuit_append_hop(cl, k2, NULL) == 0);
@@ -108,127 +150,177 @@ static void t_threehop(void) {
         tm_buf_init(&body);
     }
 
-    WHEN("the client seals a RELAY DATA cell destined for hop 3") {
+    WHEN("the client seals a RELAY DATA cell destined for hop 3")
+    {
         T_CHECK(tm_circuit_wrap(cl, 3, TM_RELAY_DATA, 9, "xyz", 3, &body) == 0);
     }
 
-    THEN("hops 1 and 2 strip their layer and pass the cell through") {
-        T_CHECK(tm_circuit_relay_recv_fwd(r1, body.b, 509, plain, &rec) == 0); T_EQINT(rec, 0);
-        T_CHECK(tm_circuit_relay_recv_fwd(r2, body.b, 509, plain, &rec) == 0); T_EQINT(rec, 0);
+    THEN("hops 1 and 2 strip their layer and pass the cell through")
+    {
+        T_CHECK(tm_circuit_relay_recv_fwd(r1, body.b, 509, plain, &rec) == 0);
+        T_EQINT(rec, 0);
+        T_CHECK(tm_circuit_relay_recv_fwd(r2, body.b, 509, plain, &rec) == 0);
+        T_EQINT(rec, 0);
     }
 
-    AND("hop 3, the destination, recognizes it and recovers the payload") {
-        T_CHECK(tm_circuit_relay_recv_fwd(r3, body.b, 509, plain, &rec) == 1); T_EQINT(rec, 1);
+    AND("hop 3, the destination, recognizes it and recovers the payload")
+    {
+        T_CHECK(tm_circuit_relay_recv_fwd(r3, body.b, 509, plain, &rec) == 1);
+        T_EQINT(rec, 1);
         T_CHECK(tm_relay_decode(plain, 509, &cmd, &sid, &d, &dl, &r) == 0);
-        T_EQINT(cmd, TM_RELAY_DATA); T_EQINT(sid, 9); T_EQBIN(d, "xyz", 3);
+        T_EQINT(cmd, TM_RELAY_DATA);
+        T_EQINT(sid, 9);
+        T_EQBIN(d, "xyz", 3);
     }
 
-    WHEN("hop 3 originates the answer and hops 2 and 1 relay it backward") {
-        /* only the originator stamps a digest (Db); the others add their Kb layer only */
+    WHEN("hop 3 originates the answer and hops 2 and 1 relay it backward")
+    {
+        /* only the originator stamps a digest (Db); the others add their Kb
+         * layer only */
         T_CHECK(tm_circuit_relay_send_back(r3, plain, 509, 1) == 0);
         T_CHECK(tm_circuit_relay_send_back(r2, plain, 509, 0) == 0);
         T_CHECK(tm_circuit_relay_send_back(r1, plain, 509, 0) == 0);
     }
 
-    THEN("the client recognizes the answer on hop 3's backward digest") {
+    THEN("the client recognizes the answer on hop 3's backward digest")
+    {
         T_CHECK(tm_circuit_unwrap_back(cl, plain, 509, &from, body.b) == 1);
         T_EQINT(from, 3);
     }
 
-    AND("the payload is the one hop 3 received") {
+    AND("the payload is the one hop 3 received")
+    {
         T_CHECK(tm_relay_decode(body.b, 509, &cmd, &sid, &d, &dl, &r) == 0);
-        T_EQINT(cmd, TM_RELAY_DATA); T_EQINT(sid, 9); T_EQBIN(d, "xyz", 3);
+        T_EQINT(cmd, TM_RELAY_DATA);
+        T_EQINT(sid, 9);
+        T_EQBIN(d, "xyz", 3);
     }
 
-    WHEN("the client seals an EXTEND2 destined for hop 2") {
-        tm_buf_free(&body); tm_buf_init(&body);
-        /* EXTEND2 is a control command: StreamID must be zero (relay-cells.md#relay-cells) */
-        T_CHECK(tm_circuit_wrap(cl, 2, TM_RELAY_EXTEND2, 0, "E2", 2, &body) == 0);
+    WHEN("the client seals an EXTEND2 destined for hop 2")
+    {
+        tm_buf_free(&body);
+        tm_buf_init(&body);
+        /* EXTEND2 is a control command: StreamID must be zero
+         * (relay-cells.md#relay-cells) */
+        T_CHECK(tm_circuit_wrap(cl, 2, TM_RELAY_EXTEND2, 0, "E2", 2, &body) ==
+                0);
     }
 
-    THEN("EXTEND2 to hop 2 is only recognized by the second relay") {
+    THEN("EXTEND2 to hop 2 is only recognized by the second relay")
+    {
         T_CHECK(tm_circuit_relay_recv_fwd(r1, body.b, 509, plain, &rec) == 0);
         T_CHECK(tm_circuit_relay_recv_fwd(r2, body.b, 509, plain, &rec) == 1);
-        /* 'plain' now holds the cell as hop 2 sees it; its bytes are not asserted */
+        /* 'plain' now holds the cell as hop 2 sees it; its bytes are not
+         * asserted */
     }
 
-    WHEN("hop 2 answers and hop 1 relays the answer backward") {
+    WHEN("hop 2 answers and hop 1 relays the answer backward")
+    {
         T_CHECK(tm_circuit_relay_send_back(r2, plain, 509, 1) == 0);
         T_CHECK(tm_circuit_relay_send_back(r1, plain, 509, 0) == 0);
     }
 
-    THEN("the client sees the reply as coming from hop 2") {
+    THEN("the client sees the reply as coming from hop 2")
+    {
         T_CHECK(tm_circuit_unwrap_back(cl, plain, 509, &from, body.b) == 1);
         T_EQINT(from, 2);
     }
 
-    AND("the mock relay echoes the envelope it received, so the command still reads EXTEND2") {
+    AND("the mock relay echoes the envelope it received, so the command still "
+        "reads EXTEND2")
+    {
         T_CHECK(tm_relay_decode(body.b, 509, &cmd, &sid, &d, &dl, &r) == 0);
         T_EQINT(cmd, TM_RELAY_EXTEND2);
     }
 
     tm_buf_free(&body);
-    tm_circuit_free(cl); tm_circuit_free(r1); tm_circuit_free(r2); tm_circuit_free(r3);
+    tm_circuit_free(cl);
+    tm_circuit_free(r1);
+    tm_circuit_free(r2);
+    tm_circuit_free(r3);
 }
 
-static void t_rolling(void) {
+static void
+t_rolling (void)
+{
     /* One rolling AES-128-CTR keystream and one chained SHA-1 digest per hop:
      * every 509-byte cell advances both; the all-zero IV is only the *initial*
      * IV, never a per-cell reset (a reset passes one cell and breaks EXTEND2
      * from hop >= 2 on). Normative: https://spec.torproject.org/tor-spec/
      * relay-cells.html#digest-field + setting-circuit-keys.md; ADR-007. */
-    SCENARIO("consecutive cells to one hop advance a single keystream and chain one digest");
+    SCENARIO("consecutive cells to one hop advance a single keystream and "
+             "chain one digest");
 
-    uint8_t k[92];
-    tm_circuit *cl = NULL;
-    tm_buf A, B;
-    tm_aes *s0, *s1;
-    tm_md *m;
-    uint8_t pA[509], z[509], adv[509], pB[509], zb[509], dexp[20];
-    uint8_t cmd; uint16_t sid; const uint8_t *d; size_t dl; int r = 0;
+    uint8_t         k[92];
+    tm_circuit *    cl = NULL;
+    tm_buf          A, B;
+    tm_aes *        s0, *s1;
+    tm_md *         m;
+    uint8_t         pA[509], z[509], adv[509], pB[509], zb[509], dexp[20];
+    uint8_t         cmd;
+    uint16_t        sid;
+    const uint8_t * d;
+    size_t          dl;
+    int             r = 0;
 
-    GIVEN("a client circuit with one hop") {
+    GIVEN("a client circuit with one hop")
+    {
         rnd_keys(k);
         cl = tm_circuit_new_client();
         T_CHECK(tm_circuit_append_hop(cl, k, NULL) == 0);
-        tm_buf_init(&A); tm_buf_init(&B);
+        tm_buf_init(&A);
+        tm_buf_init(&B);
     }
 
-    WHEN("the client seals the first DATA cell for that hop") {
+    WHEN("the client seals the first DATA cell for that hop")
+    {
         T_CHECK(tm_circuit_wrap(cl, 1, TM_RELAY_DATA, 7, "hello", 5, &A) == 0);
         T_EQINT(A.len, 509);
     }
 
-    THEN("one pass of the Kf keystream removes the onion layer") {
+    THEN("one pass of the Kf keystream removes the onion layer")
+    {
         s0 = tm_aes_ctr_new(k + 40);
         T_CHECK(s0 && tm_aes_ctr_crypt(s0, A.b, 509, pA) == 0);
         tm_aes_ctr_free(s0);
         T_CHECK(tm_relay_decode(pA, 509, &cmd, &sid, &d, &dl, &r) == 0);
-        T_EQINT(cmd, TM_RELAY_DATA); T_EQBIN(d, "hello", 5);
+        T_EQINT(cmd, TM_RELAY_DATA);
+        T_EQBIN(d, "hello", 5);
     }
 
-    AND("its digest is SHA1(Df | cellA with the digest field zeroed)") {
+    AND("its digest is SHA1(Df | cellA with the digest field zeroed)")
+    {
         memcpy(z, pA, 509);
         memset(z + TM_RELAY_DIGEST_OFF, 0, 4);
         m = tm_md_new_sha1();
-        T_CHECK(m && tm_md_update(m, k, 20) == 0 && tm_md_update(m, z, 509) == 0);
+        T_CHECK(m && tm_md_update(m, k, 20) == 0 &&
+                tm_md_update(m, z, 509) == 0);
     }
 
-    WHEN("the client seals a second cell carrying the same payload") {
+    WHEN("the client seals a second cell carrying the same payload")
+    {
         T_CHECK(tm_circuit_wrap(cl, 1, TM_RELAY_DATA, 8, "hello", 5, &B) == 0);
     }
 
-    THEN("the keystream is 509 bytes further along, so two passes are needed to read it") {
+    THEN("the keystream is 509 bytes further along, so two passes are needed "
+         "to read it")
+    {
         s1 = tm_aes_ctr_new(k + 40);
-        T_CHECK(tm_aes_ctr_crypt(s1, B.b, 509, adv) == 0);   /* keystream discarded */
+        T_CHECK(tm_aes_ctr_crypt(s1, B.b, 509, adv) ==
+                0); /* keystream discarded */
         T_CHECK(tm_aes_ctr_crypt(s1, B.b, 509, pB) == 0);
         tm_aes_ctr_free(s1);
         T_CHECK(tm_relay_decode(pB, 509, &cmd, &sid, &d, &dl, &r) == 0);
-        T_EQINT(cmd, TM_RELAY_DATA); T_EQINT(sid, 8); T_EQBIN(d, "hello", 5);
+        T_EQINT(cmd, TM_RELAY_DATA);
+        T_EQINT(sid, 8);
+        T_EQBIN(d, "hello", 5);
     }
 
-    AND("the digest chains: digest_B = SHA1(Df | zA | zB), zB being pB with its digest zeroed") {
-        /* only bytes with the digest field set to zero enter the running hash */
+    AND("the digest chains: digest_B = SHA1(Df | zA | zB), zB being pB with "
+        "its digest zeroed")
+    {
+        /* only bytes with the digest field set to zero enter the running hash
+         */
         memcpy(zb, pB, 509);
         memset(zb + TM_RELAY_DIGEST_OFF, 0, 4);
         T_CHECK(tm_md_update(m, zb, 509) == 0);
@@ -237,9 +329,16 @@ static void t_rolling(void) {
         T_EQBIN(pB + TM_RELAY_DIGEST_OFF, dexp, 4);
     }
 
-    tm_buf_free(&A); tm_buf_free(&B);
+    tm_buf_free(&A);
+    tm_buf_free(&B);
     tm_circuit_free(cl);
 }
 
-static void tm_tests_run(void) { t_onehop(); t_threehop(); t_rolling(); }
+static void
+tm_tests_run (void)
+{
+    t_onehop();
+    t_threehop();
+    t_rolling();
+}
 T_MAIN()

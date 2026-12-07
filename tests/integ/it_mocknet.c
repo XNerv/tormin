@@ -17,55 +17,73 @@
 #include "../../sources/tormin/protocol/ext-spec/socks.h"
 #include "../../sources/tormin/protocol/common/net.h"
 
-typedef struct { char req[64]; char expect[64]; tm_socks *s; tm_sock l; volatile int done; } socks_arg;
+typedef struct
+{
+    char         req[64];
+    char         expect[64];
+    tm_socks *   s;
+    tm_sock      l;
+    volatile int done;
+} socks_arg;
 
-static DWORD WINAPI socks_thread(void *p) {
-    socks_arg *a = p;
-    for (int i = 0; i < 2000 && !a->done; i++) {
+static DWORD WINAPI
+socks_thread (void * p)
+{
+    socks_arg * a = p;
+    for (int i = 0; i < 2000 && !a->done; i++)
+    {
         int r = tm_socks_serve_once(a->s, a->l, 5);
-        if (r == 1) a->done = 1;
+        if (r == 1)
+            a->done = 1;
     }
     return 0;
 }
 
-static void tm_tests_run(void) {
-    tm_mocknet *m;
+static void
+tm_tests_run (void)
+{
+    tm_mocknet *  m;
     static tm_dir ovr[1];
-    tm_bootstrap b;
-    int sigs = 0;
-    tm_client *c;
-    tm_stream *st;
-    char portstr[8];
-    uint8_t ip4[4] = {0};
-    int rr;
-    uint16_t sp = 0;
-    tm_sock sl;
-    tm_socks *sk;
-    socks_arg sa = {0};
-    HANDLE th;
-    tm_conn cc;
-    char rep[2] = {0}, br[12] = {0};
-    int got = 0;
-    char rb[256] = {0};
-    size_t rn = 0;
-    const char *http_req = "GET / HTTP/1.0\r\nHost: echo\r\n\r\n";
+    tm_bootstrap  b;
+    int           sigs = 0;
+    tm_client *   c;
+    tm_stream *   st;
+    char          portstr[8];
+    uint8_t       ip4[4] = {0};
+    int           rr;
+    uint16_t      sp = 0;
+    tm_sock       sl;
+    tm_socks *    sk;
+    socks_arg     sa = {0};
+    HANDLE        th;
+    tm_conn       cc;
+    char          rep[2] = {0}, br[12] = {0};
+    int           got      = 0;
+    char          rb[256]  = {0};
+    size_t        rn       = 0;
+    const char *  http_req = "GET / HTTP/1.0\r\nHost: echo\r\n\r\n";
 
     /* The mocknet stands up three in-process relays plus a directory whose
      * address is installed as the client's only override, making every later
      * scenario deterministic and fully offline.
-     * Normative: https://spec.torproject.org/dir-spec/general-use-http-urls.html
+     * Normative:
+     * https://spec.torproject.org/dir-spec/general-use-http-urls.html
      * (dir-spec/general-use-http-urls.md) for the directory's HTTP surface. */
-    SCENARIO("the mock network starts three relays and stands in for the client's directory");
+    SCENARIO("the mock network starts three relays and stands in for the "
+             "client's directory");
 
-    GIVEN("a fresh mock network configuration naming three relays") {
-        tm_mockcfg cfg = { NULL, 3 };
-        m = tm_mocknet_start(&cfg);
+    GIVEN("a fresh mock network configuration naming three relays")
+    {
+        tm_mockcfg cfg = {NULL, 3};
+        m              = tm_mocknet_start(&cfg);
         T_CHECK(m != NULL);
     }
-    if (!m) return;
+    if (!m)
+        return;
 
-    WHEN("that directory's address is installed as the client's only override") {
-        ovr[0].ip = tm_mocknet_dir_ip(m);
+    WHEN("that directory's address is installed as the client's only override")
+    {
+        ovr[0].ip   = tm_mocknet_dir_ip(m);
         ovr[0].port = tm_mocknet_dir_port(m);
         tm_dir_set_overrides(ovr, 1);
     }
@@ -75,21 +93,26 @@ static void tm_tests_run(void) {
      * before trusting the document. Normative: https://spec.torproject.org/
      * dir-spec/client-operation.md#download-ns: a client that cannot parse
      * the mock document cannot parse the real one either. */
-    SCENARIO("bootstrapping against the mock directory yields a consensus signed by at least one authority");
+    SCENARIO("bootstrapping against the mock directory yields a consensus "
+             "signed by at least one authority");
 
-    GIVEN("the mock directory override installed by the scenario above") {
+    GIVEN("the mock directory override installed by the scenario above")
+    {
         /* tm_dir_set_overrides already points the client at the mock net */
     }
 
-    WHEN("the client fetches its key certificates and a consensus") {
-        T_CHECK(tm_boot_init(&b) == 0);            /* keys via dir mock */
+    WHEN("the client fetches its key certificates and a consensus")
+    {
+        T_CHECK(tm_boot_init(&b) == 0); /* keys via dir mock */
         T_CHECK(tm_boot_load_consensus(&b, 0, &sigs) == 0);
     }
 
-    THEN("the mock consensus arrives with at least one valid signature") {
+    THEN("the mock consensus arrives with at least one valid signature")
+    {
         T_CHECK(sigs >= 1);
         T_CHECK(b.cons.n == 3);
-        printf("   relays=%zu signatures=%d echo=%u\n", b.cons.n, sigs, tm_mocknet_echo_port(m));
+        printf("   relays=%zu signatures=%d echo=%u\n", b.cons.n, sigs,
+               tm_mocknet_echo_port(m));
     }
 
     /* The client extends guard -> middle -> exit: a CREATE2 on the first hop,
@@ -97,42 +120,49 @@ static void tm_tests_run(void) {
      * Normative: https://spec.torproject.org/tor-spec/creating-circuits.html
      * + relay-early.md#relay-early (EXTEND2 per ADR-006): layering mistakes
      * only surface at hop >= 2. */
-    SCENARIO("the client chains ntor handshakes and EXTEND2 cells into a working three-hop circuit");
+    SCENARIO("the client chains ntor handshakes and EXTEND2 cells into a "
+             "working three-hop circuit");
 
-    GIVEN("a bootstrapped client whose view of the network is the mock consensus") {
+    GIVEN(
+        "a bootstrapped client whose view of the network is the mock consensus")
+    {
         /* b and its relay set come from the bootstrap scenario above */
     }
 
-    WHEN("the client extends through a guard, a middle and an exit") {
+    WHEN("the client extends through a guard, a middle and an exit")
+    {
         c = tm_client_new(&b);
         T_CHECK(tm_client_build(c, 80, 90000) == 0);
     }
 
-    THEN("the circuit reports itself up") {
-        T_CHECK(tm_client_up(c));
-    }
+    THEN("the circuit reports itself up") { T_CHECK(tm_client_up(c)); }
 
     /* A stream's payload must cross all three onion layers outward and
      * back: BEGIN opens it, DATA/echo returns carry the bytes verbatim.
      * Normative: https://spec.torproject.org/tor-spec/opening-streams.html
      * (tor-spec/opening-streams.md; stream cell shapes per ADR-009). A lost
      * or reordered byte here silently corrupts every user transfer. */
-    SCENARIO("a stream opened on the three-hop circuit echoes its payload byte for byte");
+    SCENARIO("a stream opened on the three-hop circuit echoes its payload byte "
+             "for byte");
 
-    GIVEN("the live three-hop circuit built by the scenario above") {
+    GIVEN("the live three-hop circuit built by the scenario above")
+    {
         /* c reports itself up and the mock echo service is listening */
     }
 
-    WHEN("a stream is opened to the mock echo port") {
+    WHEN("a stream is opened to the mock echo port")
+    {
         snprintf(portstr, sizeof portstr, "%u", tm_mocknet_echo_port(m));
-        st = tm_stream_open(c, "127.0.0.1", (uint16_t)atoi(portstr), 30000);
+        st = tm_stream_open(c, "127.0.0.1", (uint16_t) atoi(portstr), 30000);
         T_CHECK(st != NULL);
     }
 
-    THEN("the payload comes back byte for byte") {
-        if (st) {
-            const char *msg = "PING-VIA-TOR-MOCK\n";
-            size_t n, w;
+    THEN("the payload comes back byte for byte")
+    {
+        if (st)
+        {
+            const char * msg = "PING-VIA-TOR-MOCK\n";
+            size_t       n, w;
             T_CHECK(tm_stream_write(st, msg, strlen(msg), &w, 10000) == 0);
             char buf[64] = {0};
             T_CHECK(tm_stream_read(st, buf, sizeof buf - 1, &n, 15000) == 0);
@@ -147,19 +177,25 @@ static void tm_tests_run(void) {
      * https://spec.torproject.org/tor-spec/remote-hostname-lookup.md and the
      * socks-extensions RESOLVE request: mismatched ids leak lookups into
      * unrelated streams. */
-    SCENARIO("a RESOLVE issued on the circuit returns the exit's answer for the hostname");
+    SCENARIO("a RESOLVE issued on the circuit returns the exit's answer for "
+             "the hostname");
 
-    GIVEN("the same live circuit and stream machinery") {
+    GIVEN("the same live circuit and stream machinery")
+    {
         /* c is still up after the echo-stream scenario above */
     }
 
-    WHEN("the client asks the exit to resolve a hostname") {
+    WHEN("the client asks the exit to resolve a hostname")
+    {
         rr = tm_client_resolve(c, "localhost", ip4, 20000);
     }
 
-    THEN("the resolution succeeds and the answer is a usable IPv4 address") {
+    THEN("the resolution succeeds and the answer is a usable IPv4 address")
+    {
         T_CHECK(rr == 0);
-        if (rr == 0) printf("   localhost -> %u.%u.%u.%u\n", ip4[0], ip4[1], ip4[2], ip4[3]);
+        if (rr == 0)
+            printf("   localhost -> %u.%u.%u.%u\n", ip4[0], ip4[1], ip4[2],
+                   ip4[3]);
     }
 
     /* The local SOCKS5 proxy must greet with no-auth, answer the CONNECT
@@ -167,67 +203,92 @@ static void tm_tests_run(void) {
      * unchanged. Normative: https://spec.torproject.org/socks-extensions/
      * (socks-extensions.md) over RFC 1928 framing. A misframed greeting or
      * reply hangs every client application pointed at the proxy. */
-    SCENARIO("a SOCKS5 CONNECT served locally tunnels an HTTP request end to end through the circuit");
-    GIVEN("a SOCKS server on a local port with the circuit behind it") {
+    SCENARIO("a SOCKS5 CONNECT served locally tunnels an HTTP request end to "
+             "end through the circuit");
+    GIVEN("a SOCKS server on a local port with the circuit behind it")
+    {
         sl = tm_listen("127.0.0.1", 0, &sp);
         T_CHECK(sl != TM_SOCK_BAD);
-        sk = tm_socks_new(c);
-        sa.s = sk; sa.l = sl;
-        th = CreateThread(NULL, 0, socks_thread, &sa, 0, NULL);
+        sk   = tm_socks_new(c);
+        sa.s = sk;
+        sa.l = sl;
+        th   = CreateThread(NULL, 0, socks_thread, &sa, 0, NULL);
         Sleep(20);
     }
 
-    WHEN("a raw socket connects to it and sends the SOCKS greeting") {
+    WHEN("a raw socket connects to it and sends the SOCKS greeting")
+    {
         /* SOCKS client greeting: version 5, one method offered, no auth */
-        T_CHECK(tm_conn_connect_nb(&cc, "127.0.0.1", sp) == 0 || cc.fd != TM_SOCK_BAD);
-        for (int i = 0; i < 100 && tm_conn_connect_poll(&cc) == 0; i++) Sleep(2);
+        T_CHECK(tm_conn_connect_nb(&cc, "127.0.0.1", sp) == 0 ||
+                cc.fd != TM_SOCK_BAD);
+        for (int i = 0; i < 100 && tm_conn_connect_poll(&cc) == 0; i++)
+            Sleep(2);
         T_EQINT(tm_conn_connect_poll(&cc), 1);
         char greet[3] = {5, 1, 0};
-        send((SOCKET)cc.fd, greet, 3, 0);
-        for (int i = 0; i < 500 && recv((SOCKET)cc.fd, rep, 2, 0) <= 0; i++) Sleep(4);
+        send((SOCKET) cc.fd, greet, 3, 0);
+        for (int i = 0; i < 500 && recv((SOCKET) cc.fd, rep, 2, 0) <= 0; i++)
+            Sleep(4);
     }
 
-    THEN("the greeting is accepted with no authentication") {
-        T_EQINT(rep[0], 5); T_EQINT(rep[1], 0);
+    THEN("the greeting is accepted with no authentication")
+    {
+        T_EQINT(rep[0], 5);
+        T_EQINT(rep[1], 0);
     }
 
-    WHEN("a CONNECT to the echo port is requested") {
-        uint16_t ep = tm_mocknet_echo_port(m);
-        char req[10] = {5, 1, 0, 1, 127, 0, 0, 1, (char)(ep >> 8), (char)ep};
-        send((SOCKET)cc.fd, req, 10, 0);
-        got = 0; int t0 = (int)tm_mono_ms();
-        while (got < 10 && tm_mono_ms() - t0 < 30000) {
-            int r = recv((SOCKET)cc.fd, br + got, (int)(sizeof br - 1 - got), 0);
-            if (r > 0) got += r;
-            else Sleep(5);
+    WHEN("a CONNECT to the echo port is requested")
+    {
+        uint16_t ep  = tm_mocknet_echo_port(m);
+        char req[10] = {5, 1, 0, 1, 127, 0, 0, 1, (char) (ep >> 8), (char) ep};
+        send((SOCKET) cc.fd, req, 10, 0);
+        got    = 0;
+        int t0 = (int) tm_mono_ms();
+        while (got < 10 && tm_mono_ms() - t0 < 30000)
+        {
+            int r =
+                recv((SOCKET) cc.fd, br + got, (int) (sizeof br - 1 - got), 0);
+            if (r > 0)
+                got += r;
+            else
+                Sleep(5);
         }
     }
 
-    THEN("the success reply arrives") {
+    THEN("the success reply arrives")
+    {
         T_CHECK(got >= 10);
-        T_EQINT(br[0], 5); T_EQINT(br[1], 0);
+        T_EQINT(br[0], 5);
+        T_EQINT(br[1], 0);
     }
 
-    WHEN("an HTTP request is piped through the established connection") {
-        if (got >= 10) {
-            send((SOCKET)cc.fd, http_req, (int)strlen(http_req), 0);
-            rn = 0;
+    WHEN("an HTTP request is piped through the established connection")
+    {
+        if (got >= 10)
+        {
+            send((SOCKET) cc.fd, http_req, (int) strlen(http_req), 0);
+            rn         = 0;
             int64_t t1 = tm_mono_ms();
-            while (rn < strlen(http_req) && tm_mono_ms() - t1 < 20000) {
-                int r = recv((SOCKET)cc.fd, rb + rn, (int)(sizeof rb - 1 - rn), 0);
-                if (r > 0) rn += (size_t)r;
-                else Sleep(5);
+            while (rn < strlen(http_req) && tm_mono_ms() - t1 < 20000)
+            {
+                int r = recv((SOCKET) cc.fd, rb + rn,
+                             (int) (sizeof rb - 1 - rn), 0);
+                if (r > 0)
+                    rn += (size_t) r;
+                else
+                    Sleep(5);
             }
         }
     }
 
-    THEN("the echo service returns the request verbatim") {
-        if (got >= 10) {
+    THEN("the echo service returns the request verbatim")
+    {
+        if (got >= 10)
+        {
             T_CHECK(rn == strlen(http_req));
             T_EQBIN(rb, http_req, rn);
         }
     }
-    closesocket((SOCKET)cc.fd);
+    closesocket((SOCKET) cc.fd);
     sa.done = 1;
     WaitForSingleObject(th, 3000);
     CloseHandle(th);

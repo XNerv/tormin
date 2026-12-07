@@ -6,10 +6,12 @@
 #include <string.h>
 
 static tm_consensus C;
-static char *doc;
-static size_t dlen;
+static char *       doc;
+static size_t       dlen;
 
-static void tm_tests_run(void) {
+static void
+tm_tests_run (void)
+{
     int guards = 0, exits = 0;
 
     /* The selector runs over the consensus captured from the live network, so
@@ -17,44 +19,57 @@ static void tm_tests_run(void) {
      * anything. Normative: https://spec.torproject.org/dir-spec/consensus-
      * formats.html: a missed line type makes relays vanish from selection
      * and silently thins every pool. */
-    SCENARIO("the captured live consensus fixture loads and parses into a usable relay set");
-    GIVEN("a consensus fixture in the test directory") {
+    SCENARIO("the captured live consensus fixture loads and parses into a "
+             "usable relay set");
+    GIVEN("a consensus fixture in the test directory")
+    {
         doc = tm_load_file(tm_fixture_dir(), "consensus_live.txt", &dlen);
         T_CHECK(doc != NULL);
     }
-    if (!doc) return;
-    WHEN("the document is parsed") {
+    if (!doc)
+        return;
+    WHEN("the document is parsed")
+    {
         T_CHECK(tm_consensus_parse(&C, doc, dlen) == 0);
     }
 
-    THEN("it holds a usable number of relays") {
-        T_CHECK(C.n > 1000);
-    }
+    THEN("it holds a usable number of relays") { T_CHECK(C.n > 1000); }
 
     /* A live consensus must carry a usable Guard pool (Guard+Stable+V2Dir+
      * Fast+Running+Valid) and Exit pool (Exit+Fast) - the raw input of path
      * selection. Normative: https://spec.torproject.org/dir-spec/assigning-
      * flags-vote.html: empty pools mean no circuit can ever be built from
      * real data. */
-    SCENARIO("the live consensus offers guard and exit pools large enough to build paths from");
+    SCENARIO("the live consensus offers guard and exit pools large enough to "
+             "build paths from");
 
-    GIVEN("the parsed live consensus from the scenario above") {
+    GIVEN("the parsed live consensus from the scenario above")
+    {
         /* C holds the relay set; doc keeps it alive */
     }
 
-    WHEN("every relay is classified by its flags") {
+    WHEN("every relay is classified by its flags")
+    {
         /* NB: in the microdesc flavor there is no p-line in the consensus —
            the exit policy lives in the microdescriptor and is checked by the
            builder, not here */
-        for (size_t i = 0; i < C.n; i++) {
-            if (tm_cons_flag(&C, &C.r[i], "Guard") && tm_cons_flag(&C, &C.r[i], "Stable")
-                && tm_cons_flag(&C, &C.r[i], "V2Dir") && tm_cons_flag(&C, &C.r[i], "Fast")
-                && tm_cons_flag(&C, &C.r[i], "Running") && tm_cons_flag(&C, &C.r[i], "Valid")) guards++;
-            if (tm_cons_flag(&C, &C.r[i], "Exit") && tm_cons_flag(&C, &C.r[i], "Fast")) exits++;
+        for (size_t i = 0; i < C.n; i++)
+        {
+            if (tm_cons_flag(&C, &C.r[i], "Guard") &&
+                tm_cons_flag(&C, &C.r[i], "Stable") &&
+                tm_cons_flag(&C, &C.r[i], "V2Dir") &&
+                tm_cons_flag(&C, &C.r[i], "Fast") &&
+                tm_cons_flag(&C, &C.r[i], "Running") &&
+                tm_cons_flag(&C, &C.r[i], "Valid"))
+                guards++;
+            if (tm_cons_flag(&C, &C.r[i], "Exit") &&
+                tm_cons_flag(&C, &C.r[i], "Fast"))
+                exits++;
         }
     }
 
-    THEN("both pools are large enough to build paths from") {
+    THEN("both pools are large enough to build paths from")
+    {
         printf("   guards=%d exits=%d of %zu\n", guards, exits, C.n);
         T_CHECK(guards > 100 && exits > 50);
     }
@@ -64,26 +79,41 @@ static void tm_tests_run(void) {
      * share a /16. Normative: https://spec.torproject.org/path-spec/path-
      * selection-constraints.html + detecting-route-manipulation.md#pathbias:
      * same-/16 hops collapse to one observable AS - the pathbias failure. */
-    SCENARIO("every guard, middle and exit pick satisfies its role flags and /16-separation over 25 fresh trials");
+    SCENARIO("every guard, middle and exit pick satisfies its role flags and "
+             "/16-separation over 25 fresh trials");
 
-    GIVEN("the parsed live consensus from the scenarios above") {
+    GIVEN("the parsed live consensus from the scenarios above")
+    {
         /* C is the relay set tm_path_pick_one draws from */
     }
 
-    WHEN("a guard, a middle and an exit are picked for port 80 in 25 independent trials, each pick validated as it is made") {
-        for (int trial = 0; trial < 25; trial++) {
-            int already[3] = {-1, -1, -1};   /* one slot per role (0..2) — role=2 used to overflow */
-            for (int role = 0; role < 3; role++) {
+    WHEN("a guard, a middle and an exit are picked for port 80 in 25 "
+         "independent trials, each pick validated as it is made")
+    {
+        for (int trial = 0; trial < 25; trial++)
+        {
+            int already[3] = {
+                -1, -1,
+                -1}; /* one slot per role (0..2) — role=2 used to overflow */
+            for (int role = 0; role < 3; role++)
+            {
                 int pick = tm_path_pick_one(&C, role, 80, already, role);
-                if (pick < 0) { T_CHECK(0); break; }
-                tm_cons_relay *r = &C.r[pick];
-                T_CHECK(tm_cons_flag(&C, r, "Running") && tm_cons_flag(&C, r, "Valid")
-                        && tm_cons_flag(&C, r, "Fast"));
+                if (pick < 0)
+                {
+                    T_CHECK(0);
+                    break;
+                }
+                tm_cons_relay * r = &C.r[pick];
+                T_CHECK(tm_cons_flag(&C, r, "Running") &&
+                        tm_cons_flag(&C, r, "Valid") &&
+                        tm_cons_flag(&C, r, "Fast"));
                 if (role == 0)
-                    T_CHECK(tm_cons_flag(&C, r, "Guard") && tm_cons_flag(&C, r, "Stable")
-                            && tm_cons_flag(&C, r, "V2Dir"));
+                    T_CHECK(tm_cons_flag(&C, r, "Guard") &&
+                            tm_cons_flag(&C, r, "Stable") &&
+                            tm_cons_flag(&C, r, "V2Dir"));
                 if (role == 1)
-                    T_CHECK(!tm_cons_flag(&C, r, "Guard") && !tm_cons_flag(&C, r, "Exit"));
+                    T_CHECK(!tm_cons_flag(&C, r, "Guard") &&
+                            !tm_cons_flag(&C, r, "Exit"));
                 if (role == 2)
                     T_CHECK(tm_cons_flag(&C, r, "Exit"));
                 for (int k = 0; k < role; k++)
@@ -94,7 +124,9 @@ static void tm_tests_run(void) {
         }
     }
 
-    THEN("no pick violated a role flag or shared a /16 with an earlier hop, or the miss was recorded at that pick") {
+    THEN("no pick violated a role flag or shared a /16 with an earlier hop, or "
+         "the miss was recorded at that pick")
+    {
         /* checks run inside the loop so a bad pick cannot poison the /16
          * bookkeeping of later roles in the same trial */
     }

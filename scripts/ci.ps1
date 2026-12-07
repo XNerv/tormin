@@ -36,7 +36,7 @@ if ($leak) { Write-Host 'CORE LEAK (ADR-013):'; $leak | ForEach-Object { Write-H
 $CF = 'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\x64\bin\clang-format.exe'
 if (Test-Path $CF) {
   Push-Location $root
-  $un = & $CF --dry-run -Werror --style=file (Get-ChildItem sources,include\tormin -Include *.c,*.h -Recurse | ForEach-Object FullName) 2>&1 |
+  $un = & $CF --dry-run -Werror --style=file (Get-ChildItem sources,include\tormin,tests,tools -Include *.c,*.h -Recurse | ForEach-Object FullName) 2>&1 |
         Where-Object { "$_" -match 'warning|error' }
   Pop-Location
   if ($un) { Write-Host 'FORMAT DRIFT (run clang-format -i):'; $un | Select-Object -First 8 | ForEach-Object { Write-Host ('  ' + "$_") }; $fail = 1 }

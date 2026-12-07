@@ -8,282 +8,366 @@
 #include <openssl/rsa.h>
 #include <openssl/core_names.h>
 
-static void unhex(const char *h, uint8_t *out, size_t cap) {
-    size_t n = strlen(h) / 2; if (n > cap) n = cap;
-    for (size_t i = 0; i < n; i++) {
-        int a, b; sscanf(h + 2*i, "%1x%1x", &a, &b); out[i] = (uint8_t)((a << 4) | b);
+static void
+unhex (const char * h, uint8_t * out, size_t cap)
+{
+    size_t n = strlen(h) / 2;
+    if (n > cap)
+        n = cap;
+    for (size_t i = 0; i < n; i++)
+    {
+        int a, b;
+        sscanf(h + 2 * i, "%1x%1x", &a, &b);
+        out[i] = (uint8_t) ((a << 4) | b);
     }
 }
 
-static void t_hashes(void) {
+static void
+t_hashes (void)
+{
     /* The hash wrappers must reproduce the published FIPS vectors: SHA-1
      * feeds identity digests and consensus signatures, SHA-256 the TLS cert
-     * binding, SHA3-256 the modern KDFs. Normative: https://spec.torproject.org/tor-
-     * spec/preliminaries.md#hash: one wrong round constant and no certificate,
-     * descriptor or handshake AUTH would ever verify again. */
-    SCENARIO("the SHA-1, SHA-256 and SHA3-256 wrappers reproduce the published NIST vectors");
+     * binding, SHA3-256 the modern KDFs. Normative:
+     * https://spec.torproject.org/tor- spec/preliminaries.md#hash: one wrong
+     * round constant and no certificate, descriptor or handshake AUTH would
+     * ever verify again. */
+    SCENARIO("the SHA-1, SHA-256 and SHA3-256 wrappers reproduce the published "
+             "NIST vectors");
     uint8_t o[64], e[20];
-    char *h;
-    GIVEN("the 3-byte message \"abc\" and the expected SHA-1 digest") {
+    char *  h;
+    GIVEN("the 3-byte message \"abc\" and the expected SHA-1 digest")
+    {
         unhex("a9993e364706816aba3e25717850c26c9cd0d89d", e, 20);
     }
 
-    WHEN("SHA-1 is computed over the message") {
-        tm_sha1("abc", 3, o);
-    }
+    WHEN("SHA-1 is computed over the message") { tm_sha1("abc", 3, o); }
 
-    THEN("the SHA-1 digest equals the NIST vector") {
-        T_EQBIN(o, e, 20);
-    }
+    THEN("the SHA-1 digest equals the NIST vector") { T_EQBIN(o, e, 20); }
 
-    WHEN("SHA-256 is computed over the message") {
-        tm_sha256("abc", 3, o);
-    }
+    WHEN("SHA-256 is computed over the message") { tm_sha256("abc", 3, o); }
 
-    THEN("the SHA-256 digest equals the NIST vector") {
+    THEN("the SHA-256 digest equals the NIST vector")
+    {
         h = tm_hex_enc(o, 32);
-        T_EQSTR(h, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        T_EQSTR(
+            h,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
         free(h);
     }
 
-    WHEN("SHA3-256 is computed over the message") {
-        tm_sha3_256("abc", 3, o);
-    }
+    WHEN("SHA3-256 is computed over the message") { tm_sha3_256("abc", 3, o); }
 
-    THEN("the SHA3-256 digest equals the NIST vector") {
+    THEN("the SHA3-256 digest equals the NIST vector")
+    {
         h = tm_hex_enc(o, 32);
-        T_EQSTR(h, "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532");
+        T_EQSTR(
+            h,
+            "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532");
         free(h);
     }
 }
 
-static void t_hmac(void) {
+static void
+t_hmac (void)
+{
     /* KDF_TOR builds circuit keys from HMAC-SHA256, whose tag must equal RFC
      * 4231 case 2 (key "Jefe", 28-byte message). Normative: https://spec.
      * torproject.org/tor-spec/setting-circuit-keys.md#kdf-tor; RFC 4231. A
      * one-bit-off tag makes both sides derive disjoint keys and kills the
      * circuit on its very first cell. */
-    SCENARIO("the HMAC-SHA256 primitive reproduces RFC 4231 test case 2, the vector KDF_TOR builds on");
+    SCENARIO("the HMAC-SHA256 primitive reproduces RFC 4231 test case 2, the "
+             "vector KDF_TOR builds on");
     uint8_t o[32];
-    char *h;
+    char *  h;
 
-    GIVEN("the RFC 4231 case-2 key \"Jefe\" and its 28-byte message") {
+    GIVEN("the RFC 4231 case-2 key \"Jefe\" and its 28-byte message")
+    {
         /* both literals are passed directly to the computation below */
     }
 
-    WHEN("HMAC-SHA256 is computed over them") {
-        tm_hmac_sha256((const uint8_t *)"Jefe", 4,
+    WHEN("HMAC-SHA256 is computed over them")
+    {
+        tm_hmac_sha256((const uint8_t *) "Jefe", 4,
                        "what do ya want for nothing?", 28, o);
     }
 
-    THEN("the tag equals the RFC 4231 value") {
+    THEN("the tag equals the RFC 4231 value")
+    {
         h = tm_hex_enc(o, 32);
-        T_EQSTR(h, "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+        T_EQSTR(
+            h,
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
         free(h);
     }
 }
 
-static void t_kdf(void) {
+static void
+t_kdf (void)
+{
     /* KDF_RFC5869 (HKDF-SHA256) expands the ntor KEY_SEED into 92 bytes of
      * circuit key material; our Expand must equal RFC 5869 A.1 case 1 when
-     * the PRK comes from OpenSSL's Extract. Normative: https://spec.torproject.org/tor-
+     * the PRK comes from OpenSSL's Extract. Normative:
+     * https://spec.torproject.org/tor-
      * spec/setting-circuit-keys.md#kdf-rfc5869: a divergent Expand means keys
      * that never match the relay's. */
-    SCENARIO("our HKDF-SHA256 Expand reproduces the RFC 5869 vector from an OpenSSL-extracted PRK");
-    uint8_t ikm[22], salt[13] = {0,1,2,3,4,5,6,7,8,9,10,11,12}, info[10] = {0xf0,0xf1,0xf2,0xf3,0xf4,0xf5,0xf6,0xf7,0xf8,0xf9};
-    uint8_t prk[32]; size_t prkl = 32;
-    uint8_t okm[42];
-    EVP_KDF *kdf = NULL; EVP_KDF_CTX *kc = NULL; OSSL_PARAM p[6];
-    char *h;
+    SCENARIO("our HKDF-SHA256 Expand reproduces the RFC 5869 vector from an "
+             "OpenSSL-extracted PRK");
+    uint8_t ikm[22],
+        salt[13] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12},
+        info[10] = {0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9};
+    uint8_t       prk[32];
+    size_t        prkl = 32;
+    uint8_t       okm[42];
+    EVP_KDF *     kdf = NULL;
+    EVP_KDF_CTX * kc  = NULL;
+    OSSL_PARAM    p[6];
+    char *        h;
 
-    GIVEN("the RFC 5869 A.1 case-1 inputs, with OpenSSL having extracted the PRK in EXTRACT_ONLY mode") {
-        for (int i = 0; i < 22; i++) ikm[i] = 0x0b;
+    GIVEN("the RFC 5869 A.1 case-1 inputs, with OpenSSL having extracted the "
+          "PRK in EXTRACT_ONLY mode")
+    {
+        for (int i = 0; i < 22; i++)
+            ikm[i] = 0x0b;
         /* extract the PRK via OpenSSL */
-        kdf = EVP_KDF_fetch(NULL, "HKDF", NULL);
-        kc = EVP_KDF_CTX_new(kdf);
-        EVP_PKEY *dummy = NULL; (void)dummy;
-        int m = EVP_KDF_HKDF_MODE_EXTRACT_ONLY;
+        kdf              = EVP_KDF_fetch(NULL, "HKDF", NULL);
+        kc               = EVP_KDF_CTX_new(kdf);
+        EVP_PKEY * dummy = NULL;
+        (void) dummy;
+        int    m    = EVP_KDF_HKDF_MODE_EXTRACT_ONLY;
         size_t zero = 0;
-        p[0] = OSSL_PARAM_construct_int(OSSL_KDF_PARAM_MODE, &m);
-        p[1] = OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST, (char *)"SHA256", 0);
+        p[0]        = OSSL_PARAM_construct_int(OSSL_KDF_PARAM_MODE, &m);
+        p[1]        = OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST,
+                                                       (char *) "SHA256", 0);
         p[2] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY, ikm, 22);
         p[3] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_SALT, salt, 13);
-        p[4] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_INFO, NULL, zero);
+        p[4] =
+            OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_INFO, NULL, zero);
         p[5] = OSSL_PARAM_construct_end();
         T_CHECK(EVP_KDF_derive(kc, prk, prkl, p) > 0);
     }
 
-    WHEN("our Expand derives 42 output bytes from that PRK and the fixed INFO") {
+    WHEN("our Expand derives 42 output bytes from that PRK and the fixed INFO")
+    {
         T_CHECK(tm_kdf_rfc5869(prk, 32, info, 10, okm, 42) == 0);
     }
 
-    THEN("the derived bytes equal the RFC 5869 output keying material vector") {
+    THEN("the derived bytes equal the RFC 5869 output keying material vector")
+    {
         h = tm_hex_enc(okm, 42);
-        T_EQSTR(h, "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865");
+        T_EQSTR(h, "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc"
+                   "4c5bf34007208d5b887185865");
         free(h);
-        EVP_KDF_CTX_free(kc); EVP_KDF_free(kdf);
+        EVP_KDF_CTX_free(kc);
+        EVP_KDF_free(kdf);
     }
 }
 
-static void t_x25519(void) {
+static void
+t_x25519 (void)
+{
     /* Every ntor handshake secrets its shared point with X25519 scalarmult: it
      * must hit the RFC 7748 6.1 vector and both orders of a fresh pair must
      * agree. Normative: https://spec.torproject.org/tor-spec/create-created-
      * cells.md#ntor (RFC 7748 5.1/6.1): a broken scalarmult completes
      * handshakes with divergent keys. */
-    SCENARIO("X25519 scalarmult hits the RFC 7748 vector and both directions of a fresh pair agree");
+    SCENARIO("X25519 scalarmult hits the RFC 7748 vector and both directions "
+             "of a fresh pair agree");
     uint8_t apriv[32], apub[32], base[32] = {9}, out[32];
     uint8_t p1[32], q1[32], p2[32], q2[32], s1[32], s2[32];
-    GIVEN("Alice's RFC 7748 private key and expected public key") {
-        unhex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a", apriv, 32);
-        unhex("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a", apub, 32);
+    GIVEN("Alice's RFC 7748 private key and expected public key")
+    {
+        unhex(
+            "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a",
+            apriv, 32);
+        unhex(
+            "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+            apub, 32);
     }
 
-    WHEN("Alice's public key is computed as scalarmult(priv, basepoint)") {
+    WHEN("Alice's public key is computed as scalarmult(priv, basepoint)")
+    {
         T_CHECK(tm_x25519_scalarmult(out, apriv, base) == 0);
     }
 
-    THEN("the result equals the RFC 7748 vector") {
-        T_EQBIN(out, apub, 32);
-    }
+    THEN("the result equals the RFC 7748 vector") { T_EQBIN(out, apub, 32); }
 
-    WHEN("two fresh keypairs are combined in both orders") {
+    WHEN("two fresh keypairs are combined in both orders")
+    {
         T_CHECK(tm_x25519_keygen(p1, q1) == 0 && tm_x25519_keygen(p2, q2) == 0);
         T_CHECK(tm_x25519_scalarmult(s1, p1, q2) == 0);
         T_CHECK(tm_x25519_scalarmult(s2, p2, q1) == 0);
     }
 
-    THEN("both shared secrets agree") {
-        T_EQBIN(s1, s2, 32);
-    }
+    THEN("both shared secrets agree") { T_EQBIN(s1, s2, 32); }
 }
 
-static void t_aesctr(void) {
+static void
+t_aesctr (void)
+{
     /* Circuit streams are AES-128-CTR over a free-running counter: chunked
      * and one-shot encryption in one context must agree, and a fresh context
-     * must undo them. Normative: https://spec.torproject.org/tor-spec/setting-circuit-keys.md
-     * (stream ciphers; preliminaries.md#ciphers): without rollover across
-     * calls the rolling keystream (ADR-007) garbles every cell after the first. */
-    SCENARIO("one AES-128-CTR context advances its counter across calls so chunked and one-shot output agree");
-    uint8_t key[16], blk[32];
-    uint8_t c1[16], c2[16], all[32], j[32], back[32];
-    tm_aes *a;
-    GIVEN("the NIST SP 800-38A key and a 32-byte plaintext") {
+     * must undo them. Normative:
+     * https://spec.torproject.org/tor-spec/setting-circuit-keys.md (stream
+     * ciphers; preliminaries.md#ciphers): without rollover across calls the
+     * rolling keystream (ADR-007) garbles every cell after the first. */
+    SCENARIO("one AES-128-CTR context advances its counter across calls so "
+             "chunked and one-shot output agree");
+    uint8_t  key[16], blk[32];
+    uint8_t  c1[16], c2[16], all[32], j[32], back[32];
+    tm_aes * a;
+    GIVEN("the NIST SP 800-38A key and a 32-byte plaintext")
+    {
         unhex("2b7e151628aed2a6abf7158809cf4f3c", key, 16);
-        for (int i = 0; i < 32; i++) blk[i] = (uint8_t)(i * 7 + 1);
+        for (int i = 0; i < 32; i++)
+            blk[i] = (uint8_t) (i * 7 + 1);
     }
 
-    WHEN("two 16-byte chunks are encrypted on one counter") {
+    WHEN("two 16-byte chunks are encrypted on one counter")
+    {
         a = tm_aes_ctr_new(key);
-        T_CHECK(a && tm_aes_ctr_crypt(a, blk, 16, c1) == 0 && tm_aes_ctr_crypt(a, blk + 16, 16, c2) == 0);
+        T_CHECK(a && tm_aes_ctr_crypt(a, blk, 16, c1) == 0 &&
+                tm_aes_ctr_crypt(a, blk + 16, 16, c2) == 0);
         tm_aes_ctr_free(a);
     }
 
-    WHEN("the whole block is encrypted in a single call") {
+    WHEN("the whole block is encrypted in a single call")
+    {
         /* one shot */
         a = tm_aes_ctr_new(key);
         T_CHECK(tm_aes_ctr_crypt(a, blk, 32, all) == 0);
         tm_aes_ctr_free(a);
     }
 
-    THEN("both ciphertexts agree, so the counter continued seamlessly") {
-        memcpy(j, c1, 16); memcpy(j + 16, c2, 16);
+    THEN("both ciphertexts agree, so the counter continued seamlessly")
+    {
+        memcpy(j, c1, 16);
+        memcpy(j + 16, c2, 16);
         T_EQBIN(all, j, 32);
     }
 
-    WHEN("the ciphertext is decrypted from a fresh context") {
+    WHEN("the ciphertext is decrypted from a fresh context")
+    {
         /* round trip */
         a = tm_aes_ctr_new(key);
         tm_aes_ctr_crypt(a, all, 32, back);
         tm_aes_ctr_free(a);
     }
 
-    THEN("the round trip returns the original plaintext") {
+    THEN("the round trip returns the original plaintext")
+    {
         T_EQBIN(back, blk, 32);
     }
 }
 
-static void t_ed25519(void) {
+static void
+t_ed25519 (void)
+{
     /* Ed25519 signs relay certificates, CERTS chains and ntor-v3 handshakes:
      * a valid signature must verify and any tampered one must not.
      * Normative: https://spec.torproject.org/tor-spec/preliminaries.md#identity
      * and cert-spec's signed-with-ed25519 rules: a verify that accepts
      * tampering authenticates every impostor on the network. */
-    SCENARIO("an Ed25519 signature verifies for its message and a one-bit-tampered signature is rejected");
+    SCENARIO("an Ed25519 signature verifies for its message and a "
+             "one-bit-tampered signature is rejected");
     uint8_t seed[32], pub[32], sig[64];
-    GIVEN("a freshly generated Ed25519 key pair") {
+    GIVEN("a freshly generated Ed25519 key pair")
+    {
         T_CHECK(tm_ed25519_keygen(seed, pub) == 0);
     }
 
-    WHEN("a 2-byte message is signed") {
+    WHEN("a 2-byte message is signed")
+    {
         T_CHECK(tm_ed25519_sign(seed, pub, "oi", 2, sig) == 0);
     }
 
-    THEN("verification accepts the signature") {
+    THEN("verification accepts the signature")
+    {
         T_CHECK(tm_ed25519_verify(pub, "oi", 2, sig) == 0);
     }
 
-    WHEN("the signature is tampered with") {
-        sig[0] ^= 1;
-    }
+    WHEN("the signature is tampered with") { sig[0] ^= 1; }
 
-    THEN("verification rejects it") {
+    THEN("verification rejects it")
+    {
         T_CHECK(tm_ed25519_verify(pub, "oi", 2, sig) != 0);
     }
 }
 
-static void t_rsa(void) {
+static void
+t_rsa (void)
+{
     /* Consensus and vote signatures are RSA PKCS#1 SHA-1, checked over the
      * DER PKCS#1 RSAPublicKey from dir-key-certificates, whose SHA-1 is the
      * identity digest (ADR-004). Normative: https://spec.torproject.org/dir-
      * spec/consensus-formats.md#section:signature and
      * tor-spec/preliminaries.md#rsa-digest. */
-    SCENARIO("the RSA PKCS#1 SHA-1 verifier accepts consensus-style signatures over the RSAPublicKey DER and rejects tampered ones");
-    EVP_PKEY_CTX *kc = NULL; EVP_PKEY *k = NULL;
-    EVP_MD_CTX *mc;
-    RSA *rsa = NULL; unsigned char *der = NULL; int dl = 0;
-    unsigned char sig[512]; size_t sl = sizeof sig;
-    const char *msg = "test document";
-    uint8_t fp[20];
-    GIVEN("a freshly generated 2048-bit RSA identity key") {
+    SCENARIO("the RSA PKCS#1 SHA-1 verifier accepts consensus-style signatures "
+             "over the RSAPublicKey DER and rejects tampered ones");
+    EVP_PKEY_CTX *  kc = NULL;
+    EVP_PKEY *      k  = NULL;
+    EVP_MD_CTX *    mc;
+    RSA *           rsa = NULL;
+    unsigned char * der = NULL;
+    int             dl  = 0;
+    unsigned char   sig[512];
+    size_t          sl  = sizeof sig;
+    const char *    msg = "test document";
+    uint8_t         fp[20];
+    GIVEN("a freshly generated 2048-bit RSA identity key")
+    {
         kc = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
-        T_CHECK(kc && EVP_PKEY_keygen_init(kc) > 0 && EVP_PKEY_CTX_set_rsa_keygen_bits(kc, 2048) > 0 &&
+        T_CHECK(kc && EVP_PKEY_keygen_init(kc) > 0 &&
+                EVP_PKEY_CTX_set_rsa_keygen_bits(kc, 2048) > 0 &&
                 EVP_PKEY_keygen(kc, &k) > 0);
         EVP_PKEY_CTX_free(kc);
     }
 
-    WHEN("the message is signed with SHA-1 via EVP") {
+    WHEN("the message is signed with SHA-1 via EVP")
+    {
         mc = EVP_MD_CTX_new();
         EVP_DigestSignInit(mc, NULL, EVP_sha1(), NULL, k);
-        T_CHECK(EVP_DigestSign(mc, sig, &sl, (const unsigned char *)msg, strlen(msg)) == 1);
+        T_CHECK(EVP_DigestSign(mc, sig, &sl, (const unsigned char *) msg,
+                               strlen(msg)) == 1);
         EVP_MD_CTX_free(mc);
     }
 
-    THEN("our verifier accepts it over the PKCS#1 RSAPublicKey DER used by dir-key-certificates") {
+    THEN("our verifier accepts it over the PKCS#1 RSAPublicKey DER used by "
+         "dir-key-certificates")
+    {
         /* export DER PKCS#1 RSAPublicKey (the dir-key-certificates format) */
         rsa = EVP_PKEY_get1_RSA(k);
-        dl = i2d_RSAPublicKey(rsa, &der);
+        dl  = i2d_RSAPublicKey(rsa, &der);
         T_CHECK(dl > 0);
-        T_CHECK(tm_rsa_p1_sha1_verify(der, (size_t)dl, msg, strlen(msg), sig, sl) == 0);
+        T_CHECK(tm_rsa_p1_sha1_verify(der, (size_t) dl, msg, strlen(msg), sig,
+                                      sl) == 0);
     }
 
-    WHEN("the signature is tampered with") {
-        sig[5] ^= 1;
+    WHEN("the signature is tampered with") { sig[5] ^= 1; }
+
+    THEN("our verifier rejects it")
+    {
+        T_CHECK(tm_rsa_p1_sha1_verify(der, (size_t) dl, msg, strlen(msg), sig,
+                                      sl) != 0);
     }
 
-    THEN("our verifier rejects it") {
-        T_CHECK(tm_rsa_p1_sha1_verify(der, (size_t)dl, msg, strlen(msg), sig, sl) != 0);
-    }
-
-    AND("SHA1(DER) still computes the digest used for fingerprints") {
-        T_CHECK(tm_sha1_der_rsa(der, (size_t)dl, fp) == 0);
+    AND("SHA1(DER) still computes the digest used for fingerprints")
+    {
+        T_CHECK(tm_sha1_der_rsa(der, (size_t) dl, fp) == 0);
     }
     OPENSSL_free(der);
     RSA_free(rsa);
     EVP_PKEY_free(k);
 }
 
-static void tm_tests_run(void) {
-    t_hashes(); t_hmac(); t_kdf(); t_x25519(); t_aesctr(); t_ed25519(); t_rsa();
+static void
+tm_tests_run (void)
+{
+    t_hashes();
+    t_hmac();
+    t_kdf();
+    t_x25519();
+    t_aesctr();
+    t_ed25519();
+    t_rsa();
 }
 T_MAIN()
