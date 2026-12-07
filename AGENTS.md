@@ -1,6 +1,12 @@
 # tormin
 
+The adopted standard is BARR-C:2018 (free kit; configs enforced at the repo
+root: .clang-format, .clang-tidy, .editorconfig) + CERT C security spine +
+a Power of 10 subset. docs/CODING_STYLE.md states the human-readable rules
+for NEW code (kit style: Allman, 80 col, g_/gp_/_t naming); docs/COMPLIANCE.md
+tracks the pending reformat/rename pass over existing sources.
+
 For a C security/conformance audit of this repository, load the skill at
 `.agents/skills/c-security-audit/SKILL.md` (profile: `profiles/c-security.json`;
-recipes: `references/detections/`; deterministic pre-pass: `scripts/audit.ps1`
-or `scripts/audit.sh`). Do not audit ad hoc — follow the skill's five phases.
+recipes: `references/detections/`; deterministic pre-pass: `scripts/audit.sh`).
+Do not audit ad hoc — follow the skill's five phases.

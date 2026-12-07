@@ -16,7 +16,7 @@ revision): every raw allocation site is either migrated to the `tm_buf`/
 `tm_malloc` family or documented pending, `p = realloc(p, n)` self-assignment
 stays structurally impossible (result into a temp, fail-closed on NULL, see
 ADR-015), and a portable grep gate in `.agents/skills/c-security-audit/
-scripts/audit.ps1` reports raw alloc calls outside the whitelist. Phase 2 (not
+scripts/audit.sh` reports raw alloc calls outside the whitelist. Phase 2 (not
 now): if an embedded consumer needs its own pool, a sixth `allocator`
 interface joins the public section-2 family — that would change the ABI, so
 it waits for a real consumer, not a theoretical determinism argument.

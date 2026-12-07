@@ -2,18 +2,22 @@
 
 The normative regime for `tormin` is a hybrid subset, chosen per boundary
 ("all network and disk input is hostile"), not a full standard adoption:
-CERT C as backbone, a MISRA C subset for types/UB/flow, a Power of 10 subset
-for verifiability. Machine-readable form: `.agents/skills/c-security-audit/
-profiles/c-security.json`. Re-run the deterministic gates with
-`scripts/ci.ps1`; the strict compiler lane lives in `scripts/build_audit.cmd`.
+CERT C as the security spine, **BARR-C:2018** as the style/correctness spine
+(free enforcement kit vendored at `.agents/skills/c-security-audit/standards/
+barr-c-2018/`, provenance in its PROVENANCE.md), and a Power of 10 subset for
+verifiability. Official MISRA is paywalled and deliberately NOT audited
+against. Machine-readable form: `.agents/skills/c-security-audit/profiles/
+c-security.json` (with `coverage_map` into the BARR kit's 167-rule table).
+Re-run the deterministic gates with `scripts/ci.ps1`; the strict compiler lane
+lives in `scripts/build_audit.cmd`.
 
 ## 1. Profile
 
 | Layer | Adopted | Mechanism that enforces it |
 |---|---|---|
-| CERT C (backbone) | MEM*, STR*, INT* (esp. INT32-C/INT36-C), ERR33-C, FIO47-C, MSC* at the network boundary | tm_parse_num (ADR-015), clang-tidy advisory (cert-err34-c), audit script detections |
-| MISRA C subset | strict integer types (<stdint.h>), no UB, explicit conversions, control-flow hygiene | compiler audit lane: /W4 /permissive- /WX (/analyze), clang -Wconversion -Wsign-conversion |
-| MISRA Dir 4.12 | REPLACED by "controlled allocation" (ADR-014) | raw-alloc gate in scripts/audit.ps1 + tm_buf/tm_malloc wrappers in common/util.c |
+| CERT C (security spine) | MEM*, STR*, INT* (esp. INT32-C/INT36-C), ERR33-C, FIO47-C, MSC* at the network boundary | tm_parse_num (ADR-015), clang-tidy advisory (cert-err34-c), audit script detections |
+| BARR-C:2018 (style/correctness spine) | adopted in full at the repo root 2026-11-21 (kit `.clang-format`/`.clang-tidy`/`.editorconfig`, `WarningsAsErrors: '*'`); lexical gates (3.5/3.6/4.1/5.2/1.7/8.5 families) deterministic in `scripts/audit.sh` with comment/literal stripping better than upstream check.sh (plus a raw-byte CR detector for the Windows CRLF blind spot) | root configs (format + naming, hard), `.agents/skills/c-security-audit/scripts/audit.sh` blocks 6–8, `.clang-tidy.housestyle` on the advisory audit lane |
+| MISRA C | NOT adopted (paywalled); the historical MISRA subset items live on as BARR-C/HARDEN/CONTROLLED-ALLOC ids in the profile | — |
 | Power of 10 subset | bounded loops, no recursion, static/dynamic asserts at parse boundaries, coverage of parsers | CODING_STYLE + CI greps; fuzz/coverage lane planned (section 4) |
 
 Documented deviations (stricter or looser than the letter of the standard):
@@ -24,8 +28,18 @@ Documented deviations (stricter or looser than the letter of the standard):
 | Function pointers | allowed only through the section-2 backend vtables | ADR-013; Po10's blanket ban would block the seam design |
 | Dynamic allocation | allowed in util.c wrappers + CLI backends, ceilinged by protocol sizes | ADR-014; consensus/microdesc documents are variable-size |
 | VLAs | forbidden (-Wvla in the audit lane) | stack determinism with 64 KB dir bodies on stage |
+| BARRC-5.2.b (short/long) | `long` kept at parse sites (consensus.c:239/252, util.c:262, policy.c:132 et al.) | target fixed to Windows x64/LLP64 where long==int32_t; portability rewrite is a POSIX-port task, audit emits notes only |
+| BARRC-8.5.b (abort) | two intentional fail-fast abort() calls (crypto.c:19, backend) | "abort over silent corruption" is the documented design; severity low, matrix-listed |
+| BARR-C formatting family | RETIRED 2026-11-21: the kit's Allman/80-col format was adopted at the repository root; house K&R/96 is no longer enforced or excused | pending work is the phase-5 reformat/rename pass (skill), not a deviation |
 
 ## 2. Status of the audit findings (this revision)
+
+> **Re-baseline pending.** Since this revision the standard moved from
+> "hybrid subset with house deviations" to full kit adoption at the repo
+> root (2026-11-21): format drift (80-col/Allman) and the naming family
+> (`g_`/`gp_`/`_t` vs `tm_`) are now open findings, and the lexical gates
+> gained 3.6.a/3.6.b control-character checks (one CRLF file found). Re-run
+> the skill to regenerate this section against the new baseline.
 
 | # | Finding (file:line at audit time) | Rule | Disposition |
 |---|---|---|---|
@@ -41,7 +55,7 @@ Documented deviations (stricter or looser than the letter of the standard):
 | Check | Lives in | Fails build? |
 |---|---|---|
 | goto / banned APIs / magic literals / ADR-013 leak / format / api_proof | scripts/ci.ps1 | yes (except magic literals: report-only) |
-| raw malloc/realloc/calloc outside whitelist, atoi/strtol/strtod in core, self-assign realloc, VLA | .agents/skills/c-security-audit/scripts/audit.ps1 | yes (called from ci.ps1) |
+| raw malloc/realloc/calloc outside whitelist, atoi/strtod in core, self-assign realloc, BARR lexical gates (3.5/3.6/4.1/5.2/1.7/8.5); high/medium block, notes feed this matrix | .agents/skills/c-security-audit/scripts/audit.sh | yes (called from ci.ps1) |
 | clang-tidy (bugprone, clang-analyzer, cert-err34-c) | .clang-tidy, audit lane | no (advisory) |
 | /W4 /permissive- /sdl /WX /guard:cf + CET | CMake TORMIN_HARDEN=ON | yes, in build_audit.cmd only |
 

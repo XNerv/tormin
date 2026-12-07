@@ -42,13 +42,20 @@ if (Test-Path $CF) {
   if ($un) { Write-Host 'FORMAT DRIFT (run clang-format -i):'; $un | Select-Object -First 8 | ForEach-Object { Write-Host ('  ' + "$_") }; $fail = 1 }
 }
 # portable security-skill gates: deterministic pre-pass of the audit skill
-# (five detections; JSON violations). Runs the .agents copy first, local shim second.
-$aud = Join-Path $root '.agents\skills\c-security-audit\scripts\audit.ps1'
-if (-not (Test-Path $aud)) { $aud = Join-Path $root 'scripts\audit.ps1' }
-if (Test-Path $aud) {
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File $aud -Root $root
-  if ($LASTEXITCODE) { Write-Host 'SKILL GATE: violations above'; $fail = 1 }
-} else { Write-Host 'SKILL GATE: audit script missing'; $fail = 1 }
+# (POSIX sh; the only audit script - no PowerShell variant by design).
+$aud = Join-Path $root '.agents\skills\c-security-audit\scripts\audit.sh'
+$sh = (Get-Command sh.exe -ErrorAction SilentlyContinue).Source
+if (-not $sh) {
+  $g = Get-Command git.exe -ErrorAction SilentlyContinue
+  if ($g) { $c = Join-Path (Split-Path (Split-Path $g.Source)) 'bin\sh.exe'; if (Test-Path $c) { $sh = $c } }
+}
+if ($sh -and (Test-Path $aud)) {
+  Push-Location $root
+  & $sh $aud .
+  $rc = $LASTEXITCODE
+  Pop-Location
+  if ($rc) { Write-Host 'SKILL GATE: violations above'; $fail = 1 }
+} else { Write-Host 'SKILL GATE: sh or audit.sh unavailable'; $fail = 1 }
 # public-surface gate: a consumer that sees only include/tormin/tormin.h
 & (Join-Path $root 'scripts\api_proof.ps1')
 if ($LASTEXITCODE) { $fail = 1 }

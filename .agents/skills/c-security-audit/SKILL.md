@@ -1,16 +1,29 @@
 ---
 name: c-security-audit
-description: Audit C code against CERT C + MISRA/Po10 subsets; emit findings matrix.
+description: Audit C code against CERT C (security spine) + BARR-C:2018 kit (style spine) + Power of 10; emit findings JSON and a compliance matrix.
 whenToUse: When auditing a C/C++ project for memory safety, determinism, or validation.
 ---
 
 # C security conformance audit
 
+Standards spine (all free): CERT C (security) + BARR-C:2018 (style/correctness; the
+enforcement kit and its machine-readable coverage map live in `standards/barr-c-2018/`)
++ Power of 10. Official MISRA text is paywalled — never audit against it; BARR-C covers
+the same territory. Phase 2 must load `standards/barr-c-2018/coverage_2018.json` and
+seed one matrix row per rule from it.
+
+Adopted baseline (2026-11-21): the kit's config files live at the repository root
+(`.clang-format`, `.clang-tidy`, `.editorconfig` — Allman/80/LF format; `g_`/`gp_`/`_t`
+naming hard-gated) and `docs/CODING_STYLE.md` states the rules for new code. The old
+"house style wins" formatting deviations are retired; the tree still carries pre-adoption
+format and `tm_`-style globals — closing that gap (reformat pass, globals/typedef renames
+at the public seams) is this skill's phase-5 work when run, not config drift to re-report.
+
 Profile source of truth: `profiles/c-security.json` (6 detection families with rules,
 regexes and severities). Concrete recipes with real examples:
-`references/detections/*.md`. Deterministic agentless gate: `scripts/audit.ps1`
-(Windows) or `scripts/audit.sh` (POSIX) — one JSON finding per line; run these
-first: they are free and never hallucinate.
+`references/detections/*.md`. Deterministic agentless gate: `scripts/audit.sh`
+(POSIX sh — under Git Bash on Windows; the only audit script, no PowerShell variant)
+— one JSON finding per line; run this first: it is free and never hallucinates.
 
 ## Output contract (every run ends with both)
 
@@ -67,21 +80,21 @@ fixes by trust boundary, not by file order.
 - clang-tidy's `cert-*` group is mostly C++; for C the value is in
   `bugprone-*`, `clang-analyzer-*` and the few real C checks such as
   `cert-err34-c` (atoi-class catches).
-- There is no `cppcheck --addon=cert`; the open-source addon is `misra` and it
-  covers only a subset of MISRA C:2012 (full coverage is a commercial product).
-  Verify against the installed version before claiming MISRA coverage.
-- "Zero dynamic allocation" (MISRA Dir 4.12) is usually the wrong literal
-  policy where large or variable-size documents are parsed; adopt the
-  controlled-allocation policy instead (single allocator seam, caps named at
-  protocol limits, no self-assign `realloc`, fail-closed on allocation
+- There is no `cppcheck --addon=cert`; its open-source addon maps a subset of MISRA rule
+  ids — and MISRA is paywalled, so buy nothing: BARR-C:2018 (vendored kit) is this
+  profile's style/correctness spine.
+- "Zero dynamic allocation" (a literal reading of MISRA Dir 4.12 — a text we neither
+  ship nor chase) is usually the wrong policy where large or variable-size documents
+  are parsed; adopt the controlled-allocation policy instead (single allocator seam,
+  caps named at protocol limits, no self-assign `realloc`, fail-closed on allocation
   failure). The profile encodes this in `dir4.12_policy`.
 - A grep of patterns is partial recall, not proof: it finds syntax, not
   semantics. Confirmed absence needs warning-as-error lanes, sanitizers and
   fuzzing of every parsing entry point — recommend them even when out of
   scope for the run.
-- Function-pointer and `goto` bans are opinions, not safety requirements;
-  MISRA does not ban function pointers wholesale. Respect the project's own
-  enforced style and audit against this profile, not folklore.
+- Function-pointer and `goto` bans are opinions, not safety requirements; BARR-C itself
+  treats `goto` only as a preferred-practice avoidance (advisory in its kit). Respect the
+  project's own enforced style and audit against this profile, not folklore.
 
 ## Harness adapters
 
@@ -89,7 +102,7 @@ Orchestration verbs above are capability statements. Mapping to mechanisms:
 
 - Parallel auditor fan-out — DSH: `subagent`/`workflow`; Claude Code: Task
   tool + `.claude/agents`; AGENTS.md-only harnesses: sequential in-context
-  loop; plain CI: `scripts/audit.*` once per family.
+  loop; plain CI: `scripts/audit.sh` once per family.
 - Steering a running auditor — DSH: `send_message`/`list_agents`; Claude Code:
   continue the child; elsewhere: not available.
 - Loading this skill — DSH scans the `.agents/skills` roots; Claude Code uses

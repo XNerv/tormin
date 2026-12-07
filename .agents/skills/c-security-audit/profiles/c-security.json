@@ -1,12 +1,17 @@
 {
   "name": "c-security-audit",
   "profile_version": 1,
-  "generated_from": "CERT C (spine) + MISRA C:2012 subset (types/UB/flow) + Power of 10 subset",
+  "generated_from": "CERT C (security spine) + BARR-C:2018 (style/correctness spine, free kit) + Power of 10 subset",
   "standards_notes": [
     "clang-tidy cert-* is mostly C++; for C rely on bugprone-*, clang-analyzer-* and cert-err34-c.",
-    "cppcheck has no cert addon; its open-source misra addon covers a subset of MISRA C:2012 only.",
-    "MISRA Dir 4.12 (no dynamic allocation) is replaced by the controlled-allocation policy below."
+    "Official MISRA text is paywalled: this profile does not implement or audit against it. BARR-C:2018 (free; coverage map vendored under standards/barr-c-2018/, enforcement configs promoted to the repository root on 2026-11-20) is the style/correctness spine. cppcheck's open-source addon maps MISRA ids only and covers a subset.",
+    "MISRA-style 'no dynamic allocation' (Dir 4.12 literal) is replaced by the controlled-allocation policy below."
   ],
+  "coverage_map": {
+    "standard": "BARR-C:2018",
+    "file": "standards/barr-c-2018/coverage_2018.json",
+    "phase2_use": "seed one compliance-matrix row per rule: gated=pre-wired mechanism, advisory=report-only, automatable-not-gated=fixme, code-review-only=human/LLM checklist"
+  },
   "dir4.12_policy": {
     "mode": "controlled-allocation",
     "whitelist": ["*/common/util.c", "**/common/util.c", "backends/**", "*/backends/**"],
@@ -27,7 +32,7 @@
          "detect": {"grep": "\\b(malloc|calloc|realloc|free)\\s*\\(", "whitelist": "dir4.12_policy.whitelist"}},
         {"id": "CERT-MEM35-C", "check": "allocation result used without null check", "cwe": "CWE-476",
          "detect": {"grep": "(tm_calloc|tm_malloc|calloc|malloc)\\([^)]*\\)\\s*;\\s*\\n?\\s*(memcpy|strcpy|memset)\\s*\\("}},
-        {"id": "MISRA-realloc-selfassign", "check": "p = realloc(p, n) loses the block on failure", "cwe": "CWE-401",
+        {"id": "CONTROLLED-ALLOC-SELFASSIGN", "check": "p = realloc(p, n) loses the block on failure", "cwe": "CWE-401",
          "detect": {"grep": "=\\s*realloc\\s*\\(\\s*([A-Za-z_][\\w.>-]*)\\s*[,)]", "same_var_as_lhs": true}},
         {"id": "Po10-static-bounds", "check": "no allocation growth loop without a named protocol cap", "cwe": "CWE-770",
          "detect": {"manual": true}}
@@ -53,9 +58,9 @@
       "recipe": "references/detections/ub-flow.md",
       "default_severity": "medium",
       "rules": [
-        {"id": "MISRA-types", "check": "fixed-width types (stdint) + explicit conversions; no implicit narrowing", "cwe": "CWE-681",
+        {"id": "BARRC-5.2.a", "check": "fixed-width integer types whenever bit width matters; no bare short/long (5.2.b gate in scripts)", "cwe": "CWE-681",
          "detect": {"compiler": ["MSVC /W4 /permissive-", "clang -Wconversion -Wsign-conversion"]}},
-        {"id": "MISRA-no-UB", "check": "no VLA, no unsequenced modification, no strict-aliasing puns via casts", "cwe": "CWE-758",
+        {"id": "HARDEN-NO-UB", "check": "no VLA, no unsequenced modification, no strict-aliasing puns via casts (kit hardening flags beyond the standard)", "cwe": "CWE-758",
          "detect": {"grep": "\\b\\w+\\s+\\w+\\s*\\[\\s*[a-z_]\\w*\\s*\\]\\s*;", "compiler": ["clang -Wvla"], "false_positive_rate": "high"}},
         {"id": "Po10-bounded-loops", "check": "loops over network-driven data have a statically bounded trip count", "cwe": "CWE-835",
          "detect": {"manual": true}},
@@ -94,6 +99,7 @@
     {
       "id": "toolchain-hardening",
       "recipe": "references/detections/toolchain-hardening.md",
+      "kit_flags": "standards/barr-c-2018/COMPILER_FLAGS.md",
       "default_severity": "high",
       "rules": [
         {"id": "Warnings-as-errors", "check": "audit lane compiles with /W4 -Wall -Wextra -Wconversion -Wvla and -Werror", "cwe": "CWE-1189",

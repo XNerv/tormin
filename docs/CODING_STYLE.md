@@ -1,10 +1,15 @@
 # Coding style
 
-One standard, mechanically enforced: K&R C, 4-space indent, 96-column
-limit, formatting owned by clang-format 19 with the repository's
-.clang-format file. To format a file (or the tree):
+One standard, mechanically enforced: **BARR-C:2018** (kit adopted at the
+repository root — `.clang-format` Allman braces / 80-column / LF,
+`.editorconfig`, `.clang-tidy` with `WarningsAsErrors: '*'`), with
+clang-format 16+ owning formatting from the root `.clang-format` file.
+Existing sources still carry the pre-adoption format; a reformat + rename
+pass is scheduled audit work (skill phase 5). **New code follows this file
+as of now** — no new file joins the tree in the old style. To format a file
+(or the tree):
 
-    clang-format -i (Get-ChildItem sources,include -Recurse -Include *.c,*.h) include/tormin/*.h
+    clang-format -i (Get-ChildItem sources,include,tests,tools -Recurse -Include *.c,*.h)
 
 Human rules clang-format cannot enforce:
 
@@ -17,8 +22,9 @@ Human rules clang-format cannot enforce:
 5. Functions: locals first (one per line, initialized), then the body;
    early-return on error before any allocation side effects; every
    allocation's failure path frees what the function already owns.
-6. Declaring pointers as 'uint8_t *p' (asterisk binds to the name);
-   parameters that receive buffers keep const where possible.
+6. Pointer declarations keep the `*` surrounded by spaces (BARR-C 3.1.e,
+   `uint8_t * p` — kit PointerAlignment: Middle); parameters that receive
+   buffers keep const where possible.
 7. Order within a file: file banner with spec citations, includes,
    constants, types, forward declarations, static helpers, public
    functions (roughly call-graph order, top-down).
@@ -27,12 +33,20 @@ Human rules clang-format cannot enforce:
    cleanup block run exactly once by a wrapper. The do{...}while(0) +
    break idiom is the standard for multi-step blocks (where break would
    exit the wrong scope - inside a loop or switch - use a local bail
-   flag instead). The CI greps for goto and fails the build on a hit.
-9. No tabs, no trailing whitespace, no lines over 96 columns
-   (string literals that must stay long carry a trailing //ok comment
-   only where splitting would change bytes).
-
-10. Public surface is include/tormin/tormin.h alone: opaque types, C99
+   flag instead). The CI greps for goto and fails the build on a hit
+   (stricter than BARR-C 1.7.c's advisory preference; deliberate).
+9. No tabs, no trailing whitespace, no lines over 80 columns (BARR-C
+   1.2.a; was 96 pre-adoption). No CR bytes: LF endings only (3.6.a).
+   String literals that must stay long carry a trailing //ok comment
+   only where splitting would change bytes.
+10. Naming (BARR-C 4.1/5.1/6.1/7.1, enforced by the root .clang-tidy):
+    functions/variables/parameters lower_case; macros and enum constants
+    UPPER_CASE; new typedefs end `_t`; global variables start `g_` and
+    global pointers `gp_` (7.1.j/k). Module attribution (`tm_`) stays in
+    the rest of the name and in file/symbol prefixes for non-globals.
+    Existing `tm_`-style globals and unsuffixed typedefs are pending the
+    rename pass; new code must not add violations.
+11. Public surface is include/tormin/tormin.h alone: opaque types, C99
     stdint/stddef only, no OpenSSL, no sockets, no wire structs. New
     functionality lands behind that header; everything else stays in
     headers beside the module implementation under sources/tormin/protocol/.
