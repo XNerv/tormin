@@ -5,8 +5,11 @@ specification (https://spec.torproject.org/). Windows x64, MSVC, OpenSSL 3.2.
 Capabilities: directory bootstrap (consensus + microdescriptors,
 signature-verified), TLS1.3 channels with the in-protocol handshake, circuits
 via ntor-v3 with EXTEND2, streams (BEGIN/CONNECTED/DATA/END), RESOLVE, a
-SOCKS5 front-end, and a three-hop path (guard/middle/exit) validated against
-the real network.
+SOCKS5 front-end, v3 onion services end to end (blinded HSDir fetch, two-layer
+descriptor envelope, hs-ntor rendezvous) and three-hop paths (guard/middle/exit)
+- all validated against the real network. The protocol core is pure C99 and OS-free:
+network, disk, clock, crypto and TLS cross the public backend interfaces declared
+in the header (ADR-013); winsock/OpenSSL reference backends ship with the CLI.
 
 ## Build & test
 
@@ -66,8 +69,11 @@ mixed-ABI binaries that crash with CRT heap-corruption reports.
 ## Documentation
 
     docs/spec-map.md                     module <-> specification anchors
-    docs/decisions/index.md              ADR-001..013 (protocol corner cases)
-    doxygen docs/doxygen/Doxyfile        -> docs/api/html/
+    docs/decisions/index.md              ADR-001..015 (protocol corner cases)
+    docs/RUNNING-PROOF.md                proof of operation: real screen captures
+                                         of green runs, live network included
+    docs/COMPLIANCE.md                   BARR-C:2018 + CERT C conformance map
+    doxygen docs/doxygen/Doxyfile        API reference (generated on demand)
 
 ## Security model & known limits
 
@@ -75,6 +81,13 @@ Trust comes from signed directory documents, not TLS chains (the same model
 Tor itself uses): consensus signature quorum, microdescriptor digest
 binding, and the CERTS identity -> signing -> TLS-cert binding (expiry
 checked). Single circuit per process; guards are resampled every run (no
-guard state yet); onion services are PHASE A only (v3 address, blinding, HSDir
-lookup and descriptor fetch - no descriptor decryption yet), and there is no
-padding, congestion control or control port. See docs/decisions/ADR-010-scope.md.
+guard state yet); onion services run the client side end to end (ADR-012;
+AUTH-restricted introductions are a recorded extension, not implemented). No
+padding, congestion control or control port (ADR-010). Open issues are listed
+honestly in docs/RUNNING-PROOF.md.
+
+## License
+
+BSD 3-Clause (see LICENSE). Vendored OpenSSL 3.2 keeps its own license under
+third_party/; the docs/torspec/ clone is read-only reference material under its
+upstream terms.

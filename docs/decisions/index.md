@@ -13,7 +13,7 @@ These ADRs record protocol corner cases where the written specification is subtl
 - [ADR-009 — BEGIN/RESOLVE/RESOLVED/CONNECTED use current v3 wire formats](ADR-009-stream-formats.md)
 - [ADR-010 — Scope: client-only MVP; deferred subsystems](ADR-010-scope.md)
 - [ADR-011 — Exit policy: summary guesses client-side, relay enforces](ADR-011-exit-policy.md)
-- [ADR-012 — Onion v3 rendezvous buffer sizing (see commit 55aebb9)](ADR-012.md)
+- [ADR-012 — Onion service v3: the client-side protocol](ADR-012.md)
 - [ADR-013 — Backend interfaces are public; the product implements none](ADR-013-backend-interfaces.md)
 - [ADR-014 — Allocation discipline: wrappers + gate, not an injected allocator](ADR-014-allocation-discipline.md)
 - [ADR-015 — Document parsing fails closed; junk never becomes a guessed value](ADR-015-fail-closed-parsing.md)

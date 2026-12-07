@@ -254,7 +254,7 @@ F. tests/live/lt_live.c: bootstrap + circuito 3 hops + GET ip público through T
 G. scripts/run_live.ps1; README com desvios.
 
 ## Fontes de verdade
-Espec local: D:\temp\torspec\spec ; notas: D:\temp\torspec-notas
+Spec: the torspec clone (docs/torspec) ; working notes kept out-of-repo
 Ferramentas: scripts\build.cmd ; tools\gen_headers.pl (headers OpenSSL .h.in)
 Listas de authorities/fallbacks: usar IPs/ports dos dir-spec + fallback list do C tor
 (via web quando implementar A; hardcoded array em src/authcerts.c).

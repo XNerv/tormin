@@ -1,0 +1,24 @@
+# BARR-C:2018 conformance gate for GitHub Actions
+# Adapted from the vendored kit's ci/github-actions.yml (barr-c-2018, commit
+# 75bcc160). The gate script itself stays with the skill at
+# .agents/skills/c-security-audit/standards/barr-c-2018/check.sh; the format
+# and tidy configs it exercises live at the repository root.
+name: barr-c-2018
+on: [push, pull_request]
+jobs:
+  conformance:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LLVM tools (pinned; clang-tidy 17+ required)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-format-18 clang-tidy-18
+          sudo ln -sf /usr/bin/clang-format-18 /usr/local/bin/clang-format
+          sudo ln -sf /usr/bin/clang-tidy-18 /usr/local/bin/clang-tidy
+      - name: BARR-C gates
+        # Third-party sources are vendored, not project code: the standard
+        # (and these gates) apply to the repository's own sources only.
+        run: |
+          git ls-files '*.c' '*.h' | grep -v '^third_party/' \
+            | xargs sh .agents/skills/c-security-audit/standards/barr-c-2018/check.sh

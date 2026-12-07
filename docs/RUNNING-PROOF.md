@@ -2,12 +2,12 @@
 
 Every image here is an actual PrintScreen of a live desktop window, taken
 while the binaries in this repository ran on 2026-12-06 (Windows x64, MSVC,
-vendored OpenSSL 3.2). This supersedes the earlier rendered-transcript pack:
-nothing is re-typeset. `tools/diag/proof_capture.ps1` launches the real
-console windows and grabs their pixels (`CopyFromScreen`, 1:1); `tools/
-diag/proof_annotate.ps1` only adds highlight boxes and the legend below the
-screenshot - never over the evidence. The untouched pixels are kept in
-`docs/screens/raw/` for the audit chain.
+vendored OpenSSL 3.2). Nothing is re-typeset from a transcript:
+`tools/diag/proof_capture.ps1` launches the real console windows and grabs
+their pixels (`CopyFromScreen`, 1:1); `tools/diag/proof_annotate.ps1` only
+adds highlight boxes and a legend below the screenshot - never over the
+evidence. The untouched pixels are kept in `docs/screens/raw/` for the audit
+chain.
 
 ## 1. Deterministic BDD suite (no network)
 
@@ -25,7 +25,7 @@ ADR-013 backend interfaces (real winsock transport against localhost).
 `tormin-cli.exe -v --fetch http://checkip.amazonaws.com/`: directory
 bootstrap, then CREATE2/EXTENDED2 with ntor-v3 (htype 3, 129-byte create
 bodies, 509-byte CREATE2 cells) at every hop. The established path this run:
-`HetznerStrongRelay -> yourPrivacyMatter -> Quintex342`. See the honesty
+`HetznerStrongRelay -> yourPrivacyMatter -> Quintex342`. See the open-issues
 section for why this window ends in `exit 1`.
 
 ## 3. Real HTTP through the exit (live acceptance)
@@ -53,17 +53,19 @@ rendezvous stream - delimited by the test itself. PASSED: 14 checks, exit 0.
 `tormin-cli.exe --socks 127.0.0.1:19150`: bootstraps and binds the listener
 (CONNECT + RESOLVE/RESOLVE-PTR extensions), sharing the client core above.
 
-## Honesty section - state of this working tree (2026-12-06)
+## Open issues recorded here rather than papered over
 
-* Two known regressions live in the uncommitted restructure (ADR-013
-  backend split): the CLI `--fetch` runs the whole pipeline but does not
-  print the body (`exit 1` in shot 2 - the same fetch passes inside
-  `lt_live`/`lt_onion`); and `tormin-cli --build-only` (want_port 0)
-  starves path selection ("no valid md") - found while preparing these
-  captures, recorded here, not papered over.
-* The tree also carries the c-security-audit WIP (15 uncommitted files:
-  BARR-C:2018 configs, COMPLIANCE.md, the audit skill).
-* Capture caveats: window chrome and the desktop sliver at the right edge
-  are part of the real pixels; no crop was applied to hide anything.
-* Commands, timestamps and results are reproducible: rerun
-  `tools/diag/proof_capture.ps1` + `proof_annotate.ps1` after a build.
+* The CLI `--fetch` runs the whole pipeline (circuit, stream, body arrives
+  internally) but does not print the body, exiting 1 - the window in shot 2
+  is that run. The identical fetch path passes inside `lt_live`/`lt_onion`
+  (shots 3 and 4, exit 0).
+* `tormin-cli --build-only` (want_port 0) starves path selection ("no valid
+  md") on current directory data. Found while preparing these captures;
+  circuits for streams (port 80) build fine everywhere else.
+* Follow-ups are tracked by the code and these documents, not by these
+  images: rerun `tools/diag/proof_capture.ps1` + `proof_annotate.ps1` after
+  a build to regenerate the pack from a fresh run.
+
+Standards in force: BARR-C:2018 + CERT C spine (see `docs/COMPLIANCE.md`
+and the CI gate); layout and interfaces per ADR-013; the onion protocol
+corner cases in ADR-012.

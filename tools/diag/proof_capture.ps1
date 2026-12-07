@@ -8,7 +8,7 @@ param([string[]]$Keys = @())
 $ErrorActionPreference = 'Stop'
 $Keys = @($Keys | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 Add-Type -AssemblyName System.Drawing
-$root = 'D:\temp\torspec\projeto-02'
+$root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))
 $raw = Join-Path $root 'docs\screens\raw'
 New-Item -ItemType Directory -Force $raw | Out-Null
 $vs = 'C:\Program Files\Microsoft Visual Studio\2022\Community'

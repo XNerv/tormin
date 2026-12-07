@@ -5,3 +5,4 @@ build/
 *.log
 reldump.txt
 celldump.txt
+docs/api/
