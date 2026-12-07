@@ -1,5 +1,21 @@
 # tormin — a minimal Tor client in C99
 
+> **What this repository is.** tormin is an experiment in whether a fully
+> local LLM can implement a complex, standardized protocol (Tor) from its
+> written specification alone - no cloud model in the loop, only the
+> torspec documents as the source of protocol truth. Every line of code,
+> every test scenario, every ADR and every screen capture in here was
+> produced by a model running on the author's own hardware:
+>
+> * Hardware: NVIDIA DGX Spark (Lenovo)
+> * Model: Qwen3.8 Flash Next (NVFP4)
+> * Serving recipe: [XNerv/qwen3.8-Flash-DGX](https://github.com/XNerv/qwen3.8-Flash-DGX)
+>
+> The evaluation artifacts of the experiment are the fidelity map
+> (`docs/spec-map.md`, anchored line by line in `docs/torspec/`), the
+> decision records (`docs/decisions/`), the CI gates (`scripts/ci.ps1`)
+> and the real-run evidence (`docs/RUNNING-PROOF.md`).
+
 A compact client implementation of the Tor protocol, following the official
 specification (https://spec.torproject.org/). Windows x64, MSVC, OpenSSL 3.2.
 Capabilities: directory bootstrap (consensus + microdescriptors,
