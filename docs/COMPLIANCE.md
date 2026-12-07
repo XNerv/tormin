@@ -59,6 +59,7 @@ Documented deviations (stricter or looser than the letter of the standard):
 | raw malloc/realloc/calloc outside whitelist, atoi/strtod in core, self-assign realloc, BARR lexical gates (3.5/3.6/4.1/5.2/1.7/8.5); high/medium block, notes feed this matrix | .agents/skills/c-security-audit/scripts/audit.sh | yes (called from ci.ps1) |
 | clang-tidy (bugprone, clang-analyzer, cert-err34-c) | .clang-tidy, audit lane | no (advisory) |
 | /W4 /permissive- /sdl /WX /guard:cf + CET | CMake TORMIN_HARDEN=ON | yes, in build_audit.cmd only |
+| GitHub Actions (ubuntu-24.04): same blocking policy as local CI - audit.sh pre-pass + clang-format drift gate (the kit check.sh is reference-only, its fail-on-note policy contradicts this matrix) | .github/workflows/barr-c-2018.yml | yes |
 
 ## 4. Open items (planned, not yet enforced)
 

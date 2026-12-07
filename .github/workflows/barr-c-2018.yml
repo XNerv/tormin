@@ -1,8 +1,11 @@
-# BARR-C:2018 conformance gate for GitHub Actions
-# Adapted from the vendored kit's ci/github-actions.yml (barr-c-2018, commit
-# 75bcc160). The gate script itself stays with the skill at
-# .agents/skills/c-security-audit/standards/barr-c-2018/check.sh; the format
-# and tidy configs it exercises live at the repository root.
+# BARR-C:2018 conformance gate for GitHub Actions.
+# The blocking gate is the audit skill's deterministic pre-pass (audit.sh):
+# high/medium findings fail the job, note-severity families (4.1.b/4.1.d
+# naming advisories, tabs handled by the format gate) are reported and feed
+# the matrix in docs/COMPLIANCE.md - the same policy scripts/ci.ps1 enforces
+# locally, so remote and local verdicts match. The kit's raw check.sh stays
+# in the skill as the upstream reference and is NOT wired here (its
+# fail-on-any-severity policy contradicts the documented baseline).
 name: barr-c-2018
 on: [push, pull_request]
 jobs:
@@ -10,15 +13,20 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install LLVM tools (pinned; clang-tidy 17+ required)
+      - name: Install LLVM tools (pinned; clang-format 18+ required)
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-format-18 clang-tidy-18
-          sudo ln -sf /usr/bin/clang-format-18 /usr/local/bin/clang-format
-          sudo ln -sf /usr/bin/clang-tidy-18 /usr/local/bin/clang-tidy
-      - name: BARR-C gates
-        # Third-party sources are vendored, not project code: the standard
-        # (and these gates) apply to the repository's own sources only.
+          sudo apt-get install -y clang-format-19
+          sudo ln -sf /usr/bin/clang-format-19 /usr/local/bin/clang-format
+      - name: BARR-C blocking gates (audit.sh)
+        # Third-party and build trees are vendored/derived, not project
+        # code; audit.sh excludes third_party/, build/, .git/, .agents/
+        # itself when scanning from the repository root.
+        run: sh .agents/skills/c-security-audit/scripts/audit.sh .
+      - name: Format gate (clang-format, kit config at repo root)
+        # .gitattributes pins eol=lf for sources, so the runner's bytes and
+        # the house style agree; a FAIL here means a push skipped the local
+        # CI's format step.
         run: |
           git ls-files '*.c' '*.h' | grep -v '^third_party/' \
-            | xargs sh .agents/skills/c-security-audit/standards/barr-c-2018/check.sh
+            | xargs -r clang-format --dry-run -Werror --style=file
