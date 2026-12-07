@@ -49,6 +49,8 @@ mixed-ABI binaries that crash with CRT heap-corruption reports.
     build\tormin-cli.exe --resolve example.com           :: resolve via the exit
     build\tormin-cli.exe --build-only                    :: circuit only, then wait
     Flags: --timeout MS, --trace cells|wire, -q, -v
+    (*.onion addresses are reached through the tormin_onion_* API, not yet the
+     CLI's --fetch/--resolve: see the API section and proof shot 4.)
 
 ## Layout
 
@@ -79,8 +81,16 @@ mixed-ABI binaries that crash with CRT heap-corruption reports.
     tormin_stream *s = tormin_connect(t, "example.com", 80, 30000);
     tormin_stream_write(s, req, n, &w, 20000); tormin_stream_read(s, b, 4096, &r, 25000);
     tormin_resolve(t, "example.com", ip, 16, 20000);      // exit-side lookups
-    tormin_http_get(t, url, body, cap, &status, 30000);   // one-shot GET
+    tormin_http_get(t, url, body, cap, &status, 30000);   // one-shot GET (clearnet hosts)
     tormin_serve_socks(t, "127.0.0.1", 9150);             // SOCKS5 front-end
+
+    // v3 onion services (client side, end to end - ADR-012):
+    tormin_onion *o = tormin_onion_open(t, "<56 chars>.onion", 90000);
+                                                        // fetch+decrypt descriptor,
+                                                        // hs-ntor intro, rendezvous
+    tormin_stream *s = tormin_onion_connect(o, 80, 30000); // stream into the service
+    tormin_onion_service_id(o);                           // canonical .onion name
+    tormin_onion_close(o);
 
 ## Documentation
 
