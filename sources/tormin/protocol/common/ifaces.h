@@ -7,6 +7,6 @@
 #define TORMIN_IFACES_H
 #include "tormin/tormin.h"
 
-extern const tormin_interfaces *tm_if;
+extern const tormin_interfaces * tm_if;
 
 #endif

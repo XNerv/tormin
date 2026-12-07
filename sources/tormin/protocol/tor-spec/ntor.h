@@ -1,4 +1,5 @@
-/* tormin — handshake ntor v2 (docs/torspec/spec/tor-spec/create-created-cells.md#ntor) */
+/* tormin — handshake ntor v2
+ * (docs/torspec/spec/tor-spec/create-created-cells.md#ntor) */
 #ifndef TORMIN_NTOR_H
 #define TORMIN_NTOR_H
 #include <stdint.h>
@@ -9,55 +10,66 @@
 #define TM_NTOR_HDATA_SERVER_LEN 64 /* Y32|AUTH32 */
 #define TM_NTOR_KEYS_LEN 92         /* Df20|Db20|Kf16|Kb16|nonce20 */
 
-typedef struct {
+typedef struct
+{
     uint8_t priv[32], pub[32];
 } tm_ntor_keys; /* b,B */
 
 /* generate an X25519 onion keypair (b, B) */
-int tm_ntor_keygen(tm_ntor_keys *kp);
+int tm_ntor_keygen (tm_ntor_keys * kp);
 
-typedef struct {
+typedef struct
+{
     uint8_t x[32], X[32], B[32], id_digest[20];
 } tm_ntor_cstate;
 
 /* Client: generates CREATE2 hdata (to be wrapped with HTYPE=2) */
-int tm_ntor_client_create(tm_ntor_cstate *st, const uint8_t id_digest[20], const uint8_t B[32],
-                          tm_buf *hdata_out);
+int tm_ntor_client_create (tm_ntor_cstate * st, const uint8_t id_digest[20],
+                           const uint8_t B[32], tm_buf * hdata_out);
 /* client: validates the reply and extracts keys[TM_NTOR_KEYS_LEN] */
-int tm_ntor_client_finish(tm_ntor_cstate *st, const uint8_t *hdata, size_t hlen,
-                          uint8_t keys[TM_NTOR_KEYS_LEN]);
+int tm_ntor_client_finish (tm_ntor_cstate * st, const uint8_t * hdata,
+                           size_t hlen, uint8_t keys[TM_NTOR_KEYS_LEN]);
 
 /* Server (mock relay): processes hdata; produces the reply + keys.
    id_digest_expected = the relay SHA1(DER(K_rsa)) digest (20B). */
-int tm_ntor_server_handle(const tm_ntor_keys *onion, const uint8_t id_digest_expected[20],
-                          const uint8_t *hdata, size_t hlen, tm_buf *reply_hdata,
-                          uint8_t keys[TM_NTOR_KEYS_LEN]);
+int tm_ntor_server_handle (const tm_ntor_keys * onion,
+                           const uint8_t        id_digest_expected[20],
+                           const uint8_t * hdata, size_t hlen,
+                           tm_buf * reply_hdata,
+                           uint8_t  keys[TM_NTOR_KEYS_LEN]);
 
 /* ---------- ntor-v3 (HTYPE 0x0003): SHA3/SHAKE, ID = ed25519 32B
-   ---------- (docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3) ---------- */
+   ---------- (docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3)
+   ---------- */
 #define TM_NTOR3_HDATA_CLIENT_LEN 129 /* ID32|B32|X32|MSG1|MAC32 */
 #define TM_NTOR3_HDATA_SERVER_LEN 65  /* Y32|AUTH32|MSG1 */
 
-typedef struct {
+typedef struct
+{
     uint8_t x[32], X[32], B[32], ID[32], Bx[32], msg_mac[32];
 } tm_ntor3_cstate;
 
 /* client: build CREATE2 hdata (HTYPE=3) */
-int tm_ntor3_client_create(tm_ntor3_cstate *st, const uint8_t B[32], const uint8_t ID[32],
-                           tm_buf *hdata_out);
+int tm_ntor3_client_create (tm_ntor3_cstate * st, const uint8_t B[32],
+                            const uint8_t ID[32], tm_buf * hdata_out);
 /* variants with fixed keys/VER/CM (official test vectors) */
-int tm_ntor3_client_create_x(tm_ntor3_cstate *st, const uint8_t x[32], const uint8_t X[32],
-                             const uint8_t B[32], const uint8_t ID[32], const uint8_t *ver,
-                             size_t verlen, const uint8_t *cm, size_t cmlen, tm_buf *hdata_out);
+int tm_ntor3_client_create_x (tm_ntor3_cstate * st, const uint8_t x[32],
+                              const uint8_t X[32], const uint8_t B[32],
+                              const uint8_t ID[32], const uint8_t * ver,
+                              size_t verlen, const uint8_t * cm, size_t cmlen,
+                              tm_buf * hdata_out);
 /* client: verify CREATED2 hdata (fixed VER for test vectors) */
-int tm_ntor3_client_finish_x(tm_ntor3_cstate *st, const uint8_t *hdata, size_t hlen,
-                             const uint8_t *ver, size_t verlen, uint8_t keys[TM_NTOR_KEYS_LEN]);
+int tm_ntor3_client_finish_x (tm_ntor3_cstate * st, const uint8_t * hdata,
+                              size_t hlen, const uint8_t * ver, size_t verlen,
+                              uint8_t keys[TM_NTOR_KEYS_LEN]);
 /* client: verify reply and extract keys[TM_NTOR_KEYS_LEN] */
-int tm_ntor3_client_finish(tm_ntor3_cstate *st, const uint8_t *hdata, size_t hlen,
-                           uint8_t keys[TM_NTOR_KEYS_LEN]);
+int tm_ntor3_client_finish (tm_ntor3_cstate * st, const uint8_t * hdata,
+                            size_t hlen, uint8_t keys[TM_NTOR_KEYS_LEN]);
 /* relay side: handle HTYPE=3 hdata; produce reply + keys */
-int tm_ntor3_server_handle(const tm_ntor_keys *onion, const uint8_t ID_expected[32],
-                           const uint8_t *hdata, size_t hlen, tm_buf *reply_hdata,
-                           uint8_t keys[TM_NTOR_KEYS_LEN]);
+int tm_ntor3_server_handle (const tm_ntor_keys * onion,
+                            const uint8_t        ID_expected[32],
+                            const uint8_t * hdata, size_t hlen,
+                            tm_buf * reply_hdata,
+                            uint8_t  keys[TM_NTOR_KEYS_LEN]);
 
 #endif

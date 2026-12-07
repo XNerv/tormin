@@ -11,17 +11,24 @@
 
 /* H(x,t) = HMAC-SHA256(key=t, msg=x)
    docs/torspec/spec/tor-spec/create-created-cells.md#ntor */
-static int Hx(const uint8_t *x, size_t xl, const char *t, uint8_t out[32]) {
-    return tm_hmac_sha256((const uint8_t *)t, strlen(t), x, xl, out);
+static int
+Hx (const uint8_t * x, size_t xl, const char * t, uint8_t out[32])
+{
+    return tm_hmac_sha256((const uint8_t *) t, strlen(t), x, xl, out);
 }
 
-int tm_ntor_keygen(tm_ntor_keys *kp) {
+int
+tm_ntor_keygen (tm_ntor_keys * kp)
+{
     return tm_x25519_keygen(kp->priv, kp->pub);
 }
 
-int tm_ntor_client_create(tm_ntor_cstate *st, const uint8_t id_digest[20], const uint8_t B[32],
-                          tm_buf *hdata_out) {
-    if (tm_x25519_keygen(st->x, st->X)) return -1;
+int
+tm_ntor_client_create (tm_ntor_cstate * st, const uint8_t id_digest[20],
+                       const uint8_t B[32], tm_buf * hdata_out)
+{
+    if (tm_x25519_keygen(st->x, st->X))
+        return -1;
     memcpy(st->id_digest, id_digest, TM_SHA1_LEN);
     memcpy(st->B, B, 32);
     tm_buf_put(hdata_out, id_digest, TM_SHA1_LEN);
@@ -30,33 +37,47 @@ int tm_ntor_client_create(tm_ntor_cstate *st, const uint8_t id_digest[20], const
     return 0;
 }
 
-static int derive_keys(const uint8_t secret_input[], size_t sl, uint8_t keys[TM_NTOR_KEYS_LEN],
-                       uint8_t verify_out[32]) {
+static int
+derive_keys (const uint8_t secret_input[], size_t sl,
+             uint8_t keys[TM_NTOR_KEYS_LEN], uint8_t verify_out[32])
+{
     uint8_t key_seed[32], verify[32];
-    if (Hx(secret_input, sl, T_KEY, key_seed)) return -1;
-    if (Hx(secret_input, sl, T_VERIFY, verify)) return -1;
-    if (verify_out) memcpy(verify_out, verify, 32);
-    if (tm_kdf_rfc5869(key_seed, 32, (const uint8_t *)M_EXPAND, strlen(M_EXPAND), keys,
-                       TM_NTOR_KEYS_LEN))
+    if (Hx(secret_input, sl, T_KEY, key_seed))
+        return -1;
+    if (Hx(secret_input, sl, T_VERIFY, verify))
+        return -1;
+    if (verify_out)
+        memcpy(verify_out, verify, 32);
+    if (tm_kdf_rfc5869(key_seed, 32, (const uint8_t *) M_EXPAND,
+                       strlen(M_EXPAND), keys, TM_NTOR_KEYS_LEN))
         return -1;
     /* check all-zero DH guard is done by caller on EXP outputs */
     return 0;
 }
 
-static int is_all_zero(const uint8_t *p, size_t n) {
+static int
+is_all_zero (const uint8_t * p, size_t n)
+{
     for (size_t i = 0; i < n; i++)
-        if (p[i]) return 0;
+        if (p[i])
+            return 0;
     return 1;
 }
 
-int tm_ntor_client_finish(tm_ntor_cstate *st, const uint8_t *hdata, size_t hlen,
-                          uint8_t keys[TM_NTOR_KEYS_LEN]) {
-    if (hlen != TM_NTOR_HDATA_SERVER_LEN) return -1;
+int
+tm_ntor_client_finish (tm_ntor_cstate * st, const uint8_t * hdata, size_t hlen,
+                       uint8_t keys[TM_NTOR_KEYS_LEN])
+{
+    if (hlen != TM_NTOR_HDATA_SERVER_LEN)
+        return -1;
     const uint8_t *Y = hdata, *AUTH = hdata + 32;
-    if (is_all_zero(Y, 32)) return -1;
+    if (is_all_zero(Y, 32))
+        return -1;
     uint8_t Yx[32], Bx[32];
-    if (tm_x25519_scalarmult(Yx, st->x, Y) || is_all_zero(Yx, 32)) return -1;
-    if (tm_x25519_scalarmult(Bx, st->x, st->B) || is_all_zero(Bx, 32)) return -1;
+    if (tm_x25519_scalarmult(Yx, st->x, Y) || is_all_zero(Yx, 32))
+        return -1;
+    if (tm_x25519_scalarmult(Bx, st->x, st->B) || is_all_zero(Bx, 32))
+        return -1;
     /* secret_input = EXP(Y,x)|EXP(B,x)|ID|B|X|Y|PROTOID
        docs/torspec/spec/tor-spec/create-created-cells.md#ntor */
     tm_buf si;
@@ -69,7 +90,8 @@ int tm_ntor_client_finish(tm_ntor_cstate *st, const uint8_t *hdata, size_t hlen,
     tm_buf_put(&si, Y, 32);
     tm_buf_put(&si, PROTOID, strlen(PROTOID));
     uint8_t verify[32];
-    if (derive_keys(si.b + si.off, si.len - si.off, keys, verify)) {
+    if (derive_keys(si.b + si.off, si.len - si.off, keys, verify))
+    {
         tm_buf_free(&si);
         return -1;
     }
@@ -86,27 +108,38 @@ int tm_ntor_client_finish(tm_ntor_cstate *st, const uint8_t *hdata, size_t hlen,
     tm_buf_put(&ai, PROTOID, strlen(PROTOID));
     tm_buf_put(&ai, SERVER, sizeof SERVER - 1);
     uint8_t expect[32];
-    if (Hx(ai.b + ai.off, ai.len - ai.off, T_MAC, expect)) {
+    if (Hx(ai.b + ai.off, ai.len - ai.off, T_MAC, expect))
+    {
         tm_buf_free(&ai);
         return -1;
     }
     tm_buf_free(&ai);
-    if (memcmp(expect, AUTH, 32)) return -1;
+    if (memcmp(expect, AUTH, 32))
+        return -1;
     return 0;
 }
 
-int tm_ntor_server_handle(const tm_ntor_keys *onion, const uint8_t id_digest_expected[20],
-                          const uint8_t *hdata, size_t hlen, tm_buf *reply_hdata,
-                          uint8_t keys[TM_NTOR_KEYS_LEN]) {
-    if (hlen != TM_NTOR_HDATA_CLIENT_LEN) return -1;
+int
+tm_ntor_server_handle (const tm_ntor_keys * onion,
+                       const uint8_t        id_digest_expected[20],
+                       const uint8_t * hdata, size_t hlen, tm_buf * reply_hdata,
+                       uint8_t keys[TM_NTOR_KEYS_LEN])
+{
+    if (hlen != TM_NTOR_HDATA_CLIENT_LEN)
+        return -1;
     const uint8_t *ID = hdata, *B = hdata + 20, *X = hdata + 52;
-    if (memcmp(B, onion->pub, 32)) return -1;                   /* KEYID lookup */
-    if (memcmp(ID, id_digest_expected, TM_SHA1_LEN)) return -1; /* NODEID */
+    if (memcmp(B, onion->pub, 32))
+        return -1; /* KEYID lookup */
+    if (memcmp(ID, id_digest_expected, TM_SHA1_LEN))
+        return -1; /* NODEID */
     uint8_t y[32], Y[32];
-    if (tm_x25519_keygen(y, Y)) return -1;
+    if (tm_x25519_keygen(y, Y))
+        return -1;
     uint8_t Xy[32], Xb[32];
-    if (tm_x25519_scalarmult(Xy, y, X) || is_all_zero(Xy, 32)) return -1;
-    if (tm_x25519_scalarmult(Xb, onion->priv, X) || is_all_zero(Xb, 32)) return -1;
+    if (tm_x25519_scalarmult(Xy, y, X) || is_all_zero(Xy, 32))
+        return -1;
+    if (tm_x25519_scalarmult(Xb, onion->priv, X) || is_all_zero(Xb, 32))
+        return -1;
     tm_buf si;
     tm_buf_init(&si);
     tm_buf_put(&si, Xy, 32);
@@ -117,7 +150,8 @@ int tm_ntor_server_handle(const tm_ntor_keys *onion, const uint8_t id_digest_exp
     tm_buf_put(&si, Y, 32);
     tm_buf_put(&si, PROTOID, strlen(PROTOID));
     uint8_t verify[32];
-    if (derive_keys(si.b + si.off, si.len - si.off, keys, verify)) {
+    if (derive_keys(si.b + si.off, si.len - si.off, keys, verify))
+    {
         tm_buf_free(&si);
         return -1;
     }
@@ -132,7 +166,8 @@ int tm_ntor_server_handle(const tm_ntor_keys *onion, const uint8_t id_digest_exp
     tm_buf_put(&ai, PROTOID, strlen(PROTOID));
     tm_buf_put(&ai, SERVER, sizeof SERVER - 1);
     uint8_t auth[32];
-    if (Hx(ai.b + ai.off, ai.len - ai.off, T_MAC, auth)) {
+    if (Hx(ai.b + ai.off, ai.len - ai.off, T_MAC, auth))
+    {
         tm_buf_free(&ai);
         return -1;
     }
@@ -160,14 +195,19 @@ spec/create-created-cells.md#ntor-v3). We send the 14 visible bytes of
 static const uint8_t T3_VER[] = "circuit extend";
 #define T3_VER_LEN 14
 
-static void encap_put(tm_buf *b, const uint8_t *s, size_t sl) {
+static void
+encap_put (tm_buf * b, const uint8_t * s, size_t sl)
+{
     uint8_t hdr[8];
     for (int i = 0; i < 8; i++)
-        hdr[i] = (uint8_t)((uint64_t)sl >> (8 * (7 - i)));
+        hdr[i] = (uint8_t) ((uint64_t) sl >> (8 * (7 - i)));
     tm_buf_put(b, hdr, 8);
-    if (sl) tm_buf_put(b, s, sl);
+    if (sl)
+        tm_buf_put(b, s, sl);
 }
-static int h3(const tm_buf *t, const uint8_t *s, size_t sl, uint8_t out[32]) {
+static int
+h3 (const tm_buf * t, const uint8_t * s, size_t sl, uint8_t out[32])
+{
     tm_buf m;
     tm_buf_init(&m);
     encap_put(&m, t->b, t->len);
@@ -176,8 +216,10 @@ static int h3(const tm_buf *t, const uint8_t *s, size_t sl, uint8_t out[32]) {
     tm_buf_free(&m);
     return rc;
 }
-static int mac3(const uint8_t k[32], const tm_buf *tag, const uint8_t *s, size_t sl,
-                uint8_t out[32]) {
+static int
+mac3 (const uint8_t k[32], const tm_buf * tag, const uint8_t * s, size_t sl,
+      uint8_t out[32])
+{
     tm_buf m;
     tm_buf_init(&m);
     encap_put(&m, tag->b, tag->len);
@@ -188,19 +230,25 @@ static int mac3(const uint8_t k[32], const tm_buf *tag, const uint8_t *s, size_t
     return rc;
 }
 /* build a plain C string buffer for h3/mac3: tag only, no ENCAP body */
-static void tagbuf(tm_buf *t, const char *s) {
+static void
+tagbuf (tm_buf * t, const char * s)
+{
     tm_buf_init(t);
-    t->b = (uint8_t *)s;
+    t->b   = (uint8_t *) s;
     t->len = strlen(s);
 }
 
-static int v3_keyseed(const uint8_t si[], size_t sl, uint8_t out[32]) {
+static int
+v3_keyseed (const uint8_t si[], size_t sl, uint8_t out[32])
+{
     tm_buf t;
     tagbuf(&t, T3_KEYSEED);
     return h3(&t, si, sl, out);
 }
-static int v3_final_keys(const uint8_t seed[32], uint8_t keys[TM_NTOR_KEYS_LEN],
-                         uint8_t enc_key[32]) {
+static int
+v3_final_keys (const uint8_t seed[32], uint8_t keys[TM_NTOR_KEYS_LEN],
+               uint8_t enc_key[32])
+{
     tm_buf t;
     tagbuf(&t, T3_FINAL);
     tm_buf m;
@@ -208,32 +256,41 @@ static int v3_final_keys(const uint8_t seed[32], uint8_t keys[TM_NTOR_KEYS_LEN],
     encap_put(&m, t.b, t.len);
     tm_buf_put(&m, seed, 32);
     uint8_t raw[TM_SHA256_LEN + TM_NTOR_KEYS_LEN];
-    int rc = tm_shake256(m.b, m.len, raw, sizeof raw);
+    int     rc = tm_shake256(m.b, m.len, raw, sizeof raw);
     tm_buf_free(&m);
-    if (rc) return rc;
+    if (rc)
+        return rc;
     /* SHAKE output: enc_key(32) | keys(92)
-       (PARTITION: docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3) */
+       (PARTITION: docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3)
+     */
     memcpy(enc_key, raw, 32);
     memcpy(keys, raw + 32, TM_NTOR_KEYS_LEN);
     return 0;
 }
 
-int tm_ntor3_client_create(tm_ntor3_cstate *st, const uint8_t B[32], const uint8_t ID[32],
-                           tm_buf *hdata_out) {
+int
+tm_ntor3_client_create (tm_ntor3_cstate * st, const uint8_t B[32],
+                        const uint8_t ID[32], tm_buf * hdata_out)
+{
     uint8_t x[32], X[32];
-    if (tm_x25519_keygen(x, X)) return -1;
+    if (tm_x25519_keygen(x, X))
+        return -1;
     return tm_ntor3_client_create_x(st, x, X, B, ID, T3_VER, T3_VER_LEN,
-                                    (const uint8_t *)"\x00", 1, hdata_out);
+                                    (const uint8_t *) "\x00", 1, hdata_out);
 }
 
-int tm_ntor3_client_create_x(tm_ntor3_cstate *st, const uint8_t x[32], const uint8_t X[32],
-                             const uint8_t B[32], const uint8_t ID[32], const uint8_t *ver,
-                             size_t verlen, const uint8_t *cm, size_t cmlen,
-                             tm_buf *hdata_out) {
+int
+tm_ntor3_client_create_x (tm_ntor3_cstate * st, const uint8_t x[32],
+                          const uint8_t X[32], const uint8_t B[32],
+                          const uint8_t ID[32], const uint8_t * ver,
+                          size_t verlen, const uint8_t * cm, size_t cmlen,
+                          tm_buf * hdata_out)
+{
     memset(st, 0, sizeof *st);
     memcpy(st->x, x, 32);
     memcpy(st->X, X, 32);
-    if (tm_x25519_scalarmult(st->Bx, st->x, B) || is_all_zero(st->Bx, 32)) return -1;
+    if (tm_x25519_scalarmult(st->Bx, st->x, B) || is_all_zero(st->Bx, 32))
+        return -1;
     memcpy(st->B, B, 32);
     memcpy(st->ID, ID, 32);
 
@@ -255,15 +312,18 @@ int tm_ntor3_client_create_x(tm_ntor3_cstate *st, const uint8_t x[32], const uin
         tm_buf_put(&m, si.b, si.len);
         int rc = tm_shake256(m.b, m.len, ph, sizeof ph);
         tm_buf_free(&m);
-        if (rc) {
+        if (rc)
+        {
             tm_buf_free(&si);
             return -1;
         }
     }
     tm_buf_free(&si);
-    uint8_t *msg = tm_malloc(cmlen ? cmlen : 1);
-    if (!msg) return -1;
-    if (tm_aes_ctr_oneshot(ph, msg, cm, cmlen)) {
+    uint8_t * msg = tm_malloc(cmlen ? cmlen : 1);
+    if (!msg)
+        return -1;
+    if (tm_aes_ctr_oneshot(ph, msg, cm, cmlen))
+    {
         free(msg);
         return -1;
     }
@@ -279,7 +339,8 @@ int tm_ntor3_client_create_x(tm_ntor3_cstate *st, const uint8_t x[32], const uin
     {
         tm_buf tg;
         tagbuf(&tg, T3_MSGMAC);
-        if (mac3(mk, &tg, body.b, body.len, st->msg_mac)) {
+        if (mac3(mk, &tg, body.b, body.len, st->msg_mac))
+        {
             tm_buf_free(&body);
             free(msg);
             return -1;
@@ -297,16 +358,21 @@ int tm_ntor3_client_create_x(tm_ntor3_cstate *st, const uint8_t x[32], const uin
 }
 
 /* variant used with vector VER/CM (smsg_l belongs to the reply) */
-int tm_ntor3_client_finish_x(tm_ntor3_cstate *st, const uint8_t *hdata, size_t hlen,
-                             const uint8_t *ver, size_t verlen,
-                             uint8_t keys[TM_NTOR_KEYS_LEN]) {
-    if (hlen < TM_NTOR_HDATA_SERVER_LEN) return -1;
-    const uint8_t *Y = hdata, *AUTH = hdata + 32;
-    const uint8_t *smsg = hdata + TM_NTOR_HDATA_SERVER_LEN;
-    size_t smsg_l = hlen - TM_NTOR_HDATA_SERVER_LEN;
-    if (is_all_zero(Y, 32)) return -1;
+int
+tm_ntor3_client_finish_x (tm_ntor3_cstate * st, const uint8_t * hdata,
+                          size_t hlen, const uint8_t * ver, size_t verlen,
+                          uint8_t keys[TM_NTOR_KEYS_LEN])
+{
+    if (hlen < TM_NTOR_HDATA_SERVER_LEN)
+        return -1;
+    const uint8_t * Y = hdata, *AUTH = hdata + 32;
+    const uint8_t * smsg   = hdata + TM_NTOR_HDATA_SERVER_LEN;
+    size_t          smsg_l = hlen - TM_NTOR_HDATA_SERVER_LEN;
+    if (is_all_zero(Y, 32))
+        return -1;
     uint8_t Yx[32];
-    if (tm_x25519_scalarmult(Yx, st->x, Y) || is_all_zero(Yx, 32)) return -1;
+    if (tm_x25519_scalarmult(Yx, st->x, Y) || is_all_zero(Yx, 32))
+        return -1;
 
     tm_buf si;
     tm_buf_init(&si);
@@ -319,14 +385,16 @@ int tm_ntor3_client_finish_x(tm_ntor3_cstate *st, const uint8_t *hdata, size_t h
     tm_buf_put(&si, PROTOID3, strlen(PROTOID3));
     encap_put(&si, ver, verlen);
     uint8_t seed[32], verify[32];
-    if (v3_keyseed(si.b, si.len, seed)) {
+    if (v3_keyseed(si.b, si.len, seed))
+    {
         tm_buf_free(&si);
         return -1;
     }
     {
         tm_buf t;
         tagbuf(&t, T3_VERIFY);
-        if (h3(&t, si.b, si.len, verify)) {
+        if (h3(&t, si.b, si.len, verify))
+        {
             tm_buf_free(&si);
             return -1;
         }
@@ -348,11 +416,13 @@ int tm_ntor3_client_finish_x(tm_ntor3_cstate *st, const uint8_t *hdata, size_t h
         tm_buf t;
         tagbuf(&t, T3_AUTH);
         uint8_t auth[32];
-        if (h3(&t, ai.b, ai.len, auth)) {
+        if (h3(&t, ai.b, ai.len, auth))
+        {
             tm_buf_free(&ai);
             return -1;
         }
-        if (memcmp(auth, AUTH, 32)) {
+        if (memcmp(auth, AUTH, 32))
+        {
             tm_buf_free(&ai);
             return -1;
         }
@@ -363,25 +433,35 @@ int tm_ntor3_client_finish_x(tm_ntor3_cstate *st, const uint8_t *hdata, size_t h
     return v3_final_keys(seed, keys, enc_key);
 }
 
-int tm_ntor3_client_finish(tm_ntor3_cstate *st, const uint8_t *hdata, size_t hlen,
-                           uint8_t keys[TM_NTOR_KEYS_LEN]) {
+int
+tm_ntor3_client_finish (tm_ntor3_cstate * st, const uint8_t * hdata,
+                        size_t hlen, uint8_t keys[TM_NTOR_KEYS_LEN])
+{
     return tm_ntor3_client_finish_x(st, hdata, hlen, T3_VER, T3_VER_LEN, keys);
 }
 
-int tm_ntor3_server_handle(const tm_ntor_keys *onion, const uint8_t ID_expected[32],
-                           const uint8_t *hdata, size_t hlen, tm_buf *reply_hdata,
-                           uint8_t keys[TM_NTOR_KEYS_LEN]) {
-    if (hlen < TM_NTOR3_HDATA_CLIENT_LEN) return -1;
-    const uint8_t *ID = hdata, *B = hdata + 32, *X = hdata + 64;
-    const uint8_t *msg = hdata + 96;          /* CM ciphertext */
-    size_t cmlen = hlen - 128;                /* ID|B|X|MAC = 4*32 fixed */
-    if (cmlen > 256) return -1;               /* generous CM bound */
-    if (memcmp(B, onion->pub, 32)) return -1; /* KEYID must be our onion key */
-    if (memcmp(ID, ID_expected, 32)) return -1;
+int
+tm_ntor3_server_handle (const tm_ntor_keys * onion,
+                        const uint8_t ID_expected[32], const uint8_t * hdata,
+                        size_t hlen, tm_buf * reply_hdata,
+                        uint8_t keys[TM_NTOR_KEYS_LEN])
+{
+    if (hlen < TM_NTOR3_HDATA_CLIENT_LEN)
+        return -1;
+    const uint8_t * ID = hdata, *B = hdata + 32, *X = hdata + 64;
+    const uint8_t * msg   = hdata + 96; /* CM ciphertext */
+    size_t          cmlen = hlen - 128; /* ID|B|X|MAC = 4*32 fixed */
+    if (cmlen > 256)
+        return -1; /* generous CM bound */
+    if (memcmp(B, onion->pub, 32))
+        return -1; /* KEYID must be our onion key */
+    if (memcmp(ID, ID_expected, 32))
+        return -1;
     tm_buf t;
     tagbuf(&t, T3_MSGKDF);
     uint8_t Xb[32];
-    if (tm_x25519_scalarmult(Xb, onion->priv, X) || is_all_zero(Xb, 32)) return -1;
+    if (tm_x25519_scalarmult(Xb, onion->priv, X) || is_all_zero(Xb, 32))
+        return -1;
     tm_buf si;
     tm_buf_init(&si);
     tm_buf_put(&si, Xb, 32);
@@ -398,7 +478,8 @@ int tm_ntor3_server_handle(const tm_ntor_keys *onion, const uint8_t ID_expected[
         tm_buf_put(&m, si.b, si.len);
         int rc = tm_shake256(m.b, m.len, ph, sizeof ph);
         tm_buf_free(&m);
-        if (rc) {
+        if (rc)
+        {
             tm_buf_free(&si);
             return -1;
         }
@@ -414,13 +495,15 @@ int tm_ntor3_server_handle(const tm_ntor_keys *onion, const uint8_t ID_expected[
     {
         tm_buf tg;
         tagbuf(&tg, T3_MSGMAC);
-        if (mac3(ph + 32, &tg, body.b, body.len, expmac)) {
+        if (mac3(ph + 32, &tg, body.b, body.len, expmac))
+        {
             tm_buf_free(&body);
             return -1;
         }
     }
     /* MAC sits after MSG: hdata + (96 + cmlen) */
-    if (memcmp(expmac, hdata + 96 + cmlen, 32)) {
+    if (memcmp(expmac, hdata + 96 + cmlen, 32))
+    {
         tm_buf_free(&body);
         return -1;
     }
@@ -429,29 +512,35 @@ int tm_ntor3_server_handle(const tm_ntor_keys *onion, const uint8_t ID_expected[
      * followed by exactly N length-delimited entries consuming the CM */
     {
         uint8_t cm[260];
-        if (tm_aes_ctr_oneshot(ph, cm, msg, cmlen)) {
+        if (tm_aes_ctr_oneshot(ph, cm, msg, cmlen))
+        {
             tm_buf_free(&body);
             return -1;
         }
-        if (cmlen < 1) {
+        if (cmlen < 1)
+        {
             tm_buf_free(&body);
             return -1;
         }
         size_t ne = cm[0], o = 1;
-        for (size_t e = 0; e < ne && o <= cmlen; e++) {
-            if (o + 2 > cmlen) {
+        for (size_t e = 0; e < ne && o <= cmlen; e++)
+        {
+            if (o + 2 > cmlen)
+            {
                 tm_buf_free(&body);
                 return -1;
             }
             size_t el = cm[o + 1];
             o += 2;
-            if (o + el > cmlen) {
+            if (o + el > cmlen)
+            {
                 tm_buf_free(&body);
                 return -1;
             }
             o += el;
         }
-        if (o != cmlen) {
+        if (o != cmlen)
+        {
             tm_buf_free(&body);
             return -1;
         }
@@ -459,9 +548,11 @@ int tm_ntor3_server_handle(const tm_ntor_keys *onion, const uint8_t ID_expected[
     tm_buf_free(&body);
 
     uint8_t y[32], Y[32];
-    if (tm_x25519_keygen(y, Y)) return -1;
+    if (tm_x25519_keygen(y, Y))
+        return -1;
     uint8_t Xy[32];
-    if (tm_x25519_scalarmult(Xy, y, X) || is_all_zero(Xy, 32)) return -1;
+    if (tm_x25519_scalarmult(Xy, y, X) || is_all_zero(Xy, 32))
+        return -1;
     tm_buf si2;
     tm_buf_init(&si2);
     tm_buf_put(&si2, Xy, 32);
@@ -473,14 +564,16 @@ int tm_ntor3_server_handle(const tm_ntor_keys *onion, const uint8_t ID_expected[
     tm_buf_put(&si2, PROTOID3, strlen(PROTOID3));
     encap_put(&si2, T3_VER, T3_VER_LEN);
     uint8_t seed[32], verify[32];
-    if (v3_keyseed(si2.b, si2.len, seed)) {
+    if (v3_keyseed(si2.b, si2.len, seed))
+    {
         tm_buf_free(&si2);
         return -1;
     }
     {
         tm_buf t2;
         tagbuf(&t2, T3_VERIFY);
-        if (h3(&t2, si2.b, si2.len, verify)) {
+        if (h3(&t2, si2.b, si2.len, verify))
+        {
             tm_buf_free(&si2);
             return -1;
         }
@@ -488,9 +581,11 @@ int tm_ntor3_server_handle(const tm_ntor_keys *onion, const uint8_t ID_expected[
     tm_buf_free(&si2);
 
     uint8_t enc_key[32];
-    if (v3_final_keys(seed, keys, enc_key)) return -1;
+    if (v3_final_keys(seed, keys, enc_key))
+        return -1;
     uint8_t sm[1] = {0x00}, smsg[1]; /* MSG1 of an empty CM */
-    if (tm_aes_ctr_oneshot(enc_key, smsg, sm, 1)) return -1;
+    if (tm_aes_ctr_oneshot(enc_key, smsg, sm, 1))
+        return -1;
 
     tm_buf ai;
     tm_buf_init(&ai);
@@ -507,7 +602,8 @@ int tm_ntor3_server_handle(const tm_ntor_keys *onion, const uint8_t ID_expected[
         tm_buf t3;
         tagbuf(&t3, T3_AUTH);
         uint8_t auth[32];
-        if (h3(&t3, ai.b, ai.len, auth)) {
+        if (h3(&t3, ai.b, ai.len, auth))
+        {
             tm_buf_free(&ai);
             return -1;
         }

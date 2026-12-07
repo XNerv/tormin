@@ -1,4 +1,5 @@
-/* tormin — cell wire format (docs/torspec/spec/tor-spec/cell-packet-format.md) */
+/* tormin — cell wire format (docs/torspec/spec/tor-spec/cell-packet-format.md)
+ */
 #ifndef TORMIN_CELL_H
 #define TORMIN_CELL_H
 #include <stdint.h>
@@ -26,23 +27,24 @@
 
 #define TM_IS_VARLEN(cmd) ((cmd) >= 128 || (cmd) == TM_CMD_VERSIONS)
 
-typedef struct {
+typedef struct
+{
     uint32_t circid;
-    uint8_t cmd;
-    tm_buf body; /* no body padding; always one extra NUL terminator */
+    uint8_t  cmd;
+    tm_buf   body; /* no body padding; always one extra NUL terminator */
 } tm_cell;
 
 /* prepare an empty cell (owns no memory yet) */
-void tm_cell_init(tm_cell *c);
+void tm_cell_init (tm_cell * c);
 /* release the body buffer */
-void tm_cell_free(tm_cell *c);
+void tm_cell_free (tm_cell * c);
 
 /* Read one cell from the accumulated stream. 1=consumed, 0=need more,
  * link4 selects the 4-byte CIRCID form (link protocol >= 4). */
-int tm_cell_read(tm_buf *stream, int link4, tm_cell *out);
+int tm_cell_read (tm_buf * stream, int link4, tm_cell * out);
 
 /* Serialize a cell to the stream; fixed cells padded with zeros. */
-int tm_cell_write(tm_buf *out, int link4, uint32_t circid, uint8_t cmd, const void *body,
-                  size_t blen);
+int tm_cell_write (tm_buf * out, int link4, uint32_t circid, uint8_t cmd,
+                   const void * body, size_t blen);
 
 #endif

@@ -1,6 +1,7 @@
 /* tormin — protocol constants (single source of wire truth)
  * Each value cites its normative home in the Tor specification, vendored in
- * this repo under docs/torspec/spec/ (page index: docs/torspec/spec/SUMMARY.md). */
+ * this repo under docs/torspec/spec/ (page index:
+ * docs/torspec/spec/SUMMARY.md). */
 #ifndef TORMIN_PROTO_H
 #define TORMIN_PROTO_H
 #include <stdint.h>
@@ -26,7 +27,8 @@
 #define TOR_RELAY_LEN_OFF 9 /* 2 octets */
 #define TOR_RELAY_HDR_LEN 11
 
-/* Handshake types — docs/torspec/spec/tor-spec/create-created-cells.md#CREATE */
+/* Handshake types — docs/torspec/spec/tor-spec/create-created-cells.md#CREATE
+ */
 #define TOR_HTYPE_NTOR 0x0002
 #define TOR_HTYPE_NTOR_V3 0x0003
 
@@ -46,7 +48,8 @@
 #define TOR_DIR_HS3_PREFIX "/tor/hs/3/"
 #define TOR_MD_BATCH_MAX 20 /* URL length kept under the ~1 KB cap */
 
-/* Circuit flow control — docs/torspec/spec/tor-spec/flow-control.md (legacy windows) */
+/* Circuit flow control — docs/torspec/spec/tor-spec/flow-control.md (legacy
+ * windows) */
 #define TOR_CIRC_WINDOW 1000
 #define TOR_SENDME_INCR 100
 
@@ -77,9 +80,9 @@
 #define TOR_ND_KNOWN_FLAGS_MAX 64
 #define TOR_ND_SIGNATURES_MAX 32
 
-/* microdescriptor items (docs/torspec/spec/dir-spec/computing-microdescriptors.md).
- * "onion-key" is the
- * canonical first item of every document; batch responses are concatenated
+/* microdescriptor items
+ * (docs/torspec/spec/dir-spec/computing-microdescriptors.md). "onion-key" is
+ * the canonical first item of every document; batch responses are concatenated
  * documents, so the same item marks the boundaries. */
 #define TOR_MD_FIRST_ITEM "onion-key"
 #define TOR_MD_NTOR_ONION_KEY "ntor-onion-key "
@@ -126,7 +129,7 @@
 #define HS_FETCH_BUDGET_MS 30000
 #define HS_FETCH_ATTEMPT_MS 10000
 #define HS_FETCH_MIN_LEFT_MS 500
-#define DIRECT_FETCH_MS 10000         /* override-directory (tests) GET deadline */
+#define DIRECT_FETCH_MS 10000 /* override-directory (tests) GET deadline */
 #define CH_CONNECT_TIMEOUT_MS 15000   /* TCP connect budget */
 #define CH_SETUP_TIMEOUT_MS 25000     /* channel handshake budget */
 #define EXTEND_WAIT_MS 30000          /* per EXTEND2 round-trip ceiling */
@@ -148,15 +151,18 @@
 #define BUF_COMPACT_MIN 4096          /* tm_buf compaction threshold */
 #define MOCK_JOIN_MS 2000             /* mock thread join deadline */
 #define SOCKS_WAIT_MS 15000           /* per RESOLVE/DATA wait in socks */
-#define TOR_STREAM_DATA_CHUNK                                                                  \
-    495 /* conservative chunk; spec max 498 (docs/torspec/spec/tor-spec/relay-cells.md) */
+/* conservative chunk; spec max 498
+ * (docs/torspec/spec/tor-spec/relay-cells.md) */
+#define TOR_STREAM_DATA_CHUNK 495
 #define TM_SHA1_HEX_LEN 40
-#define TOR_VAR_CELL_BODY_MAX 65535u /* Length field width of variable cells */
+/* Length field width of variable cells */
+#define TOR_VAR_CELL_BODY_MAX 65535u
 #define TOR_RELAY_DATA_MAX (TOR_CELL_BODY_LEN - TOR_RELAY_HDR_LEN)
 #define TOR_SECONDS_PER_HOUR 3600
 
-/* docs/torspec/spec/cert-spec.md: ed25519 signature tail of every Tor certificate;
- * TOR_CERT_MIN_DER is the smallest structurally possible certificate. */
+/* docs/torspec/spec/cert-spec.md: ed25519 signature tail of every Tor
+ * certificate; TOR_CERT_MIN_DER is the smallest structurally possible
+ * certificate. */
 #define TOR_CERT_SIG_LEN 64
 #define TOR_CERT_MIN_DER 40
 

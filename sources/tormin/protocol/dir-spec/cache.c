@@ -9,21 +9,31 @@
 #include "../common/util.h"
 #include "../common/ifaces.h"
 
-void tm_cache_set_dir(const char *dir) {
-    if (tm_if && tm_if->store && tm_if->store->set_dir) tm_if->store->set_dir(dir);
+void
+tm_cache_set_dir (const char * dir)
+{
+    if (tm_if && tm_if->store && tm_if->store->set_dir)
+        tm_if->store->set_dir(dir);
 }
 
-int tm_cache_put(const char *name, const void *b, size_t n) {
-    if (!tm_if || !tm_if->store) return -1;
+int
+tm_cache_put (const char * name, const void * b, size_t n)
+{
+    if (!tm_if || !tm_if->store)
+        return -1;
     return tm_if->store->put(name, b, n);
 }
 
-int tm_cache_get(const char *name, tm_buf *out) {
-    void *p = NULL;
+int
+tm_cache_get (const char * name, tm_buf * out)
+{
+    void * p   = NULL;
     size_t len = 0;
-    int rc;
-    if (!tm_if || !tm_if->store) return -1;
-    if (tm_if->store->get(name, &p, &len)) return -1;
+    int    rc;
+    if (!tm_if || !tm_if->store)
+        return -1;
+    if (tm_if->store->get(name, &p, &len))
+        return -1;
     rc = tm_buf_put(out, p, len);
     free(p);
     return rc ? -1 : (out->len ? 0 : -1);

@@ -102,6 +102,6 @@ foreach ($k in $selected) {
   $g.Dispose(); $bmp.Dispose()
   Write-Host ("[$k] captured ${w}x${ht} -> " + $out.Substring($root.Length+1))
   # close the paused window (send Enter to its process tree via kill)
-  try { $p.Kill(); Get-Process -Name cmd -EA SilentlyContinue | Where-Object { $_.StartTime -eq $p.StartTime } | Stop-Process -Force -EA SilentlyContinue } catch {}
+  cmd /c ("taskkill /PID " + $p.Id + " /T /F") 2>&1 | Out-Null
 }
 Write-Host 'done.'

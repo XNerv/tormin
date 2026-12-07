@@ -30,16 +30,17 @@ Documented deviations (stricter or looser than the letter of the standard):
 | VLAs | forbidden (-Wvla in the audit lane) | stack determinism with 64 KB dir bodies on stage |
 | BARRC-5.2.b (short/long) | `long` kept at parse sites (consensus.c:239/252, util.c:262, policy.c:132 et al.) | target fixed to Windows x64/LLP64 where long==int32_t; portability rewrite is a POSIX-port task, audit emits notes only |
 | BARRC-8.5.b (abort) | two intentional fail-fast abort() calls (crypto.c:19, backend) | "abort over silent corruption" is the documented design; severity low, matrix-listed |
-| BARR-C formatting family | RETIRED 2026-11-21: the kit's Allman/80-col format was adopted at the repository root; house K&R/96 is no longer enforced or excused | pending work is the phase-5 reformat/rename pass (skill), not a deviation |
+| BARR-C formatting family | DONE 2026-12-06: the kit's Allman/80-col format was adopted at the repository root (2026-11-21) and the mechanical format pass now runs over sources/ and include/ (token-identical: 60 files, 0 non-whitespace changes, verified against HEAD; ctest 15/15 after). The remaining style finding is the naming family only | rename pass (`g_`/`gp_`/`_t` vs `tm_`), phase-5 item, still open |
 
 ## 2. Status of the audit findings (this revision)
 
-> **Re-baseline pending.** Since this revision the standard moved from
-> "hybrid subset with house deviations" to full kit adoption at the repo
-> root (2026-11-21): format drift (80-col/Allman) and the naming family
-> (`g_`/`gp_`/`_t` vs `tm_`) are now open findings, and the lexical gates
-> gained 3.6.a/3.6.b control-character checks (one CRLF file found). Re-run
-> the skill to regenerate this section against the new baseline.
+> **Re-baselined 2026-12-06.** The kit standard adopted at the repo root
+> (2026-11-21) is now enforced against the sources: the format pass landed
+> (Allman/80-col, mechanical, token-identical, CI-gated) and the CRLF file
+> found in the re-baseline (dir-spec/fallback_dirs.c) is fixed - the 3.6.a
+> control-character gate is silent. The one open finding family is naming
+> (`g_`/`gp_`/`_t` vs the existing `tm_` prefix), tracked below as the
+> phase-5 rename pass.
 
 | # | Finding (file:line at audit time) | Rule | Disposition |
 |---|---|---|---|
