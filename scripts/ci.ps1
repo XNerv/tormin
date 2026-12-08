@@ -6,6 +6,12 @@ $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
 $fail = 0
 $vs = 'C:\Program Files\Microsoft Visual Studio\2022\Community'
+# prefer the actual latest installed edition (vswhere), fall back to Community
+$vw = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+if (Test-Path $vw) {
+    $p = (& $vw -latest -products * -property installationPath | Select-Object -First 1)
+    if ($p) { $vs = $p }
+}
 $ctest = Join-Path $vs 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\ctest.exe'
 & (Join-Path $root 'scripts\build.cmd')
 if ($LASTEXITCODE) { Write-Host 'BUILD FAILED'; exit 1 }

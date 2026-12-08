@@ -5,6 +5,12 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
 $vs = 'C:\Program Files\Microsoft Visual Studio\2022\Community'
+# prefer the actual latest installed edition (vswhere), fall back to Community
+$vw = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+if (Test-Path $vw) {
+    $p = (& $vw -latest -products * -property installationPath | Select-Object -First 1)
+    if ($p) { $vs = $p }
+}
 $dev = '"' + (Join-Path $vs 'Common7\Tools\VsDevCmd.bat') + '"'
 $src = Join-Path $root 'build\_api_proof.c'
 Set-Content -Path $src -Value '#include <stdio.h>

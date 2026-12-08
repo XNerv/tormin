@@ -1,0 +1,23 @@
+# Windows build + test lane (analysis phase 4). The conformance gate in
+# barr-c-2018.yml is static-only and runs on ubuntu; this lane proves the
+# product itself compiles off a clean checkout and that the deterministic
+# suites (unit + mocknet integration) and the public-API proof pass.
+# Live network scenarios stay opt-in (TORMIN_LIVE=ON / scripts\run_live.ps1)
+# - the Tor network is not reachable from runners deterministically.
+name: build-test
+on: [push, pull_request]
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build (MSVC x64 Debug, Ninja)
+        shell: cmd
+        run: call scripts\build.cmd
+      - name: Unit scenarios (no network)
+        run: ctest --test-dir build -L unit -j 4 --output-on-failure
+      - name: Integration scenario (mocknet mesh, localhost only)
+        run: ctest --test-dir build -L integ --output-on-failure
+      - name: Public-API proof (header alone compiles and runs)
+        shell: pwsh
+        run: scripts\api_proof.ps1
