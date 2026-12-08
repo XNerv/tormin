@@ -1,5 +1,7 @@
 build/
+build-audit/
 *.obj
+*.exe
 *.pdb
 *.ilk
 *.log
