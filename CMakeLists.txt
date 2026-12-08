@@ -4,6 +4,12 @@ project(tormin C)
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
+# Module banners carry UTF-8 punctuation (em-dashes); pin the source charset
+# so MSVC never falls back to the system codepage (C4819 / mojibake).
+if (MSVC)
+  add_compile_options(/utf-8)
+endif()
+
 # Audit lane (docs/COMPLIANCE.md): TORMIN_HARDEN=ON enables strict diagnostics
 # with warnings-as-errors. The default build keeps its current (lenient)
 # settings so unit/live flows are untouched; scripts/build_audit.cmd uses this.

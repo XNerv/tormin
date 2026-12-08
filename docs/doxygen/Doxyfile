@@ -3,6 +3,7 @@ PROJECT_NAME           = "tormin"
 PROJECT_BRIEF          = "Minimal Tor client (C99 + OpenSSL)"
 OUTPUT_DIRECTORY       = ../api
 INPUT                  = ../../include ../../sources ../../docs
+EXCLUDE                = ../../docs/torspec
 FILE_PATTERNS          = *.h *.md
 RECURSIVE              = YES
 EXTRACT_ALL            = NO

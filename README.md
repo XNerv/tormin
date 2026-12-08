@@ -32,7 +32,8 @@ in the header (ADR-013); winsock/OpenSSL reference backends ship with the CLI.
     scripts\build.cmd                 :: VS env + CMake/Ninja (Debug x64)
     ctest -L unit                     :: unit scenarios (no network)
     ctest -L integ                    :: mocknet end-to-end (localhost mesh)
-    scripts\run_live.ps1              :: live network scenario (needs internet)
+    scripts\run_live.ps1              :: live network scenario (needs internet;
+                                         -Scenario live|onion)
     scripts\ci.ps1                    :: build + unit + integ + static gates
 
 ## Troubleshooting
