@@ -1,4 +1,4 @@
-/* edprobe.c — depura caminho correto de assinatura Ed25519 one-shot */
+/* edprobe.c - debugs the correct one-shot Ed25519 signing path */
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
