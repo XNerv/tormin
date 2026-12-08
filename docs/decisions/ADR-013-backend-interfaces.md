@@ -28,6 +28,6 @@ without any production-code change. The cost is one indirection per OS/crypto
 call (irrelevant at 509-byte cells) and a link-time error if an embedder
 forgets to register — which is the point: the interfaces MUST be implemented
 by the embedder.
-Links: include/tormin/tormin.h (section 2), torspec/spec/tor-spec/
+Links: include/tormin/tormin.h (section 2), docs/torspec/spec/tor-spec/
 negotiating-channels.md#tls (exporter semantics the tls interface preserves),
 docs/spec-map.md, ADR-010 (scope).

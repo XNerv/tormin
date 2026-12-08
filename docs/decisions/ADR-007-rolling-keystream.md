@@ -9,7 +9,6 @@ and breaks every later cell on relays beyond the first hop.
 Decision: one AES-CTR stream object per (hop, direction) in the circuit
 engine; sealed/opened cells advance the counter; guarded by a non-symmetric
 KAT in the test suite.
-Links: torspec/spec/tor-spec/preliminaries.md,
-torspec/spec/tor-spec/routing-relay-cells.md (docs-relative; online
-https://spec.torproject.org/tor-spec/preliminaries.html and
+Links: docs/torspec/spec/tor-spec/preliminaries.md,
+docs/torspec/spec/tor-spec/routing-relay-cells.md (online https://spec.torproject.org/tor-spec/preliminaries.html and
 https://spec.torproject.org/tor-spec/routing-relay-cells.html)

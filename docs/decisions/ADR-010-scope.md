@@ -6,7 +6,8 @@ streams, RESOLVE, SOCKS5.
 Deferred (documented gaps with spec refs): link/circuit padding (incl.
 link 5), congestion control, guard persistence & vanguards, authenticated
 directory transport (HTTPS/diffs), onion services, ExtORPort, control
-port, HTTP CONNECT front-end. Each deferral is a tracked item in the
-roadmap of doc-mvp/12-execution-roadmap.md.
+port, HTTP CONNECT front-end. Each deferral is a tracked item in
+docs/COMPLIANCE.md section 4 (and, historically, in the archived
+development journal under docs/decisions/archive/).
 Security note: no guard state means every process run samples fresh
 guards — fine for a client PoC, NOT recommended for production use.

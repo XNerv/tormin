@@ -8,7 +8,7 @@ list of TYPE|LENGTH|VALUE|TTL answers; CONNECTED carries ADDR(4)|TTL(4) or
 nothing at all.
 Decision: implement exactly these layouts in builder and parser, with
 byte-level scenario tests per field.
-Links: torspec/spec/tor-spec/opening-streams.md,
-torspec/spec/tor-spec/remote-hostname-lookup.md,
-torspec/spec/tor-spec/closing-streams.md (docs-relative; online at
+Links: docs/torspec/spec/tor-spec/opening-streams.md,
+docs/torspec/spec/tor-spec/remote-hostname-lookup.md,
+docs/torspec/spec/tor-spec/closing-streams.md (online at
 https://spec.torproject.org/tor-spec/opening-streams.html etc.)

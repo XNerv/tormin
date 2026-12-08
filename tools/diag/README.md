@@ -18,5 +18,6 @@ Recipes that previously lived as environment switches inside the library
 4. **Directory rate limits**: bootstrap caches under %TEMP%\tormin-cache;
    delete "consensus.txt" to force refetch; keep >= 10 min between live
    scenarios to respect authority throttling.
-5. The mocknet mesh (tests/mocknet) is the reference for relay-side
-   behavior differences: keep the mock strict-to-spec, never mirror bugs.
+5. The mocknet mesh (tests/support/mocknet_*.c) is the reference for
+   relay-side behavior differences: keep the mock strict-to-spec, never
+   mirror bugs.

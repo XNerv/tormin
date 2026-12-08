@@ -6,5 +6,4 @@ that trusts the first answer may never reach quorum on the consensus it
 fetches from elsewhere.
 Decision: fetch /tor/keys/all across authorities sequentially and merge by
 fingerprint until a quorum set is present; cache merged state.
-Links: torspec/spec/dir-spec/general-use-http-urls.md (docs-relative; online
-https://spec.torproject.org/dir-spec/general-use-http-urls.html#tor-keys)
+Links: docs/torspec/spec/dir-spec/general-use-http-urls.md (online https://spec.torproject.org/dir-spec/general-use-http-urls.html#tor-keys)

@@ -1,8 +1,8 @@
 # DESIGN — specification <-> implementation map (summary)
 
-The authoritative per-requirement status lives in the analysis pack
-(doc-mvp/04-spec-compliance.md); this page orients a newcomer. Canonical
-spec: https://spec.torproject.org/ (repo mirror: spec/).
+The authoritative per-requirement status lives in docs/spec-map.md and the
+ADRs under docs/decisions/; this page orients a newcomer. Canonical
+spec: https://spec.torproject.org/ (repository mirror: docs/torspec/spec/).
 
 ## Modules and what they cover
 
@@ -37,7 +37,7 @@ circuit:   TCP -> TLS1.2/1.3 -> VERSIONS -> CERTS (chain vs consensus ed id)
 stream:    BEGIN("addr:port NUL") -> CONNECTED -> DATA (windows + SENDME v1) -> END
 ```
 
-## Design decisions (see docs/decisions/ ADR-001..010)
+## Design decisions (see docs/decisions/ ADR-001..016)
 1. One channel to the guard; every later hop reached via EXTEND2 (never a
    direct CREATE2 to non-guards).
 2. Synchronous, single-threaded data path with poll-driven pumps; directory
