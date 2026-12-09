@@ -1,6 +1,6 @@
 # ADR-003 — ntor-v3 is the client handshake under consensus method >= 37
 
-Status: accepted.
+Date: 2026-11-17. Status: accepted.
 Context: microdescriptors no longer carry id rsa1024; ntor (v2) HDATA
 requires NODEID = SHA1(DER(KP_relayid_rsa)), unavailable to the client for
 md-only relays. ntor-v3 binds ID = KP_relayid_ed from the microdescriptor.

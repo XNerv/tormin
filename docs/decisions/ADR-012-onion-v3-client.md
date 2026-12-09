@@ -44,3 +44,10 @@ HS-DESC-ENCRYPTION-KEYS), and the hs-ntor introduction/rendezvous handshake.
 - Later phases (introduction with ed25519 AUTH for restricted discovery,
   layer-2 pad discards, BEGIN_DIR on reused circuits) are recorded as
   extensions, not as open items.
+
+Links: docs/torspec/spec/rend-spec/introduction-protocol.md,
+docs/torspec/spec/rend-spec/rendezvous-protocol.md,
+docs/torspec/spec/rend-spec/hsdesc-encrypt.md,
+docs/torspec/spec/rend-spec/keyblinding-scheme.md,
+docs/torspec/spec/rend-spec/overview.md,
+docs/torspec/spec/tor-spec/opening-streams.md.

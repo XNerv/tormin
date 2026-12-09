@@ -1,6 +1,6 @@
 # ADR-006 — EXTEND2 carries [00]+[02]+[03]; the [02] digest is the r-line identity
 
-Status: accepted.
+Date: 2026-11-17. Status: accepted.
 Context: extending relays reject an EXTEND2 whose legacy (RSA) identity is
 all-zero, and bind the digest to the consensus r-line. The ed25519 [03]
 specifier must equal the microdescriptor id line of the same relay.

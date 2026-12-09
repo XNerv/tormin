@@ -1,6 +1,6 @@
 # ADR-011 — Exit policy: summary guesses client-side, relay enforces
 
-Status: accepted.
+Date: 2026-11-18. Status: accepted.
 
 Context: microdescriptors carry only a port SUMMARY ("p accept|reject
 PortList", at most once, "to most addresses"), while exact ordered
@@ -22,4 +22,5 @@ Decision:
 
 Links: docs/torspec/spec/dir-spec/computing-microdescriptors.md (#item:p,
 #item:p:public-ipv4), docs/torspec/spec/dir-spec/server-descriptor-format.md
-(#item:accept), docs/torspec/spec/tor-spec/closing-streams.md (reason 2).
+(#item:accept), docs/torspec/spec/tor-spec/closing-streams.md (reason 4,
+REASON_EXITPOLICY).

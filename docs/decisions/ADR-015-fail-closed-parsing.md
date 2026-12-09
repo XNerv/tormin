@@ -1,6 +1,6 @@
 # ADR-015 — Document parsing fails closed; junk never becomes a guessed value
 
-Status: accepted.
+Date: 2026-11-19. Status: accepted.
 Context: the audit found three families of the same mistake. atoi() answered
 network text (Content-Length in the directory HTTP head and the onion-service
 fetch, consensus-method, CIDR bits in policy lines) — atoi cannot report
@@ -12,7 +12,8 @@ permissive under memory pressure. Every case is fail-open on hostile input —
 the exact opposite of what a client consuming unauthenticated directory HTTP
 must do.
 Decision: all text-to-number conversions in the core go through
-`tm_parse_num(s, len, lo, hi, out)` in `common/util.c`: slice-bounded, digits
+`tm_parse_num(s, len, lo, hi, out)` in
+`sources/tormin/protocol/common/util.c`: slice-bounded, digits
 only (sign and trailing garbage rejected), overflow fails closed, and the
 value must lie in the protocol-declared range (new proto.h ceilings such as
 DIR_BODY_MAX). A malformed status line, Content-Length, consensus-method or
@@ -26,6 +27,6 @@ instead of a short read, an over-long read or a wrong route; the behavior is
 testable (test_util t_num vectors, test_policy "/abc" case) and the gate
 `cert-err34-c` + audit script keep atoi out of the core permanently. The cost
 is a few more "try next authority" rounds against broken mirrors.
-Links: common/util.c (tm_parse_num), docs/CODING_STYLE.md, ADR-014,
+Links: sources/tormin/protocol/common/util.c (tm_parse_num), docs/CODING_STYLE.md, ADR-014,
 docs/torspec/spec/dir-spec/standards-compliance.md (HTTP head fields),
 docs/torspec/spec/dir-spec/computing-microdescriptors.md#item:p.

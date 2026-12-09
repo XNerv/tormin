@@ -1,6 +1,6 @@
 # ADR-005 — /tor/keys/all answers partial views; fetch must union authorities
 
-Status: accepted.
+Date: 2026-11-17. Status: accepted.
 Context: a single authority serves only the key-certs it knows; a client
 that trusts the first answer may never reach quorum on the consensus it
 fetches from elsewhere.

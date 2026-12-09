@@ -1,6 +1,6 @@
 # ADR-001 — NETINFO other_addr must carry the peer address
 
-Status: accepted (2026-11).
+Date: 2026-11-17. Status: accepted.
 Context: relays silently discard channels whose NETINFO cell leaves
 other_addr zeroed: real-world symptom was an established TCP+TLS handshake
 with total silence afterwards. Reference: docs/torspec/spec/tor-spec/negotiating-channels.md (NETINFO cells).

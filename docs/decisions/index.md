@@ -1,6 +1,6 @@
 # Decision records
 
-These ADRs record protocol corner cases where the written specification is subtle or the field evidence was decisive. Code comments cite these files instead of restating history.
+These ADRs record protocol corner cases where the written specification is subtle or the field evidence was decisive, plus a few repository-wide engineering decisions (ADR-013..016). Code comments cite these files instead of restating history; the shared format is in [README.md](README.md).
 
 - [ADR-001 — NETINFO other_addr must carry the peer address](ADR-001-netinfo-other-addr.md)
 - [ADR-002 — Exit policy comes from microdescriptors in md-flavored consensus](ADR-002-microdesc-policy.md)

@@ -1,6 +1,6 @@
 # ADR-016 — Vendored torspec: the full clone is kept verbatim
 
-Status: accepted.
+Date: 2026-12-08. Status: accepted.
 Context: docs/torspec/ is a read-only clone of the torspec repository
 (provenance in docs/spec-map.md). It carries not only the spec books
 (spec/, the only path cited by code and ADRs) but also proposals/,

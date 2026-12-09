@@ -1,6 +1,6 @@
 # ADR-013 — Backend interfaces are public; the product implements none
 
-Status: accepted.
+Date: 2026-11-19. Status: accepted.
 Context: tormin grew with winsock calls scattered through the directory and
 rendezvous code, `QueryPerformanceCounter` in util, `fopen` in the cache, and
 OpenSSL EVP/BIGNUM/SSL in the crypto, TLS and keyblinding paths. That layout
@@ -15,8 +15,11 @@ with fixed-size byte buffers (no external type ever crosses the boundary).
 `sources/tormin/protocol/` is pure C99: it includes the public header for the
 interface types and calls only through `tm_if` (the registered bundle, set
 once via `tormin_set_interfaces()` before `tormin_new()`); a CI gate forbids
-`<winsock2.h>`, `<windows.h>`, `<openssl/...>`, `fopen` and OS clocks inside
-it. Reference implementations live one-file-per-interface under
+`<winsock2.h>`, `<windows.h>` and `<openssl/...>` includes inside it, and no
+file is ever opened or OS clock read directly there - disk and clock work
+crosses the store/clock interfaces (`fopen` appears in no protocol file; C99
+`time()`/`clock()` are the documented pre-registration fallback in
+common/util.c only). Reference implementations live one-file-per-interface under
 `sources/tormin-cli/backends/<interface>/<family>.c` and are aggregated in
 `tormin_interfaces_reference`; the CLI links them, embedders may substitute.
 The link edges tell the dependency story: `tormin.lib` carries no OpenSSL or

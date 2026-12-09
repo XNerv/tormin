@@ -1,6 +1,6 @@
 # ADR-009 — BEGIN/RESOLVE/RESOLVED/CONNECTED use current v3 wire formats
 
-Status: accepted.
+Date: 2026-11-17. Status: accepted.
 Context: the current spec replaced the legacy length-prefixed BEGIN layout:
 BEGIN body is the NUL-terminated string "addr:port" (+optional FLAGS);
 RESOLVE is a NUL-terminated hostname on a nonzero StreamID; RESOLVED is a
