@@ -54,6 +54,9 @@ Documented deviations (stricter or looser than the letter of the standard):
 | F8 | exit-policy bogon table held mislabeled 192.2.0.0 and 198.18.0.0/24 instead of TEST-NET-1/2 | item:p:public-ipv4 (RFC5737) | FIXED: 192.0.2.0/24 + 198.51.100.0/24; probes in test_policy |
 | F9 | exit eligibility skipped the port check when the md carried no p-line (saw_any short-circuit = fail-open); --build-only (want_port 0) starved selection | ADR-011 "eligible ONLY if the summary lists P"; ADR-015 fail-closed spirit | FIXED: unconditional engine check; inert with no wanted port; ADR-011 learn-path scenario added to it_mocknet (live verified) |
 | F10 | four protocol sites read time(NULL) directly, bypassing the registered clock interface | ADR-013 (OS-free core; deterministic testability) | FIXED: tm_now_sec() seam in bootstrap.c/cert.c/channel.c; _mkgmtime/timegm ifdef replaced by pure-C99 tm_timegm |
+| F11 | CLI --fetch/--resolve left rc=1 on the success path (exit 1 even with a printed page) | product bug (RUNNING-PROOF open issue) | FIXED 2026-12-09: rc=0 on success; live-verified (checkip page printed, exit 0) |
+| F12 | tormin_http_get scanned only LF LF for the header/body cut - whole CRLF-terminated HTTP responses were dropped | HTTP is CRLF-terminated (dir-spec/standards-compliance.md; RFC 9112 2.2) | FIXED 2026-12-09: CRLF CRLF with LF LF tolerance in facade and CLI onion path; live-verified |
+| F13 | onion services only reachable through the library API, not the CLI | product surface gap (ADR-012 machinery existed) | CLOSED 2026-12-09: --fetch http://<name>.onion/ drives tormin_onion_open/connect end to end (public API only, CODING_STYLE rule 11) |
 | —  | strcpy in src/main.c (found only in the pre-restructure snapshot) | CERT STR31-C | FALSE POSITIVE here: banned by the ci.ps1 gate; verified absent |
 
 ## 3. Gate registry

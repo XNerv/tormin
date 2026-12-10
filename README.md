@@ -46,12 +46,13 @@ mixed-ABI binaries that crash with CRT heap-corruption reports.
 ## Use
 
     build\tormin-cli.exe --socks 127.0.0.1:9150          :: serve SOCKS5 (curl -x, apps)
-    build\tormin-cli.exe --fetch http://example.com/     :: one-shot GET through Tor
-    build\tormin-cli.exe --resolve example.com           :: resolve via the exit
+    build\tormin-cli.exe --fetch http://example.com/    :: one-shot GET through Tor
+    build\tormin-cli.exe --fetch http://<name>.onion/   :: same, via the v3 onion client (ADR-012)
+    build\tormin-cli.exe --resolve example.com          :: resolve via the exit
     build\tormin-cli.exe --build-only                    :: circuit only, then wait
     Flags: --timeout MS, --trace cells|wire, -q, -v
-    (*.onion addresses are reached through the tormin_onion_* API, not yet the
-     CLI's --fetch/--resolve: see the API section and proof shot 4.)
+    (*.onion hosts in --fetch go through the tormin_onion_* machinery; the
+     API below is the same surface the CLI drives.)
 
 ## Layout
 

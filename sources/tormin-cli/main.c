@@ -27,6 +27,59 @@ cli_num (const char * s, long max, long * out)
     return 0;
 }
 
+/* split http://host[:port][/path]; port defaults to 80, empty path -> "/".
+ * Returns 0 on ok. (ADR-013: the CLI parses its own arguments; the public
+ * surface is the stream/onion calls below.) */
+static int
+url_split (const char * url, char * host, size_t hcap, uint16_t * port,
+           char * path, size_t pcap)
+{
+    if (strncmp(url, "http://", 7))
+        return -1;
+    const char * p   = url + 7;
+    const char * sl  = strchr(p, '/');
+    const char * end = sl ? sl : p + strlen(p);
+    const char * col = (const char *) memchr(p, ':', (size_t) (end - p));
+    size_t       hl  = (size_t) (col ? (size_t) (col - p) : (size_t) (end - p));
+    if (hl == 0 || hl >= hcap)
+        return -1;
+    memcpy(host, p, hl);
+    host[hl] = 0;
+    *port    = 80;
+    if (col)
+    {
+        long pv;
+        if (cli_num(col + 1, 65535, &pv) || pv == 0)
+            return -1;
+        *port = (uint16_t) pv;
+    }
+    snprintf(path, pcap, "%s", sl ? sl : "/");
+    return 0;
+}
+
+/* drop the HTTP header block: terminated CRLF CRLF, bare LF LF tolerated
+ * (docs/torspec/spec/dir-spec/standards-compliance.md; same rule the facade
+ * applies to clearnet GETs) */
+static void
+strip_headers (char * buf, size_t * len)
+{
+    for (size_t k = 0; k + 1 < *len; k++)
+    {
+        size_t cut = 0;
+        if (buf[k] == '\n' && buf[k + 1] == '\n')
+            cut = k + 2;
+        else if (buf[k] == '\r' && k + 3 < *len && buf[k + 1] == '\n' &&
+                 buf[k + 2] == '\r' && buf[k + 3] == '\n')
+            cut = k + 4;
+        if (cut)
+        {
+            memmove(buf, buf + cut, *len - cut);
+            *len -= cut;
+            return;
+        }
+    }
+}
+
 static void
 usage (void)
 {
@@ -34,6 +87,8 @@ usage (void)
             "usage: tormin [options]\n"
             "  --socks IP:PORT   serve SOCKS5 (default 127.0.0.1:9150)\n"
             "  --fetch URL       GET http://host[:port][/path] via Tor, print\n"
+            "                    the page; an http://<name>.onion[/path] URL\n"
+            "                    is fetched through the v3 onion client\n"
             "  --resolve HOST    print IPv4 resolved by the exit via Tor\n"
             "  --build-only      bootstrap + circuit, then stay alive\n"
             "  --timeout MS      global timeout (ms, default 120000)\n"
@@ -121,17 +176,91 @@ main (int argc, char ** argv)
         }
         if (fetch_url)
         {
-            char body[16384];
-            int  status = 0;
-            if (tormin_http_get(t, fetch_url, body, (int) sizeof body, &status,
-                                timeout))
+            char     host[256], path[1024];
+            uint16_t port = 80;
+            char     body[65536];
+            int      status = 0;
+            if (url_split(fetch_url, host, sizeof host, &port, path,
+                          sizeof path))
             {
-                fprintf(stderr, "fetch failed (status %d): %s\n", status,
-                        tormin_last_error(t) ? tormin_last_error(t) : "?");
+                fprintf(stderr, "malformed --fetch URL (http://host[/path])\n");
+                rc = 2;
                 break;
             }
-            fputs(body, stdout);
-            fflush(stdout);
+            size_t hlen  = strlen(host);
+            int    onion = hlen > 6 && !strcmp(host + hlen - 6, ".onion");
+            if (onion)
+            {
+                /* v3 onion service end to end (ADR-012; the tor-spec book
+                 * for circuits/streams, rend-spec for the introduction and
+                 * rendezvous handshakes): blinded HSDir fetch, hs-ntor,
+                 * then the same stream API as clearnet. */
+                tormin_onion * o = tormin_onion_open(t, host, timeout);
+                if (!o)
+                {
+                    fprintf(stderr, "onion open failed: %s\n",
+                            tormin_last_error(t) ? tormin_last_error(t) : "?");
+                    break;
+                }
+                tormin_stream * s = tormin_onion_connect(o, port, timeout);
+                if (!s)
+                {
+                    fprintf(stderr, "onion connect failed: %s\n",
+                            tormin_last_error(t) ? tormin_last_error(t) : "?");
+                    tormin_onion_close(o);
+                    break;
+                }
+                char req[1500];
+                int  rl  = snprintf(req, sizeof req,
+                                    "GET %s HTTP/1.0\r\nHost: %s\r\n"
+                                      "User-Agent: tormin\r\n"
+                                      "Connection: close\r\n\r\n",
+                                    path, host);
+                int  err = rl < 0 || rl >= (int) sizeof req;
+                int  n   = 0;
+                if (!err && tormin_stream_write(s, req, rl, &n, timeout))
+                    err = 1;
+                size_t total = 0;
+                while (!err && total < sizeof body - 1)
+                {
+                    int got = 0;
+                    if (tormin_stream_read(s, body + total,
+                                           (int) (sizeof body - 1 - total),
+                                           &got, timeout))
+                        break; /* read error: print what arrived */
+                    if (got <= 0)
+                        break; /* EOF */
+                    total += (size_t) got;
+                }
+                body[total] = 0;
+                if (err)
+                    fprintf(stderr, "onion fetch failed: %s\n",
+                            tormin_last_error(t) ? tormin_last_error(t)
+                                                 : "stream write");
+                else
+                {
+                    strip_headers(body, &total);
+                    fwrite(body, 1, total, stdout);
+                    fflush(stdout);
+                    rc = 0;
+                }
+                tormin_stream_close(s);
+                tormin_onion_close(o);
+            }
+            else
+            {
+                if (tormin_http_get(t, fetch_url, body, (int) sizeof body,
+                                    &status, timeout))
+                {
+                    fprintf(stderr, "fetch failed (status %d): %s\n", status,
+                            tormin_last_error(t) ? tormin_last_error(t) : "?");
+                    break;
+                }
+                fputs(body, stdout);
+                fflush(stdout);
+                rc = 0; /* the fetch/resolve success paths must report 0
+                         * (audit fix 1a: rc stayed 1 even on a good page) */
+            }
         }
         else if (resolve_host)
         {
@@ -143,6 +272,7 @@ main (int argc, char ** argv)
                 break;
             }
             printf("%s\n", ip);
+            rc = 0; /* resolve success reports 0 (audit fix 1a) */
         }
         else if (build_only)
         {

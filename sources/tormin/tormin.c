@@ -348,14 +348,20 @@ tormin_http_get (tormin * t, const char * url, char * buf, int buf_cap,
     }
     tormin_stream_close(s);
     buf[total] = 0;
-    int head   = 0;
     int st     = 0;
-    while (head + 1 < total && !(buf[head] == '\n' && buf[head + 1] == '\n'))
+    /* HTTP lines end CRLF (docs/torspec/spec/dir-spec/standards-compliance.md:
+     * requests/replies use CRLF terminators; RFC 9112 2.2): the header block
+     * ends at the first CR LF CR LF. A bare LF LF terminator is tolerated
+     * too (some servers/echoes send LF-only); whichever comes first wins.
+     * Scanning for only "\n\n" here silently dropped whole CRLF responses. */
+    int body = -1;
+    for (int k = 0; body < 0 && k + 1 < total; k++)
     {
-        if (head + 1 < total && buf[head] == '\r' && buf[head + 1] == '\n')
-            head += 2;
-        else
-            head++;
+        if (buf[k] == '\n' && buf[k + 1] == '\n')
+            body = k + 2; /* LF LF */
+        else if (buf[k] == '\r' && buf[k + 1] == '\n' && k + 3 < total &&
+                 buf[k + 2] == '\r' && buf[k + 3] == '\n')
+            body = k + 4; /* CRLF CRLF */
     }
     if (strncmp(buf, "HTTP/1.", 7) == 0)
     {
@@ -366,18 +372,19 @@ tormin_http_get (tormin * t, const char * url, char * buf, int buf_cap,
     }
     if (status)
         *status = st;
-    int body = (head < total && buf[head] == '\n') ? head + 2 : head;
     if (body > 0 && body < total)
     {
         memmove(buf, buf + body, (size_t) (total - body));
         total -= body;
         buf[total] = 0;
     }
-    else if (body >= total)
+    else if (body >= total && body >= 0)
     {
-        total  = 0;
+        total  = 0; /* the response was headers only */
         buf[0] = 0;
     }
+    /* body < 0: no delimiter seen - keep the buffer as-is (statusless/raw
+     * responses); the status rule below still decides success */
     if (st < 200 || st >= 300)
         fail(t, "non-2xx HTTP status");
     return (st >= 200 && st < 300) ? 0 : -1;

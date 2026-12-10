@@ -55,11 +55,15 @@ rendezvous stream - delimited by the test itself. PASSED: 14 checks, exit 0.
 
 ## Open issues recorded here rather than papered over
 
-* The CLI `--fetch` runs the whole pipeline (circuit, stream, body arrives
-  internally) but does not print the body, exiting 1 - the window in shot 2
-  is that run. The identical fetch path passes inside `lt_live`/`lt_onion`
-  (shots 3 and 4, exit 0).
-* FIXED 2026-12-09 (audit item B4/F9): `tormin-cli --build-only`
+* FIXED 2026-12-09 (audit items 1a/1b): `--fetch` (i) never cleared its
+  exit code - the success path printed the page but left `rc = 1` - and
+  (ii) the facade's header/body split scanned only for LF LF, so a normal
+  CRLF-CRLF-terminated response had its whole body dropped (the page did
+  arrive on the stream; it was erased at parse). Both fixed: `--fetch`
+  now prints the body and exits 0 (live checkip: page printed, exit 0),
+  and the CLI additionally reaches `.onion` URLs through the v3 onion
+  client (`--fetch http://<name>.onion/`, ADR-012 machinery).
+* `tormin-cli --build-only` FIXED 2026-12-09 (audit item B4/F9): it
   (want_port 0) starved path selection ("no valid md") - the exit filter
   asked the microdescriptor port summary about port 0. The filter is inert
   when no port is wanted; verified live (guard/middle/exit all picked,
@@ -67,7 +71,8 @@ rendezvous stream - delimited by the test itself. PASSED: 14 checks, exit 0.
   let an md without a p-line pose as an exit (COMPLIANCE F9).
 * Follow-ups are tracked by the code and these documents, not by these
   images: rerun `tools/diag/proof_capture.ps1` + `proof_annotate.ps1` after
-  a build to regenerate the pack from a fresh run.
+  a build to regenerate the pack from a fresh run (the captures above
+  predate the 2026-12-09 fetch fixes; shot 2's window would now exit 0).
 
 Standards in force: BARR-C:2018 + CERT C spine (see `docs/COMPLIANCE.md`
 and the CI gate); layout and interfaces per ADR-013; the onion protocol
