@@ -59,9 +59,12 @@ rendezvous stream - delimited by the test itself. PASSED: 14 checks, exit 0.
   internally) but does not print the body, exiting 1 - the window in shot 2
   is that run. The identical fetch path passes inside `lt_live`/`lt_onion`
   (shots 3 and 4, exit 0).
-* `tormin-cli --build-only` (want_port 0) starves path selection ("no valid
-  md") on current directory data. Found while preparing these captures;
-  circuits for streams (port 80) build fine everywhere else.
+* FIXED 2026-12-09 (audit item B4/F9): `tormin-cli --build-only`
+  (want_port 0) starved path selection ("no valid md") - the exit filter
+  asked the microdescriptor port summary about port 0. The filter is inert
+  when no port is wanted; verified live (guard/middle/exit all picked,
+  "circuit ready"). The same pass closed the fail-open short-circuit that
+  let an md without a p-line pose as an exit (COMPLIANCE F9).
 * Follow-ups are tracked by the code and these documents, not by these
   images: rerun `tools/diag/proof_capture.ps1` + `proof_annotate.ps1` after
   a build to regenerate the pack from a fresh run.

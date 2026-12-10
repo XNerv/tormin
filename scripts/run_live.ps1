@@ -14,7 +14,11 @@ if (-not (Test-Path $exe)) {
 }
 $env:PATH = (Join-Path $root 'third_party\bin') + ';' + $env:PATH
 Push-Location $build
+# native stderr narration is expected; keep it from becoming a terminating
+# error record under EAP=Stop (PS 5.1)
+$ErrorActionPreference = 'Continue'
 if ($DebugTrace) { & $exe '-v' } else { & $exe }
 $code = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
 Pop-Location
 exit $code

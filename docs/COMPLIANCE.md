@@ -49,6 +49,11 @@ Documented deviations (stricter or looser than the letter of the standard):
 | F3 | OOM during consensus/microdesc policy-line append skipped the line (fail-open) — consensus.c, microdesc.c | CERT ERR33-C / CWE-754 | FIXED: parse aborts the document (ADR-015) |
 | F4 | no compiler flags at all (default /W3, no /analyze, no /WX) — scripts/build.cmd | hardening gap / CWE-1189 | FIXED: TORMIN_HARDEN lane (CMakeLists) + scripts/build_audit.cmd + /guard:cf /CETCOMPAT |
 | F5 | atoi() on URL port + HTTP status in the public facade; argv knobs in the CLI | CERT INT32-C | FIXED: tm_parse_num / cli_num with fail-closed bounds |
+| F6 | NETINFO other_addr octets emitted reversed on the client path (channel.c shift-wrote an in_addr-style value) | ADR-001 / negotiating-channels.md#NETINFO-cells (SHOULD: actual peer address) | FIXED 2026-12-09: pure tm_netinfo_body() builder, textual wire order; byte-exact regression test in test_channel (the guard ADR-001 promised) |
+| F7 | consensus/keys quorum was ceil(n/2) = exactly HALF of the authorities | dir-spec/computing-consensus.md:7 ("majority = more than half"), ADR-005/010 trust bar | FIXED: n/2 + 1 gates in bootstrap.c/authcerts.c; signature gate ok*2 > known |
+| F8 | exit-policy bogon table held mislabeled 192.2.0.0 and 198.18.0.0/24 instead of TEST-NET-1/2 | item:p:public-ipv4 (RFC5737) | FIXED: 192.0.2.0/24 + 198.51.100.0/24; probes in test_policy |
+| F9 | exit eligibility skipped the port check when the md carried no p-line (saw_any short-circuit = fail-open); --build-only (want_port 0) starved selection | ADR-011 "eligible ONLY if the summary lists P"; ADR-015 fail-closed spirit | FIXED: unconditional engine check; inert with no wanted port; ADR-011 learn-path scenario added to it_mocknet (live verified) |
+| F10 | four protocol sites read time(NULL) directly, bypassing the registered clock interface | ADR-013 (OS-free core; deterministic testability) | FIXED: tm_now_sec() seam in bootstrap.c/cert.c/channel.c; _mkgmtime/timegm ifdef replaced by pure-C99 tm_timegm |
 | —  | strcpy in src/main.c (found only in the pre-restructure snapshot) | CERT STR31-C | FALSE POSITIVE here: banned by the ci.ps1 gate; verified absent |
 
 ## 3. Gate registry
@@ -57,8 +62,7 @@ Documented deviations (stricter or looser than the letter of the standard):
 |---|---|---|
 | goto / banned APIs / magic literals / ADR-013 leak / format / api_proof | scripts/ci.ps1 | yes (except magic literals: report-only) |
 | raw malloc/realloc/calloc outside whitelist, atoi/strtod in core, self-assign realloc, BARR lexical gates (3.5/3.6/4.1/5.2/1.7/8.5); high/medium block, notes feed this matrix | .agents/skills/c-security-audit/scripts/audit.sh | yes (called from ci.ps1) |
-| clang-tidy | .clang-tidy is shipped as configuration only: NO runner invokes clang-tidy (verified 2026-12-09); the security greps it was supposed to provide live in audit.sh check 1 instead | no |
-| /W4 /permissive- /sdl /WX /guard:cf + CET | CMake TORMIN_HARDEN=ON | yes, in build_audit.cmd only |
+| clang-tidy | .clang-tidy is shipped as configuration only: NO runner invokes clang-tidy (verified 2026-12-09); the security greps it was supposed to provide live in audit.sh check 1 instead | no || /W4 /permissive- /sdl /WX /guard:cf + CET | CMake TORMIN_HARDEN=ON | yes, in build_audit.cmd only |
 | GitHub Actions (ubuntu-24.04): same blocking policy as local CI - audit.sh pre-pass + clang-format drift gate (the kit check.sh is reference-only, its fail-on-note policy contradicts this matrix) | .github/workflows/barr-c-2018.yml | yes |
 
 ## 4. Open items (planned, not yet enforced)
