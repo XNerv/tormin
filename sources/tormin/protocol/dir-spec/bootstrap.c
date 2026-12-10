@@ -32,7 +32,8 @@ tm_boot_init (tm_bootstrap * b)
             }
             tm_buf_free(&doc);
         }
-        int need = (tm_n_authorities + 1) / 2;
+        /* majority = MORE than half (computing-consensus.md:7) */
+        int need = tm_n_authorities / 2 + 1;
         if (b->keys.n >= need)
             return 0;
     }
@@ -152,7 +153,7 @@ tm_boot_load_consensus (tm_bootstrap * b, int timeout_ms, int * sigs_ok)
             b->doc_len = doc.len;
             if (tm_consensus_parse(&b->cons, b->doc, b->doc_len) == 0)
             {
-                int64_t now = time(NULL);
+                int64_t now = tm_now_sec(); /* clock interface (ADR-013) */
                 if (now >= b->cons.valid_after && now < b->cons.valid_until)
                     from_cache = 1;
             }
@@ -185,7 +186,7 @@ tm_boot_load_consensus (tm_bootstrap * b, int timeout_ms, int * sigs_ok)
             b->doc_len = doc.len;
             if (tm_consensus_parse(&b->cons, b->doc, b->doc_len))
                 return -1;
-            int64_t now = time(NULL);
+            int64_t now = tm_now_sec(); /* clock interface (ADR-013) */
             if (now < b->cons.valid_after || now >= b->cons.valid_until)
             {
                 tm_log(TM_LOG_W, "consensus outside its validity window");
@@ -201,7 +202,8 @@ tm_boot_load_consensus (tm_bootstrap * b, int timeout_ms, int * sigs_ok)
         int known = b->keys.n < tm_n_authorities ? b->keys.n : tm_n_authorities;
         if (!known)
             known = 1;
-        if (ok < (known + 1) / 2)
+        if (ok * 2 <= known) /* majority = more than half
+                              * (computing-consensus.md:7, netdoc.md) */
         {
             tm_consensus_free(&b->cons);
             return -1;

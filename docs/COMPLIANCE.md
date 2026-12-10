@@ -15,7 +15,7 @@ lives in `scripts/build_audit.cmd`.
 
 | Layer | Adopted | Mechanism that enforces it |
 |---|---|---|
-| CERT C (security spine) | MEM*, STR*, INT* (esp. INT32-C/INT36-C), ERR33-C, FIO47-C, MSC* at the network boundary | tm_parse_num (ADR-015), clang-tidy advisory (cert-err34-c), audit script detections |
+| CERT C (security spine) | MEM*, STR*, INT* (esp. INT32-C/INT36-C), ERR33-C, FIO47-C, MSC* at the network boundary | tm_parse_num (ADR-015), audit.sh check 1 (atoi/atol/atof/strtod, blocking) |
 | BARR-C:2018 (style/correctness spine) | adopted in full at the repo root 2026-11-21 (kit `.clang-format`/`.clang-tidy`/`.editorconfig`, `WarningsAsErrors: '*'`); lexical gates (3.5/3.6/4.1/5.2/1.7/8.5 families) deterministic in `scripts/audit.sh` with comment/literal stripping better than upstream check.sh (plus a raw-byte CR detector for the Windows CRLF blind spot) | root configs (format + naming, hard), `.agents/skills/c-security-audit/scripts/audit.sh` blocks 6–8, `.clang-tidy.housestyle` on the advisory audit lane |
 | MISRA C | NOT adopted (paywalled); the historical MISRA subset items live on as BARR-C/HARDEN/CONTROLLED-ALLOC ids in the profile | — |
 | Power of 10 subset | bounded loops, no recursion, static/dynamic asserts at parse boundaries, coverage of parsers | CODING_STYLE + CI greps; fuzz/coverage lane planned (section 4) |
@@ -57,7 +57,7 @@ Documented deviations (stricter or looser than the letter of the standard):
 |---|---|---|
 | goto / banned APIs / magic literals / ADR-013 leak / format / api_proof | scripts/ci.ps1 | yes (except magic literals: report-only) |
 | raw malloc/realloc/calloc outside whitelist, atoi/strtod in core, self-assign realloc, BARR lexical gates (3.5/3.6/4.1/5.2/1.7/8.5); high/medium block, notes feed this matrix | .agents/skills/c-security-audit/scripts/audit.sh | yes (called from ci.ps1) |
-| clang-tidy (bugprone, clang-analyzer, cert-err34-c) | .clang-tidy, audit lane | no (advisory) |
+| clang-tidy | .clang-tidy is shipped as configuration only: NO runner invokes clang-tidy (verified 2026-12-09); the security greps it was supposed to provide live in audit.sh check 1 instead | no |
 | /W4 /permissive- /sdl /WX /guard:cf + CET | CMake TORMIN_HARDEN=ON | yes, in build_audit.cmd only |
 | GitHub Actions (ubuntu-24.04): same blocking policy as local CI - audit.sh pre-pass + clang-format drift gate (the kit check.sh is reference-only, its fail-on-note policy contradicts this matrix) | .github/workflows/barr-c-2018.yml | yes |
 

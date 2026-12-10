@@ -240,7 +240,8 @@ chain_validate (tm_cert_item * items, int cnt, const uint8_t * tls_der,
     /* docs/torspec/spec/cert-spec.md: expires_hours is hours since the epoch;
      * an expired certificate MUST NOT be accepted */
     {
-        uint32_t now_h = (uint32_t) (time(NULL) / TOR_SECONDS_PER_HOUR);
+        uint32_t now_h =
+            (uint32_t) (tm_now_sec() / TOR_SECONDS_PER_HOUR); /* ADR-013 seam */
         if (c4.expires_hours <= now_h || c5.expires_hours <= now_h)
             return -1;
     }

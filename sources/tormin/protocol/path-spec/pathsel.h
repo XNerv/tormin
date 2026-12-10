@@ -20,8 +20,11 @@ typedef struct
     tm_microdesc md;
 } tm_mdx;
 
-/* choose guard/middle/exit by flags, exit port policy,
-   present ntor keys, no relay or /16 reuse, weighted by bandwidth */
+/* choose guard/middle/exit by consensus FLAGS only (ADR-002: with the
+   microdesc flavor the port policy is not in the consensus - it is checked
+   against the microdescriptor at the builder stage, build.c; want_port is
+   carried for that downstream use, present ntor keys, no relay or /16 reuse,
+   weighted by bandwidth */
 int tm_path_pick (tm_consensus * cons, const tm_mdx * mds, int n_mds,
                   uint16_t want_port, tm_path * out);
 

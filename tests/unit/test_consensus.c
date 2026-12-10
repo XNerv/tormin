@@ -180,11 +180,61 @@ t_verify (void)
 }
 
 static void
+t_verify_tamper (void)
+{
+    /* ADR-004 negative guard (the missing one): a signature is RSA PKCS#1
+     * over the RAW digest of the document prefix ending at the
+     * "directory-signature" keyword (docs/torspec/spec/dir-spec/netdoc.md,
+     * signature objects; consensus-formats.md#item:directory-signature).
+     * One flipped byte inside the signed region must invalidate EVERY
+     * authority signature - a verifier that still counted one would be
+     * replaying edits over a quorum. */
+    SCENARIO("a one-byte edit inside the signed prefix fails all directory "
+             "signatures (ADR-004)");
+    size_t       clen = 0, klen = 0;
+    tm_consensus c;
+    tm_authkeys  a;
+    int          v    = 0;
+    char *       cons = NULL, *keys = NULL;
+    char *       q = NULL;
+
+    GIVEN("the captured consensus with one r-line nickname byte tampered")
+    {
+        cons = tm_load_file(tm_fixture_dir(), "consensus_live.txt", &clen);
+        keys = tm_load_file(tm_fixture_dir(), "keys_all.txt", &klen);
+        if (!cons || !keys)
+        {
+            printf("   (fixtures missing  - skipping)\n");
+            return;
+        }
+        q = strstr(cons, "\nr "); /* an r-line: inside the signed prefix */
+        T_CHECK(q != NULL);
+        q[4] ^= 0x01; /* stays a printable token: parse must still succeed */
+        T_CHECK(tm_consensus_parse(&c, cons, clen) == 0);
+        tm_authkeys_init(&a);
+        T_CHECK(tm_authkeys_parse(&a, keys, klen) == 0);
+    }
+
+    WHEN("the verifier counts signatures matching authority keys")
+    {
+        v = tm_consensus_verify(&c, &a);
+    }
+
+    THEN("not one signature counts") { T_EQINT(v, 0); }
+
+    tm_consensus_free(&c);
+    tm_authkeys_free(&a);
+    free(cons);
+    free(keys);
+}
+
+static void
 tm_tests_run (void)
 {
     t_parse();
     t_authkeys();
     t_verify();
+    t_verify_tamper();
 }
 
 T_MAIN()

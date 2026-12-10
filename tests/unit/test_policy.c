@@ -49,6 +49,17 @@ t_summaries (void)
             T_CHECK(!tm_policy_allow4(&p, ip("10", "0", "0", "5"), 80));
             T_CHECK(!tm_policy_allow4(&p, ip("127", "0", "0", "1"), 443));
             T_CHECK(!tm_policy_allow4(&p, ip("192", "168", "1", "1"), 8080));
+            /* the documentation spaces, RFC5737 TEST-NET-1/2/3: each one is
+             * private for this computation - a past table held 192.2.0.0 and
+             * 198.18.0.0 instead of TEST-NET-1/2 and silently treated the
+             * real documentation nets as public */
+            T_CHECK(!tm_policy_allow4(&p, ip("192", "0", "2", "123"), 80));
+            T_CHECK(!tm_policy_allow4(&p, ip("198", "51", "100", "7"), 80));
+            T_CHECK(!tm_policy_allow4(&p, ip("203", "0", "113", "9"), 443));
+            AND("192.2.0.0 is not special: it stays public")
+            {
+                T_CHECK(tm_policy_allow4(&p, ip("192", "2", "0", "1"), 80));
+            }
         }
     }
     tm_policy_free(&p);

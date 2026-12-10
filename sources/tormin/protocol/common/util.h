@@ -50,9 +50,14 @@ int tm_memeq (const void * a, const void * b, size_t n);
 /* first occurrence of needle in hay; NULL if absent */
 const void * tm_memmem (const void * hay, size_t hl, const char * needle,
                         size_t nl);
-int64_t      tm_now_ms (void);     /* wall clock ms (epoch) */
-int64_t      tm_mono_ms (void);    /* monotonic clock */
-void         tm_sleep_ms (int ms); /* yield wall time to the clock interface */
+int64_t      tm_now_ms (void);  /* wall clock ms (epoch) */
+int64_t      tm_now_sec (void); /* wall clock seconds (epoch): tm_now_ms/1000,
+                                 * same clock interface (ADR-013) */
+int64_t tm_mono_ms (void);      /* monotonic clock */
+/* struct tm (UTC fields) -> epoch seconds: the portable C99 stand-in for
+ * timegm/_mkgmtime, kept out of OS headers (ADR-013) */
+int64_t tm_timegm (const struct tm * t);
+void    tm_sleep_ms (int ms); /* yield wall time to the clock interface */
 /* printf-style log at a TM_LOG_* level */
 void tm_log (int level, const char * fmt, ...);
 #define TM_LOG_E 0

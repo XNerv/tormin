@@ -70,4 +70,16 @@ void tm_mocknet_relay_onion (tm_mocknet * m, int i, uint8_t out32[32]);
 /* the relay's signing key, for an "auth-key" certificate (KP_hs_ipt_sid) */
 void tm_mocknet_relay_signing (tm_mocknet * m, int i, uint8_t out32[32]);
 
+/* ---------- wire captures for byte-exact asserts (ADR-009/ADR-011) ------- */
+
+/* copy the last BEGIN body the mesh received; returns its true length
+ * (0 = none seen). tests/unit aside, this is the ADR-009 per-field guard. */
+size_t tm_mocknet_last_begin (tm_mocknet * m, uint8_t * out, size_t cap);
+/* copy the last END body the mesh received (a single reason byte per
+ * closing-streams.md); returns its true length (0 = none seen). */
+size_t tm_mocknet_last_end (tm_mocknet * m, uint8_t * out, size_t cap);
+/* how many streams the mock exits answered REASON_EXITPOLICY: proves the
+ * ADR-011 guess-then-learn round trip happened on the wire, offline. */
+int tm_mocknet_exit_denies (tm_mocknet * m);
+
 #endif

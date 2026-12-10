@@ -294,9 +294,75 @@ t_bad_identity (void)
 }
 
 static void
+t_netinfo_body (void)
+{
+    /* ADR-001 regression: the exact 11-byte NETINFO body. Layout:
+     * TIME(4)|ATYPE(1)|ALEN(1)|ADDRESS(ALEN)|N_OTHER(1) —
+     * docs/torspec/spec/tor-spec/negotiating-channels.md#NETINFO-cells:
+     * clients zero the TIME (anti-fingerprinting), other_addr carries the
+     * real peer address, octets in textual order (the ADR's whole point:
+     * a zeroed — or, as a tamper probe shows, a reordered — address
+     * defeats the relay's canonical-connection check). */
+    SCENARIO("the NETINFO body is the exact 11 bytes with the peer address "
+             "in wire order (ADR-001)");
+    uint8_t  out[11];
+    uint8_t  want[11];
+    uint32_t v = 0;
+    int      n;
+
+    GIVEN("the connect-target address 128.31.0.39 parsed as tm_ip4_parse does")
+    {
+        T_CHECK(tm_ip4_parse("128.31.0.39", &v) == 0);
+    }
+
+    WHEN("the client-side builder runs")
+    {
+        n = tm_netinfo_body(out, 0, 0x01020304u, v);
+        THEN("the body is TIME zeroed, then 04 04 128 31 0 39 00")
+        {
+            T_EQINT(n, 11);
+            memset(want, 0, sizeof want);
+            want[4]  = 4; /* ATYPE IPv4 */
+            want[5]  = 4; /* ALEN */
+            want[6]  = 128;
+            want[7]  = 31;
+            want[8]  = 0;
+            want[9]  = 39;
+            want[10] = 0; /* n_other */
+            T_EQBIN(out, want, 11);
+        }
+    }
+
+    WHEN("the server-side builder runs with the same address")
+    {
+        n = tm_netinfo_body(out, 1, 0x01020304u, v);
+        THEN("TIME is the epoch big-endian and the address keeps wire order")
+        {
+            T_EQINT(n, 11);
+            T_EQINT(out[0], 1);
+            T_EQINT(out[3], 4);
+            T_EQINT(out[6], 128);
+            T_EQINT(out[9], 39);
+        }
+    }
+
+    WHEN("no peer address is known")
+    {
+        n = tm_netinfo_body(out, 0, 0, 0);
+        THEN("the body is the 7-byte empty form")
+        {
+            T_EQINT(n, 7);
+            memset(want, 0, sizeof want);
+            T_EQBIN(out, want, 7);
+        }
+    }
+}
+
+static void
 tm_tests_run (void)
 {
     t_channel_handshake();
     t_bad_identity();
+    t_netinfo_body();
 }
 T_MAIN()

@@ -5,17 +5,7 @@
 #include "consensus.h"
 #include "../tor-spec/crypto.h"
 #include "../common/proto.h"
-
-#ifdef _WIN32
-static time_t
-timegm_win (struct tm * t)
-{
-    return _mkgmtime(t);
-}
-#define TM_TIMEGM timegm_win
-#else
-#define TM_TIMEGM timegm
-#endif
+#include "../common/util.h" /* tm_timegm: C99 civil->epoch, no OS clock calls */
 
 static int
 parse_netdoc_datetime (const char * s, int64_t * out)
@@ -31,7 +21,7 @@ parse_netdoc_datetime (const char * s, int64_t * out)
     t.tm_hour = h;
     t.tm_min  = m;
     t.tm_sec  = sec;
-    *out      = (int64_t) TM_TIMEGM(&t);
+    *out      = tm_timegm(&t);
     return 0;
 }
 
@@ -525,26 +515,10 @@ consensus_parse_inner (tm_consensus * c, const char * doc, size_t len)
         }
         q += ll + 1;
     }
-    /* cache exit-policy 80/443 */
-    for (size_t i = 0; i < c->n; i++)
-    {
-        tm_cons_relay * r = &c->r[i];
-        /* "exitsite" proxy policy: plain HTTP + HTTPS permitted */
-        r->is_exitsit = tm_exit_allows(r, 80) && tm_exit_allows(r, 443);
-    }
-    return 0;
-}
-
-int
-tm_exit_allows (const tm_cons_relay * r, uint16_t port)
-{
-    /* p-line policy: any match in reject denies, otherwise an accept
-       entry must cover the port (aggregated order approximation)
-       docs/torspec/spec/dir-spec/computing-microdescriptors.md#item:p */
-    if (r->n_reject && tm_portlist_allows(r->reject, r->n_reject, port))
-        return 0;
-    if (r->n_accept)
-        return tm_portlist_allows(r->accept, r->n_accept, port);
+    /* exit-policy decisions live in the policy engine (policy.h / ADR-011),
+     * applied at path selection (build.c) and stream open (client.c); the
+     * per-relay 80/443 "exitsite" cache and tm_exit_allows were dead and
+     * contradicted ADR-011 reject-summary semantics - removed 2026-12-09. */
     return 0;
 }
 

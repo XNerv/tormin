@@ -26,7 +26,11 @@ Consequences: hostile or truncated directory responses produce a clean retry
 instead of a short read, an over-long read or a wrong route; the behavior is
 testable (test_util t_num vectors, test_policy "/abc" case) and the gate
 `cert-err34-c` + audit script keep atoi out of the core permanently. The cost
-is a few more "try next authority" rounds against broken mirrors.
+is a few more "try next authority" rounds against broken mirrors. (The
+gate that keeps atoi out of the core is the audit.sh check-1 grep, invoked
+by ci.ps1 and the GitHub conformance job; a cert-err34-c clang-tidy advisory
+was listed here in error - no runner invokes clang-tidy, see
+docs/COMPLIANCE.md gate registry.)
 Links: sources/tormin/protocol/common/util.c (tm_parse_num), docs/CODING_STYLE.md, ADR-014,
 docs/torspec/spec/dir-spec/standards-compliance.md (HTTP head fields),
 docs/torspec/spec/dir-spec/computing-microdescriptors.md#item:p.

@@ -300,6 +300,12 @@ tm_now_ms (void)
     return (int64_t) time(NULL) * 1000;
 }
 int64_t
+tm_now_sec (void)
+{
+    return tm_now_ms() / 1000; /* same seam as tm_now_ms (ADR-013):
+                                * protocol code never reads a raw OS clock */
+}
+int64_t
 tm_mono_ms (void)
 {
     if (tm_if && tm_if->clock)
@@ -460,4 +466,30 @@ tm_parse_num (const char * s, size_t len, uint64_t lo, uint64_t hi,
         return -1;
     *out = v;
     return 0;
+}
+
+/* civil -> epoch (UTC fields): pure C99 replacement for the nonstandard
+ * timegm/_mkgmtime, so protocol code keeps the no-OS-clock discipline of
+ * ADR-013 (days-from-civil algorithm, public domain) */
+static int64_t
+days_from_civil (int64_t y, int m, int d)
+{
+    int64_t era;
+    int     yoe, doy, doe;
+    y -= (m <= 2);
+    era = (y >= 0 ? y : y - 399) / 400;
+    yoe = (int) (y - era * 400);                          /* [0, 399]     */
+    doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1; /* [0, 365]     */
+    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;          /* [0, 146096]  */
+    return era * 146097 + doe - 719468;
+}
+
+int64_t
+tm_timegm (const struct tm * t)
+{
+    return days_from_civil((int64_t) t->tm_year + 1900, t->tm_mon + 1,
+                           t->tm_mday) *
+               86400 +
+           (int64_t) t->tm_hour * 3600 + (int64_t) t->tm_min * 60 +
+           (int64_t) t->tm_sec;
 }

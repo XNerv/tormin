@@ -30,7 +30,17 @@ tm_chan * tm_chan_new_responder (tm_tls * tls, const uint8_t * certs_body,
 int tm_chan_pump (tm_chan * c);
 /* current state (enum above) */
 int  tm_chan_state (tm_chan * c);
-void tm_chan_set_peer_ipv4 (tm_chan * c, uint32_t be); /* BE */
+void tm_chan_set_peer_ipv4 (tm_chan * c,
+                            uint32_t  addr); /* tm_ip4_parse-style value */
+/* Build a NETINFO cell body (pure; asserted byte-exact by the ADR-001
+ * regression in tests/unit/test_channel.c): TIME(4)|ATYPE|ALEN|ADDRESS|
+ * N_OTHER. is_server sends the real epoch in TIME, a client zeroed TIME
+ * (docs/torspec/spec/tor-spec/negotiating-channels.md#NETINFO-cells);
+ * peer_addr is the in_addr-style value from tm_ip4_parse and its wire
+ * octets come out in textual order. Returns the body length: 11 with an
+ * address, 7 without (docs/decisions/ADR-001-netinfo-other-addr.md). */
+int tm_netinfo_body (uint8_t out[11], int is_server, uint32_t now_sec,
+                     uint32_t peer_addr);
 /* negotiated link version, once the VERSIONS exchange is done */
 int tm_chan_link_ver (tm_chan * c);
 /* the underlying socket */

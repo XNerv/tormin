@@ -457,7 +457,7 @@ tm_stream_open (tm_client * c, const char * host, uint16_t port, int timeout_ms)
     int nops = tm_circuit_nops(c->circ);
     {
         int ex = nops - 1;
-        if (ex >= 0 && ex < 3 && c->md[ex].pol.saw_any &&
+        if (ex >= 0 && ex < 3 &&
             !tm_policy_allows_public_port(&c->md[ex].pol, port))
         {
             s->end_reason = TM_END_REASON_EXITPOLICY;

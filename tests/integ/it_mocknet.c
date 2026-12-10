@@ -62,6 +62,10 @@ tm_tests_run (void)
     char          rb[256]  = {0};
     size_t        rn       = 0;
     const char *  http_req = "GET / HTTP/1.0\r\nHost: echo\r\n\r\n";
+    uint8_t       wb[300];
+    uint8_t       we[16];
+    size_t        wbn = 0, wen = 0;
+    char          wwant[300];
 
     /* The mocknet stands up three in-process relays plus a directory whose
      * address is installed as the client's only override, making every later
@@ -196,6 +200,64 @@ tm_tests_run (void)
         if (rr == 0)
             printf("   localhost -> %u.%u.%u.%u\n", ip4[0], ip4[1], ip4[2],
                    ip4[3]);
+    }
+    /* the mock's RESOLVED now carries a synthetic IPv6 record (type 0x06,
+     * len 16 + TTL) BEFORE the IPv4 answer: the success asserted above is
+     * also the ADR-009 walk test over Type|Len|Value|TTL skipping entries
+     * it does not consume (remote-hostname-lookup.md answer list). */
+
+    /* ADR-011: guess-then-learn, end to end and offline. The published md
+     * summary lists port 53 (the client's guess passes), but the exit's own
+     * ordered rules begin with an explicit reject of 8.8.8.8:53
+     * (server-descriptor-format.md#item:accept - first match wins), so the
+     * stream must meet REASON_EXITPOLICY on the wire
+     * (closing-streams.md reason 4). */
+    SCENARIO("an exit whose policy overrides the summary guess answers "
+             "end-reason 4 (ADR-011)");
+    WHEN("a stream opens toward 8.8.8.8:53 on the built circuit")
+    {
+        st = tm_stream_open(c, "8.8.8.8", 53, 20000);
+    }
+    THEN("no stream survives and the mock exit recorded the policy END")
+    {
+        T_CHECK(st == NULL);
+        T_CHECK(tm_mocknet_exit_denies(m) >= 1);
+        printf("   exit policy round trips: %d\n", tm_mocknet_exit_denies(m));
+    }
+
+    /* ADR-009's per-field byte promise: the shapes of BEGIN and END as
+     * they crossed the mesh. Normative: opening-streams.md#opening (the
+     * NUL-terminated "addr:port", FLAGS omitted when zero) and
+     * closing-streams.md (the single reason byte). */
+    SCENARIO("the BEGIN and END cell bodies carry the exact v3 shapes "
+             "(ADR-009)");
+    GIVEN("the rejected 8.8.8.8:53 attempt and the echo stream closed above")
+    {
+        /* both cells passed through an exit hop of the mock mesh */
+    }
+    WHEN("the mock reports the BEGIN body it parsed")
+    {
+        wbn = tm_mocknet_last_begin(m, wb, sizeof wb);
+        snprintf(wwant, sizeof wwant, "8.8.8.8:53");
+        THEN("it is \"addr:port\" + one NUL, no FLAGS tail")
+        {
+            T_EQINT(wbn, strlen(wwant) + 1);
+            if (wbn == strlen(wwant) + 1)
+            {
+                T_EQBIN(wb, wwant, strlen(wwant));
+                T_EQINT(wb[wbn - 1], 0);
+            }
+        }
+    }
+    WHEN("the mock reports the END body it received")
+    {
+        wen = tm_mocknet_last_end(m, we, sizeof we);
+        THEN("it is exactly one reason byte")
+        {
+            T_EQINT(wen, 1);
+            if (wen == 1)
+                printf("   client END reason byte: %u\n", we[0]);
+        }
     }
 
     /* The local SOCKS5 proxy must greet with no-auth, answer the CONNECT

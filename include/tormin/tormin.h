@@ -114,8 +114,10 @@ extern "C"
         tormin_onion; /* one rendezvous with a service */
 
     /* Connect to a v3 onion service: resolve the descriptor ANONYMOUSLY over
-     * one-hop BEGIN_DIR circuits
-     * (docs/torspec/spec/rend-spec/deriving-keys.md:434), decrypt both
+     * dedicated three-hop BEGIN_DIR circuits (single-hop requests are refused
+     * by the network; ADR-012 decision 1,
+     * docs/torspec/spec/tor-spec/opening-streams.md#opening-a-directory-stream,
+     * docs/torspec/spec/rend-spec/deriving-keys.md:434), decrypt both
      * descriptor layers, establish a rendezvous circuit
      * (rend-spec/rendezvous-protocol.md#EST_REND_POINT), introduce via an
      * introduction circuit (rend-spec/introduction-protocol.md#SEND_INTRO1) and

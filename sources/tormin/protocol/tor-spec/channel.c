@@ -33,15 +33,46 @@ struct tm_chan
     size_t          certs_len;
     int             netinfo_sent;
     uint32_t        cid_rand;
-    uint32_t        peer_ip4; /* BE; 0 = unknown -> empty other_addr */
+    uint32_t        peer_ip4; /* tm_ip4_parse-style (in_addr) value; 0 = none */
     int             has_ip4;
 };
 
-void
-tm_chan_set_peer_ipv4 (tm_chan * c, uint32_t be)
+int
+tm_netinfo_body (uint8_t out[11], int is_server, uint32_t now_sec,
+                 uint32_t peer_addr)
 {
-    c->peer_ip4 = be;
-    c->has_ip4  = be != 0;
+    /* TIME(4) | ATYPE(1) | ALEN(1) | ADDRESS(ALEN) | N_OTHER(1):
+     * docs/torspec/spec/tor-spec/negotiating-channels.md#NETINFO-cells —
+     * TIME is "the current time, per the server's clock" and a client
+     * SHOULD send zeroed TIME (anti-fingerprinting); other_addr, when known,
+     * SHOULD carry the actual peer address (ADR-001: live relays drop
+     * channels arriving with it zeroed). peer_addr follows the
+     * tm_ip4_parse / in_addr convention (first textual octet is the value's
+     * low byte), so the wire octets go out in text order - the same rule
+     * EXTEND2's [00] specifier applies with a memcpy (build.c). */
+    memset(out, 0, 11);
+    if (is_server)
+    {
+        out[0] = (uint8_t) (now_sec >> 24);
+        out[1] = (uint8_t) (now_sec >> 16);
+        out[2] = (uint8_t) (now_sec >> 8);
+        out[3] = (uint8_t) now_sec; /* TIME is a number: big-endian */
+    }
+    if (peer_addr)
+    {
+        out[4] = 4;                     /* ATYPE: IPv4 */
+        out[5] = 4;                     /* ALEN */
+        memcpy(out + 6, &peer_addr, 4); /* memory order == textual order */
+        return 11;
+    }
+    return 7; /* ATYPE 0, ALEN 0, absent address */
+}
+
+void
+tm_chan_set_peer_ipv4 (tm_chan * c, uint32_t addr)
+{
+    c->peer_ip4 = addr;
+    c->has_ip4  = addr != 0;
 }
 
 tm_chan *
@@ -131,40 +162,12 @@ parse_versions (const uint8_t * b, size_t n, int * best)
 static int
 send_netinfo (tm_chan * c)
 {
-    /* TIME(4) | OTHER_ADDR(family1+len1+addr) | N_MY(1). The spec says a
-     * client SHOULD set other_addr to the peer address; in the field, live
-     * relays drop channels arriving with it zeroed — evidence recorded in
-     * docs/decisions/ADR-001-netinfo-other-addr.md. (NETINFO cells:
-     * docs/torspec/spec/tor-spec/negotiating-channels.md#NETINFO-cells) */
-    uint8_t ni[12];
+    uint8_t ni[11];
     int     n;
-    memset(ni, 0, sizeof ni);
-    /* docs/torspec/spec/tor-spec/negotiating-channels.md#NETINFO-cells:
-     * clients SHOULD send zero TIME (anti-fingerprinting); relays send the
-     * real clock */
-    uint32_t tt = c->is_server ? (uint32_t) time(NULL) : 0u;
-    ni[0]       = (uint8_t) (tt >> 24);
-    ni[1]       = (uint8_t) (tt >> 16);
-    ni[2]       = (uint8_t) (tt >> 8);
-    ni[3]       = (uint8_t) tt;
-    if (c->has_ip4)
-    {
-        ni[4]  = 4;
-        ni[5]  = 4; /* IPV4, 4 bytes */
-        ni[6]  = (uint8_t) (c->peer_ip4 >> 24);
-        ni[7]  = (uint8_t) (c->peer_ip4 >> 16);
-        ni[8]  = (uint8_t) (c->peer_ip4 >> 8);
-        ni[9]  = (uint8_t) c->peer_ip4;
-        ni[10] = 0; /* n_my_addrs */
-        n      = 11;
-    }
-    else
-    {
-        ni[4] = 0;
-        ni[5] = 0;
-        ni[6] = 0; /* no address known */
-        n     = 7;
-    }
+    /* BODY layout + octet rules documented at the builder: ADR-001 evidence
+     * lives in docs/decisions/ADR-001-netinfo-other-addr.md */
+    n = tm_netinfo_body(ni, c->is_server, (uint32_t) tm_now_sec(),
+                        c->has_ip4 ? c->peer_ip4 : 0u);
     return queue_cell_raw(c, 0, TM_CMD_NETINFO, ni, (size_t) n);
 }
 

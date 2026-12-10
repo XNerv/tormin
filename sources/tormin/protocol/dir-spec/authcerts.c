@@ -261,6 +261,7 @@ tm_authkeys_fetch (tm_authkeys * a)
         }
         tm_buf_free(&body);
     }
-    int need = (tm_n_authorities + 1) / 2;
+    int need = tm_n_authorities / 2 + 1; /* majority: more than half
+                                          * (computing-consensus.md:7) */
     return a->n >= need ? 0 : -1;
 }

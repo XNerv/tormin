@@ -206,9 +206,12 @@ tm_client_build (tm_client * c, uint16_t want_port, int timeout_ms)
             {
                 if (!ms[t].has_ntor || !ms[t].has_ed)
                     continue;
-                /* exit eligibility via the full policy engine (policy.h): the
-                 * wanted port must be open for some public address */
-                if (role == 2 && ms[t].pol.saw_any &&
+                /* exit eligibility via the full policy engine (policy.h):
+                 * ADR-011 - eligible ONLY if the summary lists the wanted
+                 * port; an md with no p-line fails closed inside the engine
+                 * ("no policy lines: not an exit"). With want_port 0
+                 * (--build-only) there is no port to guess: no filter. */
+                if (role == 2 && want_port &&
                     !tm_policy_allows_public_port(&ms[t].pol, want_port))
                     continue;
                 tc = t;

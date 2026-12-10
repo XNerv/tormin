@@ -105,8 +105,8 @@ tm_http_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
         return -1;
     }
 
-    char req[HTTP_REQ_BUF]; /* batched microdesc URLs (20x43 b64 chars) beat 512
-                             */
+    char req[HTTP_REQ_BUF]; /* batched microdesc URLs (64x43 b64 chars) beat
+                             * 512 */
     /* Tor dirports are minimal: GET + Host
      * docs/torspec/spec/dir-spec/standards-compliance.md (HTTP/1.0, GET);
      * URLs: docs/torspec/spec/dir-spec/general-use-http-urls.md */

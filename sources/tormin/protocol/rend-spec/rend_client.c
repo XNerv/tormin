@@ -1,9 +1,10 @@
 /* tormin - v3 onion services CLIENT ENGINE (PHASE B).
  * Pipeline (normative home cited at each step, all under docs/torspec/):
  *   1. validate the address rend-spec/deriving-keys.md:450-468
- *   2. anonymous descriptor fetch over one-hop
+ *   2. anonymous descriptor fetch over dedicated three-hop
  *      RELAY_BEGIN_DIR circuits tor-spec/opening-streams.md:144-168
  *                                              rend-spec/deriving-keys.md:425-437
+ *      (ADR-012 decision 1: the network refuses single-hop requests)
  *   3. two-layer envelope decrypt + parse      rend-spec/hsdesc-encrypt.md
  * (rend_intro.c)
  *   4. RP circuit + ESTABLISH_RENDEZVOUS rend-spec/rendezvous-protocol.md:24-48
@@ -148,8 +149,9 @@ typedef struct tm_oc
     int g_i, m_i; /* consensus indexes of hop 1 and hop 2, -1 while unset */
     int nops;
     int rp_flag;   /* this circuit terminates at our rendezvous point */
-    int is_dir;    /* one-hop directory circuit
-                    * (docs/torspec/spec/tor-spec/opening-streams.md#directory) */
+    int is_dir;    /* dedicated three-hop directory circuit
+                    * (docs/torspec/spec/tor-spec/opening-streams.md#directory;
+                    * ADR-012 decision 1) */
     int e2e_ready; /* rendezvous joined (rendezvous-protocol.md:110-117) */
     tm_hs_e2e e2e;
     /* legacy circuit flow control (docs/torspec/spec/tor-spec/flow-control.md)

@@ -6,7 +6,11 @@
 #include <openssl/rsa.h>
 
 /* the one p-line every mock md carries */
-#define MOCK_MD_ACCEPT "80,443,1024-65535"
+#define MOCK_MD_ACCEPT                                                         \
+    "53,80,443,1024-65535" /* 53 joins so the ADR-011                          \
+                            * learn-path scenario can pass the client-side     \
+                            * summary guess and still meet the mesh's explicit \
+                            * reject rule (see mocknet_run relay_init) */
 #define MOCK_MAX_RELAYS 8
 #define MOCK_HS_ADDR_CAP 64 /* 56 base32 characters + NUL */
 

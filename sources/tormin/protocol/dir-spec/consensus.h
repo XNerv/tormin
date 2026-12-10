@@ -27,7 +27,6 @@ typedef struct
     size_t          n_accept;
     tm_port_range * reject;
     size_t          n_reject;
-    int             is_exitsit; /* cached: allows ports 80 and 443 */
 } tm_cons_relay;
 
 typedef struct
@@ -77,6 +76,8 @@ int tm_consensus_verify (tm_consensus * c, const tm_authkeys * keys);
 /* relay lookup by ed25519 identity / by index */
 tm_cons_relay * tm_consensus_find_ed (tm_consensus * c, const uint8_t ed[32]);
 /* 1 if the relay policy allows connecting to port */
-int tm_exit_allows (const tm_cons_relay * r, uint16_t port);
+/* NOTE: exit-policy decisions are made by the policy engine (policy.h,
+ * ADR-011); the former tm_exit_allows summary helper was dead code and was
+ * removed 2026-12-09. */
 
 #endif

@@ -1,9 +1,10 @@
 /* tormin - v3 onion services CLIENT ENGINE (PHASE B): anonymous descriptor
- * fetch over one-hop RELAY_BEGIN_DIR circuits
+ * fetch over dedicated three-hop RELAY_BEGIN_DIR circuits
  * (docs/torspec/spec/tor-spec/opening-streams.md#opening-a-directory-stream,
  * cmd 13 from tor-spec/relay-cells.md:50; "these requests must be made
  * anonymously, on circuits not used for anything else",
- * rend-spec/deriving-keys.md:434-435), the RP and introduction circuits
+ * rend-spec/deriving-keys.md:434-435; single-hop requests are refused on the
+ * live network - ADR-012 decision 1), the RP and introduction circuits
  * (rend-spec/rendezvous-protocol.md:24-48, introduction-protocol.md:278-310),
  * the rendezvous completion and the end-to-end stream layer
  * (rend-spec/managing-streams.md:5-32). Library-internal (CODING_STYLE 10). */

@@ -595,7 +595,8 @@ hsdirs_rank (const tm_consensus * c, uint64_t period, const uint8_t blinded[32],
         {
             /* relays whose identity no microdescriptor was available for: keep
              * them in the anonymous fallback sweep, unranked (they may still
-             * hold a copy; a 404 costs one one-hop circuit) */
+             * hold a copy; a 404 costs one dedicated three-hop BEGIN_DIR
+             * circuit - ADR-012 decision 1) */
             for (size_t i = 0; i < c->n && chosen < TM_HS_HSDIRS_MAX; i++)
             {
                 uint8_t acc = 0;

@@ -251,8 +251,8 @@ static const struct
     {0x7F000000u, 8},  /* RFC1122 loopback                     */
     {0xA9FE0000u, 16}, /* RFC3927 link-local                   */
     {0xC0000000u, 24}, /* RFC6890 IETF Protocol Assignments    */
-    {0xC0020000u, 24}, /* RFC5737 TEST-NET-1                   */
-    {0xC6120000u, 24}, /* RFC5737 TEST-NET-2                   */
+    {0xC0000200u, 24}, /* RFC5737 TEST-NET-1 (192.0.2.0)     */
+    {0xC6336400u, 24}, /* RFC5737 TEST-NET-2 (198.51.100.0)  */
     {0xCB007100u, 24}, /* RFC5737 TEST-NET-3 (203.0.113.0)     */
     {0xC6120000u, 15}, /* RFC2544 benchmarking (198.18.0.0/15)  */
     {0xC01FC400u, 24}, /* RFC7535 AS112-v4                     */

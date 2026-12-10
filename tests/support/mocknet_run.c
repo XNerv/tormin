@@ -88,6 +88,14 @@ struct m_relay
     mstream            streams[MR_STREAMS];
     tm_policy exit_pol; /* its own summary + an explicit accept for local test
                            services */
+    /* raw wire captures for the byte-exact integration asserts (ADR-009
+     * per-field tests; ADR-011 guess-then-learn): written by the relay
+     * thread, read by the test only after a client call has returned */
+    uint8_t      last_begin[300];
+    size_t       last_begin_len;
+    uint8_t      last_end[16];
+    size_t       last_end_len;
+    int          exit_denies; /* REASON_EXITPOLICY answers sent (ADR-011) */
     HANDLE       thread;
     volatile int stop;
 };
@@ -479,6 +487,10 @@ handle_relay_recognized (mcirc * K, const uint8_t * body)
                docs/torspec/spec/tor-spec/opening-streams.md#opening */
             char   host[256] = {0};
             size_t n         = 0;
+            memcpy(R->last_begin, d,
+                   dl < sizeof R->last_begin ? dl : sizeof R->last_begin);
+            R->last_begin_len = dl; /* byte-exact copy for the ADR-009 asserts
+                                     */
             while (n < dl && d[n] && n < 250)
             {
                 host[n] = (char) d[n];
@@ -517,6 +529,7 @@ handle_relay_recognized (mcirc * K, const uint8_t * body)
                                   port))
             {
                 uint8_t rsn = TM_END_REASON_EXITPOLICY;
+                R->exit_denies++; /* the ADR-011 learn-path counter */
                 send_back_up(K, TM_RELAY_END, sid, &rsn, 1, 1);
                 st->used = 0;
                 return 0;
@@ -556,6 +569,10 @@ handle_relay_recognized (mcirc * K, const uint8_t * body)
         case TM_RELAY_END:
         {
             mstream * st = stream_find(R, K, sid);
+            memcpy(R->last_end, d,
+                   dl < sizeof R->last_end ? dl : sizeof R->last_end);
+            R->last_end_len = dl; /* closing-streams.md: single reason byte
+                                   * (ADR-009 assert) */
             if (st)
             {
                 if (st->sock != INVALID_SOCKET)
@@ -578,17 +595,28 @@ handle_relay_recognized (mcirc * K, const uint8_t * body)
             if (!n || n >= dl)
                 return -1;
             struct hostent * he = gethostbyname(host);
-            uint8_t          rep[16];
+            uint8_t          rep[32];
+            /* the answer list carries a synthetic IPv6 record (type 0x06,
+             * len 16, TTL 5) BEFORE the IPv4 one: the client's walk of
+             * Type|Len|Value|TTL must skip it (remote-hostname-lookup.md;
+             * ADR-009 per-field coverage) */
             if (he && he->h_addrtype == AF_INET)
             {
-                rep[0] = TM_RES_TYPE_IPV4;
-                rep[1] = 4; /* A record, len 4 */
-                memcpy(rep + 2, he->h_addr, 4);
-                rep[6] = 0;
-                rep[7] = 0;
-                rep[8] = 0;
-                rep[9] = 5; /* TTL 5 */
-                send_back_up(K, TM_RELAY_RESOLVED, sid, rep, 10, 1);
+                rep[0] = TM_RES_TYPE_IPV6;
+                rep[1] = 16;
+                memset(rep + 2, 0, 16);
+                rep[18] = 0;
+                rep[19] = 0;
+                rep[20] = 0;
+                rep[21] = 5; /* TTL 5 */
+                rep[22] = TM_RES_TYPE_IPV4;
+                rep[23] = 4; /* A record, len 4 */
+                memcpy(rep + 24, he->h_addr, 4);
+                rep[28] = 0;
+                rep[29] = 0;
+                rep[30] = 0;
+                rep[31] = 5; /* TTL 5 */
+                send_back_up(K, TM_RELAY_RESOLVED, sid, rep, 32, 1);
             }
             else
             {
@@ -937,8 +965,13 @@ accept_chans (m_relay * R)
     m->tls = tm_tls_new(R->srvctx, cn.fd, 1, NULL);
     m->ch  = tm_chan_new_responder(m->tls, R->certs, R->certs_len);
     /* NETINFO other_addr: the peer address (mesh runs on loopback)
-       docs/torspec/spec/tor-spec/negotiating-channels.md#NETINFO-cells */
-    tm_chan_set_peer_ipv4(m->ch, 0x7f000001u);
+       docs/torspec/spec/tor-spec/negotiating-channels.md#NETINFO-cells;
+       in_addr-style value, same convention as tm_ip4_parse (ADR-001) */
+    {
+        uint32_t self_ip4 = 0;
+        tm_ip4_parse("127.0.0.1", &self_ip4);
+        tm_chan_set_peer_ipv4(m->ch, self_ip4);
+    }
     m->is_server = 1;
     return m;
 }
@@ -983,7 +1016,12 @@ relay_init (m_relay * R, int idx, mocknet_material * mm, uint16_t port)
     R->keys = &mm->r[idx];
     tm_policy_init(&R->exit_pol);
     /* mirror the published summary, plus relay-"config" acceptance of the
-     * loopback echo this mock hosts (a real operator sets such rules) */
+     * loopback echo this mock hosts (a real operator sets such rules).
+     * The explicit reject of 8.8.8.8:53 exercises ADR-011's learn path:
+     * the md summary lists 53 (the client's guess passes), the ordered
+     * descriptor-form rules deny anyway (server-descriptor-format.md#item:
+     * accept - first match wins) -> REASON_EXITPOLICY round trip. */
+    tm_policy_add(&R->exit_pol, 0, "8.8.8.8:53");
     tm_policy_add(&R->exit_pol, 1, "127.0.0.1:1-65535");
     tm_policy_add(&R->exit_pol, 1, MOCK_MD_ACCEPT);
     uint16_t gotp   = 0;
@@ -1401,6 +1439,50 @@ tm_mocknet_hs_identity (tm_mocknet * m, uint8_t seed32[32], uint8_t pub32[32])
         memcpy(seed32, m->mm.hs.id_seed, 32);
     if (pub32)
         memcpy(pub32, m->mm.hs.id_pub, 32);
+}
+
+size_t
+tm_mocknet_last_begin (tm_mocknet * m, uint8_t * out, size_t cap)
+{
+    /* the BEGIN body as the mesh received it (ADR-009 byte-exact assert) */
+    for (int i = 0; m && i < m->n_relays; i++)
+    {
+        if (m->relays[i].last_begin_len)
+        {
+            size_t n = m->relays[i].last_begin_len;
+            if (n > cap)
+                n = cap;
+            memcpy(out, m->relays[i].last_begin, n);
+            return m->relays[i].last_begin_len;
+        }
+    }
+    return 0;
+}
+size_t
+tm_mocknet_last_end (tm_mocknet * m, uint8_t * out, size_t cap)
+{
+    /* the END body as the mesh received it: closing-streams.md says the
+     * body begins with a single reason byte (ADR-009) */
+    for (int i = 0; m && i < m->n_relays; i++)
+    {
+        if (m->relays[i].last_end_len)
+        {
+            size_t n = m->relays[i].last_end_len;
+            if (n > cap)
+                n = cap;
+            memcpy(out, m->relays[i].last_end, n);
+            return m->relays[i].last_end_len;
+        }
+    }
+    return 0;
+}
+int
+tm_mocknet_exit_denies (tm_mocknet * m)
+{
+    int n = 0;
+    for (int i = 0; m && i < m->n_relays; i++)
+        n += m->relays[i].exit_denies;
+    return n; /* ADR-011 guess-then-learn round trips */
 }
 
 int

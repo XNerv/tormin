@@ -198,9 +198,9 @@ tm_microdesc_fetch (const uint8_t (*digests)[32], int n, tm_microdesc * out,
     while (done < nm)
     {
         /* keep the URL short: the spec cap is 92 digests per URL
-         * (docs/torspec/spec/dir-spec/directory-cache-operation.md:246-251);
-         * 64 balances server URL limits against round trips
-         * (docs/torspec/spec/dir-spec/general-use-http-urls.md#micro) */
+         * (docs/torspec/spec/dir-spec/directory-cache-operation.md:128-129,
+         * the proxy-limitation NOTE); 64 balances server URL limits
+         * against round trips */
         int     batch = nm - done < 64 ? nm - done : 64;
         char    url[64 * 44 + 32];
         uint8_t bd[64][32];
@@ -208,10 +208,11 @@ tm_microdesc_fetch (const uint8_t (*digests)[32], int n, tm_microdesc * out,
             memcpy(bd[i], digests[miss[done + i]], 32);
         /* response bodies grow with the batch: the parse loop below finds
          * each document by its own digest, so order and count stay generic */
-        /* docs/torspec/spec/dir-spec/general-use-http-urls.md:
-         * we emit them in ascending order: servers MUST accept any
-         * order (docs/torspec/spec/dir-spec/general-use-http-urls.md), and a
-         * canonical sort keeps URLs stable across retries */
+        /* ADR-008: digests go out sorted ascending by value. The microdesc
+         * URL section (docs/torspec/spec/dir-spec/general-use-http-urls.md)
+         * constrains no order and the parse loop matches every returned
+         * document by its own digest, so the sort is for canonical,
+         * retry-stable URLs - not a server requirement. */
         for (int a1 = 1; a1 < batch; a1++)
         {
             uint8_t tmp[32];

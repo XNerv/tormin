@@ -57,6 +57,9 @@
 #define TM_RES_TYPE_ERROR_INV 0xF1 /* invalid/unsupported: same handling */
 #define TM_RES_TYPE_HOSTNAME 0x00  /* PTR answer: hostname */
 #define TM_RES_TYPE_IPV4 0x04      /* A answer: 4-octet IPv4 */
+#define TM_RES_TYPE_IPV6                                                       \
+    0x06 /* AAAA answer: 16 octets (skip in an                                 \
+          * A-only walk; remote-hostname-lookup.md) */
 
 /* Build a 509-byte body with digest=0 and recognized=0. */
 int tm_relay_encode (tm_buf * out, uint8_t cmd, uint16_t streamid,
