@@ -29,34 +29,35 @@ int
 tm_microdesc_parse (tm_microdesc * md, const char * doc, size_t len)
 {
     memset(md, 0, sizeof *md);
-    md->raw       = (char *) doc;
-    md->raw_len   = len;
-    const char *p = doc, *end = doc + len;
-    while (p < end)
+    md->raw         = (char *) doc;
+    md->raw_len     = len;
+    const char *pos = doc, *end = doc + len;
+    while (pos < end)
     {
-        size_t ll = tm_line_len(p, end);
-        if (ll >= 17 && !strncmp(p, TOR_MD_NTOR_ONION_KEY, 15))
+        size_t ll = tm_line_len(pos, end);
+        if (ll >= 17 && !strncmp(pos, TOR_MD_NTOR_ONION_KEY, 15))
         {
             /* the ntor onion key: 32 bytes (computing-microdescriptors.md) */
-            if (tm_b64_exact(p + 15, ll - 15, md->ntor_onion, 32) == 0)
+            if (tm_b64_exact(pos + 15, ll - 15, md->ntor_onion, 32) == 0)
                 md->has_ntor = 1;
         }
-        else if (ll >= 13 && !strncmp(p, TOR_MD_ID_ED25519, 11))
+        else if (ll >= 13 && !strncmp(pos, TOR_MD_ID_ED25519, 11))
         {
-            if (tm_b64_exact(p + 11, ll - 11, md->ed_pub, 32) == 0)
+            if (tm_b64_exact(pos + 11, ll - 11, md->ed_pub, 32) == 0)
                 md->has_ed = 1;
         }
-        else if (ll >= 12 && !strncmp(p, TOR_MD_ID_RSA1024, 11))
+        else if (ll >= 12 && !strncmp(pos, TOR_MD_ID_RSA1024, 11))
         {
-            if (tm_b64_exact(p + 11, ll - 11, md->rsa_id_digest, 20) == 0)
+            if (tm_b64_exact(pos + 11, ll - 11, md->rsa_id_digest, 20) == 0)
                 md->has_rsa_digest = 1;
         }
-        else if (ll >= 9 && !strncmp(p, TOR_MD_P_ACCEPT, 9))
+        else if (ll >= 9 && !strncmp(pos, TOR_MD_P_ACCEPT, 9))
         {
-            tm_policy_add(&md->pol, 1, p + 9); /* full-engine view (policy.h) */
+            tm_policy_add(&md->pol, 1, pos + 9); /* full-engine view
+                                                  * (policy.h) */
             tm_port_range * prs;
             size_t          np;
-            if (!tm_parse_portlist(p + 9, &prs, &np))
+            if (!tm_parse_portlist(pos + 9, &prs, &np))
             {
                 if (np)
                 {
@@ -75,14 +76,14 @@ tm_microdesc_parse (tm_microdesc * md, const char * doc, size_t len)
                 free(prs);
             }
         }
-        else if (ll >= 9 && !strncmp(p, TOR_MD_P_REJECT, 9))
+        else if (ll >= 9 && !strncmp(pos, TOR_MD_P_REJECT, 9))
         {
-            if (tm_policy_add(&md->pol, 0, p + 9))
+            if (tm_policy_add(&md->pol, 0, pos + 9))
                 md->pol.n = 0, md->pol.saw_any = 1,
                 md->pol.mode = 0; /* fail closed */
             tm_port_range * prs;
             size_t          np;
-            if (!tm_parse_portlist(p + 9, &prs, &np))
+            if (!tm_parse_portlist(pos + 9, &prs, &np))
             {
                 if (np)
                 {
@@ -101,23 +102,24 @@ tm_microdesc_parse (tm_microdesc * md, const char * doc, size_t len)
                 free(prs);
             }
         }
-        p += ll + 1;
+        pos += ll + 1;
     }
     return 0;
 }
 
 /* URL for a digest list: /tor/micro/d/<B1>-<B2>... where Bn is the
    digest in unpadded base64
-   (docs/torspec/spec/dir-spec/general-use-http-urls.md) */
+   (docs/torspec/spec/dir-spec/general-use-http-urls.md). digests in:
+   n rows to encode; url out: NUL-terminated, at most cap bytes. */
 static void
-build_url (const uint8_t (*d)[32], int n, char * url, size_t cap)
+build_url (const uint8_t (*digests)[32], int n, char * url, size_t cap)
 {
     size_t used = snprintf(url, cap, TOR_DIR_MICRO_PREFIX);
     for (int i = 0; i < n && used + 46 < cap; i++)
     {
         if (i)
             url[used++] = '-';
-        char * b  = tm_b64_enc(d[i], 32);
+        char * b  = tm_b64_enc(digests[i], 32);
         size_t bl = strlen(b);
         while (bl && b[bl - 1] == '=')
             bl--; /* 43 chars per SHA-256 digest */
@@ -128,7 +130,9 @@ build_url (const uint8_t (*d)[32], int n, char * url, size_t cap)
     url[used] = 0;
 }
 
-/* One microdescriptor out of the on-disk cache. ADR-008 cache rule
+/* One microdescriptor out of the on-disk cache. md out: filled on a
+ * verified hit; want in: the wanted 32-byte digest (caller keeps it).
+ * ADR-008 cache rule
  * (docs/decisions/ADR-008-md-batching.md, amended 2026-12-09: per-document
  * digest rules): the cached document is trusted only when SHA-256 over its
  * bytes normalized to exactly one trailing '\n' equals the wanted digest -

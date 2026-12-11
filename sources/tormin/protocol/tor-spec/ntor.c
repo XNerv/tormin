@@ -30,12 +30,13 @@ tm_ntor_pack_hdata (tm_buf * dst, int use3, const tm_buf * hdata)
 #define M_EXPAND PROTOID ":key_expand"
 #define SERVER "Server"
 
-/* H(x,t) = HMAC-SHA256(key=t, msg=x)
+/* H(x,t) = HMAC-SHA256(key=t, msg=x): buf (in: xl msg bytes), tag (in:
+ * NUL key string), out (out: 32 bytes). 0, -1.
    docs/torspec/spec/tor-spec/create-created-cells.md#ntor */
 static int
-Hx (const uint8_t * x, size_t xl, const char * t, uint8_t out[32])
+Hx (const uint8_t * buf, size_t xl, const char * tag, uint8_t out[32])
 {
-    return tm_hmac_sha256((const uint8_t *) t, strlen(t), x, xl, out);
+    return tm_hmac_sha256((const uint8_t *) tag, strlen(tag), buf, xl, out);
 }
 
 int
@@ -58,6 +59,8 @@ tm_ntor_client_create (tm_ntor_cstate * st, const uint8_t id_digest[20],
     return 0;
 }
 
+/* ntor key expansion: secret_input (in: sl bytes) -> keys (out: 92B
+ * blob) and verify_out (out: 32B, may be NULL). 0, -1. */
 static int
 derive_keys (const uint8_t secret_input[], size_t sl,
              uint8_t keys[TM_NTOR_KEYS_LEN], uint8_t verify_out[32])
@@ -76,11 +79,12 @@ derive_keys (const uint8_t secret_input[], size_t sl,
     return 0;
 }
 
+/* 1 if src (in: n bytes) is all zero (all-zero DH guard). */
 static int
-is_all_zero (const uint8_t * p, size_t n)
+is_all_zero (const uint8_t * src, size_t n)
 {
     for (size_t i = 0; i < n; i++)
-        if (p[i])
+        if (src[i])
             return 0;
     return 1;
 }
@@ -217,48 +221,54 @@ static const uint8_t T3_VER[] = "circuit extend";
 #define T3_VER_LEN 14
 
 static void
-encap_put (tm_buf * b, const uint8_t * s, size_t sl)
+encap_put (tm_buf * buf, const uint8_t * src, size_t sl)
 {
     uint8_t hdr[8];
     for (int i = 0; i < 8; i++)
         hdr[i] = (uint8_t) ((uint64_t) sl >> (8 * (7 - i)));
-    tm_buf_put(b, hdr, 8);
+    tm_buf_put(buf, hdr, 8);
     if (sl)
-        tm_buf_put(b, s, sl);
+        tm_buf_put(buf, src, sl);
 }
+/* h3 = H(s,t) = SHA3_256(ENCAP(t->bytes) | s): tag (in: ENCAP body),
+ * src (in: sl bytes), out (out: 32 bytes). 0, -1. */
 static int
-h3 (const tm_buf * t, const uint8_t * s, size_t sl, uint8_t out[32])
+h3 (const tm_buf * tag, const uint8_t * src, size_t sl, uint8_t out[32])
 {
     tm_buf m;
     tm_buf_init(&m);
-    encap_put(&m, t->b, t->len);
-    tm_buf_put(&m, s, sl);
+    encap_put(&m, tag->b, tag->len);
+    tm_buf_put(&m, src, sl);
     int rc = tm_sha3_256(m.b, m.len, out);
     tm_buf_free(&m);
     return rc;
 }
+/* MAC(k, msg, t): SHA3_256(ENCAP(tag)|ENCAP(key 32B)|msg): key (in:
+ * 32 bytes), tag (in), src (in: sl bytes), out (out: 32). 0, -1. */
 static int
-mac3 (const uint8_t k[32], const tm_buf * tag, const uint8_t * s, size_t sl,
+mac3 (const uint8_t key[32], const tm_buf * tag, const uint8_t * src, size_t sl,
       uint8_t out[32])
 {
     tm_buf m;
     tm_buf_init(&m);
     encap_put(&m, tag->b, tag->len);
-    encap_put(&m, k, 32);
-    tm_buf_put(&m, s, sl);
+    encap_put(&m, key, 32);
+    tm_buf_put(&m, src, sl);
     int rc = tm_sha3_256(m.b, m.len, out);
     tm_buf_free(&m);
     return rc;
 }
-/* build a plain C string buffer for h3/mac3: tag only, no ENCAP body */
+/* build a plain C string buffer for h3/mac3: tag (out: aliases str,
+ * nothing owned), str (in: NUL string; tag only, no ENCAP body). */
 static void
-tagbuf (tm_buf * t, const char * s)
+tagbuf (tm_buf * tag, const char * str)
 {
-    tm_buf_init(t);
-    t->b   = (uint8_t *) s;
-    t->len = strlen(s);
+    tm_buf_init(tag);
+    tag->b   = (uint8_t *) str;
+    tag->len = strlen(str);
 }
 
+/* key_seed = h3(ENCAP(T3_KEYSEED) | si (in: sl bytes)); out (out: 32B). */
 static int
 v3_keyseed (const uint8_t si[], size_t sl, uint8_t out[32])
 {
@@ -266,6 +276,8 @@ v3_keyseed (const uint8_t si[], size_t sl, uint8_t out[32])
     tagbuf(&t, T3_KEYSEED);
     return h3(&t, si, sl, out);
 }
+/* SHAKE256(ENCAP(T3_FINAL)|seed (in: 32B)) partition: enc_key (out:
+ * 32B) and keys (out: 92B). 0, -1. */
 static int
 v3_final_keys (const uint8_t seed[32], uint8_t keys[TM_NTOR_KEYS_LEN],
                uint8_t enc_key[32])

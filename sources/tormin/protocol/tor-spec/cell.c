@@ -11,26 +11,26 @@
 #include "../common/proto.h"
 
 void
-tm_cell_init (tm_cell * c)
+tm_cell_init (tm_cell * cell)
 {
-    c->circid = 0;
-    c->cmd    = 0;
-    tm_buf_init(&c->body);
+    cell->circid = 0;
+    cell->cmd    = 0;
+    tm_buf_init(&cell->body);
 }
 void
-tm_cell_free (tm_cell * c)
+tm_cell_free (tm_cell * cell)
 {
-    tm_buf_free(&c->body);
+    tm_buf_free(&cell->body);
 }
 
 int
-tm_cell_read (tm_buf * s, int link4, tm_cell * out)
+tm_cell_read (tm_buf * stream, int link4, tm_cell * out)
 {
-    size_t avail  = s->len - s->off;
+    size_t avail  = stream->len - stream->off;
     int    cidlen = link4 ? 4 : 2;
     if (avail < (size_t) (cidlen + 1))
         return 0;
-    const uint8_t * p   = s->b + s->off;
+    const uint8_t * p   = stream->b + stream->off;
     uint32_t        cid = 0;
     for (int i = 0; i < cidlen; i++)
         cid = (cid << 8) | p[i];
@@ -77,7 +77,7 @@ tm_cell_read (tm_buf * s, int link4, tm_cell * out)
            decoders look at their own fields */
         tm_buf_put(&out->body, p + cidlen + 1, blen);
     }
-    tm_buf_consume(s, need);
+    tm_buf_consume(stream, need);
     return 1;
 }
 

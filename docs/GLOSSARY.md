@@ -5,6 +5,18 @@ from the torspec clone) or LOCAL (coined in this tree). The (nN) markers
 point to the numbered notes below, which carry the exact spec paths
 (all under `docs/torspec/spec/`) or the coining site.
 
+## Parameter vocabulary (2026-12-11 clarity pass)
+
+Single-letter parameters are reserved for loop counters and for `n` as
+byte/element count (CODING_STYLE rule 10); everything else says what it
+carries: `buf` (tm_buf storage), `src`/`dst` (byte movers), `text`
+(input text), `line`/`pos`/`cur` (walkers), `disp` (vtable dispatch
+local), `cons`/`boot`/`auth`/`relay`/`intro`/`desc`/`doc`/`scratch`
+(the SHA3/KDF preimage accumulator), `ch`/`cli`/`circ`/`stream`/`tls`/
+`conn`/`sock` (handles by type), `value` (integer operand), `ranges`
+(port-range array), `left`/`right` (comparison pair). New parameters
+reuse this table before coining anything (ADR-017).
+
 | Term | Meaning | Mark |
 |---|---|---|
 | tm_ | module tag: Tor + minimal | LOCAL (n1) |
@@ -28,6 +40,19 @@ point to the numbered notes below, which carry the exact spec paths
 | srv | shared-random value | SPEC TERM (n19) |
 | eds | HSDir ed25519 ids cache | LOCAL (n20) |
 | e2e | end-to-end cell layer | SPEC TERM (n21) |
+
+## Parameter vocabulary (introduced by the 2026-12-11 clarity pass)
+
+Single-letter parameters are reserved for loop counters and for
+`n` as byte/element count (CODING_STYLE rule 10); everything else says
+what it carries: `buf` (tm_buf storage), `src`/`dst` (byte movers), `text`
+(input text), `line`/`pos`/`cur` (walkers), `disp` (vtable dispatch local),
+`cons`/`boot`/`auth`/`relay`/`intro`/`desc`/`doc`/`scratch` (SHA3/KDF
+preimage accumulator), `ch`/`cli`/`circ`/`stream`/`tls`/`conn`/`sock`
+(handles by type), `value` (integer operand), `ranges` (port-range
+array), `left`/`right` (comparison pair). New parameters must reuse
+this table before coining anything (docs/decisions/ADR-017).
+
 
 ## Notes
 
@@ -77,3 +102,4 @@ n20 rend-spec/rend_client.c:133 g_eds: per-consensus-index cache of
     ed25519 identities (all-zero entry = unusable HSDir candidate).
 n21 The end-to-end relay-cell layer of the rendezvous protocol,
     rend-spec/rendezvous-protocol.md:94-117; rend-spec/rend_e2e.h.
+

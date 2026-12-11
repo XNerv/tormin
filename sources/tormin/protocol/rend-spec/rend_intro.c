@@ -40,12 +40,12 @@
         * (docs/torspec/spec/rend-spec/introduction-protocol.md:694) */
 
 static void
-be8 (uint8_t out8[8], uint64_t v)
+be8 (uint8_t out8[8], uint64_t value)
 {
     /* INT_8: multi-byte integers are big-endian
      * (docs/torspec/spec/intro/conventions.md:48-57) */
     for (int i = 0; i < 8; i++)
-        out8[i] = (uint8_t) (v >> (8 * (7 - i)));
+        out8[i] = (uint8_t) (value >> (8 * (7 - i)));
 }
 
 static int
@@ -119,14 +119,12 @@ tm_hs_envelope_seal (const uint8_t * plain, size_t plen,
                      const uint8_t subcred[32], uint64_t revision,
                      const char * strconst, tm_buf * out)
 {
-    /* SALT = the first 16 bytes of SHA3_256(random)
-     * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:542-544) */
     uint8_t   rnd[32], sha[32], salt[16], keys[TM_HS_ENV_KEYS_LEN], mac[32];
     uint8_t * enc;
     if (!plain || !secret_data || !subcred || !strconst || !out)
         return TM_HS_ERR;
     tm_rand(rnd, sizeof rnd);
-    /* SALT = the FIRST 16 bytes of SHA3_256(random) - the digest itself is
+    /* SALT = the first 16 bytes of SHA3_256(random) - the digest itself is
      * 32 bytes (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:542-544) */
     if (tm_sha3_256(rnd, sizeof rnd, sha))
         return TM_HS_ERR;
@@ -262,7 +260,7 @@ skip_object (const uint8_t * doc, size_t len, const uint8_t * raw,
 }
 
 /* --- layer-2 plaintext parse --------------------------------------------- */
-static void link_scan (tm_hs_intro * ip);
+static void link_scan (tm_hs_intro * intro);
 
 int
 tm_hs_desc_parse_inner (const uint8_t * plain, size_t len, tm_hs_service * out)
@@ -461,13 +459,13 @@ tm_hs_desc_parse_inner (const uint8_t * plain, size_t len, tm_hs_service * out)
 }
 
 void
-tm_hs_service_free (tm_hs_service * s)
+tm_hs_service_free (tm_hs_service * service)
 {
-    if (!s)
+    if (!service)
         return;
-    free(s->plain);
-    free(s->ports);
-    memset(s, 0, sizeof *s);
+    free(service->plain);
+    free(service->ports);
+    memset(service, 0, sizeof *service);
 }
 
 /* split the [00] IPv4+port and [03] ed25519 identity out of a link-specifier
@@ -475,32 +473,34 @@ tm_hs_service_free (tm_hs_service * s)
  * docs/torspec/spec/tor-spec/create-created-cells.md#EXTEND); the block is
  * kept verbatim for EXTEND2 (hsdesc-encrypt.md:381-384) */
 static void
-link_scan (tm_hs_intro * ip)
+link_scan (tm_hs_intro * intro)
 {
-    const uint8_t * v4 = tm_ls_find(ip->link, ip->link_len, TOR_LS_IPV4, 6);
-    const uint8_t * ed = tm_ls_find(ip->link, ip->link_len, TOR_LS_ED25519, 32);
+    const uint8_t * v4 =
+        tm_ls_find(intro->link, intro->link_len, TOR_LS_IPV4, 6);
+    const uint8_t * ed =
+        tm_ls_find(intro->link, intro->link_len, TOR_LS_ED25519, 32);
     if (v4)
     {
-        memcpy(&ip->ipv4_be, v4, 4);
-        ip->ipv4_port = (uint16_t) ((v4[4] << 8) | v4[5]);
-        ip->has_ipv4  = 1;
+        memcpy(&intro->ipv4_be, v4, 4);
+        intro->ipv4_port = (uint16_t) ((v4[4] << 8) | v4[5]);
+        intro->has_ipv4  = 1;
     }
     if (ed)
     {
-        memcpy(ip->ed, ed, 32);
-        ip->has_ed = 1;
+        memcpy(intro->ed, ed, 32);
+        intro->has_ed = 1;
     }
 }
 
 int
-tm_hs_desc_decrypt (const tm_hs_desc * d, const uint8_t blinded[32],
+tm_hs_desc_decrypt (const tm_hs_desc * desc, const uint8_t blinded[32],
                     const uint8_t subcred[32], tm_hs_service * out)
 {
     tm_buf          b64, blob1, blob2, p2;
     const uint8_t * raw    = NULL;
     size_t          rawlen = 0, l1_content = 0;
     int             rc = TM_HS_ERR;
-    if (!d || !blinded || !subcred || !out)
+    if (!desc || !blinded || !subcred || !out)
         return TM_HS_ERR;
     memset(out, 0, sizeof *out);
     tm_buf_init(&b64);
@@ -509,17 +509,18 @@ tm_hs_desc_decrypt (const tm_hs_desc * d, const uint8_t blinded[32],
     tm_buf_init(&p2);
     do
     {
-        if (!d->superenc)
+        if (!desc->superenc)
             break;
         /* the "superencrypted" MESSAGE armor holds the layer-1 ciphertext
          * (docs/torspec/spec/rend-spec/hsdesc-outer.md:60-68) */
-        if (tm_b64_dec((const char *) d->superenc, d->superenc_len, &b64))
+        if (tm_b64_dec((const char *) desc->superenc, desc->superenc_len, &b64))
             break;
         /* layer 1: SECRET_DATA = blinded-public-key,
          * STRING_CONSTANT = "hsdir-superencrypted-data"
          * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:29-32) */
         if (tm_hs_envelope_open(b64.b, b64.len, blinded, 32, subcred,
-                                d->revision_counter, TM_HS_L1_STRCONST, &blob1))
+                                desc->revision_counter, TM_HS_L1_STRCONST,
+                                &blob1))
             break;
         /* layer-1 plaintext padding: NUL bytes to the nearest multiple of 10k
          * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:41-42) */
@@ -549,7 +550,7 @@ tm_hs_desc_decrypt (const tm_hs_desc * d, const uint8_t blinded[32],
          * STRING_CONSTANT = "hsdir-encrypted-data"; the cookie is left blank
          * when restricted discovery is off (hsdesc-encrypt.md:205-209) */
         if (tm_hs_envelope_open(blob2.b, blob2.len, blinded, 32, subcred,
-                                d->revision_counter, TM_HS_L2_STRCONST, &p2))
+                                desc->revision_counter, TM_HS_L2_STRCONST, &p2))
             break;
         if (tm_hs_desc_parse_inner(p2.b, p2.len, out))
             break;
@@ -618,12 +619,13 @@ tm_hs_introduce_plaintext (const uint8_t cookie[20], const uint8_t rp_onion[32],
 /* --- hs-ntor -------------------------------------------------------------- */
 
 static void
-tweak (tm_buf * b, const char * suffix)
+tweak (tm_buf * scratch, const char * suffix)
 {
     /* t_xxx = PROTOID | suffix
-     * (docs/torspec/spec/rend-spec/introduction-protocol.md:676-680) */
-    tm_buf_put(b, TM_HS_NTOR_PROTOID, sizeof TM_HS_NTOR_PROTOID - 1);
-    tm_buf_put(b, suffix, strlen(suffix));
+     * (docs/torspec/spec/rend-spec/introduction-protocol.md:676-680).
+     * scratch: the accumulator appended to; suffix: the tweak label. */
+    tm_buf_put(scratch, TM_HS_NTOR_PROTOID, sizeof TM_HS_NTOR_PROTOID - 1);
+    tm_buf_put(scratch, suffix, strlen(suffix));
 }
 
 int
@@ -699,9 +701,9 @@ tm_hs_ntor_client_create_x (tm_hs_ntor_client * st, const uint8_t xpriv[32],
         memcpy(st->mac_key, keys + 32, 32);
         /* body: LEGACY_KEY_ID 20 zeros | AUTH_KEY_TYPE [02] | AUTH_KEY_LEN
          * 0x0020 | AUTH_KEY | N_EXTENSIONS 0 | CLIENT_PK | ENCRYPTED_DATA
-         * (docs/torspec/spec/rend-spec/introduction-protocol.md:319-330,705-722;
-         * 20 zero bytes mark the new-style message, :337-341; Ed25519 is the
-         * only AUTH_KEY_TYPE here, :334-335) */
+         * (docs/torspec/spec/rend-spec/introduction-protocol.md:
+         * 319-330,705-722; 20 zero bytes mark the new-style message, :337-341;
+         * Ed25519 is the only AUTH_KEY_TYPE here, :334-335) */
         for (int i = 0; i < 20 && !bail; i++)
         {
             if (tm_buf_putc(body_out, 0))
@@ -877,39 +879,39 @@ tm_hs_ntor_client_expand (const tm_hs_ntor_client * st, uint8_t out128[128])
 /* --- per-cell end-to-end layer ------------------------------------------- */
 
 int
-tm_hs_e2e_new (tm_hs_e2e * e, const uint8_t k128[128])
+tm_hs_e2e_new (tm_hs_e2e * e2e, const uint8_t k128[128])
 {
-    memset(e, 0, sizeof *e);
+    memset(e2e, 0, sizeof *e2e);
     /* Df/Db are SHA3-256 rolling digests, Kf/Kb AES-256-CTR streams
      * (docs/torspec/spec/rend-spec/rendezvous-protocol.md:100-117) */
-    e->df = tm_md_new_sha3_256();
-    e->db = tm_md_new_sha3_256();
-    e->kf = tm_aes256_ctr_new(k128 + 64);
-    e->kb = tm_aes256_ctr_new(k128 + 96);
-    if (!e->df || !e->db || !e->kf || !e->kb)
+    e2e->df = tm_md_new_sha3_256();
+    e2e->db = tm_md_new_sha3_256();
+    e2e->kf = tm_aes256_ctr_new(k128 + 64);
+    e2e->kb = tm_aes256_ctr_new(k128 + 96);
+    if (!e2e->df || !e2e->db || !e2e->kf || !e2e->kb)
     {
-        tm_hs_e2e_free(e);
+        tm_hs_e2e_free(e2e);
         return TM_HS_ERR;
     }
-    tm_md_update(e->df, k128, 32);
-    tm_md_update(e->db, k128 + 32, 32);
+    tm_md_update(e2e->df, k128, 32);
+    tm_md_update(e2e->db, k128 + 32, 32);
     return TM_HS_OK;
 }
 
 void
-tm_hs_e2e_free (tm_hs_e2e * e)
+tm_hs_e2e_free (tm_hs_e2e * e2e)
 {
-    if (!e)
+    if (!e2e)
         return;
-    tm_md_free(e->df);
-    tm_md_free(e->db);
-    tm_aes_ctr_free(e->kf);
-    tm_aes_ctr_free(e->kb);
-    memset(e, 0, sizeof *e);
+    tm_md_free(e2e->df);
+    tm_md_free(e2e->db);
+    tm_aes_ctr_free(e2e->kf);
+    tm_aes_ctr_free(e2e->kb);
+    memset(e2e, 0, sizeof *e2e);
 }
 
 int
-tm_hs_e2e_seal (tm_hs_e2e * e, uint8_t * body509)
+tm_hs_e2e_seal (tm_hs_e2e * e2e, uint8_t * body509)
 {
     /* "it authenticates with Df, and encrypts them with the Kf"
      * (docs/torspec/spec/rend-spec/rendezvous-protocol.md:112-113); the
@@ -917,33 +919,33 @@ tm_hs_e2e_seal (tm_hs_e2e * e, uint8_t * body509)
      * (docs/torspec/spec/tor-spec/relay-cells.md#digest-field) */
     uint8_t dig[32];
     memset(body509 + TOR_RELAY_DIG_OFF, 0, 4);
-    if (tm_md_update(e->df, body509, TOR_CELL_BODY_LEN))
+    if (tm_md_update(e2e->df, body509, TOR_CELL_BODY_LEN))
         return -1;
-    if (tm_md_digest_now(e->df, dig, sizeof dig))
+    if (tm_md_digest_now(e2e->df, dig, sizeof dig))
         return -1;
     memcpy(body509 + TOR_RELAY_DIG_OFF, dig, 4);
-    return tm_aes_ctr_crypt(e->kf, body509, TOR_CELL_BODY_LEN, body509);
+    return tm_aes_ctr_crypt(e2e->kf, body509, TOR_CELL_BODY_LEN, body509);
 }
 
 int
-tm_hs_e2e_digrecv (const tm_hs_e2e * e, uint8_t out32[32])
+tm_hs_e2e_digrecv (const tm_hs_e2e * e2e, uint8_t out32[32])
 {
-    return tm_md_digest_now(e->db, out32, 32);
+    return tm_md_digest_now(e2e->db, out32, 32);
 }
 
 int
-tm_hs_e2e_open (tm_hs_e2e * e, uint8_t * body509)
+tm_hs_e2e_open (tm_hs_e2e * e2e, uint8_t * body509)
 {
     /* "it decrypts them with Kb, and checks integrity with Db"
      * (docs/torspec/spec/rend-spec/rendezvous-protocol.md:114-117); the
      * rolling state advances only on an authenticating cell, mirroring the
      * circuit-side rule in circuit.c (tor-spec/relay-cells.md#digest-field) */
-    tm_md * clone = tm_md_clone(e->db);
+    tm_md * clone = tm_md_clone(e2e->db);
     uint8_t tmp[TOR_CELL_BODY_LEN], dig[32];
     int     ok;
     if (!clone)
         return -1;
-    if (tm_aes_ctr_crypt(e->kb, body509, TOR_CELL_BODY_LEN, body509))
+    if (tm_aes_ctr_crypt(e2e->kb, body509, TOR_CELL_BODY_LEN, body509))
     {
         tm_md_free(clone);
         return -1;
@@ -955,8 +957,8 @@ tm_hs_e2e_open (tm_hs_e2e * e, uint8_t * body509)
          !memcmp(dig, body509 + TOR_RELAY_DIG_OFF, 4);
     if (ok)
     {
-        tm_md_free(e->db);
-        e->db = clone;
+        tm_md_free(e2e->db);
+        e2e->db = clone;
     }
     else
     {

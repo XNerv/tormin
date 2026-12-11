@@ -61,10 +61,15 @@
     0x06 /* AAAA answer: 16 octets (skip in an                                 \
           * A-only walk; remote-hostname-lookup.md) */
 
-/* Build a 509-byte body with digest=0 and recognized=0. */
+/* Build a 509-byte body with digest=0 and recognized=0: out (inout: body
+ * appended), cmd/streamid (in), data (in: dl bytes), dl (in: byte count).
+ * Returns 0, -1 if dl overflows the body. */
 int tm_relay_encode (tm_buf * out, uint8_t cmd, uint16_t streamid,
                      const void * data, size_t dl);
-/* Interpret a 509-byte (post-peel) body. recognized: field nonzero. */
+/* Interpret a 509-byte (post-peel) body: body (in: len bytes), len (in:
+ * byte count); cmd/streamid/data/dl/recognized (out: data points into
+ * body). recognized: field nonzero. Returns 0, -1 if body < 11-byte
+ * header. */
 int tm_relay_decode (const uint8_t * body, size_t len, uint8_t * cmd,
                      uint16_t * streamid, const uint8_t ** data, size_t * dl,
                      int * recognized);

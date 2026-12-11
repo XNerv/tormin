@@ -13,14 +13,20 @@
 
 typedef struct tm_socks tm_socks;
 
+/* server handle over a shared client (circuit); client in: the tor client
+ * whose circuits all served connections reuse. NULL on allocation failure. */
 tm_socks * tm_socks_new (tm_client * client); /* shared circuit */
-/* stop accepting and release */
-void tm_socks_free (tm_socks * s);
-/* accept one connection on listener and serve it */
-int tm_socks_serve_once (tm_socks * s, tm_sock listener, int timeout_ms);
-/* serve one already-accepted connection (used by tests) */
-int tm_socks_handle (tm_socks * s, tm_conn * client, int timeout_ms);
-/* build the circuit on first need */
-int tm_socks_ensure_circuit (tm_socks * s, uint16_t want_port, int timeout_ms);
+/* stop accepting and release the handle (NULL-safe) */
+void tm_socks_free (tm_socks * sock);
+/* accept one connection on listener (if any arrives within timeout_ms) and
+ * serve exactly one SOCKS request. 1 served, 0 nothing pending, -1 error. */
+int tm_socks_serve_once (tm_socks * sock, tm_sock listener, int timeout_ms);
+/* serve one already-accepted connection client to completion (used by
+ * tests). 0 served (incl. answered errors), -1 protocol/transport break. */
+int tm_socks_handle (tm_socks * sock, tm_conn * client, int timeout_ms);
+/* build the circuit on first need; want_port in: the exit-policy port to
+ * guess (0 = build only). 0 circuit up, -1 build failed. */
+int tm_socks_ensure_circuit (tm_socks * sock, uint16_t want_port,
+                             int timeout_ms);
 
-#endif
+#endif /* TORMIN_SOCKS_H */

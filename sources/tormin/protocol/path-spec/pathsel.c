@@ -12,31 +12,37 @@
 /* cap for "do not pick again" lists: 3 roles * a few collision retries */
 #define PATHSEL_BAN_MAX 80
 
+/* 1 if both relays share the first two octets of their dotted address.
+ * left/right: the relays compared, read only (in).
+ * returns: 1 the same /16, 0 different. */
 int
-tm_same_subnet16 (const tm_cons_relay * a, const tm_cons_relay * b)
+tm_same_subnet16 (const tm_cons_relay * left, const tm_cons_relay * right)
 {
     /* dotted-quad prefix up to the 2nd dot (== /16) */
     char   ka[32] = {0}, kb[32] = {0};
     int    dots = 0;
     size_t j, ia, ib;
-    for (j = 0, ia = 0; a->address[j] && dots < 2 && ia < sizeof ka - 1; j++)
+    for (j = 0, ia = 0; left->address[j] && dots < 2 && ia < sizeof ka - 1; j++)
     {
-        if (a->address[j] == '.')
+        if (left->address[j] == '.')
             dots++;
         if (dots < 2)
-            ka[ia++] = a->address[j];
+            ka[ia++] = left->address[j];
     }
     dots = 0;
-    for (j = 0, ib = 0; b->address[j] && dots < 2 && ib < sizeof kb - 1; j++)
+    for (j = 0, ib = 0; right->address[j] && dots < 2 && ib < sizeof kb - 1;
+         j++)
     {
-        if (b->address[j] == '.')
+        if (right->address[j] == '.')
             dots++;
         if (dots < 2)
-            kb[ib++] = b->address[j];
+            kb[ib++] = right->address[j];
     }
     return ia == ib && !memcmp(ka, kb, ia);
 }
 
+/* slot of the microdescriptor of consensus index idx, -1 if not fetched.
+ * mds: the fetched set (in). n: how many (in). idx: consensus index (in). */
 static int
 md_for (const tm_mdx * mds, int n, int idx)
 {
@@ -46,53 +52,68 @@ md_for (const tm_mdx * mds, int n, int idx)
     return -1;
 }
 
+/* 1 if relay i of cons may hold `role` under the flag rules (exit port
+ * policies live in microdescriptors: ADR-002, checked in build.c).
+ * cons: the consensus (in). i: candidate index (in). role: 0 guard, 1
+ * middle, 2 exit (in). port: the wanted port (in; unused at this stage).
+ * mds: fetched microdescriptors (in; NULL to skip the ntor check).
+ * n_mds: how many mds (in). returns: 1 eligible, 0 not. */
 static int
-eligible (tm_consensus * c, size_t i, int role, uint16_t port,
+eligible (tm_consensus * cons, size_t i, int role, uint16_t port,
           const tm_mdx * mds, int n_mds)
 {
-    tm_cons_relay * r = &c->r[i];
-    if (!tm_cons_flag(c, r, "Running") || !tm_cons_flag(c, r, "Valid"))
+    tm_cons_relay * r = &cons->r[i];
+    if (!tm_cons_flag(cons, r, "Running") || !tm_cons_flag(cons, r, "Valid"))
         return 0;
-    if (!tm_cons_flag(c, r, "Fast"))
+    if (!tm_cons_flag(cons, r, "Fast"))
         return 0;
     /* docs/torspec/spec/path-spec/path-selection-constraints.md: relays
      * flagged BadExit are believed unusable; never chosen for a normal
      * circuit (spec text: for the exit position) */
-    if (tm_cons_flag(c, r, "BadExit"))
+    if (tm_cons_flag(cons, r, "BadExit"))
         return 0;
     if (mds)
     { /* refined filter when mds are cached */
-        int m = md_for(mds, n_mds, (int) i);
-        if (m < 0 || !mds[m].md.has_ntor)
+        int md_idx = md_for(mds, n_mds, (int) i);
+        if (md_idx < 0 || !mds[md_idx].md.has_ntor)
             return 0;
     }
     switch (role)
     {
         case 0: /* guard */
-            return tm_cons_flag(c, r, "Guard") &&
-                   tm_cons_flag(c, r, "Stable") && tm_cons_flag(c, r, "V2Dir");
+            return tm_cons_flag(cons, r, "Guard") &&
+                   tm_cons_flag(cons, r, "Stable") &&
+                   tm_cons_flag(cons, r, "V2Dir");
         case 1: /* middle: neither guard nor exit (simple preference) */
-            return !tm_cons_flag(c, r, "Guard") && !tm_cons_flag(c, r, "Exit");
+            return !tm_cons_flag(cons, r, "Guard") &&
+                   !tm_cons_flag(cons, r, "Exit");
         case 2: /* exit: policy lives in microdescriptors (md flavour) */
-            return tm_cons_flag(c, r, "Exit");
+            return tm_cons_flag(cons, r, "Exit");
     }
     return 0;
 }
 
+/* one weighted draw from cons for `role`.
+ * cons: the consensus (in). role: 0 guard, 1 middle, 2 exit (in).
+ * port: the wanted port (in; policies are checked later, ADR-002).
+ * mds/n_mds: fetched microdescriptors (in; NULL/0 to skip that filter).
+ * banned/nbanned: indexes already ruled out (in).
+ * n_sub_ok: reserved for the /16 rule of the callers (in; unused here).
+ * returns: a consensus index, -1 when nothing is eligible or on no memory. */
 static int
-pick_weighted (tm_consensus * c, int role, uint16_t port, const tm_mdx * mds,
+pick_weighted (tm_consensus * cons, int role, uint16_t port, const tm_mdx * mds,
                int n_mds, const int * banned, int nbanned, int n_sub_ok)
 {
     /* cumulative weights by bandwidth;
        docs/torspec/spec/path-spec/path-selection-constraints.md#weights */
     size_t     total_i = 0;
-    uint64_t * cum     = tm_malloc(sizeof(*cum) * c->n);
+    uint64_t * cum     = tm_malloc(sizeof(*cum) * cons->n);
     if (!cum)
         return -1;
     uint64_t tot = 0;
-    for (size_t i = 0; i < c->n; i++)
+    for (size_t i = 0; i < cons->n; i++)
     {
-        int ok = eligible(c, i, role, port, mds, n_mds);
+        int ok = eligible(cons, i, role, port, mds, n_mds);
         for (int bb = 0; ok && bb < nbanned; bb++)
             if (banned[bb] == (int) i)
                 ok = 0;
@@ -103,7 +124,7 @@ pick_weighted (tm_consensus * c, int role, uint16_t port, const tm_mdx * mds,
         }
         if (ok)
         {
-            tot += (c->r[i].bw ? c->r[i].bw : 1);
+            tot += (cons->r[i].bw ? cons->r[i].bw : 1);
         }
         cum[i] = tot;
     }
@@ -115,11 +136,11 @@ pick_weighted (tm_consensus * c, int role, uint16_t port, const tm_mdx * mds,
         {
             uint8_t rb[4];
             tm_rand(rb, 4);
-            uint64_t r = ((uint64_t) rb[0] << 32 | (uint64_t) rb[1] << 24 |
-                          (uint64_t) rb[2] << 8 | rb[3]) %
-                         tot;
-            for (size_t i = 0; i < c->n; i++)
-                if (cum[i] > r)
+            uint64_t pick = ((uint64_t) rb[0] << 32 | (uint64_t) rb[1] << 24 |
+                             (uint64_t) rb[2] << 8 | rb[3]) %
+                            tot;
+            for (size_t i = 0; i < cons->n; i++)
+                if (cum[i] > pick)
                 {
                     res = (int) i;
                     break;
@@ -130,10 +151,12 @@ pick_weighted (tm_consensus * c, int role, uint16_t port, const tm_mdx * mds,
     return res;
 }
 
+/* 1 if the relay answers on 127.0.0.0/8 (the mock-network case).
+ * relay: the candidate (in; read only). */
 static int
-is_loopback (const tm_cons_relay * r)
+is_loopback (const tm_cons_relay * relay)
 {
-    return !strncmp(r->address, "127.", 4);
+    return !strncmp(relay->address, "127.", 4);
 }
 
 /* role 0=guard 1=middle 2=exit; returns consensus index or -1 */

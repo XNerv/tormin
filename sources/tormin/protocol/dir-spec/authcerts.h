@@ -44,20 +44,36 @@ typedef struct
     int        n;
 } tm_authkeys;
 
-/* start with an empty set */
-void tm_authkeys_init (tm_authkeys * a);
-/* release all owned storage */
-void tm_authkeys_free (tm_authkeys * a);
-/* parses a /tor/keys/all document (netdoc with N dir-key-certificate) */
-int tm_authkeys_parse (tm_authkeys * a, const char * doc, size_t len);
-/* validates the internal certification (RSA raw-digest over the prefix
-   up to "dir-key-certification"+NL) and digest consistency */
-int tm_authkey_validate (const tm_authkey * k);
-/* index of the key with this identity fingerprint, or -1 */
-int tm_authkeys_find (const tm_authkeys * a, const uint8_t fp[20]);
-/* fetches across authorities until a valid document is assembled */
-int tm_authkeys_fetch (tm_authkeys * a);
-/* insert keys from src that a does not already hold (by fingerprint) */
-int tm_authkeys_merge (tm_authkeys * a, const tm_authkeys * src);
+/* start with an empty set; auth out: zeroed, valid input to the calls
+ * below */
+void tm_authkeys_init (tm_authkeys * auth);
+/* release all owned storage; auth in/out: zeroed on return */
+void tm_authkeys_free (tm_authkeys * auth);
+/* parses a /tor/keys/all document (netdoc with N dir-key-certificate
+ * blocks; auth out: keys APPENDED, each certificate's internal
+ * signature verified during parse; doc in: borrowed bytes, referenced
+ * only during the call; len in: its size. Returns 0 when every block
+ * parsed, -1 on the first malformed or mis-signed certificate
+ * (docs/torspec/spec/dir-spec/creating-key-certificates.md) */
+int tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len);
+/* (tm_authkey_validate was declared with no definition anywhere - removed
+ * as dead declaration 2026-12-11; the internal certification (RSA
+ * raw-digest over the prefix up to "dir-key-certification"+NL) and digest
+ * consistency are verified inside tm_authkeys_parse itself
+ * (docs/torspec/spec/dir-spec/creating-key-certificates.md)) */
+/* index of the key with this identity fingerprint, or -1; auth in:
+ * key set, fp in: 20-byte identity digest (== v3ident for v3)
+ * (docs/torspec/spec/dir-spec/creating-key-certificates.md) */
+int tm_authkeys_find (const tm_authkeys * auth, const uint8_t fp[20]);
+/* fetches across authorities until a valid document is assembled,
+ * unioning partial views and refreshing the on-disk cache per authority
+ * (ADR-005-keys-all-union); auth out: replaced, owned keys freed first.
+ * Returns 0 at majority coverage, -1 otherwise
+ * (docs/torspec/spec/dir-spec/general-use-http-urls.md) */
+int tm_authkeys_fetch (tm_authkeys * auth);
+/* insert keys from src that auth does not already hold (by fingerprint);
+ * auth in/out: destination (DER copies are made), src in: borrowed set.
+ * Returns auth's new key count (docs/decisions/ADR-005-keys-all-union.md) */
+int tm_authkeys_merge (tm_authkeys * auth, const tm_authkeys * src);
 
 #endif

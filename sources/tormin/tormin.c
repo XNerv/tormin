@@ -241,7 +241,11 @@ tormin_resolve (tormin * t, const char * host, char * out, int out_cap,
     }
     uint32_t be = ((uint32_t) ip4[0] << 24) | ((uint32_t) ip4[1] << 16) |
                   ((uint32_t) ip4[2] << 8) | ip4[3];
-    if (tm_ip4_format(be, out, (size_t) out_cap))
+    /* tm_ip4_format reports characters written (snprintf convention), not a
+     * 0-ok code: only a negative is failure (bug found by the 2026-12-11
+     * params pass - tormin_resolve used to read >0 as error and always
+     * failed; live --resolve is now the guard) */
+    if (tm_ip4_format(be, out, (size_t) out_cap) < 0)
         return -1;
     return 0;
 }

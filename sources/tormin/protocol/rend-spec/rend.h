@@ -112,14 +112,15 @@ typedef struct
  * torsion component. TM_HS_OK / TM_HS_ERR. */
 int tm_hs32_decode (const char * onion56, uint8_t pubkey32[32]);
 /* Encode a 32-byte KP_hs_id into 56 base32 characters plus NUL; out57 needs
- * TM_HS_B32_LEN + 1 bytes. Lower-case alphabet
+ * TM_HS_B32_LEN + 1 bytes. pubkey32 in: identity key. Lower-case alphabet
  * abcdefghijklmnopqrstuvwxyz234567, unpadded
- * (docs/torspec/spec/intro/conventions.md#binascii). */
+ * (docs/torspec/spec/intro/conventions.md#binascii). TM_HS_OK / TM_HS_ERR. */
 int tm_hs32_encode (const uint8_t pubkey32[32], char * out57);
 
 /* --- key material ------------------------------------------------------ */
 /* N_hs_cred = SHA3_256("credential" | public-identity-key)
- * (docs/torspec/spec/rend-spec/deriving-keys.md:28-35) */
+ * (docs/torspec/spec/rend-spec/deriving-keys.md:28-35). pubkey32 in:
+ * KP_hs_id; out32 out: N_hs_cred. TM_HS_OK / TM_HS_ERR. */
 int tm_hs_credential (const uint8_t pubkey32[32], uint8_t out32[32]);
 /* [KEYBLIND]: k = SHA3_256(BLIND_STRING | INT_1(0) | A | s | B |
  * "key-blind" | INT_8(period) | INT_8(period_length)) with the ed25519 clamp,
@@ -155,7 +156,7 @@ uint64_t tm_hs_period_of_time (int64_t unix_seconds, uint32_t period_minutes);
  * (docs/torspec/spec/rend-spec/shared-random.md:22-38). *other, when the
  * consensus carries both values, receives the second SR value so the fetch can
  * retry with it; it stays NULL when there is none. */
-int tm_hs_hsdir_srv (const tm_consensus * c, const uint8_t ** out,
+int tm_hs_hsdir_srv (const tm_consensus * cons, const uint8_t ** out,
                      const uint8_t ** other);
 /* [WHERE-HSDESC] ranked candidate set: replicas 1..TM_HS_N_REPLICAS, each
  * taking the first TM_HS_SPREAD_FETCH relays whose node indices immediately
@@ -163,15 +164,18 @@ int tm_hs_hsdir_srv (const tm_consensus * c, const uint8_t ** out,
  * replica (docs/torspec/spec/rend-spec/deriving-keys.md:151-192), then the
  * remaining HSDir-flagged relays as the fetch fallback
  * (docs/torspec/spec/rend-spec/deriving-keys.md:196-246). sr32 == NULL uses
- * the SR-less disaster value. TM_HS_OK (with out->n possibly 0) / TM_HS_ERR. */
-int tm_hs_hsdirs_fetch (const tm_consensus * c, uint64_t period,
+ * the SR-less disaster value. TM_HS_OK (with out->n possibly 0) / TM_HS_ERR.
+ * cons in: parsed consensus; period: the time period fetched; blinded in:
+ * service index key; sr32 in: 32-byte shared-random value or NULL for
+ * [client-disaster]; out: filled ranked set. */
+int tm_hs_hsdirs_fetch (const tm_consensus * cons, uint64_t period,
                         const uint8_t blinded[32], const uint8_t * sr32,
                         tm_hs_hsdirs * out);
 /* Same [WHERE-HSDESC] ranking but with the fallback set UNfiltered by
  * DirPort: on the anonymous BEGIN_DIR route every HSDir answers
  * (docs/torspec/spec/tor-spec/opening-streams.md#opening-a-directory-stream;
- * PHASE B). */
-int tm_hs_hsdirs_fetch_anon (const tm_consensus * c, uint64_t period,
+ * PHASE B). Same parameter roles as tm_hs_hsdirs_fetch. */
+int tm_hs_hsdirs_fetch_anon (const tm_consensus * cons, uint64_t period,
                              const uint8_t blinded[32], const uint8_t * sr32,
                              tm_hs_hsdirs * out);
 /* One fetch phase of the [CLIENTFETCH] plan (rend_client engine): phase 0 is
@@ -185,7 +189,9 @@ int tm_hs_fetch_phase (tm_bootstrap * boot, const char * onion_address,
 
 /* --- URL ---------------------------------------------------------------- */
 /* [urls]: GET /tor/hs/3/<z>, z = base64(blinded public key), no ".z" suffix
- * (docs/torspec/spec/rend-spec/deriving-keys.md:429-437). */
+ * (docs/torspec/spec/rend-spec/deriving-keys.md:429-437). blinded in:
+ * KP_hs_blind_id; url/cap: output buffer and its size. TM_HS_OK when it
+ * fits, TM_HS_ERR on allocation failure or truncation. */
 int tm_hs_url (const uint8_t blinded[32], char * url, size_t cap);
 /* The Phase-A plain-DirPort fetch (tm_hs_fetch) was removed 2026-12-11:
  * [urls] requires the anonymous BEGIN_DIR route, which is the
@@ -197,17 +203,22 @@ int tm_hs_url (const uint8_t blinded[32], char * url, size_t cap);
 /* [DESC-OUTER] parse and validate the cleartext layer: version 3, the 30..720
  * lifetime bounds, the descriptor-signing-key-cert via cert.c (type [08]), the
  * 64-bit revision-counter, and extraction (not decryption) of the
- * superencrypted blob. TM_HS_OK / TM_HS_ERR. */
+ * superencrypted blob. doc/len in: the whole served document — out only
+ * aliases it, so doc must outlive desc. TM_HS_OK / TM_HS_ERR. */
 int tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out);
-/* Release what the parse allocated. */
-void tm_hs_desc_free (tm_hs_desc * d);
+/* Release what the parse allocated (the owned cert DER). Safe on NULL. */
+void tm_hs_desc_free (tm_hs_desc * desc);
 /* The cert must be type [08], must verify against the blinded public key and
  * must carry it as the signing-key extension
- * (docs/torspec/spec/rend-spec/hsdesc-outer.md:34-38). TM_HS_OK / TM_HS_ERR. */
-int tm_hs_desc_check_cert (const tm_hs_desc * d, const uint8_t blinded32[32]);
+ * (docs/torspec/spec/rend-spec/hsdesc-outer.md:34-38). desc in: parsed outer
+ * layer; blinded32 in: KP_hs_blind_id of the descriptor's period.
+ * TM_HS_OK / TM_HS_ERR. */
+int tm_hs_desc_check_cert (const tm_hs_desc * desc,
+                           const uint8_t      blinded32[32]);
 /* Ed25519 signature by KP_hs_desc_sign over the [DESC-OUTER] prefix string
  * followed by the document bytes it covers
- * (docs/torspec/spec/rend-spec/hsdesc-outer.md:71-79). TM_HS_OK / TM_HS_ERR. */
-int tm_hs_desc_verify_sig (const tm_hs_desc * d);
+ * (docs/torspec/spec/rend-spec/hsdesc-outer.md:71-79). desc in: parsed outer
+ * layer; TM_HS_OK only when the signature verifies, TM_HS_ERR otherwise. */
+int tm_hs_desc_verify_sig (const tm_hs_desc * desc);
 
 #endif /* TORMIN_REND_H */

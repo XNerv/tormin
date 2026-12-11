@@ -34,16 +34,19 @@ typedef struct
     tm_buf   body; /* no body padding; always one extra NUL terminator */
 } tm_cell;
 
-/* prepare an empty cell (owns no memory yet) */
-void tm_cell_init (tm_cell * c);
-/* release the body buffer */
-void tm_cell_free (tm_cell * c);
+/* prepare an empty cell: cell (out: zeroed, owns no memory yet). */
+void tm_cell_init (tm_cell * cell);
+/* release the body buffer: cell (inout: body freed, do not reuse). */
+void tm_cell_free (tm_cell * cell);
 
-/* Read one cell from the accumulated stream. 1=consumed, 0=need more,
- * link4 selects the 4-byte CIRCID form (link protocol >= 4). */
+/* Read one cell from the accumulated stream: stream (inout: bytes
+ * consumed when 1 returned), link4 (in: 4-byte CIRCID form, link protocol
+ * >= 4), out (out: filled when 1). Returns 1=consumed, 0=need more. */
 int tm_cell_read (tm_buf * stream, int link4, tm_cell * out);
 
-/* Serialize a cell to the stream; fixed cells padded with zeros. */
+/* Serialize a cell to the stream (fixed cells padded with zeros): out
+ * (inout: header+body appended), link4 (in), circid (in), cmd (in),
+ * body (in: blen bytes), blen (in: byte count). 0 ok, -1 too long. */
 int tm_cell_write (tm_buf * out, int link4, uint32_t circid, uint8_t cmd,
                    const void * body, size_t blen);
 

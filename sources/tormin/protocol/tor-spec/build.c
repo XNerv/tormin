@@ -16,8 +16,12 @@
 #include "../common/proto.h"
 #include "client_internal.h"
 
+/* connect + handshake a channel to the guard: cli (inout: chan taken on
+ * success), ip/port (in: OR address), ed (in: consensus identity key).
+ * 0 once TM_CH_OPEN, -1 aborted.
+ * docs/torspec/spec/tor-spec/negotiating-channels.md */
 static int
-open_channel (tm_client * c, const char * ip, uint16_t port,
+open_channel (tm_client * cli, const char * ip, uint16_t port,
               const uint8_t ed[32])
 {
     tm_conn cn;
@@ -38,7 +42,7 @@ open_channel (tm_client * c, const char * ip, uint16_t port,
         tm_sock_close(cn.fd);
         return -1;
     }
-    tm_tls * tls = tm_tls_new(c->tlsctx, cn.fd, 0, NULL);
+    tm_tls * tls = tm_tls_new(cli->tlsctx, cn.fd, 0, NULL);
     if (!tls)
     {
         tm_sock_close(cn.fd);
@@ -59,7 +63,7 @@ open_channel (tm_client * c, const char * ip, uint16_t port,
         int st = tm_chan_pump(ch);
         if (st == TM_CH_OPEN)
         {
-            c->chan = ch;
+            cli->chan = ch;
             return 0;
         }
         if (st == TM_CH_ERR)
@@ -73,8 +77,12 @@ open_channel (tm_client * c, const char * ip, uint16_t port,
     return -1;
 }
 
+/* EXTEND2 to one more hop: cli (inout: circ gains the hop on success),
+ * hop (in: 1-based final position), target (in: consensus relay:
+ * address/digest/nick), tmd (in: its microdescriptor: onion key, ed id).
+ * 0, -1 (CREATE_FAILED/TRUNCATED/timeout). */
 static int
-extend_hop (tm_client * c, int hop /*1-based*/, tm_cons_relay * target,
+extend_hop (tm_client * cli, int hop /*1-based*/, tm_cons_relay * target,
             tm_microdesc * tmd)
 {
     tm_ntor_cstate  cs;
@@ -111,9 +119,9 @@ extend_hop (tm_client * c, int hop /*1-based*/, tm_cons_relay * target,
     size_t hlen_saved = hd.len;
     tm_buf_free(&hd);
 
-    c->ext2_done = 0;
-    int     dest = hop - 1; /* current last hop (1-based for wrap) */
-    int64_t ts0  = tm_mono_ms();
+    cli->ext2_done = 0;
+    int     dest   = hop - 1; /* current last hop (1-based for wrap) */
+    int64_t ts0    = tm_mono_ms();
     tm_log(TM_LOG_D, "EXTEND2->%s %s:%u htype=%d hlen=%zu (dest=%d)",
            target->nick, target->address, target->orport, use3 ? 3 : 2,
            hlen_saved, dest);
@@ -121,13 +129,13 @@ extend_hop (tm_client * c, int hop /*1-based*/, tm_cons_relay * target,
      * RELAY_EARLY for the first cells of a circuit under construction;
      * EXTEND2 is only ever meaningful inside RELAY_EARLY */
     int early = 1;
-    if (send_relay(c, TM_RELAY_EXTEND2, dest, 0, body.b, body.len, early))
+    if (send_relay(cli, TM_RELAY_EXTEND2, dest, 0, body.b, body.len, early))
     {
         tm_buf_free(&body);
         return -1;
     }
     tm_buf_free(&body);
-    int wr = wait_pred(c, &c->ext2_done, EXTEND_WAIT_MS);
+    int wr = wait_pred(cli, &cli->ext2_done, EXTEND_WAIT_MS);
     if (wr)
     {
         tm_log(TM_LOG_D, "ext dest=%d wait=%d in %lldms", dest, wr,
@@ -135,23 +143,23 @@ extend_hop (tm_client * c, int hop /*1-based*/, tm_cons_relay * target,
         return -1;
     }
     /* EXTENDED2 body = HLEN(2)|HDATA */
-    if (c->ext2_len < 2)
+    if (cli->ext2_len < 2)
         return -1;
-    size_t hl = (size_t) ((c->ext2[0] << 8) | c->ext2[1]);
-    if (c->ext2_len < 2 + hl)
+    size_t hl = (size_t) ((cli->ext2[0] << 8) | cli->ext2[1]);
+    if (cli->ext2_len < 2 + hl)
         return -1;
     uint8_t keys[TM_NTOR_KEYS_LEN];
-    int     frc = use3 ? tm_ntor3_client_finish(&cs3, c->ext2 + 2, hl, keys)
-                       : tm_ntor_client_finish(&cs, c->ext2 + 2, hl, keys);
+    int     frc = use3 ? tm_ntor3_client_finish(&cs3, cli->ext2 + 2, hl, keys)
+                       : tm_ntor_client_finish(&cs, cli->ext2 + 2, hl, keys);
     tm_log(TM_LOG_D, "EXTENDED2 dest=%d hl=%zu finish_rc=%d in %lldms", dest,
            hl, frc, (long long) (tm_mono_ms() - ts0));
     if (frc)
         return -1;
-    return tm_circuit_append_hop(c->circ, keys, tmd->rsa_id_digest);
+    return tm_circuit_append_hop(cli->circ, keys, tmd->rsa_id_digest);
 }
 
 int
-tm_client_build (tm_client * c, uint16_t want_port, int timeout_ms)
+tm_client_build (tm_client * cli, uint16_t want_port, int timeout_ms)
 {
     int64_t deadline = tm_mono_ms() + timeout_ms;
     for (int attempt = 0; attempt < BUILD_MAX_ATTEMPTS; attempt++)
@@ -170,7 +178,7 @@ tm_client_build (tm_client * c, uint16_t want_port, int timeout_ms)
             int banacc[3], nb2 = 0;
             for (int k = 0; k < 3; k++)
                 if (sel[k])
-                    banacc[nb2++] = (int) (sel[k] - c->boot->cons.r);
+                    banacc[nb2++] = (int) (sel[k] - cli->boot->cons.r);
             for (int g = 0; g < CANDIDATE_PICK_TRIALS && nc < CANDIDATE_POOL;
                  g++)
             {
@@ -180,7 +188,7 @@ tm_client_build (tm_client * c, uint16_t want_port, int timeout_ms)
                     all[nall++] = banacc[k];
                 for (int k = 0; k < nc && nall < CANDIDATE_POOL + 3; k++)
                     all[nall++] = cand[k];
-                int p = tm_path_pick_one(&c->boot->cons, role, want_port, all,
+                int p = tm_path_pick_one(&cli->boot->cons, role, want_port, all,
                                          nall);
                 if (p < 0)
                     break;
@@ -198,7 +206,7 @@ tm_client_build (tm_client * c, uint16_t want_port, int timeout_ms)
                 break;
             }
             tm_microdesc * ms = tm_calloc(sizeof *ms * (size_t) nc);
-            tm_boot_fetch_mds(c->boot, cand, nc, ms);
+            tm_boot_fetch_mds(cli->boot, cand, nc, ms);
             int tc = -1;
             for (int t = 0; t < nc && tc < 0; t++)
             {
@@ -225,7 +233,7 @@ tm_client_build (tm_client * c, uint16_t want_port, int timeout_ms)
                 break;
             }
             tm_log(TM_LOG_D, "role %d: %d candidates, tc=%d ok", role, nc, tc);
-            sel[role] = &c->boot->cons.r[cand[tc]];
+            sel[role] = &cli->boot->cons.r[cand[tc]];
             md[role]  = ms[tc];
             for (int t = 0; t < nc; t++)
                 if (t != tc)
@@ -242,23 +250,24 @@ tm_client_build (tm_client * c, uint16_t want_port, int timeout_ms)
             continue;
         }
         /* housekeeping: mds transfer to the client */
-        c->hops[0] = sel[0];
-        c->hops[1] = sel[1];
-        c->hops[2] = sel[2];
+        cli->hops[0] = sel[0];
+        cli->hops[1] = sel[1];
+        cli->hops[2] = sel[2];
         for (int i = 0; i < 3; i++)
         {
-            tm_microdesc_free(&c->md[i]);
-            c->md[i] = md[i];
+            tm_microdesc_free(&cli->md[i]);
+            cli->md[i] = md[i];
         }
 
-        if (open_channel(c, sel[0]->address, sel[0]->orport, c->md[0].ed_pub))
+        if (open_channel(cli, sel[0]->address, sel[0]->orport,
+                         cli->md[0].ed_pub))
         {
             tm_log(TM_LOG_D, "channel failed to %s %s:%u", sel[0]->nick,
                    sel[0]->address, sel[0]->orport);
             continue;
         }
-        c->circ   = tm_circuit_new_client();
-        c->circid = tm_chan_new_circid(c->chan);
+        cli->circ   = tm_circuit_new_client();
+        cli->circid = tm_chan_new_circid(cli->chan);
 
         /* CREATE2 hop1 - ntor-v3 whenever only ed25519 exists (method 38):
          * docs/torspec/spec/tor-spec/create-created-cells.md */
@@ -267,24 +276,25 @@ tm_client_build (tm_client * c, uint16_t want_port, int timeout_ms)
         int             use3 = 0;
         tm_buf          hd;
         tm_buf_init(&hd);
-        use3 = c->md[0].has_ed && !c->md[0].has_rsa_digest;
-        if (use3 ? tm_ntor3_client_create(&cs3, c->md[0].ntor_onion,
-                                          c->md[0].ed_pub, &hd)
-                 : tm_ntor_client_create(&cs, c->md[0].rsa_id_digest,
-                                         c->md[0].ntor_onion, &hd))
+        use3 = cli->md[0].has_ed && !cli->md[0].has_rsa_digest;
+        if (use3 ? tm_ntor3_client_create(&cs3, cli->md[0].ntor_onion,
+                                          cli->md[0].ed_pub, &hd)
+                 : tm_ntor_client_create(&cs, cli->md[0].rsa_id_digest,
+                                         cli->md[0].ntor_onion, &hd))
         {
             tm_buf_free(&hd);
-            tm_client_destroy_circuit(c);
+            tm_client_destroy_circuit(cli);
             return -1;
         }
         tm_buf cb;
         tm_buf_init(&cb);
         tm_ntor_pack_hdata(&cb, use3, &hd);
         tm_buf_free(&hd); /* skin copied into cb; hd no longer needed */
-        if (tm_chan_send_cell(c->chan, c->circid, TM_CMD_CREATE2, cb.b, cb.len))
+        if (tm_chan_send_cell(cli->chan, cli->circid, TM_CMD_CREATE2, cb.b,
+                              cb.len))
         {
             tm_buf_free(&cb);
-            tm_client_destroy_circuit(c);
+            tm_client_destroy_circuit(cli);
             return -1;
         }
         tm_buf_free(&cb);
@@ -295,9 +305,9 @@ tm_client_build (tm_client * c, uint16_t want_port, int timeout_ms)
         int64_t t0 = tm_mono_ms();
         while (!got && !bad && tm_mono_ms() - t0 < CREATED2_WAIT_MS)
         {
-            tm_chan_pump(c->chan);
+            tm_chan_pump(cli->chan);
             tm_cell cell;
-            int     r = tm_chan_next_cell(c->chan, &cell);
+            int     r = tm_chan_next_cell(cli->chan, &cell);
             if (r == 1)
             {
                 if ((cell.cmd == TM_CMD_RELAY ||
@@ -306,7 +316,7 @@ tm_client_build (tm_client * c, uint16_t want_port, int timeout_ms)
                 {
                     uint8_t pl[TM_RELAY_BODY_LEN];
                     int     fh = 0;
-                    if (tm_circuit_unwrap_back(c->circ, cell.body.b,
+                    if (tm_circuit_unwrap_back(cli->circ, cell.body.b,
                                                TM_RELAY_BODY_LEN, &fh, pl) == 1)
                     {
                         uint8_t         rc2;
@@ -330,7 +340,7 @@ tm_client_build (tm_client * c, uint16_t want_port, int timeout_ms)
                         }
                     }
                 }
-                if (cell.cmd == TM_CMD_CREATED2 && cell.circid == c->circid &&
+                if (cell.cmd == TM_CMD_CREATED2 && cell.circid == cli->circid &&
                     cell.body.len >= 2)
                 {
                     size_t hl =
@@ -363,43 +373,44 @@ tm_client_build (tm_client * c, uint16_t want_port, int timeout_ms)
             }
             else
             {
-                if (tm_chan_pump(c->chan) == TM_CH_ERR)
+                if (tm_chan_pump(cli->chan) == TM_CH_ERR)
                     bad = 1;
-                tm_sock_pending_data(tm_chan_fd(c->chan), 10);
+                tm_sock_pending_data(tm_chan_fd(cli->chan), 10);
             }
         }
         if (!got)
         {
             tm_log(TM_LOG_D, "CREATED2 missing from %s", sel[0]->nick);
-            tm_client_destroy_circuit(c);
+            tm_client_destroy_circuit(cli);
             continue;
         }
-        if (tm_circuit_append_hop(c->circ, keys, c->md[0].rsa_id_digest))
+        if (tm_circuit_append_hop(cli->circ, keys, cli->md[0].rsa_id_digest))
         {
-            tm_client_destroy_circuit(c);
+            tm_client_destroy_circuit(cli);
             continue;
         }
-        c->up = 1;
+        cli->up = 1;
         /* docs/torspec/spec/tor-spec/flow-control.md */
-        c->pack_window = c->deliv_window =
+        cli->pack_window = cli->deliv_window =
             TM_CIRC_WINDOW; /* flow-control default */
-        c->out_data = c->in_data = 0;
-        memset(c->trig_fwd, 0, TM_SHA1_LEN);
-        memset(c->trig_bwd, 0, TM_SHA1_LEN);
-        if (extend_hop(c, 2, c->hops[1], &c->md[1]))
+        cli->out_data = cli->in_data = 0;
+        memset(cli->trig_fwd, 0, TM_SHA1_LEN);
+        memset(cli->trig_bwd, 0, TM_SHA1_LEN);
+        if (extend_hop(cli, 2, cli->hops[1], &cli->md[1]))
         {
-            tm_log(TM_LOG_D, "extend to middle failed (%s)", c->hops[1]->nick);
-            tm_client_destroy_circuit(c);
+            tm_log(TM_LOG_D, "extend to middle failed (%s)",
+                   cli->hops[1]->nick);
+            tm_client_destroy_circuit(cli);
             continue;
         }
-        if (extend_hop(c, 3, c->hops[2], &c->md[2]))
+        if (extend_hop(cli, 3, cli->hops[2], &cli->md[2]))
         {
-            tm_log(TM_LOG_D, "extend to exit failed (%s)", c->hops[2]->nick);
-            tm_client_destroy_circuit(c);
+            tm_log(TM_LOG_D, "extend to exit failed (%s)", cli->hops[2]->nick);
+            tm_client_destroy_circuit(cli);
             continue;
         }
-        tm_log(TM_LOG_N, "circuit: %s -> %s -> %s", c->hops[0]->nick,
-               c->hops[1]->nick, c->hops[2]->nick);
+        tm_log(TM_LOG_N, "circuit: %s -> %s -> %s", cli->hops[0]->nick,
+               cli->hops[1]->nick, cli->hops[2]->nick);
         return 0;
     }
     return -1;

@@ -90,7 +90,7 @@ typedef struct
     uint8_t * plain; /* owned: the layer-2 plaintext the pointers alias */
     size_t    plain_len;
 } tm_hs_service;
-void tm_hs_service_free (tm_hs_service * s);
+void tm_hs_service_free (tm_hs_service * service);
 
 /* Envelope cipher pair for one layer, [HS-DESC-ENCRYPTION-KEYS]:
  *   keys = SHAKE256(SECRET_DATA|N_hs_subcred|INT_8(revision)|SALT|
@@ -108,10 +108,10 @@ int tm_hs_envelope_open (const uint8_t * blob, size_t blen,
                          const char * strconst, tm_buf * out_plain);
 
 /* Decrypt BOTH descriptor layers of a validated outer document and parse the
- * inner plaintext. d comes from tm_hs_desc_parse_outer(); blinded =
+ * inner plaintext. desc comes from tm_hs_desc_parse_outer(); blinded =
  * KP_hs_blind_id and subcred = N_hs_subcred of the descriptor's period
- * (deriving-keys.md:22-26). TM_HS_OK / TM_HS_ERR. */
-int tm_hs_desc_decrypt (const tm_hs_desc * d, const uint8_t blinded[32],
+ * (deriving-keys.md:22-26); out: filled service. TM_HS_OK / TM_HS_ERR. */
+int tm_hs_desc_decrypt (const tm_hs_desc * desc, const uint8_t blinded[32],
                         const uint8_t subcred[32], tm_hs_service * out);
 
 /* Parse a layer-2 plaintext (also used by the KAT tests). */
@@ -145,8 +145,9 @@ int tm_hs_ntor_client_create (tm_hs_ntor_client * st, const uint8_t B[32],
                               const uint8_t auth_key[32],
                               const uint8_t subcred[32], const uint8_t * pt,
                               size_t ptlen, tm_buf * body_out);
-/* Same with a fixed private x (G.1 KAT only); X is derived from x. */
-int tm_hs_ntor_client_create_x (tm_hs_ntor_client * st, const uint8_t x[32],
+/* Same with a fixed private key (G.1 KAT only): xpriv in: the secret scalar
+ * x (X is derived from it); NULL falls back to a fresh KEYGEN. */
+int tm_hs_ntor_client_create_x (tm_hs_ntor_client * st, const uint8_t xpriv[32],
                                 const uint8_t B[32], const uint8_t auth_key[32],
                                 const uint8_t subcred[32], const uint8_t * pt,
                                 size_t ptlen, tm_buf * body_out);
@@ -179,20 +180,21 @@ typedef struct
     tm_md * df, *db;
     tm_aes *kf, *kb;
 } tm_hs_e2e;
-int  tm_hs_e2e_new (tm_hs_e2e * e, const uint8_t k128[128]);
-void tm_hs_e2e_free (tm_hs_e2e * e);
+int  tm_hs_e2e_new (tm_hs_e2e * e2e, const uint8_t k128[128]);
+void tm_hs_e2e_free (tm_hs_e2e * e2e);
 /* Stamp the Df digest into body[5..8] and apply the Kf layer
- * (rendezvous-protocol.md:111-113). body: 509-byte relay body. */
-int tm_hs_e2e_seal (tm_hs_e2e * e, uint8_t * body509);
+ * (rendezvous-protocol.md:111-113). body509: 509-byte relay body, modified
+ * in place. 0 / -1. */
+int tm_hs_e2e_seal (tm_hs_e2e * e2e, uint8_t * body509);
 /* Apply the Kb decryption and verify+advance Db: 1 cell recognized,
  * 0 integrity failure, -1 error (rendezvous-protocol.md:114-117). */
-int tm_hs_e2e_open (tm_hs_e2e * e, uint8_t * body509);
+int tm_hs_e2e_open (tm_hs_e2e * e2e, uint8_t * body509);
 /* Current Db rolling value (32 bytes): the prop289 SENDME trigger for cells
  * forwarded over a joined circuit, truncated to 20 on the wire
  * (docs/torspec/spec/tor-spec/flow-control.md:114-124). Reserved seam: the
  * e2e DATA accounting asymmetry it documents is a recorded follow-up
  * (docs/COMPLIANCE.md - do not delete before that is decided). */
-int tm_hs_e2e_digrecv (const tm_hs_e2e * e, uint8_t out32[32]);
+int tm_hs_e2e_digrecv (const tm_hs_e2e * e2e, uint8_t out32[32]);
 
 /* HS relay commands, reserved numbers 32..40
  * (docs/torspec/spec/rend-spec/overview.md:188-245) */

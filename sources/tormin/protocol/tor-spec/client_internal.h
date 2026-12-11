@@ -50,13 +50,17 @@ struct tm_client
 };
 
 /* session-core helpers reused by the builder */
-/* run a single pump of the client event loop (up to wait_ms if idle) */
-int pump_once (tm_client * c, int wait_ms);
-/* pump until *flag is set or timeout_ms elapses */
-int wait_pred (tm_client * c, int * flag, int timeout_ms);
-/* wrap and send one relay message (early -> RELAY_EARLY) */
-int send_relay (tm_client * c, int cmd, int dest_hop, uint16_t sid,
+/* run a single pump of the client event loop: cli (inout: channel cells
+ * consumed), wait_ms (in: idle poll slice). 0 while the circuit is up,
+ * -1 on error. */
+int pump_once (tm_client * cli, int wait_ms);
+/* pump cli (inout) until *flag (in: polled predicate) is set or
+ * timeout_ms (in) elapses. 0 set, -1 timeout, -2 pump error. */
+int wait_pred (tm_client * cli, int * flag, int timeout_ms);
+/* wrap and send one relay cell on cli (inout): cmd/dest_hop/sid (in),
+ * data (in: dl bytes), early (in: 1 -> RELAY_EARLY). 0, -1. */
+int send_relay (tm_client * cli, int cmd, int dest_hop, uint16_t sid,
                 const void * data, size_t dl, int early);
-/* next streamID for this client */
-uint16_t next_stream_id (tm_client * c);
+/* next streamID for this client: cli (inout: counter advances). Never 0. */
+uint16_t next_stream_id (tm_client * cli);
 #endif

@@ -23,20 +23,20 @@
  * CERTIFIED_KEY(32) <extension list> SIGNATURE(64 last bytes).
  * Only the ext-signed-with-ed25519 extension is retained. */
 int
-tm_torcert_parse (const uint8_t * der, size_t n, tm_torcert * c)
+tm_torcert_parse (const uint8_t * der, size_t n, tm_torcert * cert)
 {
-    memset(c, 0, sizeof *c);
+    memset(cert, 0, sizeof *cert);
     if (n < TOR_CERT_MIN_DER)
         return -1;
-    size_t p   = 0;
-    c->version = der[p++];
-    if (c->version != TM_CERT_VERSION)
+    size_t p      = 0;
+    cert->version = der[p++];
+    if (cert->version != TM_CERT_VERSION)
         return -1;
-    c->cert_type     = der[p++];
-    c->expires_hours = GET32(der + p);
+    cert->cert_type     = der[p++];
+    cert->expires_hours = GET32(der + p);
     p += 4;
-    c->key_type = der[p++];
-    memcpy(c->certified, der + p, 32);
+    cert->key_type = der[p++];
+    memcpy(cert->certified, der + p, 32);
     p += 32;
     uint8_t next =
         der[p++]; /* N_EXTENSIONS; later replaced by next-list offsets */
@@ -55,8 +55,8 @@ tm_torcert_parse (const uint8_t * der, size_t n, tm_torcert * c)
         {
             if (el == 32)
             {
-                memcpy(c->ext_ed_key, der + p, 32);
-                c->has_ext_ed_key = 1;
+                memcpy(cert->ext_ed_key, der + p, 32);
+                cert->has_ext_ed_key = 1;
             }
         }
         p += el;
@@ -72,7 +72,7 @@ tm_torcert_parse (const uint8_t * der, size_t n, tm_torcert * c)
     }
     if (n < p + TOR_CERT_SIG_LEN)
         return -1;
-    c->sig = der + n - TOR_CERT_SIG_LEN;
+    cert->sig = der + n - TOR_CERT_SIG_LEN;
     return 0;
 }
 
@@ -123,7 +123,8 @@ tm_torcert_build (tm_buf * out, uint8_t cert_type, uint8_t key_type,
     return 0;
 }
 
-/* release the already-parsed prefix of items and report nothing held */
+/* release the already-parsed prefix of items (inout: items[0..*count)
+ * freed) and zero count (out); no return */
 static void
 certs_fail (tm_cert_item * items, int * count)
 {
@@ -182,18 +183,23 @@ tm_cert_item_free (tm_cert_item * it)
 int
 tm_certs_cell_build (tm_buf * out, const tm_cert_wire_item * items, int n)
 {
-    tm_buf_putc(out, (uint8_t) n);
+    if (tm_buf_putc(out, (uint8_t) n))
+        return -1; /* OOM: a truncated CERTS cell must never ship
+                    * (ADR-014 discipline, ADR-015 fail-closed) */
     for (int i = 0; i < n; i++)
     {
-        tm_buf_putc(out, (uint8_t) items[i].wire_type);
-        tm_buf_put_be(out, items[i].len, 2);
-        tm_buf_put(out, items[i].der, items[i].len);
+        if (tm_buf_putc(out, (uint8_t) items[i].wire_type) ||
+            tm_buf_put_be(out, items[i].len, 2) ||
+            tm_buf_put(out, items[i].der, items[i].len))
+            return -1;
     }
     return 0;
 }
 
 /* the check chain itself, allocation-free so failures can return early;
- * items are owned by the caller */
+ * items (in: cnt parsed CERTS entries, owned by the caller), tls_der/
+ * tls_len (in), expected_id_ed (in), out_signing_pub (out, may be NULL).
+ * 0 ok, -1 rejected */
 static int
 chain_validate (tm_cert_item * items, int cnt, const uint8_t * tls_der,
                 size_t tls_len, const uint8_t expected_id_ed[32],

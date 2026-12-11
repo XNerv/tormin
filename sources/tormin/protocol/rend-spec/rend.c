@@ -43,11 +43,11 @@ static const char BLIND_B_STR[] =
     "2202, 46316835694926478169428394003475163141307993866256225615783033603165"
     "251855960)";
 
-static void b64_be (uint8_t out8[8], uint64_t v);
-static int  sha3_blob (const uint8_t * p, size_t n, uint8_t out[32]);
+static void b64_be (uint8_t out8[8], uint64_t value);
+static int  sha3_blob (const uint8_t * buf, size_t n, uint8_t out[32]);
 static int  hs_checksum (const uint8_t pubkey32[32], uint8_t out2[2]);
 static int  hs_payload_verify (const uint8_t raw[35], uint8_t pubkey32[32]);
-static int  hsdirs_rank (const tm_consensus * c, uint64_t period,
+static int  hsdirs_rank (const tm_consensus * cons, uint64_t period,
                          const uint8_t blinded[32], const uint8_t * sr32,
                          int anon, const uint8_t (*eds)[32], tm_hs_hsdirs * out);
 static int  pem_object (const uint8_t * doc, size_t len, const uint8_t * from,
@@ -72,29 +72,29 @@ b32_val (char c)
 
 /* the i-th 5-bit group of a big-endian bit string */
 static unsigned
-b5_at (const uint8_t * b, size_t i)
+b5_at (const uint8_t * buf, size_t i)
 {
     size_t   bit = i * 5;
     unsigned v   = 0;
     for (size_t k = 0; k < 5; k++)
     {
         size_t pos = bit + k;
-        v = (v << 1) | (unsigned) ((b[pos / 8] >> (7 - (pos % 8))) & 1u);
+        v = (v << 1) | (unsigned) ((buf[pos / 8] >> (7 - (pos % 8))) & 1u);
     }
     return v;
 }
 
 static void
-b5_put (uint8_t * b, size_t i, unsigned v)
+b5_put (uint8_t * buf, size_t i, unsigned value)
 {
     size_t bit = i * 5;
     for (size_t k = 0; k < 5; k++)
     {
         size_t   pos  = bit + k;
-        unsigned bitv = (unsigned) ((v >> (4 - k)) & 1u);
+        unsigned bitv = (unsigned) ((value >> (4 - k)) & 1u);
         unsigned mask = 1u << (7 - (pos % 8));
-        b[pos / 8]    = (uint8_t) (((unsigned) b[pos / 8] & ~mask) |
-                                (bitv << (7 - (pos % 8))));
+        buf[pos / 8]  = (uint8_t) (((unsigned) buf[pos / 8] & ~mask) |
+                                  (bitv << (7 - (pos % 8))));
     }
 }
 
@@ -151,9 +151,8 @@ hs_payload_verify (const uint8_t raw[35], uint8_t pubkey32[32])
     if (sum[0] != raw[32] || sum[1] != raw[33])
         return TM_HS_ERR;
     memcpy(pubkey32, raw, 32);
-    /* [addr-validation]: the client MUST validate before it fetches, and the
-     * torsion component is part of that validation
-     * (docs/torspec/spec/rend-spec/deriving-keys.md:450-468) */
+    /* [addr-validation]: fetch only after this check; the torsion test is
+     * part of it (docs/torspec/spec/rend-spec/deriving-keys.md:450-468) */
     if (tm_hs_no_torsion(pubkey32) != 1)
         return TM_HS_ERR;
     return TM_HS_OK;
@@ -199,24 +198,24 @@ tm_hs_no_torsion (const uint8_t pubkey[32])
 /* --- SUBCRED / KEYBLIND -------------------------------------------------- */
 
 static void
-b64_be (uint8_t out8[8], uint64_t v)
+b64_be (uint8_t out8[8], uint64_t value)
 {
     /* INT_8: multi-byte integers are big-endian
      * (docs/torspec/spec/intro/conventions.md:48-57) */
     for (int i = 0; i < 8; i++)
-        out8[i] = (uint8_t) (v >> (8 * (7 - i)));
+        out8[i] = (uint8_t) (value >> (8 * (7 - i)));
 }
 
 static int
-sha3_blob (const uint8_t * p, size_t n, uint8_t out[32])
+sha3_blob (const uint8_t * buf, size_t n, uint8_t out[32])
 {
-    return tm_sha3_256(p, n, out) ? TM_HS_ERR : TM_HS_OK;
+    return tm_sha3_256(buf, n, out) ? TM_HS_ERR : TM_HS_OK;
 }
 
 int
 tm_hs_credential (const uint8_t pubkey32[32], uint8_t out32[32])
 {
-    /* N_hs_cred = SHA3_256("credential" | public-identity-key)
+    /* wire form cited in rend.h;
      * (docs/torspec/spec/rend-spec/deriving-keys.md:28-35) */
     tm_buf b;
     int    rc;
@@ -241,12 +240,9 @@ tm_hs_blind_len (const uint8_t pubkey[32], uint64_t period,
         return TM_HS_ERR;
     if (!tm_if || !tm_if->crypto)
         return TM_HS_ERR_NOBLIND;
-    /* h = SHA3_256(BLIND_STRING | A | s | B | N) where BLIND_STRING =
-     * "Derive temporary signing key" | INT_1(0) and N = "key-blind" |
-     * INT_8(period-number) | INT_8(period_length)
-     * (docs/torspec/spec/rend-spec/keyblinding-scheme.md:63-66). The "optional
-     * secret" s of :59 is unused by v3 onion services, so it contributes zero
-     * bytes here. */
+    /* wire preimage order per rend.h; the "optional secret" s of
+     * docs/torspec/spec/rend-spec/keyblinding-scheme.md:59 is unused by v3
+     * onion services, so it contributes zero bytes here (:63-66). */
     b64_be(pn, period);
     b64_be(pl, period_minutes ? period_minutes : TM_HS_PERIOD_MINUTES);
     tm_buf_put(&b, TM_HS_BLIND_STRING, sizeof TM_HS_BLIND_STRING - 1);
@@ -343,16 +339,16 @@ node_cmp (const void * a, const void * b)
 }
 
 int
-tm_hs_hsdir_srv (const tm_consensus * c, const uint8_t ** out,
+tm_hs_hsdir_srv (const tm_consensus * cons, const uint8_t ** out,
                  const uint8_t ** other)
 {
     int64_t vm, into;
-    if (!c || !out)
+    if (!cons || !out)
         return TM_HS_ERR;
     *out = NULL;
     if (other)
         *other = NULL;
-    if (!c->has_sr_cur)
+    if (!cons->has_sr_cur)
         return TM_HS_OK; /* [client-disaster] path */
     /* [CLIENTFETCH]: the current time period always, and the SR value that
      * belongs with it: in the segment between a new time period and a new SRV
@@ -364,44 +360,49 @@ tm_hs_hsdir_srv (const tm_consensus * c, const uint8_t ** out,
      * the 720-minute offset, so the span follows from the minutes into the day
      * of the consensus valid-after (deriving-keys.md:132-134: consensus time,
      * never the local clock). */
-    vm   = c->valid_after / 60;
+    vm   = cons->valid_after / 60;
     into = vm % (int64_t) TM_HS_PERIOD_MINUTES;
     if (into >= TM_HS_ROTATION_OFFSET_MINUTES)
     {
-        *out = c->sr_cur; /* the "-" span: current SRV, current period */
+        *out = cons->sr_cur; /* the "-" span: current SRV, current period */
         if (other)
-            *other = c->has_sr_prev ? c->sr_prev : NULL;
+            *other = cons->has_sr_prev ? cons->sr_prev : NULL;
         return TM_HS_OK;
     }
-    *out = c->has_sr_prev ? c->sr_prev
-                          : c->sr_cur; /* the "=" span: previous SRV */
+    *out = cons->has_sr_prev ? cons->sr_prev
+                             : cons->sr_cur; /* the "=" span: previous SRV */
     if (other)
-        *other = c->sr_cur;
+        *other = cons->sr_cur;
     return TM_HS_OK;
 }
 
 int
-tm_hs_hsdirs_fetch (const tm_consensus * c, uint64_t period,
+tm_hs_hsdirs_fetch (const tm_consensus * cons, uint64_t period,
                     const uint8_t blinded[32], const uint8_t * sr32,
                     tm_hs_hsdirs * out)
 {
-    return hsdirs_rank(c, period, blinded, sr32, 0, NULL, out);
+    return hsdirs_rank(cons, period, blinded, sr32, 0, NULL, out);
 }
 
 int
-tm_hs_hsdirs_fetch_anon (const tm_consensus * c, uint64_t period,
+tm_hs_hsdirs_fetch_anon (const tm_consensus * cons, uint64_t period,
                          const uint8_t blinded[32], const uint8_t * sr32,
                          tm_hs_hsdirs * out)
 {
-    return hsdirs_rank(c, period, blinded, sr32, 1, NULL, out);
+    return hsdirs_rank(cons, period, blinded, sr32, 1, NULL, out);
 }
 
+/* tm_hs_hsdirs_fetch_anon with an explicit identity table: eds in:
+ * consensus-indexed KP_relayid_ed rows, an all-zero row meaning unknown
+ * (the microdescriptor route, docs/torspec/spec/dir-spec/
+ * computing-microdescriptors.md:312-325); NULL keeps the consensus's own
+ * has_ed rule. TM_HS_OK / TM_HS_ERR. */
 int
-tm_hs_hsdirs_fetch_anon_ed (const tm_consensus * c, uint64_t period,
+tm_hs_hsdirs_fetch_anon_ed (const tm_consensus * cons, uint64_t period,
                             const uint8_t blinded[32], const uint8_t * sr32,
                             const uint8_t (*eds)[32], tm_hs_hsdirs *   out)
 {
-    return hsdirs_rank(c, period, blinded, sr32, 1, eds, out);
+    return hsdirs_rank(cons, period, blinded, sr32, 1, eds, out);
 }
 
 /* --- hsdirs_rank helpers -------------------------------------------------- */
@@ -412,15 +413,15 @@ tm_hs_hsdirs_fetch_anon_ed (const tm_consensus * c, uint64_t period,
  * subprotocol name of the same fact is HSDir=2,
  * subprotocol-versioning.md:47). */
 static int
-hs_hsdir_eligible (const tm_consensus * c, size_t i)
+hs_hsdir_eligible (const tm_consensus * cons, size_t i)
 {
-    if (!tm_cons_flag((tm_consensus *) c, &c->r[i], "HSDir"))
+    if (!tm_cons_flag((tm_consensus *) cons, &cons->r[i], "HSDir"))
         return 0;
     /* [HSDIR]: descriptors live on servers with the HSDir flag AND the
      * HSDir=2 subprotocol (docs/torspec/spec/rend-spec/hsdesc.md:5-8);
      * a consensus whose pr lines say nothing (hsdir_proto 0) is taken
      * at the flag's word. */
-    if (c->r[i].hsdir_proto && c->r[i].hsdir_proto < 2)
+    if (cons->r[i].hsdir_proto && cons->r[i].hsdir_proto < 2)
         return 0;
     return 1;
 }
@@ -429,11 +430,11 @@ hs_hsdir_eligible (const tm_consensus * c, size_t i)
  * identity cannot be indexed and are skipped; with an eds table (the
  * microdescriptor-supplied identities), an all-zero row means unknown. */
 static int
-hs_node_known (const tm_consensus * c, const uint8_t (*eds)[32], size_t i)
+hs_node_known (const tm_consensus * cons, const uint8_t (*eds)[32], size_t i)
 {
     uint8_t acc = 0;
     if (!eds)
-        return c->r[i].has_ed;
+        return cons->r[i].has_ed;
     for (int k = 0; k < 32; k++)
         acc |= eds[i][k];
     return acc != 0;
@@ -454,49 +455,57 @@ hs_out_has (const tm_hs_hsdirs * out, int count, int idx)
  * against, clients and services generate their own:
  * SHA3_256("shared-random-disaster" | INT_8(period_length) |
  * INT_8(period))
- * (docs/torspec/spec/rend-spec/shared-random.md:22-38) */
+ * (docs/torspec/spec/rend-spec/shared-random.md:22-38). pl/pn: those two
+ * values as INT_8 encodings (docs/torspec/spec/rend-spec/deriving-keys.md:
+ * 69-79); scratch: reused SHA3 accumulator. TM_HS_OK / TM_HS_ERR. */
 static int
-hs_disaster_value (tm_buf * b, const uint8_t pl[8], const uint8_t pn[8],
+hs_disaster_value (tm_buf * scratch, const uint8_t pl[8], const uint8_t pn[8],
                    uint8_t out32[32])
 {
-    b->len = 0;
-    tm_buf_put(b, TM_HS_SRDISASTER_STRING, sizeof TM_HS_SRDISASTER_STRING - 1);
-    tm_buf_put(b, pl, 8);
-    tm_buf_put(b, pn, 8);
-    return sha3_blob(b->b, b->len, out32);
+    scratch->len = 0;
+    tm_buf_put(scratch, TM_HS_SRDISASTER_STRING,
+               sizeof TM_HS_SRDISASTER_STRING - 1);
+    tm_buf_put(scratch, pl, 8);
+    tm_buf_put(scratch, pn, 8);
+    return sha3_blob(scratch->b, scratch->len, out32);
 }
 
 /* hs_relay_index(node) = SHA3_256("node-idx" | node_identity |
  * shared_random_value | INT_8(period_num) | INT_8(period_length))
- * (docs/torspec/spec/rend-spec/deriving-keys.md:169-174) */
+ * (docs/torspec/spec/rend-spec/deriving-keys.md:169-174). pn/pl: INT_8
+ * encodings; srv: the 32-byte shared random value; scratch: reused SHA3
+ * accumulator. TM_HS_OK / TM_HS_ERR. */
 static int
-hs_node_index (tm_buf * b, const uint8_t node_id[32], const uint8_t srv[32],
-               const uint8_t pn[8], const uint8_t pl[8], uint8_t out32[32])
+hs_node_index (tm_buf * scratch, const uint8_t node_id[32],
+               const uint8_t srv[32], const uint8_t pn[8], const uint8_t pl[8],
+               uint8_t out32[32])
 {
-    b->len = 0;
-    tm_buf_put(b, "node-idx", sizeof "node-idx" - 1);
-    tm_buf_put(b, node_id, 32);
-    tm_buf_put(b, srv, 32);
-    tm_buf_put(b, pn, 8);
-    tm_buf_put(b, pl, 8);
-    return sha3_blob(b->b, b->len, out32);
+    scratch->len = 0;
+    tm_buf_put(scratch, "node-idx", sizeof "node-idx" - 1);
+    tm_buf_put(scratch, node_id, 32);
+    tm_buf_put(scratch, srv, 32);
+    tm_buf_put(scratch, pn, 8);
+    tm_buf_put(scratch, pl, 8);
+    return sha3_blob(scratch->b, scratch->len, out32);
 }
 
 /* hs_service_index(replicanum) = SHA3_256("store-at-idx" |
  * blinded_public_key | INT_8(replicanum) | INT_8(period_length) |
  * INT_8(period_num))
- * (docs/torspec/spec/rend-spec/deriving-keys.md:150-158) */
+ * (docs/torspec/spec/rend-spec/deriving-keys.md:150-158). rn/pl/pn: INT_8
+ * encodings; scratch: reused SHA3 accumulator. TM_HS_OK / TM_HS_ERR. */
 static int
-hs_service_index (tm_buf * b, const uint8_t blinded[32], const uint8_t rn[8],
-                  const uint8_t pl[8], const uint8_t pn[8], uint8_t out32[32])
+hs_service_index (tm_buf * scratch, const uint8_t blinded[32],
+                  const uint8_t rn[8], const uint8_t pl[8], const uint8_t pn[8],
+                  uint8_t out32[32])
 {
-    b->len = 0;
-    tm_buf_put(b, "store-at-idx", sizeof "store-at-idx" - 1);
-    tm_buf_put(b, blinded, 32);
-    tm_buf_put(b, rn, 8);
-    tm_buf_put(b, pl, 8);
-    tm_buf_put(b, pn, 8);
-    return sha3_blob(b->b, b->len, out32);
+    scratch->len = 0;
+    tm_buf_put(scratch, "store-at-idx", sizeof "store-at-idx" - 1);
+    tm_buf_put(scratch, blinded, 32);
+    tm_buf_put(scratch, rn, 8);
+    tm_buf_put(scratch, pl, 8);
+    tm_buf_put(scratch, pn, 8);
+    return sha3_blob(scratch->b, scratch->len, out32);
 }
 
 /* the ring's indexed pool: hs_relay_index of every eligible relay whose
@@ -504,21 +513,23 @@ hs_service_index (tm_buf * b, const uint8_t blinded[32], const uint8_t rn[8],
  * or -1 when a digest failed. node_identity for the ring: from the eds
  * table when given (microdescriptor-supplied), else the consensus id line
  * itself (deriving-keys.md:177: "node_identity is the ed25519 identity
- * key") */
+ * key"). srv/pn/pl: the SR value and the INT_8 period encodings
+ * (docs/torspec/spec/rend-spec/deriving-keys.md:69-79,169-174); scratch:
+ * reused SHA3 accumulator. */
 static int
-hs_ring_index (const tm_consensus * c, const uint8_t (*eds)[32],
+hs_ring_index (const tm_consensus * cons, const uint8_t (*eds)[32],
                const uint8_t srv[32], const uint8_t pn[8], const uint8_t pl[8],
-               tm_buf * b, hs_node * nodes)
+               tm_buf * scratch, hs_node * nodes)
 {
     int n = 0;
-    for (size_t i = 0; i < c->n; i++)
+    for (size_t i = 0; i < cons->n; i++)
     {
-        if (!hs_hsdir_eligible(c, i))
+        if (!hs_hsdir_eligible(cons, i))
             continue;
-        if (!hs_node_known(c, eds, i))
+        if (!hs_node_known(cons, eds, i))
             continue; /* cannot place the relay on the ring */
-        if (hs_node_index(b, eds ? eds[i] : c->r[i].ed_pub, srv, pn, pl,
-                          nodes[n].idx))
+        if (hs_node_index(scratch, eds ? eds[i] : cons->r[i].ed_pub, srv, pn,
+                          pl, nodes[n].idx))
             return -1;
         nodes[n].relay = (int) i;
         n++;
@@ -530,10 +541,11 @@ hs_ring_index (const tm_consensus * c, const uint8_t (*eds)[32],
  * immediately follow hs_service_index(replicanum); relays already
  * chosen for a lower-numbered replica are skipped over
  * (docs/torspec/spec/rend-spec/deriving-keys.md:151-158,180-192).
- * Appends to out through *chosen; returns TM_HS_ERR when a digest
- * failed. */
+ * pl/pn: INT_8 encodings of the period length and number; scratch: reused
+ * SHA3 accumulator. Appends to out through *chosen; returns TM_HS_ERR when
+ * a digest failed. */
 static int
-hs_ring_pick_replicas (tm_buf * b, const hs_node * nodes, int n,
+hs_ring_pick_replicas (tm_buf * scratch, const hs_node * nodes, int n,
                        const uint8_t blinded[32], const uint8_t pl[8],
                        const uint8_t pn[8], tm_hs_hsdirs * out, int * chosen)
 {
@@ -543,7 +555,7 @@ hs_ring_pick_replicas (tm_buf * b, const hs_node * nodes, int n,
         uint8_t sidx[32], rn[8];
         int     pos = -1, got = 0;
         b64_be(rn, (uint64_t) rep);
-        if (hs_service_index(b, blinded, rn, pl, pn, sidx))
+        if (hs_service_index(scratch, blinded, rn, pl, pn, sidx))
             return TM_HS_ERR;
         for (int i = 0; i < n; i++)
         {
@@ -581,12 +593,12 @@ hs_ring_pick_replicas (tm_buf * b, const hs_node * nodes, int n,
  * (docs/torspec/spec/tor-spec/opening-streams.md#opening-a-directory-stream,
  * PHASE B). */
 static void
-hs_ring_sweep (const tm_consensus * c, const hs_node * nodes, int n, int anon,
-               tm_hs_hsdirs * out, int * chosen)
+hs_ring_sweep (const tm_consensus * cons, const hs_node * nodes, int n,
+               int anon, tm_hs_hsdirs * out, int * chosen)
 {
     for (int i = 0; i < n && *chosen < TM_HS_HSDIRS_MAX; i++)
     {
-        if (!anon && !c->r[nodes[i].relay].dirport)
+        if (!anon && !cons->r[nodes[i].relay].dirport)
             continue;
         if (hs_out_has(out, *chosen, nodes[i].relay))
             continue;
@@ -601,14 +613,14 @@ hs_ring_sweep (const tm_consensus * c, const hs_node * nodes, int n, int anon,
  * hold a copy; a 404 costs one dedicated three-hop BEGIN_DIR
  * circuit - ADR-012 decision 1) */
 static void
-hs_ring_sweep_unranked (const tm_consensus * c, const uint8_t (*eds)[32],
+hs_ring_sweep_unranked (const tm_consensus * cons, const uint8_t (*eds)[32],
                         tm_hs_hsdirs * out, int * chosen)
 {
-    for (size_t i = 0; i < c->n && *chosen < TM_HS_HSDIRS_MAX; i++)
+    for (size_t i = 0; i < cons->n && *chosen < TM_HS_HSDIRS_MAX; i++)
     {
-        if (!hs_hsdir_eligible(c, i))
+        if (!hs_hsdir_eligible(cons, i))
             continue;
-        if (hs_node_known(c, eds, i))
+        if (hs_node_known(cons, eds, i))
             continue; /* already in the ranked pool */
         if (hs_out_has(out, *chosen, (int) i))
             continue;
@@ -619,9 +631,9 @@ hs_ring_sweep_unranked (const tm_consensus * c, const uint8_t (*eds)[32],
 }
 
 static int
-hsdirs_rank (const tm_consensus * c, uint64_t period, const uint8_t blinded[32],
-             const uint8_t * sr32, int anon, const uint8_t (*eds)[32],
-             tm_hs_hsdirs * out)
+hsdirs_rank (const tm_consensus * cons, uint64_t period,
+             const uint8_t blinded[32], const uint8_t * sr32, int anon,
+             const uint8_t (*eds)[32], tm_hs_hsdirs * out)
 {
     int       rc = TM_HS_ERR, n = 0, chosen = 0;
     hs_node * nodes = NULL;
@@ -632,11 +644,10 @@ hsdirs_rank (const tm_consensus * c, uint64_t period, const uint8_t blinded[32],
      * docs/torspec/spec/dir-spec/computing-microdescriptors.md:312-325), and
      * the client-side engine supplies the table from fetched microdescriptors.
      * eds == NULL keeps the historical rule: the consensus's own has_ed. */
-    (void) eds;
     uint8_t srv[32], pl[8], pn[8];
     tm_buf  b;
     tm_buf_init(&b);
-    if (!c || !blinded || !out)
+    if (!cons || !blinded || !out)
     {
         tm_buf_free(&b);
         return TM_HS_ERR;
@@ -654,10 +665,10 @@ hsdirs_rank (const tm_consensus * c, uint64_t period, const uint8_t blinded[32],
         {
             break; /* the [client-disaster] value could not be derived */
         }
-        nodes = tm_calloc((c->n + 1) * sizeof *nodes);
+        nodes = tm_calloc((cons->n + 1) * sizeof *nodes);
         if (!nodes)
             break;
-        n = hs_ring_index(c, eds, srv, pn, pl, &b, nodes);
+        n = hs_ring_index(cons, eds, srv, pn, pl, &b, nodes);
         if (n < 0)
             break; /* a relay index digest failed */
         if (!n)
@@ -669,9 +680,9 @@ hsdirs_rank (const tm_consensus * c, uint64_t period, const uint8_t blinded[32],
         qsort(nodes, (size_t) n, sizeof *nodes, node_cmp);
         if (hs_ring_pick_replicas(&b, nodes, n, blinded, pl, pn, out, &chosen))
             break; /* a service index digest failed */
-        hs_ring_sweep(c, nodes, n, anon, out, &chosen);
+        hs_ring_sweep(cons, nodes, n, anon, out, &chosen);
         if (eds)
-            hs_ring_sweep_unranked(c, eds, out, &chosen);
+            hs_ring_sweep_unranked(cons, eds, out, &chosen);
         out->n = chosen;
         rc     = TM_HS_OK;
     } while (0);
@@ -685,9 +696,8 @@ hsdirs_rank (const tm_consensus * c, uint64_t period, const uint8_t blinded[32],
 int
 tm_hs_url (const uint8_t blinded[32], char * url, size_t cap)
 {
-    /* download with an HTTP GET of /tor/hs/<version>/<z>, z the base64 of the
-     * blinded public key and version "3"; the legacy ".z" suffix is explicitly
-     * not supported for these URLs
+    /* GET /tor/hs/<version>/<z>; the legacy ".z" suffix is explicitly not
+     * supported for these URLs
      * (docs/torspec/spec/rend-spec/deriving-keys.md:429-437) */
     char * b  = tm_b64_enc(blinded, 32);
     int    rc = TM_HS_ERR;
@@ -992,31 +1002,31 @@ tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
 }
 
 void
-tm_hs_desc_free (tm_hs_desc * d)
+tm_hs_desc_free (tm_hs_desc * desc)
 {
-    if (!d)
+    if (!desc)
         return;
-    free((void *) d->cert_der);
-    memset(d, 0, sizeof *d);
+    free((void *) desc->cert_der);
+    memset(desc, 0, sizeof *desc);
 }
 
 int
-tm_hs_desc_check_cert (const tm_hs_desc * d, const uint8_t blinded32[32])
+tm_hs_desc_check_cert (const tm_hs_desc * desc, const uint8_t blinded32[32])
 {
     tm_torcert tc;
-    if (!d || !blinded32 || !d->cert_der)
+    if (!desc || !blinded32 || !desc->cert_der)
         return TM_HS_ERR;
     /* The certificate cross-certifies the short-term descriptor signing key
      * with the blinded public key; the type must be [08] and the blinded
      * public key must be present as the signing-key extension
      * (docs/torspec/spec/rend-spec/hsdesc-outer.md:34-38,
      * docs/torspec/spec/cert-spec.md:186) */
-    if (d->cert_der_len < TOR_CERT_MIN_DER ||
-        tm_torcert_parse(d->cert_der, d->cert_der_len, &tc))
+    if (desc->cert_der_len < TOR_CERT_MIN_DER ||
+        tm_torcert_parse(desc->cert_der, desc->cert_der_len, &tc))
         return TM_HS_ERR;
     if (tc.cert_type != TM_CERTTYPE_BLINDED_ID_V_SIGNING)
         return TM_HS_ERR;
-    if (tm_torcert_verify(d->cert_der, d->cert_der_len, blinded32))
+    if (tm_torcert_verify(desc->cert_der, desc->cert_der_len, blinded32))
         return TM_HS_ERR;
     if (tc.has_ext_ed_key && memcmp(tc.ext_ed_key, blinded32, 32))
         return TM_HS_ERR;
@@ -1024,11 +1034,11 @@ tm_hs_desc_check_cert (const tm_hs_desc * d, const uint8_t blinded32[32])
 }
 
 int
-tm_hs_desc_verify_sig (const tm_hs_desc * d)
+tm_hs_desc_verify_sig (const tm_hs_desc * desc)
 {
     int    rc = TM_HS_ERR;
     tm_buf msg, sig;
-    if (!d || !d->has_signing_pub || !d->sig)
+    if (!desc || !desc->has_signing_pub || !desc->sig)
         return TM_HS_ERR;
     tm_buf_init(&msg);
     tm_buf_init(&sig);
@@ -1043,12 +1053,12 @@ tm_hs_desc_verify_sig (const tm_hs_desc * d)
         if (tm_buf_put(&msg, TM_HS_DESC_SIG_PREFIX,
                        sizeof TM_HS_DESC_SIG_PREFIX - 1))
             break;
-        if (tm_buf_put(&msg, d->doc, d->signed_prefix_len))
+        if (tm_buf_put(&msg, desc->doc, desc->signed_prefix_len))
             break;
-        if (tm_b64_dec((const char *) d->sig, d->sig_len, &sig) ||
+        if (tm_b64_dec((const char *) desc->sig, desc->sig_len, &sig) ||
             sig.len != TM_ED_SIG_LEN)
             break;
-        if (tm_ed25519_verify(d->signing_pub, msg.b, msg.len, sig.b) == 0)
+        if (tm_ed25519_verify(desc->signing_pub, msg.b, msg.len, sig.b) == 0)
             rc = TM_HS_OK;
     } while (0);
     tm_buf_free(&msg);

@@ -12,46 +12,50 @@
 #include "../common/proto.h"
 
 void
-tm_policy_init (tm_policy * p)
+tm_policy_init (tm_policy * pol)
 {
-    p->r = NULL;
-    p->n = p->cap = 0;
-    p->saw_any    = 0;
+    pol->r = NULL;
+    pol->n = pol->cap = 0;
+    pol->saw_any      = 0;
 }
 
 void
-tm_policy_free (tm_policy * p)
+tm_policy_free (tm_policy * pol)
 {
-    free(p->r);
-    p->r = NULL;
-    p->n = p->cap = 0;
+    free(pol->r);
+    pol->r = NULL;
+    pol->n = pol->cap = 0;
 }
 
+/* append a copy of rule to pol's ordered table (pol in/out: growing
+ * array; rule in: value-copied). Returns 0, -1 on OOM */
 static int
-rule_push (tm_policy * p, tm_pol_rule * x)
+rule_push (tm_policy * pol, tm_pol_rule * rule)
 {
-    if (p->n == p->cap)
+    if (pol->n == pol->cap)
     {
-        int           nc = p->cap ? p->cap * 2 : 16;
-        tm_pol_rule * nr = tm_realloc(p->r, (size_t) nc * sizeof *nr);
+        int           nc = pol->cap ? pol->cap * 2 : 16;
+        tm_pol_rule * nr = tm_realloc(pol->r, (size_t) nc * sizeof *nr);
         if (!nr)
             return -1;
-        p->r   = nr;
-        p->cap = nc;
+        pol->r   = nr;
+        pol->cap = nc;
     }
-    p->r[p->n++] = *x;
+    pol->r[pol->n++] = *rule;
     return 0;
 }
 
-/* dotted-quad -> big-endian-valued uint32 (host bits kept; caller masks) */
+/* dotted-quad -> big-endian-valued uint32 (host bits kept; caller masks).
+ * text in: len bytes (no NUL required), out out: parsed address.
+ * Returns 0 on four complete octets, -1 otherwise */
 static int
-parse_ip4 (const char * s, size_t len, uint32_t * out)
+parse_ip4 (const char * text, size_t len, uint32_t * out)
 {
     unsigned q[4] = {0, 0, 0, 0};
     int      i = 0, dots = 0, digits = 0;
     for (size_t k = 0; k < len; k++)
     {
-        char c = s[k];
+        char c = text[k];
         if (c == '.')
         {
             if (i >= 3 || digits == 0 || dots != i)
@@ -74,31 +78,34 @@ parse_ip4 (const char * s, size_t len, uint32_t * out)
     return 0;
 }
 
+/* 1 if text[0..n) is non-empty and all ASCII digits (n in: count) */
 static int
-all_digits (const char * s, size_t n)
+all_digits (const char * text, size_t n)
 {
     if (!n)
         return 0;
     for (size_t i = 0; i < n; i++)
-        if (s[i] < '0' || s[i] > '9')
+        if (text[i] < '0' || text[i] > '9')
             return 0;
     return 1;
 }
 
 /* one exitpattern: [addspec:]portspec (server-descriptor-format.md#item:accept
- * grammar). Port 0 is accepted but never generated (that page's note). */
+ * grammar). Port 0 is accepted but never generated (that page's note).
+ * pattern in: sl bytes of one list item; allow in: 1 accept, 0 reject;
+ * rule out: zeroed then filled. Returns 0, -1 malformed (fail closed) */
 static int
-parse_pattern (const char * s, size_t sl, int allow, tm_pol_rule * x)
+parse_pattern (const char * pattern, size_t sl, int allow, tm_pol_rule * rule)
 {
-    memset(x, 0, sizeof *x);
-    x->allow           = allow;
+    memset(rule, 0, sizeof *rule);
+    rule->allow        = allow;
     const char * colon = NULL;
     /* the LAST top-level colon splits addr from ports (IPv4 dotted-quad has
      * no colon of its own beyond the separator) */
     for (size_t i = sl; i-- > 0;)
-        if (s[i] == ':')
+        if (pattern[i] == ':')
         {
-            colon = s + i;
+            colon = pattern + i;
             break;
         }
     const char * ps;
@@ -106,32 +113,33 @@ parse_pattern (const char * s, size_t sl, int allow, tm_pol_rule * x)
     if (colon)
     {
         ps        = colon + 1;
-        pl        = sl - (size_t) (colon - s) - 1;
-        size_t al = (size_t) (colon - s);
-        if (al == 1 && s[0] == '*')
+        pl        = sl - (size_t) (colon - pattern) - 1;
+        size_t al = (size_t) (colon - pattern);
+        if (al == 1 && pattern[0] == '*')
         {
-            x->has_net = 0;
+            rule->has_net = 0;
         } /* "*:..." == any */
         else
         {
             const char * slash = NULL;
             for (size_t i = 0; i < al; i++)
-                if (s[i] == '/')
+                if (pattern[i] == '/')
                 {
-                    slash = s + i;
+                    slash = pattern + i;
                     break;
                 }
             uint32_t ip;
             int      bits = 32;
-            if (parse_ip4(s, slash ? (size_t) (slash - s) : al, &ip))
+            if (parse_ip4(pattern, slash ? (size_t) (slash - pattern) : al,
+                          &ip))
                 return -1;
             if (slash)
             {
                 /* strict digits only: "1.2.3.4/abc" must fail closed, not
                    atoi's silent 0 = /0 = any-address (CERT INT32-C) */
                 uint64_t bv;
-                if (tm_parse_num(slash + 1, (size_t) (s + al - slash - 1), 0,
-                                 32, &bv))
+                if (tm_parse_num(slash + 1, (size_t) (pattern + al - slash - 1),
+                                 0, 32, &bv))
                     return -1;
                 bits = (int) bv;
             }
@@ -141,20 +149,20 @@ parse_pattern (const char * s, size_t sl, int allow, tm_pol_rule * x)
                     : (0xFFFFFFFFu
                        << (32 - bits)); /* numeric MSB: octet0 in high bits
                                            (tm_ip4_parse convention) */
-            x->has_net = 1;
-            x->net_be  = ip & mask;
-            x->mask_be = mask; /* clear host bits */
+            rule->has_net = 1;
+            rule->net_be  = ip & mask;
+            rule->mask_be = mask; /* clear host bits */
         }
     }
     else
     {
-        ps = s;
+        ps = pattern;
         pl = sl;
     }
     if (pl == 1 && ps[0] == '*')
     {
-        x->plo = 0;
-        x->phi = 0;
+        rule->plo = 0;
+        rule->phi = 0;
         return 0;
     } /* "*"/any port */
     /* portspec: single or range here (lists are split by the caller) */
@@ -192,18 +200,18 @@ parse_pattern (const char * s, size_t sl, int allow, tm_pol_rule * x)
     }
     if (a < 0 || b > 65535 || a > b)
         return -1;
-    x->plo = (uint16_t) a;
-    x->phi = (uint16_t) b;
+    rule->plo = (uint16_t) a;
+    rule->phi = (uint16_t) b;
     return 0;
 }
 
 int
-tm_policy_add (tm_policy * p, int allow, const char * list)
+tm_policy_add (tm_policy * pol, int allow, const char * list)
 {
     if (!list)
         return -1;
-    p->saw_any = 1;
-    p->mode = allow ? 0 : 1; /* compact summary style (last list-kind wins) */
+    pol->saw_any = 1;
+    pol->mode = allow ? 0 : 1; /* compact summary style (last list-kind wins) */
     const char * s = list;
     for (;;)
     {
@@ -217,7 +225,7 @@ tm_policy_add (tm_policy * p, int allow, const char * list)
         while (len &&
                (s[len - 1] == ' ' || s[len - 1] == '\r' || s[len - 1] == '\n'))
             len--;
-        tm_pol_rule x;
+        tm_pol_rule rule;
         if (len == 0)
         {
             if (!e)
@@ -225,9 +233,9 @@ tm_policy_add (tm_policy * p, int allow, const char * list)
             s = e + 1;
             continue;
         }
-        if (parse_pattern(s, len, allow, &x))
+        if (parse_pattern(s, len, allow, &rule))
             return -1;
-        if (rule_push(p, &x))
+        if (rule_push(pol, &rule))
             return -1;
         if (!e)
             break;
@@ -237,7 +245,8 @@ tm_policy_add (tm_policy * p, int allow, const char * list)
 }
 
 /* computing-microdescriptors.md#item:p:public-ipv4 — the private-use list
- * the compact accept form implicitly excludes. */
+ * the compact accept form implicitly excludes. net is big-endian-valued;
+ * bits is the prefix length matched with a mask of that width. */
 static const struct
 {
     uint32_t net;
@@ -273,14 +282,17 @@ tm_policy_bogon4 (uint32_t ip_be)
     return 0;
 }
 
+/* 1 if rule matches the destination (rule in: one parsed pattern;
+ * ip_be in: big-endian-valued IPv4; port in: destination port). Bare
+ * addrspec means "every public IPv4" (item:p:public-ipv4) */
 static int
-rule_match (const tm_pol_rule * x, uint32_t ip_be, uint16_t port)
+rule_match (const tm_pol_rule * rule, uint32_t ip_be, uint16_t port)
 {
-    if (x->phi && (port < x->plo || port > x->phi))
+    if (rule->phi && (port < rule->plo || port > rule->phi))
         return 0;
-    if (x->has_net)
+    if (rule->has_net)
     {
-        if ((ip_be & x->mask_be) != x->net_be)
+        if ((ip_be & rule->mask_be) != rule->net_be)
             return 0;
     }
     else if (tm_policy_bogon4(ip_be))
@@ -291,25 +303,25 @@ rule_match (const tm_pol_rule * x, uint32_t ip_be, uint16_t port)
 }
 
 int
-tm_policy_allow4 (const tm_policy * p, uint32_t ip_be, uint16_t port)
+tm_policy_allow4 (const tm_policy * pol, uint32_t ip_be, uint16_t port)
 {
-    if (!p->saw_any)
+    if (!pol->saw_any)
         return 0; /* no policy lines: not an exit */
-    for (int i = 0; i < p->n; i++)
-        if (rule_match(&p->r[i], ip_be, port))
-            return p->r[i].allow;
+    for (int i = 0; i < pol->n; i++)
+        if (rule_match(&pol->r[i], ip_be, port))
+            return pol->r[i].allow;
     /* No ordered rule matched. For a compact accept summary, the listed
      * ports are open to public space; anything else is closed. For a
      * compact reject summary (item:p), the listed ports are closed and
      * everything else is open "to most addresses" - so allow unless the
      * address is private-use space (item:p:public-ipv4). See ADR-011. */
-    if (p->mode == 1)
+    if (pol->mode == 1)
         return !tm_policy_bogon4(ip_be);
     return 0;
 }
 
 int
-tm_policy_allows_public_port (const tm_policy * p, uint16_t port)
+tm_policy_allows_public_port (const tm_policy * pol, uint16_t port)
 {
-    return tm_policy_allow4(p, 0x08080808u, port); /* 8.8.8.8: public proxy */
+    return tm_policy_allow4(pol, 0x08080808u, port); /* 8.8.8.8: public proxy */
 }

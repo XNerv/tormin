@@ -52,6 +52,9 @@ Human rules clang-format cannot enforce:
     non-public internal symbols; the public API uses `tormin_` (rule
     11). The `g_`/`gp_`/`_t` renaming of globals and typedefs remains
     the open phase-5 item (tracked in docs/COMPLIANCE.md).
+    Single-letter parameters are reserved for loop counters and for n as
+    byte/element count (the spec's own usage); every other parameter name
+    must say what it carries (terms and roles: docs/GLOSSARY.md).
 11. Public surface is include/tormin/tormin.h alone: opaque types, C99
     stdint/stddef only, no OpenSSL, no sockets, no wire structs. New
     functionality lands behind that header; everything else stays in

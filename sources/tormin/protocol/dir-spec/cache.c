@@ -10,11 +10,11 @@
 #include "../common/ifaces.h"
 
 int
-tm_cache_put (const char * name, const void * b, size_t n)
+tm_cache_put (const char * name, const void * src, size_t n)
 {
     if (!tm_if || !tm_if->store)
         return -1;
-    return tm_if->store->put(name, b, n);
+    return tm_if->store->put(name, src, n);
 }
 
 int

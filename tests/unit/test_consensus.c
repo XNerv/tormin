@@ -229,12 +229,47 @@ t_verify_tamper (void)
 }
 
 static void
+t_authkeys_trunc (void)
+{
+    /* netdoc.md#signing: a key certificate without a verified
+     * dir-key-certification is NOT a certificate. Cutting the fixture just
+     * before that line must fail the whole parse (fail closed, ADR-015
+     * family; regression guard for the 2026-12-11 authcerts fix). */
+    SCENARIO("a key certificate truncated before its certification line is "
+             "refused whole");
+    tm_authkeys a;
+    char *      keys = NULL;
+    size_t      klen = 0;
+    GIVEN("the authority keys document cut before dir-key-certification")
+    {
+        keys = tm_load_file(tm_fixture_dir(), "keys_all.txt", &klen);
+        if (!keys)
+        {
+            printf("   (fixture missing  - skipping)`n");
+            return;
+        }
+        char * q = strstr(keys, "dir-key-certification");
+        T_CHECK(q != NULL);
+        *q   = 0; /* the document now ends mid-cert: uncertified */
+        klen = (size_t) (q - keys);
+    }
+    WHEN("the truncated document is parsed")
+    {
+        tm_authkeys_init(&a);
+        T_CHECK(tm_authkeys_parse(&a, keys, klen) != 0);
+    }
+    THEN("no key is held") { T_EQINT(a.n, 0); }
+    tm_authkeys_free(&a);
+    free(keys);
+}
+static void
 tm_tests_run (void)
 {
     t_parse();
     t_authkeys();
     t_verify();
     t_verify_tamper();
+    t_authkeys_trunc();
 }
 
 T_MAIN()

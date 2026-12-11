@@ -29,115 +29,117 @@ tm_calloc (size_t n)
     return calloc(n ? n : 1, 1);
 }
 void *
-tm_realloc (void * p, size_t n)
+tm_realloc (void * ptr, size_t n)
 {
-    return realloc(p, n);
+    return realloc(ptr, n);
 }
 
 void
-tm_buf_init (tm_buf * x)
+tm_buf_init (tm_buf * buf)
 {
-    x->b   = NULL;
-    x->len = x->cap = x->off = 0;
+    buf->b   = NULL;
+    buf->len = buf->cap = buf->off = 0;
 }
 void
-tm_buf_free (tm_buf * x)
+tm_buf_free (tm_buf * buf)
 {
-    free(x->b);
-    tm_buf_init(x);
+    free(buf->b);
+    tm_buf_init(buf);
 }
 
 int
-tm_buf_reserve (tm_buf * x, size_t extra)
+tm_buf_reserve (tm_buf * buf, size_t extra)
 {
-    if (x->len + extra <= x->cap)
+    if (buf->len + extra <= buf->cap)
         return 0;
-    size_t cap = x->cap ? x->cap * 2 : 256; /* grow geometrically */
-    while (cap < x->len + extra)
+    size_t cap = buf->cap ? buf->cap * 2 : 256; /* grow geometrically */
+    while (cap < buf->len + extra)
         cap *= 2;
-    uint8_t * nb = realloc(x->b, cap);
+    uint8_t * nb = realloc(buf->b, cap);
     if (!nb)
         return -1;
-    x->b   = nb;
-    x->cap = cap;
+    buf->b   = nb;
+    buf->cap = cap;
     return 0;
 }
 int
-tm_buf_put (tm_buf * x, const void * p, size_t n)
+tm_buf_put (tm_buf * buf, const void * src, size_t n)
 {
-    if (tm_buf_reserve(x, n + 1))
+    if (tm_buf_reserve(buf, n + 1))
         return -1; /* +1: NUL sentinel */
-    memcpy(x->b + x->len, p, n);
-    x->len += n;
-    x->b[x->len] = 0;
+    memcpy(buf->b + buf->len, src, n);
+    buf->len += n;
+    buf->b[buf->len] = 0;
     return 0;
 }
 int
-tm_buf_putc (tm_buf * x, uint8_t c)
+tm_buf_putc (tm_buf * buf, uint8_t byte)
 {
-    return tm_buf_put(x, &c, 1);
+    return tm_buf_put(buf, &byte, 1);
 }
 int
-tm_buf_put_be (tm_buf * x, uint64_t v, int n)
+tm_buf_put_be (tm_buf * buf, uint64_t value, int nbytes)
 {
-    uint8_t t[8];
-    for (int i = 0; i < n; i++)
-        t[i] = (uint8_t) (v >> (8 * (n - 1 - i)));
-    return tm_buf_put(x, t, n);
+    uint8_t octets[8];
+    for (int i = 0; i < nbytes; i++)
+        octets[i] = (uint8_t) (value >> (8 * (nbytes - 1 - i)));
+    return tm_buf_put(buf, octets, nbytes);
 }
 void
-tm_buf_consume (tm_buf * x, size_t n)
+tm_buf_consume (tm_buf * buf, size_t n)
 {
-    if (n > x->len - x->off)
-        n = x->len - x->off;
-    x->off += n;
-    if (x->off == x->len)
+    if (n > buf->len - buf->off)
+        n = buf->len - buf->off;
+    buf->off += n;
+    if (buf->off == buf->len)
     {
-        x->off = x->len = 0;
-        if (x->b)
-            x->b[0] = 0;
+        buf->off = buf->len = 0;
+        if (buf->b)
+            buf->b[0] = 0;
     }
     /* compact when >4 KiB are consumed and they are over half the buffer */
-    else if (x->off > BUF_COMPACT_MIN && x->off * 2 > x->len)
+    else if (buf->off > BUF_COMPACT_MIN && buf->off * 2 > buf->len)
     {
-        memmove(x->b, x->b + x->off, x->len - x->off);
-        x->len -= x->off;
-        x->off       = 0;
-        x->b[x->len] = 0;
+        memmove(buf->b, buf->b + buf->off, buf->len - buf->off);
+        buf->len -= buf->off;
+        buf->off         = 0;
+        buf->b[buf->len] = 0;
     }
 }
 int
-tm_buf_get (tm_buf * x, void * p, size_t n)
+tm_buf_get (tm_buf * buf, void * dst, size_t n)
 {
-    if (x->len - x->off < n)
+    if (buf->len - buf->off < n)
         return -1;
-    if (p)
-        memcpy(p, x->b + x->off, n);
-    tm_buf_consume(x, n);
+    if (dst)
+        memcpy(dst, buf->b + buf->off, n);
+    tm_buf_consume(buf, n);
     return 0;
 }
 int
-tm_buf_get_be (tm_buf * x, uint64_t * v, int n)
+tm_buf_get_be (tm_buf * buf, uint64_t * value, int nbytes)
 {
-    uint8_t t[8];
-    if (tm_buf_get(x, t, n))
+    uint8_t octets[8];
+    if (tm_buf_get(buf, octets, nbytes))
         return -1;
-    uint64_t r = 0;
-    for (int i = 0; i < n; i++)
-        r = (r << 8) | t[i];
-    *v = r;
+    uint64_t acc = 0;
+    for (int i = 0; i < nbytes; i++)
+        acc = (acc << 8) | octets[i];
+    *value = acc;
     return 0;
 }
 
+/* value of one hex digit. ch: the character (in).
+ * returns: 0..15, -1 if ch is not a hex digit. */
 static int
-hexval (int c)
+hexval (int ch)
 {
-    if (c >= '0' && c <= '9')
-        return c - '0';
-    if (c >= 'a' && c <= 'f')
-        return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F')
-        return c - 'A' + 10;
+    if (ch >= '0' && ch <= '9')
+        return ch - '0';
+    if (ch >= 'a' && ch <= 'f')
+        return ch - 'a' + 10;
+    if (ch >= 'A' && ch <= 'F')
+        return ch - 'A' + 10;
     return -1;
 }
 int
@@ -150,85 +152,87 @@ tm_hex_dec (const char * hex, size_t hexlen, uint8_t * out, size_t outcap)
         return -1;
     for (size_t i = 0; i < n; i++)
     {
-        int a = hexval(hex[2 * i]), b = hexval(hex[2 * i + 1]);
-        if (a < 0 || b < 0)
+        int hi = hexval(hex[2 * i]), lo = hexval(hex[2 * i + 1]);
+        if (hi < 0 || lo < 0)
             return -1;
-        out[i] = (uint8_t) ((a << 4) | b);
+        out[i] = (uint8_t) ((hi << 4) | lo);
     }
     return (int) n;
 }
 char *
-tm_hex_enc (const uint8_t * p, size_t n)
+tm_hex_enc (const uint8_t * src, size_t n)
 {
-    static const char * d = "0123456789abcdef";
-    char *              s = tm_malloc(2 * n + 1);
-    if (!s)
+    static const char * digits = "0123456789abcdef";
+    char *              text   = tm_malloc(2 * n + 1);
+    if (!text)
         return NULL;
     for (size_t i = 0; i < n; i++)
     {
-        s[2 * i]     = d[p[i] >> 4];
-        s[2 * i + 1] = d[p[i] & 15];
+        text[2 * i]     = digits[src[i] >> 4];
+        text[2 * i + 1] = digits[src[i] & 15];
     }
-    s[2 * n] = 0;
-    return s;
+    text[2 * n] = 0;
+    return text;
 }
 
 static const char b64c[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+/* value of one base64 digit (standard alphabet, no URL-safe variant).
+ * ch: the character (in). returns: 0..63, -1 if not a digit. */
 static int
-b64v (int c)
+b64v (int ch)
 {
-    if (c >= 'A' && c <= 'Z')
-        return c - 'A';
-    if (c >= 'a' && c <= 'z')
-        return c - 'a' + 26;
-    if (c >= '0' && c <= '9')
-        return c - '0' + 52;
-    if (c == '+')
+    if (ch >= 'A' && ch <= 'Z')
+        return ch - 'A';
+    if (ch >= 'a' && ch <= 'z')
+        return ch - 'a' + 26;
+    if (ch >= '0' && ch <= '9')
+        return ch - '0' + 52;
+    if (ch == '+')
         return 62;
-    if (c == '/')
+    if (ch == '/')
         return 63;
     return -1;
 }
 char *
-tm_b64_enc (const uint8_t * p, size_t n)
+tm_b64_enc (const uint8_t * src, size_t n)
 {
     size_t olen = 4 * ((n + 2) / 3); /* padded b64 length */
-    char * s    = tm_malloc(olen + 1);
-    if (!s)
+    char * text = tm_malloc(olen + 1);
+    if (!text)
         return NULL;
     size_t j = 0;
     for (size_t i = 0; i < n; i += 3)
     {
-        uint32_t v   = (uint32_t) p[i] << 16;
-        size_t   rem = n - i;
+        uint32_t bits = (uint32_t) src[i] << 16;
+        size_t   rem  = n - i;
         if (rem > 1)
-            v |= (uint32_t) p[i + 1] << 8;
+            bits |= (uint32_t) src[i + 1] << 8;
         if (rem > 2)
-            v |= p[i + 2];
-        s[j++] = b64c[(v >> 18) & 63];
-        s[j++] = b64c[(v >> 12) & 63];
-        s[j++] = rem > 1 ? b64c[(v >> 6) & 63] : '=';
-        s[j++] = rem > 2 ? b64c[v & 63] : '=';
+            bits |= src[i + 2];
+        text[j++] = b64c[(bits >> 18) & 63];
+        text[j++] = b64c[(bits >> 12) & 63];
+        text[j++] = rem > 1 ? b64c[(bits >> 6) & 63] : '=';
+        text[j++] = rem > 2 ? b64c[bits & 63] : '=';
     }
-    s[j] = 0;
-    return s;
+    text[j] = 0;
+    return text;
 }
 int
-tm_b64_dec (const char * s, size_t slen, tm_buf * out)
+tm_b64_dec (const char * text, size_t textlen, tm_buf * out)
 {
     int quad[4], nq = 0;
-    for (size_t i = 0; i < slen; i++)
+    for (size_t i = 0; i < textlen; i++)
     {
-        char c = s[i];
-        if (c == '\n' || c == '\r' || c == ' ' || c == '\t')
+        char ch = text[i];
+        if (ch == '\n' || ch == '\r' || ch == ' ' || ch == '\t')
             continue;
-        if (c == '=')
+        if (ch == '=')
             break; /* equals sign ends the payload */
-        int v = b64v(c);
-        if (v < 0)
+        int value = b64v(ch);
+        if (value < 0)
             return -1;
-        quad[nq++] = v;
+        quad[nq++] = value;
         if (nq == 4)
         {
             if (tm_buf_putc(out, (uint8_t) ((quad[0] << 2) | (quad[1] >> 4))))
@@ -261,30 +265,32 @@ tm_b64_dec (const char * s, size_t slen, tm_buf * out)
     return 0;
 }
 int
-tm_b64_dec_wrapped (const char * s, size_t slen, tm_buf * out)
+tm_b64_dec_wrapped (const char * text, size_t textlen, tm_buf * out)
 {
-    return tm_b64_dec(s, slen, out);
+    return tm_b64_dec(text, textlen, out);
 }
 
 int
-tm_memeq (const void * a, const void * b, size_t n)
+tm_memeq (const void * left, const void * right, size_t n)
 {
-    const volatile uint8_t *x = a, *y = b;
+    const volatile uint8_t *left_p = left, *right_p = right;
     uint8_t                 diff = 0;
     for (size_t i = 0; i < n; i++)
-        diff |= (uint8_t) (x[i] ^ y[i]);
+        diff |= (uint8_t) (left_p[i] ^ right_p[i]);
     return diff == 0;
 }
 
 const void *
-tm_memmem (const void * hay, size_t hl, const char * needle, size_t nl)
+tm_memmem (const void * hay, size_t haylen, const char * needle,
+           size_t needlelen)
 {
-    if (nl > hl)
+    if (needlelen > haylen)
         return NULL;
-    const uint8_t * h = hay;
-    for (size_t i = 0; i + nl <= hl; i++)
-        if (h[i] == (uint8_t) needle[0] && !memcmp(h + i, needle, nl))
-            return h + i;
+    const uint8_t * hay_p = hay;
+    for (size_t i = 0; i + needlelen <= haylen; i++)
+        if (hay_p[i] == (uint8_t) needle[0] &&
+            !memcmp(hay_p + i, needle, needlelen))
+            return hay_p + i;
     return NULL;
 }
 
@@ -334,34 +340,34 @@ tm_log (int level, const char * fmt, ...)
 }
 
 size_t
-tm_line_len (const char * p, const char * end)
+tm_line_len (const char * line, const char * end)
 {
     /* bytes to the LF (excluding), or to end: netdoc line walker
      * (docs/torspec/spec/dir-spec/netdoc.md) */
-    const char * nl = (const char *) memchr(p, '\n', (size_t) (end - p));
-    return nl ? (size_t) (nl - p) : (size_t) (end - p);
+    const char * nl = (const char *) memchr(line, '\n', (size_t) (end - line));
+    return nl ? (size_t) (nl - line) : (size_t) (end - line);
 }
 
 const char *
-tm_line_next (const char * p, const char * end, size_t * llen)
+tm_line_next (const char * line, const char * end, size_t * llen)
 {
-    *llen = tm_line_len(p, end);
-    return (p + *llen < end) ? p + *llen + 1 : end;
+    *llen = tm_line_len(line, end);
+    return (line + *llen < end) ? line + *llen + 1 : end;
 }
 
 int
-tm_b64_exact (const char * s, size_t n, void * dst, size_t want)
+tm_b64_exact (const char * text, size_t n, void * dst, size_t want)
 {
     /* base64 into a fixed-size wire field: the decoded LENGTH is the gate,
      * matching the hand-rolled sites this helper replaced (a decode error
      * that still yielded exactly `want` bytes is accepted, as before). */
-    tm_buf d;
-    tm_buf_init(&d);
-    (void) tm_b64_dec(s, n, &d);
-    int ok = (d.len == want);
+    tm_buf scratch;
+    tm_buf_init(&scratch);
+    (void) tm_b64_dec(text, n, &scratch);
+    int ok = (scratch.len == want);
     if (ok)
-        memcpy(dst, d.b, want);
-    tm_buf_free(&d);
+        memcpy(dst, scratch.b, want);
+    tm_buf_free(&scratch);
     return ok ? 0 : -1;
 }
 
@@ -375,27 +381,27 @@ tm_netdoc_object (const char * doc, size_t dlen, size_t from, tm_buf * out,
      * same framing for key certificates). from = start offset; decoded
      * bytes append to out (caller owns init/free); *obj_end = offset just
      * past the END line. 0 = full pair consumed, -1 = no END (truncated). */
-    const char *p = doc + from, *end = doc + dlen;
+    const char *cur = doc + from, *end = doc + dlen;
     int         seen = 0;
-    while (p < end)
+    while (cur < end)
     {
-        size_t       llen = tm_line_len(p, end);
-        const char * next = (p + llen < end) ? p + llen + 1 : end;
-        if (llen >= 11 && !strncmp(p, TOR_PEM_BEGIN " ", 11))
+        size_t       llen = tm_line_len(cur, end);
+        const char * next = (cur + llen < end) ? cur + llen + 1 : end;
+        if (llen >= 11 && !strncmp(cur, TOR_PEM_BEGIN " ", 11))
         {
             seen = 1;
-            p    = next;
+            cur  = next;
             continue;
         }
-        if (seen && llen >= 9 && !strncmp(p, TOR_PEM_END " ", 9))
+        if (seen && llen >= 9 && !strncmp(cur, TOR_PEM_END " ", 9))
         {
             if (obj_end)
                 *obj_end = (size_t) (next - doc);
             return 0;
         }
         if (seen)
-            tm_b64_dec(p, llen, out);
-        p = next;
+            tm_b64_dec(cur, llen, out); /* decode errors are not gated */
+        cur = next;
     }
     return -1;
 }
@@ -410,23 +416,24 @@ tm_pem_block (const uint8_t * doc, size_t dlen, const uint8_t * from,
      * docs/torspec/spec/dir-spec/netdoc.md:105-124). Unifies the
      * previously duplicated pem_object/pem_block of rend.c/rend_intro.c. */
     char           head[64];
-    const uint8_t *end = doc + dlen, *s, *e, *p;
+    const uint8_t *end = doc + dlen, *cur, *payload, *armor_end;
     if (from > end)
         return -1;
     snprintf(head, sizeof head, "-----BEGIN %s-----", label);
-    p = (const uint8_t *) tm_memmem(from, (size_t) (end - from), head,
-                                    strlen(head));
-    if (!p)
+    cur = (const uint8_t *) tm_memmem(from, (size_t) (end - from), head,
+                                      strlen(head));
+    if (!cur)
         return -1;
-    s = p + strlen(head);
-    while (s < end && (*s == '\r' || *s == '\n'))
-        s++;
+    payload = cur + strlen(head);
+    while (payload < end && (*payload == '\r' || *payload == '\n'))
+        payload++;
     snprintf(head, sizeof head, "-----END %s-----", label);
-    e = (const uint8_t *) tm_memmem(s, (size_t) (end - s), head, strlen(head));
-    if (!e)
+    armor_end = (const uint8_t *) tm_memmem(payload, (size_t) (end - payload),
+                                            head, strlen(head));
+    if (!armor_end)
         return -1;
-    *raw    = s;
-    *rawlen = (size_t) (e - s);
+    *raw    = payload;
+    *rawlen = (size_t) (armor_end - payload);
     return 0;
 }
 
@@ -435,140 +442,144 @@ tm_find_line (const char * doc, size_t doclen, const char * kw,
               size_t * linelen)
 {
     size_t      klen = strlen(kw);
-    const char *p = doc, *end = doc + doclen;
-    while (p < end)
+    const char *cur = doc, *end = doc + doclen;
+    while (cur < end)
     {
         size_t       tl;
-        const char * next = tm_line_next(p, end, &tl);
-        tl                = (size_t) (next - p); /* INCLUDING the LF: the
-                                                  * contract tm_find_line has
-                                                  * always returned */
+        const char * next = tm_line_next(cur, end, &tl);
+        tl                = (size_t) (next - cur); /* INCLUDING the LF: the
+                                                    * contract tm_find_line has
+                                                    * always returned */
         /* keyword matches at line start, space-terminated:
            docs/torspec/spec/dir-spec/netdoc.md */
-        if (tl >= klen && !memcmp(p, kw, klen) &&
-            (tl == klen || p[klen] == ' ' || p[klen] == '\r' ||
-             p[klen] == '\n'))
+        if (tl >= klen && !memcmp(cur, kw, klen) &&
+            (tl == klen || cur[klen] == ' ' || cur[klen] == '\r' ||
+             cur[klen] == '\n'))
         {
             if (linelen)
                 *linelen = tl;
-            return p;
+            return cur;
         }
-        p = next;
+        cur = next;
     }
     return NULL;
 }
 
 int
-tm_parse_portlist (const char * s, tm_port_range ** out, size_t * nout)
+tm_parse_portlist (const char * text, tm_port_range ** ranges, size_t * nout)
 {
     size_t          cap = 8, n = 0;
-    tm_port_range * r = tm_malloc(cap * sizeof *r);
-    if (!r)
+    tm_port_range * arr = tm_malloc(cap * sizeof *arr);
+    if (!arr)
         return -1;
-    const char * p = s;
+    const char * cur = text;
     /* accepts non-NUL slices: CR/LF also delimit items */
     for (;;)
     {
-        while (*p && (*p == ',' || *p == ' ' || *p == '\r' || *p == '\n'))
-            p++;
-        if (!*p)
+        while (*cur &&
+               (*cur == ',' || *cur == ' ' || *cur == '\r' || *cur == '\n'))
+            cur++;
+        if (!*cur)
             break;
-        if (*p < '0' || *p > '9')
+        if (*cur < '0' || *cur > '9')
         {
-            if (*p == '*')
+            if (*cur == '*')
             {
-                p++;
+                cur++;
                 continue;
             } /* "*" = all ports, ignored */
-            free(r);
+            free(arr);
             return -1;
         }
         char * endp;
-        long   lo = strtol(p, &endp, 10);
-        if (endp == p)
+        long   lo = strtol(cur, &endp, 10);
+        if (endp == cur)
         {
-            free(r);
+            free(arr);
             return -1;
         }
         long hi = lo;
-        p       = endp;
-        if (*p == '-')
+        cur     = endp;
+        if (*cur == '-')
         {
-            p++;
-            hi = strtol(p, &endp, 10);
-            if (endp == p)
+            cur++;
+            hi = strtol(cur, &endp, 10);
+            if (endp == cur)
             {
-                free(r);
+                free(arr);
                 return -1;
             }
-            p = endp;
+            cur = endp;
         }
         if (n == cap)
         {
             cap *= 2;
-            tm_port_range * nr = realloc(r, cap * sizeof *nr);
+            tm_port_range * nr = realloc(arr, cap * sizeof *nr);
             if (!nr)
             {
-                free(r);
+                free(arr);
                 return -1;
             }
-            r = nr;
+            arr = nr;
         }
-        r[n].lo = (uint16_t) lo;
-        r[n].hi = (uint16_t) hi;
+        arr[n].lo = (uint16_t) lo;
+        arr[n].hi = (uint16_t) hi;
         n++;
-        if (*p == 0)
+        if (*cur == 0)
             break;
-        if (*p == '\n' || *p == '\r')
+        if (*cur == '\n' || *cur == '\r')
             break; /* end of line/slice */
     }
-    *out  = r;
-    *nout = n;
+    *ranges = arr;
+    *nout   = n;
     return 0;
 }
 int
-tm_portlist_allows (const tm_port_range * r, size_t n, uint16_t port)
+tm_portlist_allows (const tm_port_range * ranges, size_t n, uint16_t port)
 {
     for (size_t i = 0; i < n; i++)
-        if (port >= r[i].lo && port <= r[i].hi)
+        if (port >= ranges[i].lo && port <= ranges[i].hi)
             return 1;
     return 0;
 }
 
 int
-tm_parse_num (const char * s, size_t len, uint64_t lo, uint64_t hi,
+tm_parse_num (const char * text, size_t len, uint64_t lo, uint64_t hi,
               uint64_t * out)
 {
     size_t   i = 0;
-    size_t   d;
-    uint64_t v = 0;
-    while (i < len &&
-           (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n'))
+    size_t   start;
+    uint64_t value = 0;
+    while (i < len && (text[i] == ' ' || text[i] == '\t' || text[i] == '\r' ||
+                       text[i] == '\n'))
         i++;
-    d = i;
-    while (i < len && s[i] >= '0' && s[i] <= '9')
+    start = i;
+    while (i < len && text[i] >= '0' && text[i] <= '9')
     {
-        if (v > (UINT64_MAX - 9) / 10)
+        if (value > (UINT64_MAX - 9) / 10)
             return -1; /* decimal overflow: fail closed */
-        v = v * 10u + (uint64_t) (s[i] - '0');
+        value = value * 10u + (uint64_t) (text[i] - '0');
         i++;
     }
-    if (i == d)
+    if (i == start)
         return -1; /* no digits at all */
-    while (i < len &&
-           (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n'))
+    while (i < len && (text[i] == ' ' || text[i] == '\t' || text[i] == '\r' ||
+                       text[i] == '\n'))
         i++;
     if (i != len)
         return -1; /* trailing garbage */
-    if (v < lo || v > hi)
+    if (value < lo || value > hi)
         return -1;
-    *out = v;
+    *out = value;
     return 0;
 }
 
 /* civil -> epoch (UTC fields): pure C99 replacement for the nonstandard
  * timegm/_mkgmtime, so protocol code keeps the no-OS-clock discipline of
- * ADR-013 (days-from-civil algorithm, public domain) */
+ * ADR-013. Howard Hinnant's days_from_civil (public domain): the y/m/d
+ * parameters are that algorithm's canonical form and stay as written.
+ * y: full year, m: month 1..12, d: day of month 1..31 (in).
+ * returns: days since 1970-01-01. */
 static int64_t
 days_from_civil (int64_t y, int m, int d)
 {
@@ -583,11 +594,11 @@ days_from_civil (int64_t y, int m, int d)
 }
 
 int64_t
-tm_timegm (const struct tm * t)
+tm_timegm (const struct tm * parts)
 {
-    return days_from_civil((int64_t) t->tm_year + 1900, t->tm_mon + 1,
-                           t->tm_mday) *
+    return days_from_civil((int64_t) parts->tm_year + 1900, parts->tm_mon + 1,
+                           parts->tm_mday) *
                86400 +
-           (int64_t) t->tm_hour * 3600 + (int64_t) t->tm_min * 60 +
-           (int64_t) t->tm_sec;
+           (int64_t) parts->tm_hour * 3600 + (int64_t) parts->tm_min * 60 +
+           (int64_t) parts->tm_sec;
 }

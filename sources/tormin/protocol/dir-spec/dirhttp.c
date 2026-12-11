@@ -30,14 +30,17 @@ tm_dir_get_overrides (int * n)
     return g_ovr;
 }
 
+/* memmem for byte buffers (C99 has no memmem): returns the first
+ * occurrence of the nl-byte needle in the hl-byte hay, or NULL.
+ * needle in: bytes to find (may contain NUL) */
 static const uint8_t *
-dh_memmem (const uint8_t * h, size_t hl, const char * n, size_t nl)
+dh_memmem (const uint8_t * hay, size_t hl, const char * needle, size_t nl)
 {
     if (nl > hl)
         return NULL;
     for (size_t i = 0; i + nl <= hl; i++)
-        if (h[i] == (uint8_t) n[0] && !memcmp(h + i, n, nl))
-            return h + i;
+        if (hay[i] == (uint8_t) needle[0] && !memcmp(hay + i, needle, nl))
+            return hay + i;
     return NULL;
 }
 

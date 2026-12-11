@@ -12,130 +12,132 @@
 int
 tm_net_init (void)
 {
-    const tormin_transport * t = TR();
-    return t ? t->init() : -1;
+    const tormin_transport * disp = TR();
+    return disp ? disp->init() : -1;
 }
 
 int
 tm_ip4_parse (const char * dotted, uint32_t * out_be)
 {
-    unsigned o[4];
+    unsigned octet[4];
     char     tail;
-    if (!dotted ||
-        sscanf(dotted, "%u.%u.%u.%u%c", &o[0], &o[1], &o[2], &o[3], &tail) != 4)
+    if (!dotted || sscanf(dotted, "%u.%u.%u.%u%c", &octet[0], &octet[1],
+                          &octet[2], &octet[3], &tail) != 4)
         return -1;
-    if (o[0] > 255 || o[1] > 255 || o[2] > 255 || o[3] > 255)
+    if (octet[0] > 255 || octet[1] > 255 || octet[2] > 255 || octet[3] > 255)
         return -1;
     /* same convention as in_addr.s_addr on this platform: the FIRST octet is
      * the low byte of the value; memmove to sin_addr yields network order */
-    *out_be = ((uint32_t) o[3] << 24) | (o[2] << 16) | (o[1] << 8) | o[0];
+    *out_be = ((uint32_t) octet[3] << 24) | (octet[2] << 16) | (octet[1] << 8) |
+              octet[0];
     return 0;
 }
 
 int
 tm_ip4_format (uint32_t ip_be, char * out, size_t cap)
 {
-    unsigned char * p = (unsigned char *) &ip_be;
-    return snprintf(out, cap, "%u.%u.%u.%u", p[0], p[1], p[2], p[3]);
+    unsigned char * octets = (unsigned char *) &ip_be;
+    return snprintf(out, cap, "%u.%u.%u.%u", octets[0], octets[1], octets[2],
+                    octets[3]);
 }
 
 int
-tm_conn_connect_nb (tm_conn * c, const char * ip, uint16_t port)
+tm_conn_connect_nb (tm_conn * conn, const char * dotted_ip, uint16_t port)
 {
-    const tormin_transport * t = TR();
-    tormin_handle            h = 0;
-    int                      r;
-    if (!t || tm_net_init())
+    const tormin_transport * disp   = TR();
+    tormin_handle            handle = 0;
+    int                      rc;
+    if (!disp || tm_net_init())
         return -1;
-    memset(c, 0, sizeof *c);
-    if (tm_ip4_parse(ip, &c->ip_be))
+    memset(conn, 0, sizeof *conn);
+    if (tm_ip4_parse(dotted_ip, &conn->ip_be))
         return -1;
-    c->port = port;
-    r       = t->dial(&h, ip, port);
-    if (r < 0)
+    conn->port = port;
+    rc         = disp->dial(&handle, dotted_ip, port);
+    if (rc < 0)
         return -1;
-    c->fd         = (tm_sock) h;
-    c->connecting = (r == 0);
-    return r;
+    conn->fd         = (tm_sock) handle;
+    conn->connecting = (rc == 0);
+    return rc;
 }
 
 int
-tm_conn_connect_poll (tm_conn * c)
+tm_conn_connect_poll (tm_conn * conn)
 {
-    const tormin_transport * t = TR();
-    if (!t)
+    const tormin_transport * disp = TR();
+    if (!disp)
         return -1;
-    if (!c->connecting)
-        return c->fd == TM_SOCK_BAD ? -1 : 1;
-    int r = t->dial_poll((tormin_handle) c->fd);
-    if (r == 1)
-        c->connecting = 0;
-    if (r < 0)
-        t->close((tormin_handle) c->fd);
-    return r;
+    if (!conn->connecting)
+        return conn->fd == TM_SOCK_BAD ? -1 : 1;
+    int rc = disp->dial_poll((tormin_handle) conn->fd);
+    if (rc == 1)
+        conn->connecting = 0;
+    if (rc < 0)
+        disp->close((tormin_handle) conn->fd);
+    return rc;
 }
 
 tm_sock
-tm_listen (const char * ip, uint16_t port, uint16_t * got)
+tm_listen (const char * dotted_ip, uint16_t port, uint16_t * bound_port_out)
 {
-    const tormin_transport * t = TR();
-    tormin_handle            h;
-    if (!t)
+    const tormin_transport * disp = TR();
+    tormin_handle            handle;
+    if (!disp)
         return TM_SOCK_BAD;
     if (tm_net_init())
         return TM_SOCK_BAD;
-    h = t->listen(ip, port, got);
-    return (tm_sock) (h ? h : TM_SOCK_BAD);
+    handle = disp->listen(dotted_ip, port, bound_port_out);
+    return (tm_sock) (handle ? handle : TM_SOCK_BAD);
 }
 
 int
-tm_accept_nb (tm_sock listener, tm_conn * out)
+tm_accept_nb (tm_sock listener, tm_conn * conn)
 {
-    const tormin_transport * t    = TR();
-    tormin_handle            h    = 0;
-    uint32_t                 ip   = 0;
-    uint16_t                 port = 0;
-    int                      r;
-    if (!t)
+    const tormin_transport * disp   = TR();
+    tormin_handle            handle = 0;
+    uint32_t                 ip     = 0;
+    uint16_t                 port   = 0;
+    int                      rc;
+    if (!disp)
         return -1;
-    r = t->accept((tormin_handle) listener, &h, &ip, &port);
-    if (r == 1)
+    rc = disp->accept((tormin_handle) listener, &handle, &ip, &port);
+    if (rc == 1)
     {
-        memset(out, 0, sizeof *out);
-        out->fd    = (tm_sock) h;
-        out->ip_be = ip;
-        out->port  = port;
+        memset(conn, 0, sizeof *conn);
+        conn->fd    = (tm_sock) handle;
+        conn->ip_be = ip;
+        conn->port  = port;
     }
-    return r;
+    return rc;
 }
 
 void
-tm_sock_close (tm_sock s)
+tm_sock_close (tm_sock sock)
 {
-    const tormin_transport * t = TR();
-    if (t && s != TM_SOCK_BAD)
-        t->close((tormin_handle) s);
+    const tormin_transport * disp = TR();
+    if (disp && sock != TM_SOCK_BAD)
+        disp->close((tormin_handle) sock);
 }
 
 int
-tm_sock_pending_data (tm_sock s, int timeout_ms)
+tm_sock_pending_data (tm_sock sock, int timeout_ms)
 {
-    const tormin_transport * t = TR();
-    return t ? t->readable((tormin_handle) s, timeout_ms) : -1;
+    const tormin_transport * disp = TR();
+    return disp ? disp->readable((tormin_handle) sock, timeout_ms) : -1;
 }
 
 int
-tm_send_nb (tm_sock s, const void * buf, int len)
+tm_send_nb (tm_sock sock, const void * buf, int len)
 {
-    const tormin_transport * t = TR();
-    return t ? t->send((tormin_handle) s, buf, len) : -1;
+    const tormin_transport * disp = TR();
+    return disp ? disp->send((tormin_handle) sock, buf, len) : -1;
 }
 
 int
-tm_recv_nb (tm_sock s, void * buf, int cap)
+tm_recv_nb (tm_sock sock, void * buf, int cap)
 {
-    const tormin_transport * t = TR();
-    return t ? t->recv((tormin_handle) s, buf, cap) : -1;
+    const tormin_transport * disp = TR();
+    return disp ? disp->recv((tormin_handle) sock, buf, cap) : -1;
 }
 
 const uint8_t *
@@ -147,16 +149,16 @@ tm_ls_find (const uint8_t * block, size_t len, uint8_t type, size_t want)
      * Malformed blocks stop at the first out-of-bounds entry (fail closed).
      * Replaces the hand-rolled walks of link_scan, hs_build_three's digest
      * copy and pick_rp's intro-point match (ADR-012). */
-    size_t p = 1;
-    int    n = len ? (int) block[0] : 0;
-    while (n-- > 0 && p + 2 <= len)
+    size_t pos = 1;
+    int    n   = len ? (int) block[0] : 0;
+    while (n-- > 0 && pos + 2 <= len)
     {
-        uint8_t lt = block[p], ll = block[p + 1];
-        if (p + 2 + (size_t) ll > len)
+        uint8_t lt = block[pos], ll = block[pos + 1];
+        if (pos + 2 + (size_t) ll > len)
             break;
         if (lt == type && (size_t) ll == want)
-            return block + p + 2;
-        p += 2 + (size_t) ll;
+            return block + pos + 2;
+        pos += 2 + (size_t) ll;
     }
     return NULL;
 }

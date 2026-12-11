@@ -52,60 +52,63 @@ const int tm_n_authorities =
     (int) (sizeof tm_authorities / sizeof tm_authorities[0]);
 
 void
-tm_authkeys_init (tm_authkeys * a)
+tm_authkeys_init (tm_authkeys * auth)
 {
-    memset(a, 0, sizeof *a);
+    memset(auth, 0, sizeof *auth);
 }
 void
-tm_authkeys_free (tm_authkeys * a)
+tm_authkeys_free (tm_authkeys * auth)
 {
-    for (int i = 0; i < a->n; i++)
+    for (int i = 0; i < auth->n; i++)
     {
-        tm_buf_free(&a->keys[i].id_der);
-        tm_buf_free(&a->keys[i].sign_der);
+        tm_buf_free(&auth->keys[i].id_der);
+        tm_buf_free(&auth->keys[i].sign_der);
     }
-    memset(a, 0, sizeof *a);
+    memset(auth, 0, sizeof *auth);
 }
 
-/* extract a PEM-like object: from p (after the BEGIN header) base64-decode
- * until the END line. Returns the end of the block.
+/* extract a PEM-like object: base64-decode from pos (after the BEGIN
+ * header) until the END line. pos in/out walk, end in: buffer bound,
+ * end_marker unused, out out: appended bytes. Returns the position
+ * after the block.
  * netdoc Objects: docs/torspec/spec/dir-spec/netdoc.md */
 static const char *
-get_object (const char * p, const char * end, const char * end_marker,
+get_object (const char * pos, const char * end, const char * end_marker,
             tm_buf * out)
 {
     (void) end_marker;
-    while (p < end)
+    while (pos < end)
     {
-        size_t llen = tm_line_len(p, end);
-        if (llen >= 8 && !strncmp(p, TOR_PEM_END, 8))
+        size_t llen = tm_line_len(pos, end);
+        if (llen >= 8 && !strncmp(pos, TOR_PEM_END, 8))
         {
-            p += llen + 1;
+            pos += llen + 1;
             break;
         }
-        tm_b64_dec(p, llen, out);
-        p += llen + 1;
+        tm_b64_dec(pos, llen, out);
+        pos += llen + 1;
     }
-    return p;
+    return pos;
 }
 
+/* parse a /tor/keys/all document; full contract in authcerts.h */
 int
-tm_authkeys_parse (tm_authkeys * a, const char * doc, size_t dlen)
+tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len)
 {
-    const char *p = doc, *end = doc + dlen;
-    while (p < end)
+    const char *pos = doc, *end = doc + len;
+    while (pos < end)
     {
-        size_t llen = tm_line_len(p, end);
-        if (!strncmp(p, TOR_ND_KEY_CERT_VERSION, 24))
+        size_t llen = tm_line_len(pos, end);
+        if (!strncmp(pos, TOR_ND_KEY_CERT_VERSION, 24))
         {
-            if (a->n >= 24)
+            if (auth->n >= 24)
                 return -1;
-            tm_authkey * k = &a->keys[a->n];
+            tm_authkey * k = &auth->keys[auth->n];
             tm_buf_init(&k->id_der);
             tm_buf_init(&k->sign_der);
-            const char * cert_start = p;
+            const char * cert_start = pos;
             /* fields up to dir-key-certification */
-            const char * cp   = p;
+            const char * cp   = pos;
             int          done = 0;
             while (cp < end && !done)
             {
@@ -173,35 +176,45 @@ tm_authkeys_parse (tm_authkeys * a, const char * doc, size_t dlen)
                 }
                 cp += cl + 1;
             }
+            if (!done)
+            {
+                /* the certificate ran out before dir-key-certification:
+                 * an UNcertified key document must fail the whole parse,
+                 * never be counted (netdoc.md#signing; ADR-015 fail-closed
+                 * family; bug hunt of the 2026-12-11 params pass) */
+                tm_buf_free(&k->id_der);
+                tm_buf_free(&k->sign_der);
+                return -1;
+            }
             tm_sha1(k->id_der.b, k->id_der.len, k->id_digest);
             tm_sha1(k->sign_der.b, k->sign_der.len, k->sign_digest);
             /* expires */
-            a->n++;
-            p = cp;
+            auth->n++;
+            pos = cp;
             continue;
         }
-        p += llen + 1;
+        pos += llen + 1;
     }
     return 0;
 }
 
 int
-tm_authkeys_find (const tm_authkeys * a, const uint8_t fp[20])
+tm_authkeys_find (const tm_authkeys * auth, const uint8_t fp[20])
 {
-    for (int i = 0; i < a->n; i++)
-        if (!memcmp(a->keys[i].fingerprint, fp, 20))
+    for (int i = 0; i < auth->n; i++)
+        if (!memcmp(auth->keys[i].fingerprint, fp, 20))
             return i;
     return -1;
 }
 
 int
-tm_authkeys_merge (tm_authkeys * a, const tm_authkeys * src)
+tm_authkeys_merge (tm_authkeys * auth, const tm_authkeys * src)
 {
-    for (int i = 0; i < src->n && a->n < 24; i++)
+    for (int i = 0; i < src->n && auth->n < 24; i++)
     {
-        if (tm_authkeys_find(a, src->keys[i].fingerprint) >= 0)
+        if (tm_authkeys_find(auth, src->keys[i].fingerprint) >= 0)
             continue;
-        tm_authkey * k = &a->keys[a->n++];
+        tm_authkey * k = &auth->keys[auth->n++];
         memcpy(k->fingerprint, src->keys[i].fingerprint, 20);
         memcpy(k->id_digest, src->keys[i].id_digest, 20);
         memcpy(k->sign_digest, src->keys[i].sign_digest, 20);
@@ -213,11 +226,11 @@ tm_authkeys_merge (tm_authkeys * a, const tm_authkeys * src)
         tm_buf_put(&k->sign_der, src->keys[i].sign_der.b,
                    src->keys[i].sign_der.len);
     }
-    return a->n;
+    return auth->n;
 }
 
 int
-tm_authkeys_fetch (tm_authkeys * a)
+tm_authkeys_fetch (tm_authkeys * auth)
 {
     int            novr;
     const tm_dir * ovr = tm_dir_get_overrides(&novr);
@@ -231,9 +244,10 @@ tm_authkeys_fetch (tm_authkeys * a)
             if (tm_http_get(ovr[i].ip, ovr[i].port, TOR_DIR_KEYS_ALL, &body,
                             &status, DIRECT_FETCH_MS) == 0)
             {
-                tm_authkeys_free(a); /* fresh state; frees any prior content */
-                if (tm_authkeys_parse(a, (char *) body.b, body.len) == 0 &&
-                    a->n >= 1)
+                tm_authkeys_free(auth);
+                /* fresh state; frees any prior content */
+                if (tm_authkeys_parse(auth, (char *) body.b, body.len) == 0 &&
+                    auth->n >= 1)
                 {
                     tm_buf_free(&body);
                     return 0;
@@ -245,8 +259,8 @@ tm_authkeys_fetch (tm_authkeys * a)
     }
     /* authorities serve partial views of the key cache: UNION until quorum
      * docs/torspec/spec/dir-spec/general-use-http-urls.md */
-    tm_authkeys_free(a);
-    for (int t = 0; t < tm_n_authorities && a->n < tm_n_authorities; t++)
+    tm_authkeys_free(auth);
+    for (int t = 0; t < tm_n_authorities && auth->n < tm_n_authorities; t++)
     {
         tm_buf body;
         tm_buf_init(&body);
@@ -261,12 +275,12 @@ tm_authkeys_fetch (tm_authkeys * a)
             tm_authkeys tmp;
             tm_authkeys_init(&tmp);
             if (tm_authkeys_parse(&tmp, (char *) body.b, body.len) == 0)
-                tm_authkeys_merge(a, &tmp);
+                tm_authkeys_merge(auth, &tmp);
             tm_authkeys_free(&tmp);
         }
         tm_buf_free(&body);
     }
     int need = tm_n_authorities / 2 + 1; /* majority: more than half
                                           * (computing-consensus.md:7) */
-    return a->n >= need ? 0 : -1;
+    return auth->n >= need ? 0 : -1;
 }
