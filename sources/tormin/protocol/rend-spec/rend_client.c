@@ -29,6 +29,7 @@
 #include "../tor-spec/channel.h"
 #include "../tor-spec/ntor.h"
 #include "../path-spec/pathsel.h"
+#include "../path-spec/pathsel.h"
 #include "../tor-spec/relaymsg.h"
 #include "../tor-spec/crypto.h"
 #include "../dir-spec/microdesc.h"
@@ -45,11 +46,8 @@
 #define HS_OC_MAX 4      /* engineering: dir, RP and intro at once */
 #define HS_TRIED_MAX 256 /* candidate-relay bookkeeping */
 
-/* pathsel.h and rend.h do not declare these; prototype them so the calls
- * below are not implicit declarations (definitions: pathsel.c:109 and
- * rend.c). */
-int tm_path_pick_one (tm_consensus * cons, int role, uint16_t want_port,
-                      const int * already, int n_already);
+/* pathsel role picks are declared in ../path-spec/pathsel.h (included);
+ * tm_hs_fetch_phase_ed still lacks a header home (rend.c region). */
 int tm_hs_fetch_phase_ed (tm_bootstrap * boot, const char * onion_address,
                           int phase, uint64_t * period_out, uint8_t blinded[32],
                           uint8_t        subcred[32], const uint8_t (*eds)[32],
@@ -525,84 +523,71 @@ hs_head_text (const uint8_t * p, size_t n, size_t maxb, char * out, size_t cap)
     out[j] = 0;
 }
 
+typedef struct
+{
+    uint8_t      v;
+    const char * n;
+} tm_name_val;
+
+static const tm_name_val HS_CELL_NAMES[] = {
+    {TM_CMD_PADDING, "PADDING"},
+    {TM_CMD_RELAY, "RELAY"},
+    {TM_CMD_DESTROY, "DESTROY"},
+    {TM_CMD_VERSIONS, "VERSIONS"},
+    {TM_CMD_NETINFO, "NETINFO"},
+    {TM_CMD_RELAY_EARLY, "RELAY_EARLY"},
+    {TM_CMD_CREATE2, "CREATE2"},
+    {TM_CMD_CREATED2, "CREATED2"},
+    {TM_CMD_PADDING_NEGOTIATE, "PADDING_NEGOTIATE"},
+    {TM_CMD_CERTS, "CERTS"},
+    {TM_CMD_AUTH_CHALLENGE, "AUTH_CHALLENGE"},
+    {TM_CMD_AUTHENTICATE, "AUTHENTICATE"}}; /* cell cmds:
+                                             * tor-spec/cell-packet-format.md */
+
+static const tm_name_val HS_RELAY_NAMES[] = {
+    {TM_RELAY_BEGIN, "BEGIN"},
+    {TM_RELAY_DATA, "DATA"},
+    {TM_RELAY_END, "END"},
+    {TM_RELAY_CONNECTED, "CONNECTED"},
+    {TM_RELAY_SENDME, "SENDME"},
+    {TM_RELAY_TRUNCATED, "TRUNCATED"},
+    {TM_RELAY_RESOLVED, "RESOLVED"},
+    {TM_RELAY_BEGIN_DIR, "BEGIN_DIR"},
+    {TM_RELAY_EXTEND2, "EXTEND2"},
+    {TM_RELAY_EXTENDED2, "EXTENDED2"},
+    {TM_HSRELAY_ESTABLISH_REND, "ESTABLISH_RENDEZVOUS"},
+    {TM_HSRELAY_RENDEZVOUS_ESTABLISHED, "RENDEZVOUS_ESTABLISHED"},
+    {TM_HSRELAY_INTRODUCE1, "INTRODUCE1"},
+    {TM_HSRELAY_INTRODUCE2, "INTRODUCE2"},
+    {TM_HSRELAY_RENDEZVOUS1, "RENDEZVOUS1"},
+    {TM_HSRELAY_RENDEZVOUS2, "RENDEZVOUS2"},
+    {TM_HSRELAY_INTRO_ESTABLISHED, "INTRO_POINT_ESTABLISHED"},
+    {TM_HSRELAY_INTRODUCE_ACK, "INTRODUCE_ACK"}}; /* relay cmds:
+                                                   * tor-spec/relay-cells.md +
+                                                   * rend-spec/overview.md */
+
+static const char *
+name_of (const tm_name_val * t, size_t n, uint8_t cmd, const char * dflt)
+{
+    for (size_t i = 0; i < n; i++)
+        if (t[i].v == cmd)
+            return t[i].n;
+    return dflt;
+}
+
 static const char *
 hs_cell_name (uint8_t cmd)
 {
-    switch (cmd)
-    {
-        case TM_CMD_PADDING:
-            return "PADDING";
-        case TM_CMD_RELAY:
-            return "RELAY";
-        case TM_CMD_DESTROY:
-            return "DESTROY";
-        case TM_CMD_VERSIONS:
-            return "VERSIONS";
-        case TM_CMD_NETINFO:
-            return "NETINFO";
-        case TM_CMD_RELAY_EARLY:
-            return "RELAY_EARLY";
-        case TM_CMD_CREATE2:
-            return "CREATE2";
-        case TM_CMD_CREATED2:
-            return "CREATED2";
-        case TM_CMD_PADDING_NEGOTIATE:
-            return "PADDING_NEGOTIATE";
-        case TM_CMD_CERTS:
-            return "CERTS";
-        case TM_CMD_AUTH_CHALLENGE:
-            return "AUTH_CHALLENGE";
-        case TM_CMD_AUTHENTICATE:
-            return "AUTHENTICATE";
-        default:
-            return "CELL?";
-    }
+    return name_of(HS_CELL_NAMES, sizeof HS_CELL_NAMES / sizeof *HS_CELL_NAMES,
+                   cmd, "CELL?");
 }
 
 static const char *
 hs_relay_name (uint8_t cmd)
 {
-    switch (cmd)
-    {
-        case TM_RELAY_BEGIN:
-            return "BEGIN";
-        case TM_RELAY_DATA:
-            return "DATA";
-        case TM_RELAY_END:
-            return "END";
-        case TM_RELAY_CONNECTED:
-            return "CONNECTED";
-        case TM_RELAY_SENDME:
-            return "SENDME";
-        case TM_RELAY_TRUNCATED:
-            return "TRUNCATED";
-        case TM_RELAY_RESOLVED:
-            return "RESOLVED";
-        case TM_RELAY_BEGIN_DIR:
-            return "BEGIN_DIR";
-        case TM_RELAY_EXTEND2:
-            return "EXTEND2";
-        case TM_RELAY_EXTENDED2:
-            return "EXTENDED2";
-        case TM_HSRELAY_ESTABLISH_REND:
-            return "ESTABLISH_RENDEZVOUS";
-        case TM_HSRELAY_RENDEZVOUS_ESTABLISHED:
-            return "RENDEZVOUS_ESTABLISHED";
-        case TM_HSRELAY_INTRODUCE1:
-            return "INTRODUCE1";
-        case TM_HSRELAY_INTRODUCE2:
-            return "INTRODUCE2";
-        case TM_HSRELAY_RENDEZVOUS1:
-            return "RENDEZVOUS1";
-        case TM_HSRELAY_RENDEZVOUS2:
-            return "RENDEZVOUS2";
-        case TM_HSRELAY_INTRO_ESTABLISHED:
-            return "INTRO_POINT_ESTABLISHED";
-        case TM_HSRELAY_INTRODUCE_ACK:
-            return "INTRODUCE_ACK";
-        default:
-            return "RELAY?";
-    }
+    return name_of(HS_RELAY_NAMES,
+                   sizeof HS_RELAY_NAMES / sizeof *HS_RELAY_NAMES, cmd,
+                   "RELAY?");
 }
 
 static uint16_t
@@ -1060,7 +1045,7 @@ relay_dispatch (tm_oc * oc, const uint8_t * plain, int from_hop)
         default:
             /* every HS relay command 32..40 (rend-spec/overview.md:188-245)
              * that no arm above handled must say so, decoded or not */
-            if (cmd >= 32 && cmd <= 40)
+            if (cmd >= TM_HSRELAY_MIN && cmd <= TM_HSRELAY_MAX)
             {
                 tm_log(
                     TM_LOG_W,
@@ -1375,9 +1360,7 @@ oc_first_hop (tm_hsclient * c, tm_oc * oc, tm_microdesc * md)
     }
     tm_buf cb;
     tm_buf_init(&cb);
-    tm_buf_put_be(&cb, use3 ? TOR_HTYPE_NTOR_V3 : TOR_HTYPE_NTOR, 2);
-    tm_buf_put_be(&cb, hd.len, 2);
-    tm_buf_put(&cb, hd.b, hd.len);
+    tm_ntor_pack_hdata(&cb, use3, &hd);
     tm_buf_free(&hd);
     oc->circ = tm_circuit_new_client();
     oc->cid  = tm_chan_new_circid(oc->ch);
@@ -1432,9 +1415,7 @@ oc_extend_to (tm_hsclient * c, tm_oc * oc, const uint8_t * linkblock,
     tm_buf body;
     tm_buf_init(&body);
     tm_buf_put(&body, linkblock, blen);
-    tm_buf_put_be(&body, use3 ? TOR_HTYPE_NTOR_V3 : TOR_HTYPE_NTOR, 2);
-    tm_buf_put_be(&body, hd.len, 2);
-    tm_buf_put(&body, hd.b, hd.len);
+    tm_ntor_pack_hdata(&body, use3, &hd);
     tm_buf_free(&hd);
     oc->ev_ext = 0;
     /* RELAY_EARLY for cells of a circuit under construction
@@ -1591,16 +1572,10 @@ hs_build_three (tm_hsclient * c, tm_oc * oc, int final_idx,
                     * oc_extend_to (use3) - these relays are
                     * v3-only and the link block carries no RSA */
             {
-                size_t p = 1;
-                while (p + 2 <= ip_link->link_len)
-                {
-                    uint8_t lt = ip_link->link[p], ll = ip_link->link[p + 1];
-                    if (p + 2 + ll > ip_link->link_len)
-                        break;
-                    if (lt == TOR_LS_DIGEST && ll == 20)
-                        memcpy(mdF.rsa_id_digest, ip_link->link + p + 2, 20);
-                    p += 2 + ll;
-                }
+                const uint8_t * dg = tm_ls_find(
+                    ip_link->link, ip_link->link_len, TOR_LS_DIGEST, 20);
+                if (dg)
+                    memcpy(mdF.rsa_id_digest, dg, 20);
             }
         }
         if (!md0.has_ntor || !md1.has_ntor || !mdF.has_ntor)
@@ -1802,10 +1777,10 @@ dir_http_finish (tm_hsclient * c, tm_oc * oc, tm_buf * out_body,
 
 /* Fill the identity table for every HSDir-flagged relay: the microdescriptor
  * cache answers cheaply on repeats; misses go out as batched directory
- * requests (dir-spec/general-use-http-urls.md#micro, up to 92 digests per URL
- * per directory-cache-operation.md#download-md-from-auth). A relay whose
- * microdescriptor cannot be learned keeps an all-zero entry and drops out of
- * the ranked ring, still reachable in the fallback sweep. */
+ * requests (dir-spec/general-use-http-urls.md:158-165, up to 92 digests
+ * per URL per directory-cache-operation.md#download-md-from-auth). A relay
+ * whose microdescriptor cannot be learned keeps an all-zero entry and
+ * drops out of the ranked ring, still reachable in the fallback sweep. */
 static int
 hs_eds_usable (tm_consensus * cons)
 {
@@ -2194,15 +2169,10 @@ hs_fetch_anon (tm_hsclient * c, int timeout_ms)
                     tm_buf_free(&doc);
                     continue;
                 }
-                /* diagnostic dump through the store interface: setting
-                 * TM_HS_DUMP enables it; files land under the store root as
-                 * hs_probe_<idx>.bin (ADR-013). */
-                if (getenv("TM_HS_DUMP"))
-                {
-                    char nm[64];
-                    snprintf(nm, sizeof nm, "hs_probe_%d.bin", idx);
-                    (void) tm_cache_put(nm, doc.b, doc.len);
-                }
+                /* (diagnostic env dump TM_HS_DUMP removed 2026-12-11: the
+                 * library takes behavior only from parameters, per
+                 * tools/diag/README.md; probe the served bytes offline
+                 * with tests/unit/test_onion.c's mock HSDir instead) */
                 if (tm_hs_desc_parse_outer(doc.b, doc.len, &d) != TM_HS_OK ||
                     tm_hs_desc_check_cert(&d, c->blinded) != TM_HS_OK)
                 {
@@ -2307,20 +2277,10 @@ pick_rp (tm_hsclient * c, int * idx_out)
             for (k = 0; k < c->svc.n_intro && !is_intro; k++)
             {
                 const tm_hs_intro * ip = &c->svc.intro[k];
-                size_t              p  = 1;
-                while (p + 2 <= ip->link_len)
-                {
-                    uint8_t lt = ip->link[p], ll = ip->link[p + 1];
-                    if (p + 2 + ll > ip->link_len)
-                        break;
-                    if (lt == TOR_LS_DIGEST && ll == 20 &&
-                        !memcmp(ip->link + p + 2, cons->r[i].digest, 20))
-                    {
-                        is_intro = 1;
-                        break;
-                    }
-                    p += 2 + ll;
-                }
+                const uint8_t *     dg =
+                    tm_ls_find(ip->link, ip->link_len, TOR_LS_DIGEST, 20);
+                if (dg && !memcmp(dg, cons->r[i].digest, 20))
+                    is_intro = 1;
                 if (!is_intro && ip->has_ipv4)
                 {
                     uint32_t a = 0;

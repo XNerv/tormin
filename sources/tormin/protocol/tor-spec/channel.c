@@ -27,7 +27,6 @@ struct tm_chan
     tm_buf          rx;   /* post-TLS byte stream */
     tm_buf          outq; /* cells awaiting socket writes */
     uint8_t         expected_ed[32];
-    uint8_t         challenge[32];
     uint8_t         signing_pub[32];
     const uint8_t * certs_body; /* responder */
     size_t          certs_len;
@@ -217,6 +216,18 @@ try_flush (tm_chan * c)
     return 0;
 }
 
+/* fault the channel: release the cell if one was read, set TM_CH_ERR and
+ * report the state - the single error exit of the pump, so no failure path
+ * can leak a cell body (CODING_STYLE rule 8: structured exits, no goto) */
+static int
+chan_fail (tm_chan * c, tm_cell * cell)
+{
+    if (cell)
+        tm_cell_free(cell);
+    c->st = TM_CH_ERR;
+    return c->st;
+}
+
 int
 tm_chan_pump (tm_chan * c)
 {
@@ -246,10 +257,7 @@ tm_chan_pump (tm_chan * c)
     /* TLS done: pull bytes */
     int r = tm_tls_read(c->tls, &c->rx);
     if (r == TM_TLS_ERR)
-    {
-        c->st = TM_CH_ERR;
-        return c->st;
-    }
+        return chan_fail(c, NULL);
 
     for (;;)
     {
@@ -262,8 +270,7 @@ tm_chan_pump (tm_chan * c)
             break;
         if (pr < 0)
         {
-            c->st = TM_CH_ERR;
-            return c->st;
+            return chan_fail(c, NULL);
         }
         if (tm_trace & TM_TRACE_CELLS)
             tm_log(TM_LOG_D, "hs cell: st=%d cmd=%d len=%zu", c->st, cell.cmd,
@@ -273,16 +280,12 @@ tm_chan_pump (tm_chan * c)
         {
             if (cell.cmd != TM_CMD_VERSIONS)
             {
-                tm_cell_free(&cell);
-                c->st = TM_CH_ERR;
-                return c->st;
+                return chan_fail(c, &cell);
             }
             int best = 0;
             if (parse_versions(cell.body.b, cell.body.len, &best))
             {
-                tm_cell_free(&cell);
-                c->st = TM_CH_ERR;
-                return c->st;
+                return chan_fail(c, &cell);
             }
             c->link_ver = best;
             c->link4    = best >= 4;
@@ -308,9 +311,7 @@ tm_chan_pump (tm_chan * c)
         {
             if (cell.cmd != TM_CMD_CERTS)
             {
-                tm_cell_free(&cell);
-                c->st = TM_CH_ERR;
-                return c->st;
+                return chan_fail(c, &cell);
             }
             size_t          plen = 0;
             const uint8_t * pder = tm_tls_peer_cert_der(c->tls, &plen);
@@ -319,10 +320,7 @@ tm_chan_pump (tm_chan * c)
                                          c->expected_ed, c->signing_pub);
             tm_cell_free(&cell);
             if (rv)
-            {
-                c->st = TM_CH_ERR;
-                return c->st;
-            }
+                return chan_fail(c, NULL);
             c->st = TM_CH_CHALLENGE_WAIT;
         }
         else if (c->st == TM_CH_CHALLENGE_WAIT)
@@ -335,9 +333,7 @@ tm_chan_pump (tm_chan * c)
             }
             else if (cell.cmd != TM_CMD_NETINFO)
             {
-                tm_cell_free(&cell);
-                c->st = TM_CH_ERR;
-                return c->st;
+                return chan_fail(c, &cell);
             }
             else
             { /* NETINFO without challenge: proceed */
@@ -355,9 +351,7 @@ tm_chan_pump (tm_chan * c)
         {
             if (cell.cmd != TM_CMD_NETINFO)
             {
-                tm_cell_free(&cell);
-                c->st = TM_CH_ERR;
-                return c->st;
+                return chan_fail(c, &cell);
             }
             tm_cell_free(&cell);
             c->st = TM_CH_OPEN; /* both roles have now sent and received
@@ -370,8 +364,7 @@ tm_chan_pump (tm_chan * c)
         }
         if (try_flush(c) < 0)
         {
-            c->st = TM_CH_ERR;
-            return c->st;
+            return chan_fail(c, NULL);
         }
     }
     return c->st;
@@ -396,14 +389,6 @@ tm_chan_next_cell (tm_chan * c, tm_cell * out)
         return -1;
     int r = tm_cell_read(&c->rx, c->link4, out);
     return r <= 0 ? r : 1;
-}
-
-void
-tm_chan_dbg (tm_chan * c, int n)
-{
-    fprintf(stderr, "[ch%d] st=%d rx=%zu off=%zu outq=%zu tls=%d\n", n, c->st,
-            c->rx.len, c->rx.off, c->outq.len - c->outq.off,
-            tm_tls_state(c->tls));
 }
 
 uint32_t

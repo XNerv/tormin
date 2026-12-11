@@ -26,10 +26,6 @@ int tm_boot_fetch_one_md (tm_consensus * cons, int idx, tm_microdesc * out);
 /* release all owned storage */
 void tm_boot_free (tm_bootstrap * b);
 
-/* synthetic docs for the mocknet harness */
-int tm_boot_mock_install (tm_bootstrap * b, const char * consensus_doc,
-                          size_t clen, const char * keys_doc, size_t klen);
-
 #include "cache.h" /* on-disk directory-document cache */
 
 #endif

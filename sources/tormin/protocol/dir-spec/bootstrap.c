@@ -1,3 +1,11 @@
+/* tormin - bootstrap: the cold-start fetch order - authority key
+ * certificates (keys/all union, ADR-005), live consensus with
+ * signature quorum, then microdescriptor batches; fallback dirs are
+ * the last-resort transport.
+ * Normative home (read-only torspec clone; module map: docs/spec-map.md):
+ *   docs/torspec/spec/dir-spec/client-operation.md
+ * Decisions: docs/decisions/ADR-005-keys-all-union.md; scope: ADR-010.
+ */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -209,28 +217,6 @@ tm_boot_load_consensus (tm_bootstrap * b, int timeout_ms, int * sigs_ok)
             return -1;
         }
     }
-    b->loaded = 1;
-    return 0;
-}
-
-int
-tm_boot_mock_install (tm_bootstrap * b, const char * consensus_doc, size_t clen,
-                      const char * keys_doc, size_t klen)
-{
-    memset(b, 0, sizeof *b);
-    b->doc = tm_malloc(clen + 1);
-    if (!b->doc)
-        return -1;
-    memcpy(b->doc, consensus_doc, clen);
-    b->doc[clen] = 0;
-    b->doc_len   = clen;
-    if (tm_authkeys_parse(&b->keys, keys_doc, klen))
-        return -1;
-    if (tm_consensus_parse(&b->cons, b->doc, b->doc_len))
-        return -1;
-    int ok = tm_consensus_verify(&b->cons, &b->keys);
-    if (ok < 1)
-        return -1;
     b->loaded = 1;
     return 0;
 }

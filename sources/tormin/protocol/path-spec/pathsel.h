@@ -22,11 +22,13 @@ typedef struct
 
 /* choose guard/middle/exit by consensus FLAGS only (ADR-002: with the
    microdesc flavor the port policy is not in the consensus - it is checked
-   against the microdescriptor at the builder stage, build.c; want_port is
-   carried for that downstream use, present ntor keys, no relay or /16 reuse,
-   weighted by bandwidth */
-int tm_path_pick (tm_consensus * cons, const tm_mdx * mds, int n_mds,
-                  uint16_t want_port, tm_path * out);
+   against the microdescriptor at the builder stage, build.c), present ntor
+   keys, no relay or /16 reuse, weighted by bandwidth. Returns the consensus
+   index for one role, or -1; already = indexes not to reuse
+   (path-selection-constraints.md). tm_path_pick's whole-path variant was
+   dead (superseded by role-wise use) and removed 2026-12-11. */
+int tm_path_pick_one (tm_consensus * cons, int role, uint16_t want_port,
+                      const int * already, int n_already);
 
 /* /16 subnet (first two octets) comparison for IPv4 */
 int tm_same_subnet16 (const tm_cons_relay * a, const tm_cons_relay * b);

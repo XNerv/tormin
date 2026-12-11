@@ -1,6 +1,6 @@
-#include "../common/proto.h"
 /* tormin — internal shared definitions between the session core
  * (client.c) and the circuit builder (build.c). NOT public API. */
+#include "../common/proto.h"
 #ifndef TORMIN_INTERNAL_CLIENT_H
 #define TORMIN_INTERNAL_CLIENT_H
 #include "client.h"

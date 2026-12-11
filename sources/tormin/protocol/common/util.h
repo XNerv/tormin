@@ -1,8 +1,8 @@
+/* tormin — utilities */
 #define TM_TRACE_CELLS 1 /* log relay/cell I/O (stderr, debug level) */
 #define TM_TRACE_WIRE 2  /* log raw TLS record outcomes */
 extern int tm_trace;     /* default 0; set via --trace flags in the CLI */
 
-/* tormin — utilities */
 #ifndef TORMIN_UTIL_H
 #define TORMIN_UTIL_H
 #include <stddef.h>
@@ -66,10 +66,27 @@ void tm_log (int level, const char * fmt, ...);
 #define TM_LOG_D 3
 extern int tm_log_level;
 
-/* netdoc line helpers */
-/* first line of doc starting with kw; *linelen = line length */
+/* netdoc line helpers (docs/torspec/spec/dir-spec/netdoc.md) */
+/* bytes of the line at p, up to and excluding its LF (or to end) */
+size_t tm_line_len (const char * p, const char * end);
+/* advance one line: *llen as above; returns the next line start (== end
+ * past the last line) */
+const char * tm_line_next (const char * p, const char * end, size_t * llen);
+/* first line of doc starting with kw; *linelen = line length, LF included */
 const char * tm_find_line (const char * doc, size_t doclen, const char * kw,
                            size_t * linelen);
+/* decode base64 into a fixed-size wire field: succeeds only when the
+ * decoded length equals want (0=ok, -1=mismatch) */
+int tm_b64_exact (const char * s, size_t n, void * dst, size_t want);
+/* consume one BEGIN/END-armed base64 object of a netdoc starting at offset
+ * from: decoded bytes append to out; *obj_end = offset past the END line;
+ * 0 ok, -1 truncated (docs/torspec/spec/dir-spec/netdoc.md) */
+int tm_netdoc_object (const char * doc, size_t dlen, size_t from, tm_buf * out,
+                      size_t * obj_end);
+/* labeled PEM pair: raw (undecoded) payload between the two armor lines
+ * (same netdoc Object rule; 0 ok, -1 missing armor) */
+int tm_pem_block (const uint8_t * doc, size_t dlen, const uint8_t * from,
+                  const char * label, const uint8_t ** raw, size_t * rawlen);
 
 /* port list parsing, e.g. "80,443,600-700" */
 typedef struct
@@ -92,7 +109,5 @@ void * tm_calloc (size_t n);
 /* raw-grow discipline: on NULL the old block is intact and MUST stay owned
  * (callers keep the temp-pointer pattern; ADR-014/015) */
 void * tm_realloc (void * p, size_t n);
-/* copy of s */
-char * tm_strdup (const char * s);
 
 #endif

@@ -1,4 +1,4 @@
-/* tormin — SOCKS5 server with the RESOLVE extension */
+/* tormin — SOCKS5 server with the RESOLVE/RESOLVE-PTR extensions */
 #ifndef TORMIN_SOCKS_H
 #define TORMIN_SOCKS_H
 #include <stdint.h>

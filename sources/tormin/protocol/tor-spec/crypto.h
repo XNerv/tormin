@@ -1,4 +1,6 @@
-/* tormin — cryptographic primitives (OpenSSL wrapper) */
+/* tormin - crypto primitives: core-side dispatchers through the crypto
+ * interface (ADR-013); the OpenSSL implementation lives in
+ * sources/tormin-cli/backends/ */
 #ifndef TORMIN_CRYPTO_H
 #define TORMIN_CRYPTO_H
 #include <stddef.h>
@@ -6,10 +8,8 @@
 
 #define TM_SHA1_LEN 20
 #define TM_SHA256_LEN 32
-#define TM_SHA3_LEN 32
 #define TM_ED_PUB_LEN 32
 #define TM_ED_SIG_LEN 64
-#define TM_CURVE_LEN 32
 
 /* fill with CSPRNG bytes */
 void tm_rand (void * p, size_t n);
@@ -65,8 +65,6 @@ tm_aes * tm_aes256_ctr_new (const uint8_t key[32]);
  * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:560). */
 int  tm_aes256_ctr_iv (const uint8_t key[32], const uint8_t iv[16],
                        uint8_t * out, const uint8_t * in, size_t n);
-int  tm_aes128_ctr_cell (const uint8_t key16[16], const uint8_t * in,
-                         uint8_t * out, size_t n);
 int  tm_aes_ctr_crypt (tm_aes * a, const uint8_t * in, size_t n, uint8_t * out);
 void tm_aes_ctr_free (tm_aes * a);
 

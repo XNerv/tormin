@@ -1,3 +1,10 @@
+/* tormin - shared plumbing for every book: growable buffers, hex and
+ * base64 codecs, fail-closed parsers (ADR-015), allocation discipline
+ * (ADR-014), clock seams (ADR-013) and netdoc line/object helpers.
+ * Normative home (read-only torspec clone; module map: docs/spec-map.md):
+ *   docs/torspec/spec/dir-spec/netdoc.md
+ * Decisions: docs/decisions/ADR-013..ADR-015 as cited above.
+ */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -25,15 +32,6 @@ void *
 tm_realloc (void * p, size_t n)
 {
     return realloc(p, n);
-}
-char *
-tm_strdup (const char * s)
-{
-    size_t l = strlen(s);
-    char * p = tm_malloc(l + 1);
-    if (p)
-        memcpy(p, s, l + 1);
-    return p;
 }
 
 void
@@ -293,7 +291,7 @@ tm_memmem (const void * hay, size_t hl, const char * needle, size_t nl)
 int64_t
 tm_now_ms (void)
 {
-    /* wall clock through the clock interface (ADR-013); C lock fallback
+    /* wall clock through the clock interface (ADR-013); C clock fallback
      * keeps seconds resolution when no backend is registered yet */
     if (tm_if && tm_if->clock)
         return tm_if->clock->wall_ms();
@@ -335,6 +333,103 @@ tm_log (int level, const char * fmt, ...)
     fprintf(stderr, "\n");
 }
 
+size_t
+tm_line_len (const char * p, const char * end)
+{
+    /* bytes to the LF (excluding), or to end: netdoc line walker
+     * (docs/torspec/spec/dir-spec/netdoc.md) */
+    const char * nl = (const char *) memchr(p, '\n', (size_t) (end - p));
+    return nl ? (size_t) (nl - p) : (size_t) (end - p);
+}
+
+const char *
+tm_line_next (const char * p, const char * end, size_t * llen)
+{
+    *llen = tm_line_len(p, end);
+    return (p + *llen < end) ? p + *llen + 1 : end;
+}
+
+int
+tm_b64_exact (const char * s, size_t n, void * dst, size_t want)
+{
+    /* base64 into a fixed-size wire field: the decoded LENGTH is the gate,
+     * matching the hand-rolled sites this helper replaced (a decode error
+     * that still yielded exactly `want` bytes is accepted, as before). */
+    tm_buf d;
+    tm_buf_init(&d);
+    (void) tm_b64_dec(s, n, &d);
+    int ok = (d.len == want);
+    if (ok)
+        memcpy(dst, d.b, want);
+    tm_buf_free(&d);
+    return ok ? 0 : -1;
+}
+
+int
+tm_netdoc_object (const char * doc, size_t dlen, size_t from, tm_buf * out,
+                  size_t * obj_end)
+{
+    /* One PEM-style base64 OBJECT of a netdoc (or descriptor) block: the
+     * lines between the -----BEGIN ...----- and -----END ...----- labels
+     * carry it (docs/torspec/spec/dir-spec/netdoc.md; rend-spec uses the
+     * same framing for key certificates). from = start offset; decoded
+     * bytes append to out (caller owns init/free); *obj_end = offset just
+     * past the END line. 0 = full pair consumed, -1 = no END (truncated). */
+    const char *p = doc + from, *end = doc + dlen;
+    int         seen = 0;
+    while (p < end)
+    {
+        size_t       llen = tm_line_len(p, end);
+        const char * next = (p + llen < end) ? p + llen + 1 : end;
+        if (llen >= 11 && !strncmp(p, TOR_PEM_BEGIN " ", 11))
+        {
+            seen = 1;
+            p    = next;
+            continue;
+        }
+        if (seen && llen >= 9 && !strncmp(p, TOR_PEM_END " ", 9))
+        {
+            if (obj_end)
+                *obj_end = (size_t) (next - doc);
+            return 0;
+        }
+        if (seen)
+            tm_b64_dec(p, llen, out);
+        p = next;
+    }
+    return -1;
+}
+
+int
+tm_pem_block (const uint8_t * doc, size_t dlen, const uint8_t * from,
+              const char * label, const uint8_t ** raw, size_t * rawlen)
+{
+    /* The labeled armor pair of descriptor key-certificates: raw bytes of
+     * the base64 payload between -----BEGIN label----- and
+     * -----END label----- (begin and end name the same keyword:
+     * docs/torspec/spec/dir-spec/netdoc.md:105-124). Unifies the
+     * previously duplicated pem_object/pem_block of rend.c/rend_intro.c. */
+    char           head[64];
+    const uint8_t *end = doc + dlen, *s, *e, *p;
+    if (from > end)
+        return -1;
+    snprintf(head, sizeof head, "-----BEGIN %s-----", label);
+    p = (const uint8_t *) tm_memmem(from, (size_t) (end - from), head,
+                                    strlen(head));
+    if (!p)
+        return -1;
+    s = p + strlen(head);
+    while (s < end && (*s == '\r' || *s == '\n'))
+        s++;
+    snprintf(head, sizeof head, "-----END %s-----", label);
+    e = (const uint8_t *) tm_memmem(s, (size_t) (end - s), head, strlen(head));
+    if (!e)
+        return -1;
+    *raw    = s;
+    *rawlen = (size_t) (e - s);
+    return 0;
+}
+
 const char *
 tm_find_line (const char * doc, size_t doclen, const char * kw,
               size_t * linelen)
@@ -343,19 +438,22 @@ tm_find_line (const char * doc, size_t doclen, const char * kw,
     const char *p = doc, *end = doc + doclen;
     while (p < end)
     {
-        const char * nl   = memchr(p, '\n', (size_t) (end - p));
-        size_t       llen = nl ? (size_t) (nl - p + 1) : (size_t) (end - p);
+        size_t       tl;
+        const char * next = tm_line_next(p, end, &tl);
+        tl                = (size_t) (next - p); /* INCLUDING the LF: the
+                                                  * contract tm_find_line has
+                                                  * always returned */
         /* keyword matches at line start, space-terminated:
            docs/torspec/spec/dir-spec/netdoc.md */
-        if (llen >= klen && !memcmp(p, kw, klen) &&
-            (llen == klen || p[klen] == ' ' || p[klen] == '\r' ||
+        if (tl >= klen && !memcmp(p, kw, klen) &&
+            (tl == klen || p[klen] == ' ' || p[klen] == '\r' ||
              p[klen] == '\n'))
         {
             if (linelen)
-                *linelen = llen;
+                *linelen = tl;
             return p;
         }
-        p += llen;
+        p = next;
     }
     return NULL;
 }

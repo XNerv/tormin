@@ -1,4 +1,6 @@
-/* tormin — nonblocking TLS wrapper (OpenSSL) + key exporter */
+/* tormin - nonblocking TLS + key exporter: core-side dispatchers through
+ * the tls interface (ADR-013); the OpenSSL implementation lives in
+ * sources/tormin-cli/backends/ */
 #ifndef TORMIN_TLS_H
 #define TORMIN_TLS_H
 #include <stddef.h>
@@ -31,8 +33,6 @@ tm_tls * tm_tls_new (tm_tlsctx * ctx, tm_sock fd, int is_server,
 int     tm_tls_handshake (tm_tls * t);
 int     tm_tls_state (tm_tls * t); /* 1 handshake pending, 0 ok, -1 error */
 tm_sock tm_tls_fd (tm_tls * t);
-/* negotiated protocol name */
-const char * tm_tls_version (tm_tls * t);
 /* write (SSL_write); returns bytes written, TM_TLS_AGAIN, TM_TLS_ERR */
 int tm_tls_write (tm_tls * t, const void * p, size_t n);
 /* read into buf; 0 = none now, >0 bytes, -1 error */

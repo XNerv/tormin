@@ -1,3 +1,10 @@
+/* tormin - client session core: stream open/data/close (BEGIN,
+ * CONNECTED, DATA, END), window flow control with SENDMEs, RESOLVE
+ * hostname lookup and circuit teardown.
+ * Normative home (read-only torspec clone; module map: docs/spec-map.md):
+ *   docs/torspec/spec/tor-spec/opening-streams.md, closing-streams.md,
+ *   flow-control.md, remote-hostname-lookup.md, tearing-down-circuits.md
+ */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -406,21 +413,6 @@ tm_client_up (tm_client * c)
 }
 
 /* ---------- streams ---------- */
-
-static int
-is_dotted4 (const char * h)
-{
-    int d = 0, n = 0;
-    for (const char * p = h; *p; p++)
-    {
-        if (*p == '.')
-            d++;
-        else if (*p < '0' || *p > '9')
-            return 0;
-        n++;
-    }
-    return d == 3 && n <= 15;
-}
 
 tm_stream *
 tm_stream_open (tm_client * c, const char * host, uint16_t port, int timeout_ms)

@@ -107,9 +107,7 @@ extend_hop (tm_client * c, int hop /*1-based*/, tm_cons_relay * target,
     tm_buf_putc(&body, TOR_LS_ED25519);
     tm_buf_putc(&body, 32);
     tm_buf_put(&body, tmd->ed_pub, 32);
-    tm_buf_put_be(&body, use3 ? TOR_HTYPE_NTOR_V3 : TOR_HTYPE_NTOR, 2);
-    tm_buf_put_be(&body, hd.len, 2);
-    tm_buf_put(&body, hd.b, hd.len);
+    tm_ntor_pack_hdata(&body, use3, &hd);
     size_t hlen_saved = hd.len;
     tm_buf_free(&hd);
 
@@ -281,9 +279,7 @@ tm_client_build (tm_client * c, uint16_t want_port, int timeout_ms)
         }
         tm_buf cb;
         tm_buf_init(&cb);
-        tm_buf_put_be(&cb, use3 ? TOR_HTYPE_NTOR_V3 : TOR_HTYPE_NTOR, 2);
-        tm_buf_put_be(&cb, hd.len, 2);
-        tm_buf_put(&cb, hd.b, hd.len);
+        tm_ntor_pack_hdata(&cb, use3, &hd);
         tm_buf_free(&hd); /* skin copied into cb; hd no longer needed */
         if (tm_chan_send_cell(c->chan, c->circid, TM_CMD_CREATE2, cb.b, cb.len))
         {

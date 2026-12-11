@@ -189,7 +189,9 @@ int tm_hs_e2e_seal (tm_hs_e2e * e, uint8_t * body509);
 int tm_hs_e2e_open (tm_hs_e2e * e, uint8_t * body509);
 /* Current Db rolling value (32 bytes): the prop289 SENDME trigger for cells
  * forwarded over a joined circuit, truncated to 20 on the wire
- * (docs/torspec/spec/tor-spec/flow-control.md:114-124). */
+ * (docs/torspec/spec/tor-spec/flow-control.md:114-124). Reserved seam: the
+ * e2e DATA accounting asymmetry it documents is a recorded follow-up
+ * (docs/COMPLIANCE.md - do not delete before that is decided). */
 int tm_hs_e2e_digrecv (const tm_hs_e2e * e, uint8_t out32[32]);
 
 /* HS relay commands, reserved numbers 32..40
@@ -203,5 +205,8 @@ int tm_hs_e2e_digrecv (const tm_hs_e2e * e, uint8_t out32[32]);
 #define TM_HSRELAY_INTRO_ESTABLISHED 38
 #define TM_HSRELAY_RENDEZVOUS_ESTABLISHED 39
 #define TM_HSRELAY_INTRODUCE_ACK 40
+/* the hidden-service relay-command range (rend-spec/overview.md:188-245) */
+#define TM_HSRELAY_MIN TM_HSRELAY_ESTABLISH_INTRO
+#define TM_HSRELAY_MAX TM_HSRELAY_INTRODUCE_ACK
 
 #endif /* TORMIN_REND_E2E_H */

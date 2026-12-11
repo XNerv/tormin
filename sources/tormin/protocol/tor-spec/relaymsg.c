@@ -1,3 +1,8 @@
+/* tormin - the relay-cell envelope: encode/decode of the 9-byte
+ * header, the digest field and relay padding.
+ * Normative home (read-only torspec clone; module map: docs/spec-map.md):
+ *   docs/torspec/spec/tor-spec/relay-cells.md
+ */
 #include <string.h>
 #include "relaymsg.h"
 #include "cell.h"

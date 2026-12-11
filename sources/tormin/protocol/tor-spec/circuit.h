@@ -46,10 +46,6 @@ int tm_circuit_unwrap_back (tm_circuit * c, const uint8_t * body, size_t len,
  * caller already sealed end-to-end
  * (docs/torspec/spec/rend-spec/rendezvous-protocol.md:111-117). body: 509. */
 int tm_circuit_layer_forward (tm_circuit * c, uint8_t * body509);
-/* The same idea inbound: peel Kb_1..Kb_N into plain_out with no digest
- * recognition; the caller then opens the end-to-end layer. */
-int tm_circuit_strip_back (tm_circuit * c, const uint8_t * body,
-                           uint8_t * plain_out);
 /* tm_circuit_unwrap_back, but the fully stripped body is always written to
  * plain_out even when no hop recognizes it: cells sealed beyond the last hop
  * (the service on a joined circuit) must reach the end-to-end layer after the
@@ -71,13 +67,5 @@ int tm_circuit_relay_recv_fwd (tm_circuit * c, uint8_t * body, size_t len,
  * originated: stamps the digest with the Db state (true) before ciphering. */
 int tm_circuit_relay_send_back (tm_circuit * c, uint8_t * body, size_t len,
                                 int originated);
-/* Originates a relay body (EXTENDED2/DATA from the relay to the client),
- * Db-stamped. */
-int tm_circuit_relay_stamp (tm_circuit * c, const uint8_t * body509,
-                            uint8_t * out509);
-
-/* queue access for forwarding cells to the downstream circuit (mock) */
-void tm_circuit_set_down (tm_circuit * c, struct tm_circuit * down);
-struct tm_circuit * tm_circuit_get_down (tm_circuit * c);
 
 #endif

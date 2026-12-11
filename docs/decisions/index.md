@@ -18,3 +18,4 @@ These ADRs record protocol corner cases where the written specification is subtl
 - [ADR-014 — Allocation discipline: wrappers + gate, not an injected allocator](ADR-014-allocation-discipline.md)
 - [ADR-015 — Document parsing fails closed; junk never becomes a guessed value](ADR-015-fail-closed-parsing.md)
 - [ADR-016 — Vendored torspec: the full clone is kept verbatim](ADR-016-torspec-vendoring.md)
+- [ADR-017 — Symbol naming: the tm_ tag, the spec's abbreviations, and the rename scope](ADR-017-symbol-naming.md)

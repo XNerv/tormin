@@ -17,6 +17,9 @@ typedef struct
 
 /* generate an X25519 onion keypair (b, B) */
 int tm_ntor_keygen (tm_ntor_keys * kp);
+/* HTYPE + HDATA_LEN + HDATA into dst (ADR-003's use3 rule, single home;
+ * create-created-cells.md) */
+void tm_ntor_pack_hdata (tm_buf * dst, int use3, const tm_buf * hdata);
 
 typedef struct
 {
@@ -42,7 +45,6 @@ int tm_ntor_server_handle (const tm_ntor_keys * onion,
    ---------- (docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3)
    ---------- */
 #define TM_NTOR3_HDATA_CLIENT_LEN 129 /* ID32|B32|X32|MSG1|MAC32 */
-#define TM_NTOR3_HDATA_SERVER_LEN 65  /* Y32|AUTH32|MSG1 */
 
 typedef struct
 {

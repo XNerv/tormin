@@ -44,7 +44,6 @@ typedef struct
     int             has_sr_cur;
     uint8_t         sr_prev[32];
     int             has_sr_prev;
-    char            known_flags[512];
     const char *    flag_names[64];
     int             n_flags;
     tm_cons_relay * r;

@@ -46,12 +46,15 @@
  * blinded public key; the ".z" suffix is not supported on these URLs
  * (docs/torspec/spec/rend-spec/deriving-keys.md:429-437) */
 #define TOR_DIR_HS3_PREFIX "/tor/hs/3/"
-#define TOR_MD_BATCH_MAX 20 /* URL length kept under the ~1 KB cap */
+/* digests per /tor/micro/d/ GET: the spec ceiling is 92
+ * (directory-cache-operation.md:128-129); 64 keeps the 44-char-token URL
+ * inside HTTP_REQ_BUF */
+#define TOR_MD_BATCH_MAX 64
 
-/* Circuit flow control — docs/torspec/spec/tor-spec/flow-control.md (legacy
- * windows) */
-#define TOR_CIRC_WINDOW 1000
-#define TOR_SENDME_INCR 100
+/* Circuit flow control: the legacy window constants live with their wire
+ * documentation in tor-spec/relaymsg.h (TM_CIRC_WINDOW, TM_SENDME_INCR,
+ * docs/torspec/spec/tor-spec/flow-control.md) - removed from here 2026-12-11
+ * to keep this registry the single home per symbol. */
 
 /* netdoc grammar keywords (docs/torspec/spec/dir-spec/consensus-formats.md
  * and docs/torspec/spec/dir-spec/creating-key-certificates.md). Parse sites

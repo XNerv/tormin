@@ -1,3 +1,11 @@
+/* tormin - consensus documents: netdoc parse of the r line,
+ * directory-flags, shared-random values and the relay table with
+ * microdigest bindings, plus detached-signature quorum verification.
+ * Normative home (read-only torspec clone; module map: docs/spec-map.md):
+ *   docs/torspec/spec/dir-spec/consensus-formats.md
+ *   docs/torspec/spec/dir-spec/netdoc.md
+ * Decision: docs/decisions/ADR-004-raw-digest-signatures.md.
+ */
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -214,8 +222,7 @@ consensus_parse_inner (tm_consensus * c, const char * doc, size_t len)
     const char *q = doc, *end = doc + len;
     while (q < end)
     {
-        const char * nl = memchr(q, '\n', (size_t) (end - q));
-        size_t       ll = nl ? (size_t) (nl - q) : (size_t) (end - q);
+        size_t ll = tm_line_len(q, end);
         if (ll >= 2 && q[0] == 'r' && q[1] == ' ')
         {
             /* r-line (consensus-method 27+): r Name IDb64(27) YYYY-MM-DD
@@ -237,13 +244,8 @@ consensus_parse_inner (tm_consensus * c, const char * doc, size_t len)
                 if (!r)
                     break;
                 strncpy(r->nick, name, sizeof r->nick - 1);
-                tm_buf d;
-                tm_buf_init(&d);
-                tm_b64_dec(idb64, strlen(idb64), &d);
-                int okd = (d.len == TM_SHA1_LEN);
-                if (okd)
-                    memcpy(r->digest, d.b, TM_SHA1_LEN);
-                tm_buf_free(&d);
+                int okd = (tm_b64_exact(idb64, strlen(idb64), r->digest,
+                                        TM_SHA1_LEN) == 0);
                 if (!okd)
                 {
                     c->n--;
@@ -333,18 +335,11 @@ consensus_parse_inner (tm_consensus * c, const char * doc, size_t len)
                 size_t s = 2, e = s;
                 while (e < ll && q[e] != ' ' && q[e] != '\r')
                     e++;
-                tm_buf d;
-                tm_buf_init(&d);
-                tm_b64_dec(q + s, e - s, &d);
                 /* m = unpadded base64 SHA256 of the microdescriptor:
                    docs/torspec/spec/dir-spec/computing-consensus.md#item:md:m
-                 */
-                if (d.len == TM_SHA256_LEN)
-                    memcpy(r->mdigest, d.b, TM_SHA256_LEN);
-                else if (d.len == TM_SHA1_LEN)
-                { /* legacy sha1 m-line: unsupported */
-                }
-                tm_buf_free(&d);
+                   (a legacy SHA1-length m line decodes to 20 bytes and is
+                   left unsupported, exactly as the old hand-rolled form) */
+                (void) tm_b64_exact(q + s, e - s, r->mdigest, TM_SHA256_LEN);
             }
         }
         else if (ll >= 4 && q[0] == 'i' && q[1] == 'd' && q[2] == ' ' &&
@@ -359,15 +354,8 @@ consensus_parse_inner (tm_consensus * c, const char * doc, size_t len)
                 size_t s = 11, e = s; /* "id ed25519 " = 11-char prefix */
                 while (e < ll && q[e] != ' ' && q[e] != '\r' && q[e] != '\n')
                     e++;
-                tm_buf d;
-                tm_buf_init(&d);
-                tm_b64_dec(q + s, e - s, &d);
-                if (d.len == TM_ED_PUB_LEN)
-                {
-                    memcpy(r->ed_pub, d.b, TM_ED_PUB_LEN);
+                if (tm_b64_exact(q + s, e - s, r->ed_pub, TM_ED_PUB_LEN) == 0)
                     r->has_ed = 1;
-                }
-                tm_buf_free(&d);
             }
         }
         else if (ll >= 2 && q[0] == 'p' && q[1] == ' ' && ll > 9 &&
@@ -480,29 +468,18 @@ consensus_parse_inner (tm_consensus * c, const char * doc, size_t len)
                 c->sigs[c->nsig].sha256 = sha256;
                 /* the SIGNATURE object lives on the following lines
                    (netdoc Object: docs/torspec/spec/dir-spec/netdoc.md) */
-                const char * cp   = q + ll + 1;
-                int          seen = 0;
+                const char * cp = q + ll + 1;
                 tm_buf       sig;
+                size_t       obj_end = 0;
                 tm_buf_init(&sig);
-                while (cp < end)
-                {
-                    const char * cnl = memchr(cp, '\n', (size_t) (end - cp));
-                    size_t cl = cnl ? (size_t) (cnl - cp) : (size_t) (end - cp);
-                    if (cl >= 11 && !strncmp(cp, TOR_PEM_BEGIN " ", 11))
-                    {
-                        seen = 1;
-                        cp += cl + 1;
-                        continue;
-                    }
-                    if (seen && cl >= 9 && !strncmp(cp, TOR_PEM_END " ", 9))
-                    {
-                        cp += cl + 1;
-                        break;
-                    }
-                    if (seen)
-                        tm_b64_dec(cp, cl, &sig);
-                    cp += cl + 1;
-                }
+                /* the SIGNATURE object lives on the following armor lines
+                   (netdoc Object: docs/torspec/spec/dir-spec/netdoc.md); a
+                   missing END walks to the buffer end, as before */
+                if (tm_netdoc_object(doc, len, (size_t) (cp - doc), &sig,
+                                     &obj_end) == 0)
+                    cp = doc + obj_end;
+                else
+                    cp = end;
                 c->sigs[c->nsig].sig =
                     tm_malloc((size_t) (sig.len ? sig.len : 1));
                 memcpy((void *) c->sigs[c->nsig].sig, sig.b, sig.len);

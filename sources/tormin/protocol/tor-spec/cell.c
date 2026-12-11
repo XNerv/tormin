@@ -1,3 +1,10 @@
+/* tormin - cell framing: reads and writes cell packets on link v3
+ * (2-byte CircuitID) and link v4 (4-byte CircuitID), fixed-size and
+ * variable-size bodies, with VERSIONS always in link-v0 framing.
+ * Normative home (read-only torspec clone; module map: docs/spec-map.md):
+ *   docs/torspec/spec/tor-spec/cell-packet-format.md
+ *   docs/torspec/spec/tor-spec/negotiating-channels.md (VERSIONS cell)
+ */
 #include <string.h>
 #include <stdlib.h>
 #include "cell.h"

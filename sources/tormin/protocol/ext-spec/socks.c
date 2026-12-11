@@ -1,3 +1,8 @@
+/* tormin - SOCKS5 edge service: greeting/methods, CONNECT onto a Tor
+ * stream, F0/F1 RESOLVE/RESOLVED and optimistic data. These are loose
+ * torspec docs, not a book (module map: docs/spec-map.md):
+ *   docs/torspec/spec/socks-extensions.md, docs/torspec/spec/http-connect.md
+ */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -70,8 +75,18 @@ wr (tm_conn * c, const void * p, size_t n)
     return 0;
 }
 
+/* short {VER, REP} reply: the two-octet greeting/failure writer sites */
 static int
-tm_socks_serve (tm_socks * s, tm_conn * cli, int timeout_ms, tm_buf * rxp)
+socks_reply (tm_conn * cli, uint8_t rep)
+{
+    uint8_t f[2] = {5, rep};
+    return wr(cli, f, 2);
+}
+
+/* greeting: VER, NMETHODS, METHODS drain; NOAUTH (meth 0) required —
+ * RFC 1928 greeting/methods + docs/torspec/spec/socks-extensions.md */
+static int
+socks_greeting (tm_conn * cli, tm_buf * rxp, int timeout_ms)
 {
     uint8_t hdr[3];
     if (rdn(cli, rxp, hdr, 2, timeout_ms))
@@ -97,90 +112,79 @@ tm_socks_serve (tm_socks * s, tm_conn * cli, int timeout_ms, tm_buf * rxp)
             has_noauth = 1;
     if (!has_noauth)
         return -1;
-    uint8_t rep[2] = {5, 0};
-    if (wr(cli, rep, 2))
+    if (socks_reply(cli, 0))
         return -1;
+    return 0;
+}
 
-    uint8_t g[4];
-    if (rdn(cli, rxp, g, 4, timeout_ms))
-        return -1; /* VER CMD RSV ATYP */
-    if (g[0] != 5)
-        return -1;
-    int cmd  = g[1];
-    int atyp = g[3];
-
-    if (cmd == TM_SOCKS_CMD_RESOLVE || cmd == TM_SOCKS_CMD_RESOLVE_PTR)
+static int
+socks_resolve (tm_socks * s, tm_conn * cli, tm_buf * rxp, int cmd, int atyp,
+               int timeout_ms)
+{
+    /* docs/torspec/spec/socks-extensions.md: F0 RESOLVE carries a DOMAIN
+     * name and answers with BND.ADDR = IPv4; F1 RESOLVE_PTR carries an
+     * IPv4 and answers with a domain name. Failures: rep 0x05. */
+    if (cmd == TM_SOCKS_CMD_RESOLVE)
     {
-        /* docs/torspec/spec/socks-extensions.md: F0 RESOLVE carries a DOMAIN
-         * name and answers with BND.ADDR = IPv4; F1 RESOLVE_PTR carries an
-         * IPv4 and answers with a domain name. Failures: rep 0x05. */
-        uint8_t fail[2] = {5, 0x05};
-        if (cmd == TM_SOCKS_CMD_RESOLVE)
-        {
-            if (atyp != 3)
-                return -1;
-            char    host[256] = {0};
-            uint8_t hl;
-            if (rdn(cli, rxp, &hl, 1, timeout_ms))
-                return -1;
-            if (hl == 0 || hl > 254)
-                return -1;
-            if (rdn(cli, rxp, host, hl, timeout_ms))
-                return -1;
-            host[hl] = 0;
-            uint8_t ip4[4];
-            if (tm_client_resolve(s->cl, host, ip4, SOCKS_WAIT_MS))
-            {
-                wr(cli, fail, 2);
-                return 0;
-            }
-            uint8_t r8[8] = {5, 0, 0, 1,
-                             0, 0, 0, 0}; /* VER|REP|RSV|ATYP4|ADDR */
-            memcpy(r8 + 4, ip4, 4);
-            return wr(cli, r8, 8);
-        }
-        if (atyp != 1)
+        if (atyp != 3)
             return -1;
-        uint8_t a4[4];
-        if (rdn(cli, rxp, a4, 4, timeout_ms))
+        char    host[256] = {0};
+        uint8_t hl;
+        if (rdn(cli, rxp, &hl, 1, timeout_ms))
             return -1;
-        char arpa[80];
-        snprintf(arpa, sizeof arpa, "%u.%u.%u.%u.in-addr.arpa",
-                 (unsigned) a4[3], (unsigned) a4[2], (unsigned) a4[1],
-                 (unsigned) a4[0]);
-        char name[256];
-        if (tm_client_resolve_ptr(s->cl, arpa, name, sizeof name,
-                                  SOCKS_WAIT_MS))
+        if (hl == 0 || hl > 254)
+            return -1;
+        if (rdn(cli, rxp, host, hl, timeout_ms))
+            return -1;
+        host[hl] = 0;
+        uint8_t ip4[4];
+        if (tm_client_resolve(s->cl, host, ip4, SOCKS_WAIT_MS))
         {
-            wr(cli, fail, 2);
+            socks_reply(cli, 0x05);
             return 0;
         }
-        size_t nl = strlen(name);
-        if (nl > 254)
-            nl = 254;
-        uint8_t rr[4 + 1 + 254 + 2];
-        memcpy(rr, "\x05\x00\x00\x03", 4);
-        rr[4] = (uint8_t) nl;
-        memcpy(rr + 5, name, nl);
-        rr[5 + nl]     = 0;
-        rr[5 + nl + 1] = 0; /* BND.PORT = 0 */
-        return wr(cli, rr, 5 + nl + 2);
+        uint8_t r8[8] = {5, 0, 0, 1, 0, 0, 0, 0}; /* VER|REP|RSV|ATYP4|ADDR */
+        memcpy(r8 + 4, ip4, 4);
+        return wr(cli, r8, 8);
     }
-    if (cmd != TM_SOCKS_CMD_CONNECT)
-    { /* 0x07: cmd not supported */
-        uint8_t f[2] = {5, 0x07};
-        wr(cli, f, 2);
+    if (atyp != 1)
+        return -1;
+    uint8_t a4[4];
+    if (rdn(cli, rxp, a4, 4, timeout_ms))
+        return -1;
+    char arpa[80];
+    snprintf(arpa, sizeof arpa, "%u.%u.%u.%u.in-addr.arpa", (unsigned) a4[3],
+             (unsigned) a4[2], (unsigned) a4[1], (unsigned) a4[0]);
+    char name[256];
+    if (tm_client_resolve_ptr(s->cl, arpa, name, sizeof name, SOCKS_WAIT_MS))
+    {
+        socks_reply(cli, 0x05);
         return 0;
     }
+    size_t nl = strlen(name);
+    if (nl > 254)
+        nl = 254;
+    uint8_t rr[4 + 1 + 254 + 2];
+    memcpy(rr, "\x05\x00\x00\x03", 4);
+    rr[4] = (uint8_t) nl;
+    memcpy(rr + 5, name, nl);
+    rr[5 + nl]     = 0;
+    rr[5 + nl + 1] = 0; /* BND.PORT = 0 */
+    return wr(cli, rr, 5 + nl + 2);
+}
 
-    char     host[256] = {0};
-    uint16_t port      = 0;
+/* CONNECT target: ATYP 1/3/2 + BND.PORT read.
+ * returns 0 to continue; -1 protocol error; 1 unsupported answered */
+static int
+socks_target (tm_conn * cli, tm_buf * rxp, int atyp, char * host, size_t hostsz,
+              uint16_t * port, int timeout_ms)
+{
     if (atyp == 1)
     {
         uint8_t a[4];
         if (rdn(cli, rxp, a, 4, timeout_ms))
             return -1;
-        snprintf(host, sizeof host, "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
+        snprintf(host, hostsz, "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
     }
     else if (atyp == 3)
     {
@@ -195,28 +199,33 @@ tm_socks_serve (tm_socks * s, tm_conn * cli, int timeout_ms, tm_buf * rxp)
         uint8_t a[16];
         if (rdn(cli, rxp, a, 16, timeout_ms))
             return -1;
-        uint8_t f[2] = {5, 0x04};
-        wr(cli, f, 2);
-        return 0;
+        socks_reply(cli, 0x04);
+        return 1;
     } /* IPv6 not supported */
     else
         return -1;
     uint8_t pb[2];
     if (rdn(cli, rxp, pb, 2, timeout_ms))
         return -1;
-    port = (uint16_t) ((pb[0] << 8) | pb[1]);
+    *port = (uint16_t) ((pb[0] << 8) | pb[1]);
+    return 0;
+}
 
+/* CONNECT tail: circuit, stream open, bound reply, optimistic data, pump.
+ * tm_stream_open/close stay ordered exactly as before the split */
+static int
+socks_relay (tm_socks * s, tm_conn * cli, tm_buf * rxp, const char * host,
+             uint16_t port, int timeout_ms)
+{
     if (tm_socks_ensure_circuit(s, port, timeout_ms))
     {
-        uint8_t f[2] = {5, 0x05};
-        wr(cli, f, 2);
+        socks_reply(cli, 0x05);
         return 0;
     }
     tm_stream * st = tm_stream_open(s->cl, host, port, OPEN_STREAM_WAIT_MS);
     if (!st)
     {
-        uint8_t f[2] = {5, 0x05};
-        wr(cli, f, 2);
+        socks_reply(cli, 0x05);
         return 0;
     }
     uint8_t bound[10] = {5, 0, 0, 1, 0,
@@ -270,6 +279,38 @@ tm_socks_serve (tm_socks * s, tm_conn * cli, int timeout_ms, tm_buf * rxp)
     }
     tm_stream_close(st);
     return 0;
+}
+
+static int
+tm_socks_serve (tm_socks * s, tm_conn * cli, int timeout_ms, tm_buf * rxp)
+{
+    if (socks_greeting(cli, rxp, timeout_ms))
+        return -1;
+
+    uint8_t g[4];
+    if (rdn(cli, rxp, g, 4, timeout_ms))
+        return -1; /* VER CMD RSV ATYP */
+    if (g[0] != 5)
+        return -1;
+    int cmd  = g[1];
+    int atyp = g[3];
+
+    if (cmd == TM_SOCKS_CMD_RESOLVE || cmd == TM_SOCKS_CMD_RESOLVE_PTR)
+        return socks_resolve(s, cli, rxp, cmd, atyp, timeout_ms);
+    if (cmd != TM_SOCKS_CMD_CONNECT)
+    { /* 0x07: cmd not supported */
+        socks_reply(cli, 0x07);
+        return 0;
+    }
+
+    char     host[256] = {0};
+    uint16_t port      = 0;
+    int rc = socks_target(cli, rxp, atyp, host, sizeof host, &port, timeout_ms);
+    if (rc < 0)
+        return -1;
+    if (rc > 0)
+        return 0;
+    return socks_relay(s, cli, rxp, host, port, timeout_ms);
 }
 
 int

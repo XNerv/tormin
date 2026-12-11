@@ -1,3 +1,9 @@
+/* tormin - directory transport: minimal HTTP/1.0 GET on dir ports and
+ * HTTPS GET on ORPorts (fallback dirs), with directory overrides.
+ * Normative home (read-only torspec clone; module map: docs/spec-map.md):
+ *   docs/torspec/spec/dir-spec/standards-compliance.md
+ *   docs/torspec/spec/dir-spec/general-use-http-urls.md
+ */
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>

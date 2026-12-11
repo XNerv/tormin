@@ -9,13 +9,6 @@
 #include "../common/util.h"
 #include "../common/ifaces.h"
 
-void
-tm_cache_set_dir (const char * dir)
-{
-    if (tm_if && tm_if->store && tm_if->store->set_dir)
-        tm_if->store->set_dir(dir);
-}
-
 int
 tm_cache_put (const char * name, const void * b, size_t n)
 {

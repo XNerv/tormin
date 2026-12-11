@@ -1,6 +1,27 @@
+/* tormin - ntor and ntor-v3 handshakes: the HTYPE/HDATA envelope of
+ * CREATE2/CREATED2/EXTEND2, key expansion, and CM/VER handling.
+ * Normative home (read-only torspec clone; module map: docs/spec-map.md):
+ *   docs/torspec/spec/tor-spec/create-created-cells.md (#ntor, #ntor-v3)
+ * Decision: docs/decisions/ADR-003-ntor-v3-mandatory.md - tm_ntor_pack_hdata
+ * is the single home of the use3 (v3 when ed-only) selection rule.
+ */
 #include <string.h>
 #include "ntor.h"
 #include "crypto.h"
+#include "../common/proto.h"
+
+/* HDATA envelope for CREATE2/EXTEND2: HTYPE(2) + HDATA_LEN(2) + HDATA
+ * (docs/torspec/spec/tor-spec/create-created-cells.md). The single home of
+ * ADR-003's selection rule: use3 (ntor-v3) when only the ed25519 identity
+ * is known - the microdescriptor-only case of consensus method 37+ - and
+ * ntor v2 for legacy relays that still carry the RSA id. */
+void
+tm_ntor_pack_hdata (tm_buf * dst, int use3, const tm_buf * hdata)
+{
+    tm_buf_put_be(dst, use3 ? TOR_HTYPE_NTOR_V3 : TOR_HTYPE_NTOR, 2);
+    tm_buf_put_be(dst, hdata->len, 2);
+    tm_buf_put(dst, hdata->b, hdata->len);
+}
 
 #define PROTOID "ntor-curve25519-sha256-1"
 #define T_MAC PROTOID ":mac"

@@ -57,6 +57,18 @@ Documented deviations (stricter or looser than the letter of the standard):
 | F11 | CLI --fetch/--resolve left rc=1 on the success path (exit 1 even with a printed page) | product bug (RUNNING-PROOF open issue) | FIXED 2026-12-09: rc=0 on success; live-verified (checkip page printed, exit 0) |
 | F12 | tormin_http_get scanned only LF LF for the header/body cut - whole CRLF-terminated HTTP responses were dropped | HTTP is CRLF-terminated (dir-spec/standards-compliance.md; RFC 9112 2.2) | FIXED 2026-12-09: CRLF CRLF with LF LF tolerance in facade and CLI onion path; live-verified |
 | F13 | onion services only reachable through the library API, not the CLI | product surface gap (ADR-012 machinery existed) | CLOSED 2026-12-09: --fetch http://<name>.onion/ drives tormin_onion_open/connect end to end (public API only, CODING_STYLE rule 11) |
+| F14 | dead code audit (transitive reachability from the facade/CLI/tests): 16 unreachable functions, the write-only is_exitsit cluster, the Phase-A DirPort fetcher, 3 unused struct fields, 4 orphan defines, duplicated TOR_/TM_ constants; plus simplification: line/b64/PEM/link-spec/HTYPE-idiom unification and the consensus/hsdirs/socks/microdesc/build decompositions (~350 net lines out of protocol/, worst nesting 8->5) | BARR-C 2.x (unused), Po10 #4/#6 (function size, gate unenforced), ADR-012 (Phase-A), ADR-017 (naming) | FIXED 2026-12-11; test_rend/test_onion scenarios retargeted; Phase-A pump lives as test-local code; accepted-complexity list below |
+| F15 | tm_buf_put return values ignored in the WHERE-HSDESC/KEYBLIND scratch accumulators: an allocation failure would hash a SHORT buffer and silently yield wrong ring indices (pre-existing pattern, pre-extraction too) | CERT MEM38-C-adjacent / ADR-014 fail-closed intent | OPEN (2026-12-11, surfaced by the extraction review): fix = check tm_buf_put inside the three index helpers + tm_hs_blind and break to TM_HS_ERR; small, needs one KAT re-run |
+
+## 4b. Accepted complexity (named exceptions, 2026-12-11 review)
+
+Channel and circuit state machines mirror the negotiating-channels
+state-for-state; descriptor line parsers keep source-order arms so each
+carries its spec citation (a dispatch table would break traceability);
+the onion attempt-instrumentation table is deliberate diagnostics for
+lt_onion; ntor v2/v3 dual stack is vector-mandated; the mocknet's
+"last-specifier-wins" EXTEND2 parser is intentional mesh behavior.
+These stay >~100-line or table-less by decision, not by drift.
 | —  | strcpy in src/main.c (found only in the pre-restructure snapshot) | CERT STR31-C | FALSE POSITIVE here: banned by the ci.ps1 gate; verified absent |
 
 ## 3. Gate registry

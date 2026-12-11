@@ -1,3 +1,11 @@
+/* tormin - circuits: hop key chains and the rolling AES-CTR + SHA1
+ * digest layering of relay cells, forward and backward, client- and
+ * relay-side.
+ * Normative home (read-only torspec clone; module map: docs/spec-map.md):
+ *   docs/torspec/spec/tor-spec/routing-relay-cells.md
+ *   docs/torspec/spec/tor-spec/setting-circuit-keys.md, relay-cells.md
+ * Decision: docs/decisions/ADR-007-rolling-keystream.md.
+ */
 #include <string.h>
 #include <stdlib.h>
 #include "circuit.h"
@@ -159,17 +167,6 @@ tm_circuit_digest_at (const tm_circuit * c, int hop, int dir, uint8_t out[20])
     return tm_md_digest_now(s, out, 20);
 }
 
-void
-tm_circuit_set_down (tm_circuit * c, struct tm_circuit * d)
-{
-    c->down = d;
-}
-struct tm_circuit *
-tm_circuit_get_down (tm_circuit * c)
-{
-    return c->down;
-}
-
 /* stamp digest (state s) into the 509-byte body; s advances on the
    zeroed body: docs/torspec/spec/tor-spec/relay-cells.md#digest-field */
 static int
@@ -312,20 +309,6 @@ tm_circuit_layer_forward (tm_circuit * c, uint8_t * body509)
     return 0;
 }
 
-int
-tm_circuit_strip_back (tm_circuit * c, const uint8_t * body,
-                       uint8_t * plain_out)
-{
-    /* peel Kb_1..Kb_N without recognition (rendezvous-protocol.md:114-116:
-     * the circuit-side decryption comes first, the end-to-end Kb follows) */
-    memcpy(plain_out, body, TM_RELAY_BODY_LEN);
-    for (int i = 1; i <= c->n; i++)
-        if (tm_aes_ctr_crypt(c->hops[i - 1].b_s, plain_out, TM_RELAY_BODY_LEN,
-                             plain_out))
-            return -1;
-    return 0;
-}
-
 /* ---------- relay side ---------- */
 
 int
@@ -374,16 +357,6 @@ tm_circuit_relay_send_back (tm_circuit * c, uint8_t * body, size_t len,
             return -1;
     }
     if (tm_aes_ctr_crypt(c->hops[0].b_s, body, TM_RELAY_BODY_LEN, body))
-        return -1;
-    return 0;
-}
-
-int
-tm_circuit_relay_stamp (tm_circuit * c, const uint8_t * body509,
-                        uint8_t * out509)
-{
-    memcpy(out509, body509, TM_RELAY_BODY_LEN);
-    if (stamp_digest(c->hops[0].d_bwd_send, out509))
         return -1;
     return 0;
 }

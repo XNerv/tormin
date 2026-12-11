@@ -69,7 +69,6 @@
 #define TM_HS_DESC_SIG_PREFIX "Tor onion service descriptor sig v3"
 
 /* Engineering budgets, not protocol values */
-#define TM_HS_TRIES_MAX 24    /* HTTP GETs per tm_hs_fetch call */
 #define TM_HS_HSDIRS_MAX 1024 /* ranked + fallback candidate cap */
 
 /* Ranked HSDir candidates for one (period, SRV) pair. */
@@ -175,7 +174,7 @@ int tm_hs_hsdirs_fetch (const tm_consensus * c, uint64_t period,
 int tm_hs_hsdirs_fetch_anon (const tm_consensus * c, uint64_t period,
                              const uint8_t blinded[32], const uint8_t * sr32,
                              tm_hs_hsdirs * out);
-/* One fetch phase of the [CLIENTFETCH] plan (see tm_hs_fetch): phase 0 is
+/* One fetch phase of the [CLIENTFETCH] plan (rend_client engine): phase 0 is
  * the current period with the paired SRV, 1 the same period with the other
  * SRV, 2 the previous period, 3 the next. Outputs the blinded key,
  * subcredential and ranked candidate set for that phase.
@@ -184,23 +183,15 @@ int tm_hs_fetch_phase (tm_bootstrap * boot, const char * onion_address,
                        int phase, uint64_t * period_out, uint8_t blinded[32],
                        uint8_t subcred[32], tm_hs_hsdirs * out);
 
-/* --- descriptor fetch -------------------------------------------------- */
+/* --- URL ---------------------------------------------------------------- */
 /* [urls]: GET /tor/hs/3/<z>, z = base64(blinded public key), no ".z" suffix
  * (docs/torspec/spec/rend-spec/deriving-keys.md:429-437). */
 int tm_hs_url (const uint8_t blinded[32], char * url, size_t cap);
-/* Fetch the descriptor of an onion address (56 characters, ".onion" allowed)
- * with an HTTP GET on the dirports of the ranked HSDirs, exactly as
- * microdesc.c asks authorities for microdescriptors
- * (docs/torspec/spec/dir-spec/general-use-http-urls.md,
- * dir-spec/client-operation.md#download-ns), retrying a 404 against the next
- * candidate and falling back to the neighbouring time periods
- * ([CLIENTFETCH]/[OVERLAPPING-DESCS],
- * docs/torspec/spec/rend-spec/deriving-keys.md:108-123,236-246). The served
- * document is checked against [DIRUPLOAD]'s rules before it is handed back.
- * out_desc receives the document (caller frees with tm_buf_free). TM_HS_OK /
- * TM_HS_ERR / TM_HS_ERR_NOBLIND. */
-int tm_hs_fetch (const char * onion_address, tm_bootstrap * boot,
-                 tm_buf * out_desc, int timeout_ms);
+/* The Phase-A plain-DirPort fetch (tm_hs_fetch) was removed 2026-12-11:
+ * [urls] requires the anonymous BEGIN_DIR route, which is the
+ * tm_hsclient_open pipeline (ADR-012); a test-local pump in
+ * tests/unit/test_onion.c keeps the parse-chain scenarios on the mock
+ * directory. */
 
 /* --- outer descriptor -------------------------------------------------- */
 /* [DESC-OUTER] parse and validate the cleartext layer: version 3, the 30..720

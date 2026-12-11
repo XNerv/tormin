@@ -1,5 +1,11 @@
-/* fallback_dirs.c — generated from tor-0.4.9.17 fallback_dirs.inc (2026-11-13)
- * entry format (dir_address orport= id=): docs/torspec/spec/dir-list-spec.md */
+/* fallback_dirs.c - GENERATED, DO NOT EDIT.
+ * Origin: tor's fallback_dirs.inc, tor-0.4.9.17, generated 2026-11-13
+ * (provenance: the fallback_dirs row of docs/spec-map.md).
+ * Entry format (dir_address orport= id=): docs/torspec/spec/dir-list-spec.md
+ * Watch item: the id= digests below are published in this table but the
+ * client never verifies them; directory connections rely on in-protocol
+ * trust (ADR-010 scope). Neutral note - not a current requirement.
+ */
 #include "authcerts.h"
 const tm_fallback tm_fallback_dirs[] = {
     {"23.120.29.65", 9001, {0x88, 0x7e, 0xe1, 0xc6, 0xb1, 0x7e, 0xcd,

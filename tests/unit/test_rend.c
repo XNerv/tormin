@@ -894,36 +894,22 @@ static void
 t_fetch_degrades (void)
 {
     /* No network here: a garbage address must be refused before any lookup
-     * ([addr-validation], deriving-keys.md:450-454) and a client with no
-     * consensus must fail rather than invent directories. */
-    uint8_t      pub[32];
-    tm_buf       out;
-    tm_bootstrap boot;
-    SCENARIO(
-        "tm_hs_fetch refuses invalid input without attempting the network");
-    GIVEN("an empty bootstrap and an output buffer")
+     * ([addr-validation], deriving-keys.md:450-454). The fetcher itself is
+     * the hsclient pipeline (ADR-012); the input gate is the decoder, and
+     * the failure-not-invention rule is exercised on the engine side by
+     * test_onion's mock scenarios. */
+    uint8_t pub[32];
+    SCENARIO("a non-onion address is refused by validation, without any "
+             "network attempt ([addr-validation])");
+    WHEN("a string that is not an onion address is decoded")
     {
-        memset(&boot, 0, sizeof boot);
-        tm_buf_init(&out);
+        T_EQINT(tm_hs32_decode("not-an-onion-address", pub), TM_HS_ERR);
     }
-    WHEN("a string that is not an onion address is fetched")
-    {
-        T_EQINT(tm_hs_fetch("not-an-onion-address", &boot, &out, 100),
-                TM_HS_ERR);
-    }
-    THEN("nothing was written to the output") { T_EQINT(out.len, 0); }
-    AND("a valid address still fails while no consensus is loaded")
-    {
-        T_EQINT(tm_hs_fetch(KAT_ADDR_0 TM_HS_ONION_SUFFIX, &boot, &out, 100),
-                TM_HS_ERR);
-        T_EQINT(out.len, 0);
-    }
-    AND("and that address is a decodable v3 identity, so the failure is the "
-        "bootstrap")
+    THEN("the well-formed example still decodes, so the refusal above is "
+         "about the address, not the decoder")
     {
         T_EQINT(tm_hs32_decode(KAT_ADDR_0 TM_HS_ONION_SUFFIX, pub), TM_HS_OK);
     }
-    tm_buf_free(&out);
 }
 
 static void

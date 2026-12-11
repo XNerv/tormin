@@ -137,3 +137,26 @@ tm_recv_nb (tm_sock s, void * buf, int cap)
     const tormin_transport * t = TR();
     return t ? t->recv((tormin_handle) s, buf, cap) : -1;
 }
+
+const uint8_t *
+tm_ls_find (const uint8_t * block, size_t len, uint8_t type, size_t want)
+{
+    /* link-specifier block reader (docs/torspec/spec/tor-spec/
+     * create-created-cells.md#EXTEND): NSPEC-driven walk, returns the value
+     * of the first specifier of `type` with length `want`, else NULL.
+     * Malformed blocks stop at the first out-of-bounds entry (fail closed).
+     * Replaces the hand-rolled walks of link_scan, hs_build_three's digest
+     * copy and pick_rp's intro-point match (ADR-012). */
+    size_t p = 1;
+    int    n = len ? (int) block[0] : 0;
+    while (n-- > 0 && p + 2 <= len)
+    {
+        uint8_t lt = block[p], ll = block[p + 1];
+        if (p + 2 + (size_t) ll > len)
+            break;
+        if (lt == type && (size_t) ll == want)
+            return block + p + 2;
+        p += 2 + (size_t) ll;
+    }
+    return NULL;
+}

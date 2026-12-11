@@ -1063,6 +1063,80 @@ hs_intros_from_mock (tm_mocknet * m, hs_intro * ips, int n)
  *   docs/torspec/spec/rend-spec/hsdesc-encrypt.md [HS-DESC-ENC]
  * A regression here means a real client stops being able to reach a real
  * service: the fetch would 404, or the envelope would open to garbage. */
+/* TEST-LOCAL DirPort document pump (moved out of the library 2026-12-11):
+ * the library's Phase-A tm_hs_fetch was removed because [urls] prescribes
+ * the ANONYMOUS BEGIN_DIR route (ADR-012 decision 1); these scenarios still
+ * need a raw document off the mock directory's HTTP listener to drive the
+ * parse/decrypt chain. Same [CLIENTFETCH]/[OVERLAPPING-DESCS] phase loop
+ * (deriving-keys.md:108-123,236-246) and the [DIRUPLOAD] accept test
+ * (parse outer + blinded cert); no signature verify here (the chain
+ * scenario below runs it explicitly). */
+static int
+test_hs_fetch_desc (const char * addr, tm_bootstrap * boot, tm_buf * out)
+{
+    uint8_t        pub[32], blinded[32], subcred[32];
+    const uint8_t *srp = NULL, *sralt = NULL;
+    uint64_t       tp;
+    if (tm_hs32_decode(addr, pub) != TM_HS_OK || !boot->loaded ||
+        boot->cons.n == 0)
+        return TM_HS_ERR; /* [addr-validation] first: never invent */
+    tp = tm_hs_period_of_time(boot->cons.valid_after, TM_HS_PERIOD_MINUTES);
+    if (tm_hs_hsdir_srv(&boot->cons, &srp, &sralt) != TM_HS_OK)
+        return TM_HS_ERR;
+    for (int phase = 0; phase < 4; phase++)
+    {
+        const uint8_t * sr  = (phase == 1 && sralt) ? sralt : srp;
+        uint64_t        per = (phase == 0 || phase == 1)
+                                  ? tp
+                                  : (phase == 2 ? (tp ? tp - 1 : 0) : tp + 1);
+        tm_hs_hsdirs    cand;
+        if (phase == 2 && tp == 0)
+            continue;
+        if (tm_hs_blind_len(pub, per, TM_HS_PERIOD_MINUTES, blinded, subcred) !=
+            TM_HS_OK)
+            return TM_HS_ERR;
+        if (tm_hs_hsdirs_fetch(&boot->cons, per, blinded, sr, &cand) !=
+            TM_HS_OK)
+            return TM_HS_ERR;
+        for (int i = 0; i < cand.n; i++)
+        {
+            const tm_cons_relay * r = &boot->cons.r[cand.idx[i]];
+            char                  url[96];
+            tm_buf                body;
+            int                   status = 0;
+            if (!r->dirport || tm_hs_url(blinded, url, sizeof url) != TM_HS_OK)
+                continue; /* nothing to ask on: DirPort is 0 */
+            tm_buf_init(&body);
+            /* plain HTTP on the directory port (general-use-http-urls.md;
+             * HTTP/1.0 per standards-compliance.md:5) - TEST ONLY */
+            if (tm_http_get(r->address, r->dirport, url, &body, &status,
+                            HS_FETCH_ATTEMPT_MS) == 0 &&
+                status == 200 && body.len <= TM_HS_DESC_MAX)
+            {
+                tm_hs_desc d;
+                int        ok;
+                if (tm_hs_desc_parse_outer(body.b, body.len, &d) != TM_HS_OK)
+                {
+                    tm_buf_free(&body);
+                    return TM_HS_ERR;
+                }
+                ok = (tm_hs_desc_check_cert(&d, blinded) == TM_HS_OK);
+                tm_hs_desc_free(&d);
+                if (ok)
+                {
+                    tm_buf_put(out, body.b, body.len);
+                    tm_buf_free(&body);
+                    return TM_HS_OK;
+                }
+            }
+            tm_buf_free(&body);
+            /* 404 means "not here; ask another directory"
+             * (dir-spec/client-operation.md, standards-compliance.md:169) */
+        }
+    }
+    return TM_HS_ERR;
+}
+
 static void
 t_mocknet_fetch (void)
 {
@@ -1222,7 +1296,7 @@ t_mocknet_fetch (void)
     WHEN("the client fetches that onion address against the mock network")
     {
         int64_t t0 = tm_mono_ms();
-        rc         = tm_hs_fetch(addr, &b, &got, 4000);
+        rc         = test_hs_fetch_desc(addr, &b, &got);
         ms         = (int) (tm_mono_ms() - t0);
         THEN("the served document arrives byte for byte, off the wire, quickly")
         {
@@ -1368,7 +1442,7 @@ t_mocknet_404 (void)
     WHEN("the client fetches that unknown service")
     {
         int64_t t0 = tm_mono_ms();
-        int     rc = tm_hs_fetch(addr, &b, &got, 4000);
+        int     rc = test_hs_fetch_desc(addr, &b, &got);
         int     ms = (int) (tm_mono_ms() - t0);
         THEN("the fetch fails after asking the directory, and hands back "
              "nothing")

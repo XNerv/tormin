@@ -1,3 +1,10 @@
+/* tormin - binary Tor certificates and CERTS cells: parse, build and
+ * verify certs (type 4/5 chains, ed cross-certificates) and bind a
+ * channel's TLS peer to its ed25519 identity.
+ * Normative home (read-only torspec clone; module map: docs/spec-map.md):
+ *   docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells
+ *   docs/torspec/spec/cert-spec.md
+ */
 #include <string.h>
 #include <stdlib.h>
 #include <time.h>

@@ -1,3 +1,11 @@
+/* tormin - authority key certificates: the directory-authority table and
+ * fetch/merge of /tor/keys/all across partial authority views into the
+ * quorum key set used by consensus verification.
+ * Normative home (read-only torspec clone; module map: docs/spec-map.md):
+ *   docs/torspec/spec/dir-spec/creating-key-certificates.md
+ *   docs/torspec/spec/dir-spec/general-use-http-urls.md
+ * Decision: docs/decisions/ADR-005-keys-all-union.md.
+ */
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -69,9 +77,8 @@ get_object (const char * p, const char * end, const char * end_marker,
     (void) end_marker;
     while (p < end)
     {
-        const char * nl   = memchr(p, '\n', (size_t) (end - p));
-        size_t       llen = nl ? (size_t) (nl - p) : (size_t) (end - p);
-        if (llen >= 6 && !strncmp(p, TOR_PEM_END, 8))
+        size_t llen = tm_line_len(p, end);
+        if (llen >= 8 && !strncmp(p, TOR_PEM_END, 8))
         {
             p += llen + 1;
             break;
@@ -88,8 +95,7 @@ tm_authkeys_parse (tm_authkeys * a, const char * doc, size_t dlen)
     const char *p = doc, *end = doc + dlen;
     while (p < end)
     {
-        const char * nl   = memchr(p, '\n', (size_t) (end - p));
-        size_t       llen = nl ? (size_t) (nl - p) : (size_t) (end - p);
+        size_t llen = tm_line_len(p, end);
         if (!strncmp(p, TOR_ND_KEY_CERT_VERSION, 24))
         {
             if (a->n >= 24)
@@ -103,8 +109,7 @@ tm_authkeys_parse (tm_authkeys * a, const char * doc, size_t dlen)
             int          done = 0;
             while (cp < end && !done)
             {
-                const char * cnl = memchr(cp, '\n', (size_t) (end - cp));
-                size_t cl = cnl ? (size_t) (cnl - cp) : (size_t) (end - cp);
+                size_t cl = tm_line_len(cp, end);
                 if (cl >= 11 && !strncmp(cp, "fingerprint", 11))
                 {
                     char         hx[48] = {0};

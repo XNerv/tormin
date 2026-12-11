@@ -1,4 +1,4 @@
-/* tormin - exit policy evaluation
+﻿/* tormin - exit policy evaluation
  * (docs/torspec/spec/dir-spec/computing-microdescriptors.md#item:p, matching
  * rules from
  * docs/torspec/spec/dir-spec/server-descriptor-format.md#item:accept).
@@ -28,7 +28,6 @@ typedef struct
     int           n, cap;
     int           saw_any; /* at least one p-line parsed */
     int mode; /* 0 = accept-list default-closed, 1 = reject-list default-open */
-    int default_rule;
 } tm_policy;
 
 void tm_policy_init (tm_policy * p);

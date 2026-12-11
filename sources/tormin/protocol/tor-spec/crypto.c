@@ -161,21 +161,6 @@ tm_aes256_ctr_iv (const uint8_t key[32], const uint8_t iv[16], uint8_t * out,
     return c ? c->aes256_ctr_iv(key, iv, out, in, n) : -1;
 }
 int
-tm_aes128_ctr_cell (const uint8_t key16[16], const uint8_t * in, uint8_t * out,
-                    size_t n)
-{
-    /* docs/torspec/spec/tor-spec/preliminaries.md#ciphers: AES-128-CTR, IV=0 */
-    const tormin_crypto * c = CR();
-    if (!c)
-        return -1;
-    void * a = c->aes_new(key16, 16);
-    if (!a)
-        return -1;
-    int rc = c->aes_crypt(a, in, n, out);
-    c->aes_free(a);
-    return rc;
-}
-int
 tm_aes_ctr_crypt (tm_aes * a, const uint8_t * in, size_t n, uint8_t * out)
 {
     const tormin_crypto * c = CR();

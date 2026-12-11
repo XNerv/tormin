@@ -32,6 +32,7 @@
 #include "../tor-spec/cert.h"
 #include "../tor-spec/crypto.h"
 #include "../common/proto.h"
+#include "../common/net.h" /* tm_ls_find */
 #include "rend.h"
 
 #define HS_NTOR_HSKEYS_LEN                                                     \
@@ -205,25 +206,8 @@ static int
 pem_block (const uint8_t * doc, size_t len, const char * label,
            const uint8_t * from, const uint8_t ** raw, size_t * rawlen)
 {
-    char           head[64];
-    const uint8_t *p, *end = doc + len, *s, *e;
-    if (from > end)
-        return TM_HS_ERR;
-    snprintf(head, sizeof head, "-----BEGIN %s-----", label);
-    p = (const uint8_t *) tm_memmem(from, (size_t) (end - from), head,
-                                    strlen(head));
-    if (!p)
-        return TM_HS_ERR;
-    s = p + strlen(head);
-    while (s < end && (*s == '\r' || *s == '\n'))
-        s++;
-    snprintf(head, sizeof head, "-----END %s-----", label);
-    e = (const uint8_t *) tm_memmem(s, (size_t) (end - s), head, strlen(head));
-    if (!e)
-        return TM_HS_ERR;
-    *raw    = s;
-    *rawlen = (size_t) (e - s);
-    return TM_HS_OK;
+    return tm_pem_block(doc, len, from, label, raw, rawlen) ? TM_HS_ERR
+                                                            : TM_HS_OK;
 }
 
 /* first line starting with the keyword kw (word boundary), or NULL */
@@ -493,30 +477,18 @@ tm_hs_service_free (tm_hs_service * s)
 static void
 link_scan (tm_hs_intro * ip)
 {
-    size_t o = 1; /* past NSPEC */
-    int    n = ip->link_len ? ip->link[0] : 0;
-    for (int i = 0; i < n; i++)
+    const uint8_t * v4 = tm_ls_find(ip->link, ip->link_len, TOR_LS_IPV4, 6);
+    const uint8_t * ed = tm_ls_find(ip->link, ip->link_len, TOR_LS_ED25519, 32);
+    if (v4)
     {
-        uint8_t type, l;
-        if (o + 2 > ip->link_len)
-            return;
-        type = ip->link[o];
-        l    = ip->link[o + 1];
-        if (o + 2 + l > ip->link_len)
-            return;
-        if (type == TOR_LS_IPV4 && l == 6 && !ip->has_ipv4)
-        {
-            memcpy(&ip->ipv4_be, ip->link + o + 2, 4);
-            ip->ipv4_port =
-                (uint16_t) ((ip->link[o + 6] << 8) | ip->link[o + 7]);
-            ip->has_ipv4 = 1;
-        }
-        else if (type == TOR_LS_ED25519 && l == 32 && !ip->has_ed)
-        {
-            memcpy(ip->ed, ip->link + o + 2, 32);
-            ip->has_ed = 1;
-        }
-        o += 2 + (size_t) l;
+        memcpy(&ip->ipv4_be, v4, 4);
+        ip->ipv4_port = (uint16_t) ((v4[4] << 8) | v4[5]);
+        ip->has_ipv4  = 1;
+    }
+    if (ed)
+    {
+        memcpy(ip->ed, ed, 32);
+        ip->has_ed = 1;
     }
 }
 
@@ -552,12 +524,9 @@ tm_hs_desc_decrypt (const tm_hs_desc * d, const uint8_t blinded[32],
         /* layer-1 plaintext padding: NUL bytes to the nearest multiple of 10k
          * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:41-42) */
         if (blob1.len == 0 || blob1.len % TM_HS_L1_PAD_MULTIPLE != 0)
-        {
-            if (getenv("TM_HS_DEBUG"))
-                printf("[hsdbg] l1 len=%zu mod=%zu\n", blob1.len,
-                       blob1.len % TM_HS_L1_PAD_MULTIPLE);
-            break;
-        }
+            break; /* fail closed; no environment switches in the library
+                    * (tools/diag README policy - diagnostics come via
+                    * parameters, 2026-12-11 cleanup) */
         l1_content = blob1.len;
         while (l1_content && blob1.b[l1_content - 1] == 0)
             l1_content--;

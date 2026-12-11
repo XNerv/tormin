@@ -29,7 +29,7 @@ spec: https://spec.torproject.org/ (repository mirror: docs/torspec/spec/).
 ```text
 bootstrap: GET /tor/keys/all (union of views) -> GET /tor/status-vote/current/consensus-microdesc
            -> verify directory-signatures (quorum) -> validity window
-           -> per candidate hop: GET /tor/micro/d/<b64>-... (batch <= 20, ADR-008)
+           -> per candidate hop: GET /tor/micro/d/<b64>-... (batch <= 64 per GET, spec ceiling 92 - ADR-008 amended 2026-12-09)
 circuit:   TCP -> TLS1.2/1.3 -> VERSIONS -> CERTS (chain vs consensus ed id)
            -> AUTH_CHALLENGE (ignored; no client auth) -> NETINFO (other_addr = peer)
            -> CREATE2 (ntor-v3) -> hop1 keys

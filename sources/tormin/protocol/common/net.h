@@ -40,4 +40,8 @@ int tm_recv_nb (tm_sock s, void * buf, int cap);
 /* IPv4 utilities (pure, portable) */
 int tm_ip4_parse (const char * dotted, uint32_t * out_be);
 int tm_ip4_format (uint32_t ip_be, char * out, size_t cap);
+/* link-specifier block walk (tor-spec/create-created-cells.md#EXTEND):
+ * first value of `type` with exactly `want` bytes, or NULL */
+const uint8_t * tm_ls_find (const uint8_t * block, size_t len, uint8_t type,
+                            size_t want);
 #endif

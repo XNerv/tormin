@@ -1,3 +1,9 @@
+/* tormin - path selection: weighted candidate sampling from the
+ * consensus under the spec's hard constraints (flags, exit ports,
+ * family, address and identity overlap between hops).
+ * Normative home (read-only torspec clone; module map: docs/spec-map.md):
+ *   docs/torspec/spec/path-spec/path-selection-constraints.md
+ */
 #include <stdlib.h>
 #include <string.h>
 #include "pathsel.h"
@@ -5,14 +11,6 @@
 
 /* cap for "do not pick again" lists: 3 roles * a few collision retries */
 #define PATHSEL_BAN_MAX 80
-
-static uint8_t
-u8rnd (void)
-{
-    uint8_t b;
-    tm_rand(&b, 1);
-    return b;
-}
 
 int
 tm_same_subnet16 (const tm_cons_relay * a, const tm_cons_relay * b)
@@ -166,50 +164,4 @@ tm_path_pick_one (tm_consensus * cons, int role, uint16_t want_port,
             ban[nb++] = cand;
     }
     return -1;
-}
-
-int
-tm_path_pick (tm_consensus * cons, const tm_mdx * mds, int n_mds,
-              uint16_t want_port, tm_path * out)
-{
-    int banned[3] = {-1, -1, -1};
-    out->idx[0] = out->idx[1] = out->idx[2] = -1;
-    for (int slot = 0; slot < 3; slot++)
-    {
-        int pick = -1;
-        int nb   = slot;
-        for (int attempt = 0; attempt < 24 && pick < 0; attempt++)
-        {
-            int cand =
-                pick_weighted(cons, slot, want_port, mds, nb, banned, nb, 1);
-            if (cand < 0)
-                break;
-            int coll = 0;
-            for (int k = 0; k < nb; k++)
-                if (banned[k] >= 0 &&
-                    tm_same_subnet16(&cons->r[cand], &cons->r[banned[k]]))
-                    coll = 1;
-            if (!coll)
-                pick = cand;
-            else
-            {
-                banned[nb++] = cand;
-                nb           = slot; /* then try another */
-            }
-        }
-        if (pick < 0)
-            return -1;
-        out->idx[slot] = pick;
-        banned[slot]   = pick;
-    }
-    for (int slot = 0; slot < 3; slot++)
-    {
-        int m         = md_for(mds, n_mds, out->idx[slot]);
-        out->r[slot]  = &cons->r[out->idx[slot]];
-        out->md[slot] = m >= 0 ? &mds[m].md : NULL;
-        if (!out->md[slot] || !out->md[slot]->has_ntor)
-            return -1;
-    }
-    (void) u8rnd;
-    return 0;
 }

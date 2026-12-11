@@ -45,6 +45,12 @@ HS-DESC-ENCRYPTION-KEYS), and the hs-ntor introduction/rendezvous handshake.
   layer-2 pad discards, BEGIN_DIR on reused circuits) are recorded as
   extensions, not as open items.
 
+Amendment (2026-12-11): the Phase-A machinery predating this decision -
+the plain-DirPort descriptor fetcher (tm_hs_fetch) and its helpers - was
+removed from the library: [urls] requires the anonymous BEGIN_DIR route
+this ADR implements, and keeping an unauthenticated directory-fetch path
+in the core contradicted decision 1. Its mock-pump role for the parse
+scenarios moved into tests/unit/test_onion.c as test-local code.
 Links: docs/torspec/spec/rend-spec/introduction-protocol.md,
 docs/torspec/spec/rend-spec/rendezvous-protocol.md,
 docs/torspec/spec/rend-spec/hsdesc-encrypt.md,

@@ -112,12 +112,6 @@ tm_tls_fd (tm_tls * t)
 {
     return t->fd;
 }
-const char *
-tm_tls_version (tm_tls * t)
-{
-    const tormin_tls * tl = TL();
-    return tl ? tl->version(t->s) : NULL;
-}
 
 int
 tm_tls_write (tm_tls * t, const void * p, size_t n)

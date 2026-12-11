@@ -97,7 +97,8 @@ mixed-ABI binaries that crash with CRT heap-corruption reports.
 ## Documentation
 
     docs/spec-map.md                     module <-> specification anchors
-    docs/decisions/index.md              ADR-001..016 (protocol corner cases
+    docs/GLOSSARY.md                     every abbreviation, spec term vs local
+    docs/decisions/index.md              ADR-001..017 (protocol corner cases
                                          and repository decisions)
     docs/RUNNING-PROOF.md                proof of operation: real screen captures
                                          of green runs, live network included
