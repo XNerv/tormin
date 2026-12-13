@@ -70,7 +70,7 @@ tm_tests_run (void)
            "3bebd9151fd3b47c180abc9e044d53565f04d82bbb3bebed3d06cea65db8be9c"
            "72b68cd461942088502f67",
            want_skin, 139);
-        T_EQBIN(hd.b, want_skin, 139);
+        T_EQBIN(hd.bytes, want_skin, 139);
     }
 
     /* The other half of the same official vector: replaying the recorded

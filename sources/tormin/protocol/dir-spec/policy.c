@@ -14,7 +14,7 @@
 void
 tm_policy_init (tm_policy * pol)
 {
-    pol->r = NULL;
+    pol->rules = NULL;
     pol->n = pol->cap = 0;
     pol->saw_any      = 0;
 }
@@ -22,8 +22,8 @@ tm_policy_init (tm_policy * pol)
 void
 tm_policy_free (tm_policy * pol)
 {
-    free(pol->r);
-    pol->r = NULL;
+    free(pol->rules);
+    pol->rules = NULL;
     pol->n = pol->cap = 0;
 }
 
@@ -35,13 +35,13 @@ rule_push (tm_policy * pol, tm_pol_rule * rule)
     if (pol->n == pol->cap)
     {
         int           nc = pol->cap ? pol->cap * 2 : 16;
-        tm_pol_rule * nr = tm_realloc(pol->r, (size_t) nc * sizeof *nr);
+        tm_pol_rule * nr = tm_realloc(pol->rules, (size_t) nc * sizeof *nr);
         if (!nr)
             return -1;
-        pol->r   = nr;
-        pol->cap = nc;
+        pol->rules = nr;
+        pol->cap   = nc;
     }
-    pol->r[pol->n++] = *rule;
+    pol->rules[pol->n++] = *rule;
     return 0;
 }
 
@@ -51,7 +51,7 @@ rule_push (tm_policy * pol, tm_pol_rule * rule)
 static int
 parse_ip4 (const char * text, size_t len, uint32_t * out)
 {
-    unsigned q[4] = {0, 0, 0, 0};
+    unsigned octet[4] = {0, 0, 0, 0};
     int      i = 0, dots = 0, digits = 0;
     for (size_t k = 0; k < len; k++)
     {
@@ -67,14 +67,14 @@ parse_ip4 (const char * text, size_t len, uint32_t * out)
         }
         if (c < '0' || c > '9')
             return -1;
-        q[i] = q[i] * 10u + (unsigned) (c - '0');
-        if (q[i] > 255u)
+        octet[i] = octet[i] * 10u + (unsigned) (c - '0');
+        if (octet[i] > 255u)
             return -1;
         digits++;
     }
     if (i != 3 || digits == 0)
         return -1;
-    *out = (q[0] << 24) | (q[1] << 16) | (q[2] << 8) | q[3];
+    *out = (octet[0] << 24) | (octet[1] << 16) | (octet[2] << 8) | octet[3];
     return 0;
 }
 
@@ -173,7 +173,7 @@ parse_pattern (const char * pattern, size_t sl, int allow, tm_pol_rule * rule)
             dash = ps + i;
             break;
         }
-    long a, b;
+    long lo, hi;
     if (dash)
     {
         size_t n1 = (size_t) (dash - ps), n2 = pl - n1 - 1;
@@ -184,8 +184,8 @@ parse_pattern (const char * pattern, size_t sl, int allow, tm_pol_rule * rule)
             return -1;
         memcpy(tmp, ps, n1);
         tmp[n1] = 0;
-        a       = strtol(tmp, NULL, 10);
-        b       = strtol(dash + 1, NULL, 10);
+        lo      = strtol(tmp, NULL, 10);
+        hi      = strtol(dash + 1, NULL, 10);
     }
     else
     {
@@ -196,12 +196,12 @@ parse_pattern (const char * pattern, size_t sl, int allow, tm_pol_rule * rule)
             return -1;
         memcpy(tmp, ps, pl);
         tmp[pl] = 0;
-        a = b = strtol(tmp, NULL, 10);
+        lo = hi = strtol(tmp, NULL, 10);
     }
-    if (a < 0 || b > 65535 || a > b)
+    if (lo < 0 || hi > 65535 || lo > hi)
         return -1;
-    rule->plo = (uint16_t) a;
-    rule->phi = (uint16_t) b;
+    rule->plo = (uint16_t) lo;
+    rule->phi = (uint16_t) hi;
     return 0;
 }
 
@@ -212,34 +212,34 @@ tm_policy_add (tm_policy * pol, int allow, const char * list)
         return -1;
     pol->saw_any = 1;
     pol->mode = allow ? 0 : 1; /* compact summary style (last list-kind wins) */
-    const char * s = list;
+    const char * cur = list;
     for (;;)
     {
-        const char * e   = strchr(s, ',');
-        size_t       len = e ? (size_t) (e - s) : strlen(s);
-        while (len && (s[0] == ' '))
+        const char * end = strchr(cur, ',');
+        size_t       len = end ? (size_t) (end - cur) : strlen(cur);
+        while (len && (cur[0] == ' '))
         {
-            s++;
+            cur++;
             len--;
         }
-        while (len &&
-               (s[len - 1] == ' ' || s[len - 1] == '\r' || s[len - 1] == '\n'))
+        while (len && (cur[len - 1] == ' ' || cur[len - 1] == '\r' ||
+                       cur[len - 1] == '\n'))
             len--;
         tm_pol_rule rule;
         if (len == 0)
         {
-            if (!e)
+            if (!end)
                 break;
-            s = e + 1;
+            cur = end + 1;
             continue;
         }
-        if (parse_pattern(s, len, allow, &rule))
+        if (parse_pattern(cur, len, allow, &rule))
             return -1;
         if (rule_push(pol, &rule))
             return -1;
-        if (!e)
+        if (!end)
             break;
-        s = e + 1;
+        cur = end + 1;
     }
     return 0;
 }
@@ -308,8 +308,8 @@ tm_policy_allow4 (const tm_policy * pol, uint32_t ip_be, uint16_t port)
     if (!pol->saw_any)
         return 0; /* no policy lines: not an exit */
     for (int i = 0; i < pol->n; i++)
-        if (rule_match(&pol->r[i], ip_be, port))
-            return pol->r[i].allow;
+        if (rule_match(&pol->rules[i], ip_be, port))
+            return pol->rules[i].allow;
     /* No ordered rule matched. For a compact accept summary, the listed
      * ports are open to public space; anything else is closed. For a
      * compact reject summary (item:p), the listed ports are closed and

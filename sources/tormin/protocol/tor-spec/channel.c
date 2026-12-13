@@ -77,36 +77,36 @@ tm_chan_set_peer_ipv4 (tm_chan * ch, uint32_t addr)
 tm_chan *
 tm_chan_new_client (tm_tls * tls, const uint8_t expected_ed25519[32])
 {
-    tm_chan * c = tm_calloc(sizeof *c);
-    if (!c)
+    tm_chan * ch = tm_calloc(sizeof *ch);
+    if (!ch)
         return NULL;
-    c->tls = tls;
-    c->st  = TM_CH_TLS;
-    tm_buf_init(&c->rx);
-    tm_buf_init(&c->outq);
+    ch->tls = tls;
+    ch->st  = TM_CH_TLS;
+    tm_buf_init(&ch->rx);
+    tm_buf_init(&ch->outq);
     if (expected_ed25519)
-        memcpy(c->expected_ed, expected_ed25519, 32);
-    c->cid_rand = (uint32_t) tm_now_ms();
-    tm_rand(&c->cid_rand, 4);
-    return c;
+        memcpy(ch->expected_ed, expected_ed25519, 32);
+    ch->cid_rand = (uint32_t) tm_now_ms();
+    tm_rand(&ch->cid_rand, 4);
+    return ch;
 }
 
 tm_chan *
 tm_chan_new_responder (tm_tls * tls, const uint8_t * certs_body,
                        size_t certs_len)
 {
-    tm_chan * c = tm_calloc(sizeof *c);
-    if (!c)
+    tm_chan * ch = tm_calloc(sizeof *ch);
+    if (!ch)
         return NULL;
-    c->tls       = tls;
-    c->st        = TM_CH_TLS;
-    c->is_server = 1;
-    tm_buf_init(&c->rx);
-    tm_buf_init(&c->outq);
-    c->certs_body = certs_body;
-    c->certs_len  = certs_len;
-    tm_rand(&c->cid_rand, 4);
-    return c;
+    ch->tls       = tls;
+    ch->st        = TM_CH_TLS;
+    ch->is_server = 1;
+    tm_buf_init(&ch->rx);
+    tm_buf_init(&ch->outq);
+    ch->certs_body = certs_body;
+    ch->certs_len  = certs_len;
+    tm_rand(&ch->cid_rand, 4);
+    return ch;
 }
 
 int
@@ -138,9 +138,9 @@ queue_cell_raw (tm_chan * ch, uint32_t cid, uint8_t cmd, const void * body,
 static int
 send_versions (tm_chan * ch)
 {
-    static const uint8_t v[] = {0x00, TOR_LINK_VERSION_MIN, 0x00,
-                                TOR_LINK_VERSION_MAX};
-    return queue_cell_raw(ch, 0, TM_CMD_VERSIONS, v, sizeof v);
+    static const uint8_t ver[] = {0x00, TOR_LINK_VERSION_MIN, 0x00,
+                                  TOR_LINK_VERSION_MAX};
+    return queue_cell_raw(ch, 0, TM_CMD_VERSIONS, ver, sizeof ver);
 }
 
 /* find the highest version we also offer; buf (in: n bytes of 2-octet
@@ -155,10 +155,10 @@ parse_versions (const uint8_t * buf, size_t n, int * best)
     *best = 0;
     for (size_t i = 0; i + 1 < n; i += 2)
     {
-        int v = (buf[i] << 8) | buf[i + 1];
-        if ((v == TOR_LINK_VERSION_MIN || v == TOR_LINK_VERSION_MAX) &&
-            v > *best)
-            *best = v;
+        int ver = (buf[i] << 8) | buf[i + 1];
+        if ((ver == TOR_LINK_VERSION_MIN || ver == TOR_LINK_VERSION_MAX) &&
+            ver > *best)
+            *best = ver;
     }
     return *best ? 0 : -1;
 }
@@ -207,21 +207,21 @@ try_flush (tm_chan * ch)
             fprintf(stderr, "[flush] write loop stalled\n");
             return -1;
         }
-        int w = tm_tls_write(ch->tls, ch->outq.b + ch->outq.off,
-                             ch->outq.len - ch->outq.off);
-        if (w == TM_TLS_AGAIN)
+        int written = tm_tls_write(ch->tls, ch->outq.bytes + ch->outq.off,
+                                   ch->outq.len - ch->outq.off);
+        if (written == TM_TLS_AGAIN)
             return 0;
-        if (w < 0)
+        if (written < 0)
         {
             ch->st = TM_CH_ERR;
             return -1;
         }
-        if (w == 0)
+        if (written == 0)
         {
-            fprintf(stderr, "[flush] w==0\n");
+            fprintf(stderr, "[flush] written==0\n");
             return -1;
         }
-        tm_buf_consume(&ch->outq, (size_t) w);
+        tm_buf_consume(&ch->outq, (size_t) written);
     }
     return 0;
 }
@@ -253,21 +253,21 @@ tm_chan_pump (tm_chan * ch)
 
     if (tm_tls_state(ch->tls) != 0)
     {
-        int r = tm_tls_handshake(ch->tls);
-        if (r == TM_TLS_OK && ch->st == TM_CH_TLS)
+        int rc = tm_tls_handshake(ch->tls);
+        if (rc == TM_TLS_OK && ch->st == TM_CH_TLS)
         {
             ch->st = TM_CH_VERSIONS_WAIT;
             if (!ch->is_server)
                 send_versions(ch);
         }
-        if (r == TM_TLS_ERR)
+        if (rc == TM_TLS_ERR)
             ch->st = TM_CH_ERR;
         try_flush(ch);
         return ch->st;
     }
     /* TLS done: pull bytes */
-    int r = tm_tls_read(ch->tls, &ch->rx);
-    if (r == TM_TLS_ERR)
+    int rc = tm_tls_read(ch->tls, &ch->rx);
+    if (rc == TM_TLS_ERR)
         return chan_fail(ch, NULL);
 
     for (;;)
@@ -294,7 +294,7 @@ tm_chan_pump (tm_chan * ch)
                 return chan_fail(ch, &cell);
             }
             int best = 0;
-            if (parse_versions(cell.body.b, cell.body.len, &best))
+            if (parse_versions(cell.body.bytes, cell.body.len, &best))
             {
                 return chan_fail(ch, &cell);
             }
@@ -327,9 +327,9 @@ tm_chan_pump (tm_chan * ch)
             }
             size_t          plen = 0;
             const uint8_t * pder = tm_tls_peer_cert_der(ch->tls, &plen);
-            int             rv =
-                tm_verify_relay_identity(cell.body.b, cell.body.len, pder, plen,
-                                         ch->expected_ed, ch->signing_pub);
+            int rv = tm_verify_relay_identity(cell.body.bytes, cell.body.len,
+                                              pder, plen, ch->expected_ed,
+                                              ch->signing_pub);
             tm_cell_free(&cell);
             if (rv)
                 return chan_fail(ch, NULL);
@@ -399,34 +399,34 @@ tm_chan_next_cell (tm_chan * ch, tm_cell * out)
 {
     if (ch->st != TM_CH_OPEN)
         return -1;
-    int r = tm_cell_read(&ch->rx, ch->link4, out);
-    return r <= 0 ? r : 1;
+    int rc = tm_cell_read(&ch->rx, ch->link4, out);
+    return rc <= 0 ? rc : 1;
 }
 
 uint32_t
 tm_chan_new_circid (tm_chan * ch)
 {
-    uint32_t v;
+    uint32_t cid;
     do
     {
-        tm_rand(&v, 4);
+        tm_rand(&cid, 4);
         /* Initiator circuit ids have the high-order bit set; link4 ids are
            32 bits, link3 ids 16 bits
            (docs/torspec/spec/tor-spec/create-created-cells.md#choosing-circid;
            widths: docs/torspec/spec/tor-spec/cell-packet-format.md#circid). */
-        if (ch->link4 || v > 0xffff)
+        if (ch->link4 || cid > 0xffff)
         {
-            v &= 0x7fffffff;
-            v |= 0x80000000; /* client (initiator): MSB=1 */
+            cid &= 0x7fffffff;
+            cid |= 0x80000000; /* client (initiator): MSB=1 */
         }
         else
         {
-            v &= 0x7fff;
-            v |= 0x8000;
+            cid &= 0x7fff;
+            cid |= 0x8000;
         }
-    } while (v == 0);
+    } while (cid == 0);
     (void) ch->cid_rand;
-    return v;
+    return cid;
 }
 
 void

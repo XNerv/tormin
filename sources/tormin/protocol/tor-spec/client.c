@@ -24,13 +24,13 @@
 tm_client *
 tm_client_new (tm_bootstrap * boot)
 {
-    tm_client * c = tm_calloc(sizeof *c);
-    if (!c)
+    tm_client * cli = tm_calloc(sizeof *cli);
+    if (!cli)
         return NULL;
-    c->boot     = boot;
-    c->next_sid = 1;
-    c->tlsctx   = tm_tls_client_ctx();
-    return c;
+    cli->boot     = boot;
+    cli->next_sid = 1;
+    cli->tlsctx   = tm_tls_client_ctx();
+    return cli;
 }
 
 void
@@ -60,9 +60,9 @@ static void flow_sendme_v1 (tm_client * cli);
 static tm_stream *
 find_stream (tm_client * cli, uint16_t sid)
 {
-    for (tm_stream * s = cli->streams; s; s = s->next)
-        if (s->sid == sid)
-            return s;
+    for (tm_stream * stream = cli->streams; stream; stream = stream->next)
+        if (stream->sid == sid)
+            return stream;
     return NULL;
 }
 
@@ -71,17 +71,17 @@ handle_relay_cell (tm_client * cli, const uint8_t * plain, int from_hop)
 {
     uint8_t         cmd;
     uint16_t        sid;
-    const uint8_t * d;
+    const uint8_t * data;
     size_t          dl;
     int             rec;
-    if (tm_relay_decode(plain, TM_RELAY_BODY_LEN, &cmd, &sid, &d, &dl, &rec))
+    if (tm_relay_decode(plain, TM_RELAY_BODY_LEN, &cmd, &sid, &data, &dl, &rec))
         return -1;
     switch (cmd)
     {
         case TM_RELAY_DATA:
         {
-            tm_stream * s = find_stream(cli, sid);
-            if (!s)
+            tm_stream * stream = find_stream(cli, sid);
+            if (!stream)
             {
                 /* docs/torspec/spec/tor-spec/opening-streams.md: DATA for an
                  * unknown stream is a protocol error -> the circuit must be
@@ -94,9 +94,9 @@ handle_relay_cell (tm_client * cli, const uint8_t * plain, int from_hop)
             }
             /* DATA before CONNECTED is queued:
                docs/torspec/spec/tor-spec/opening-streams.md#transmitting */
-            if (dl && s->state < 2)
-                tm_buf_put(&s->rx, d, dl); /* DATA before CONNECTED is queued */
-            if (s->state < 2)
+            if (dl && stream->state < 2)
+                tm_buf_put(&stream->rx, data, dl);
+            if (stream->state < 2)
             {
                 cli->in_data++;
                 if (cli->in_data % TM_SENDME_INCR == 0)
@@ -117,23 +117,23 @@ handle_relay_cell (tm_client * cli, const uint8_t * plain, int from_hop)
         }
         case TM_RELAY_CONNECTED:
         {
-            tm_stream * s = find_stream(cli, sid);
-            if (s)
-                s->state = 1;
+            tm_stream * stream = find_stream(cli, sid);
+            if (stream)
+                stream->state = 1;
             return 1;
         }
         case TM_RELAY_END:
         {
-            tm_stream * s = find_stream(cli, sid);
+            tm_stream * stream = find_stream(cli, sid);
             /* docs/torspec/spec/tor-spec/closing-streams.md: body = 1 reason
              * byte
              * (+extras for some reasons); empty END == REASON_MISC;
              * unknown values MUST be accepted */
-            int reason = dl >= 1 ? (int) d[0] : TM_END_REASON_MISC;
-            if (s)
+            int reason = dl >= 1 ? (int) data[0] : TM_END_REASON_MISC;
+            if (stream)
             {
-                s->state      = 2;
-                s->end_reason = reason;
+                stream->state      = 2;
+                stream->end_reason = reason;
             }
             tm_log(TM_LOG_D, "END sid=%u reason=%d", (unsigned) sid, reason);
             return 1;
@@ -149,7 +149,7 @@ handle_relay_cell (tm_client * cli, const uint8_t * plain, int from_hop)
         case TM_RELAY_EXTENDED2:
             if (!cli->ext2_done && dl <= sizeof cli->ext2)
             {
-                memcpy(cli->ext2, d, dl);
+                memcpy(cli->ext2, data, dl);
                 cli->ext2_len  = dl;
                 cli->ext2_done = 1;
             }
@@ -163,32 +163,32 @@ handle_relay_cell (tm_client * cli, const uint8_t * plain, int from_hop)
                Type(1)|Len(1)|Value|TTL(4), back to back */
             if (!cli->res_done)
             {
-                size_t o      = 0;
+                size_t pos    = 0;
                 cli->res_type = -2; /* -2 = no answer seen */
-                while (o + 2 <= dl && cli->res_type == -2)
+                while (pos + 2 <= dl && cli->res_type == -2)
                 {
-                    uint8_t t = d[o];
-                    size_t  l = d[o + 1];
-                    if (o + 2 + l + 4 > dl)
+                    uint8_t type = data[pos];
+                    size_t  len  = data[pos + 1];
+                    if (pos + 2 + len + 4 > dl)
                         break;
-                    if (t == TM_RES_TYPE_IPV4 && l == 4)
+                    if (type == TM_RES_TYPE_IPV4 && len == 4)
                     {
-                        memcpy(cli->res_ip, d + o + 2, 4);
+                        memcpy(cli->res_ip, data + pos + 2, 4);
                         cli->res_type = 4;
                     }
-                    else if (t == TM_RES_TYPE_HOSTNAME && l &&
-                             l < sizeof cli->res_name)
+                    else if (type == TM_RES_TYPE_HOSTNAME && len &&
+                             len < sizeof cli->res_name)
                     {
-                        memcpy(cli->res_name, d + o + 2, l);
-                        cli->res_name_len = l;
+                        memcpy(cli->res_name, data + pos + 2, len);
+                        cli->res_name_len = len;
                         cli->res_type     = 0;
                     }
-                    else if (t == TM_RES_TYPE_ERROR ||
-                             t == TM_RES_TYPE_ERROR_INV)
+                    else if (type == TM_RES_TYPE_ERROR ||
+                             type == TM_RES_TYPE_ERROR_INV)
                     {
                         cli->res_type = -1;
                     }
-                    o += 2 + l + 4;
+                    pos += 2 + len + 4;
                 }
                 if (cli->res_type == -2)
                     cli->res_type = -1;
@@ -205,15 +205,15 @@ handle_relay_cell (tm_client * cli, const uint8_t * plain, int from_hop)
                 return 1; /* stream-level: not used */
             if (dl >= 3)
             {
-                uint8_t ver  = d[0];
-                size_t  dlen = ((size_t) d[1] << 8) | d[2];
+                uint8_t ver  = data[0];
+                size_t  dlen = ((size_t) data[1] << 8) | data[2];
                 if (ver == TM_SENDME_VER0)
                 { /* empty/no-op */
                 }
                 else if (ver == TM_SENDME_VER1)
                 {
                     if (dlen < TM_SHA1_LEN || dl < 3 + TM_SHA1_LEN ||
-                        !tm_memeq(d + 3, cli->trig_fwd, TM_SHA1_LEN))
+                        !tm_memeq(data + 3, cli->trig_fwd, TM_SHA1_LEN))
                     {
                         tm_log(
                             TM_LOG_W,
@@ -237,7 +237,7 @@ handle_relay_cell (tm_client * cli, const uint8_t * plain, int from_hop)
         }
         default:
             tm_log(TM_LOG_D, "relay cmd=%d hop=%d len=%zu %.40s", cmd, from_hop,
-                   dl, dl ? (const char *) d : "");
+                   dl, dl ? (const char *) data : "");
             return 1;
     }
 }
@@ -252,10 +252,10 @@ pump_once (tm_client * cli, int wait_ms)
     for (int guard = 0; guard < 100000; guard++)
     {
         tm_cell cell;
-        int     r = tm_chan_next_cell(cli->chan, &cell);
-        if (r == 0)
+        int     rc = tm_chan_next_cell(cli->chan, &cell);
+        if (rc == 0)
             break;
-        if (r < 0)
+        if (rc < 0)
             return -1;
         if (cell.cmd == TM_CMD_RELAY_EARLY)
         {
@@ -274,7 +274,7 @@ pump_once (tm_client * cli, int wait_ms)
             }
             int     from = 0;
             uint8_t plain[TM_RELAY_BODY_LEN];
-            int     ok = tm_circuit_unwrap_back(cli->circ, cell.body.b,
+            int     ok = tm_circuit_unwrap_back(cli->circ, cell.body.bytes,
                                                 TM_RELAY_BODY_LEN, &from, plain);
             if (ok == 1)
                 handle_relay_cell(cli, plain, from);
@@ -282,7 +282,7 @@ pump_once (tm_client * cli, int wait_ms)
         else if (cell.cmd == TM_CMD_DESTROY)
         {
             tm_log(TM_LOG_D, "DESTROY on channel cid=%08x reason=%d",
-                   cell.circid, cell.body.len ? cell.body.b[0] : -1);
+                   cell.circid, cell.body.len ? cell.body.bytes[0] : -1);
             if (cell.circid == cli->circid)
                 cli->up = 0;
         }
@@ -347,16 +347,16 @@ flow_note_sent_data (tm_client * cli)
 static void
 flow_sendme_v1 (tm_client * cli)
 {
-    uint8_t b[3 + TM_SHA1_LEN];
-    b[0] = TM_SENDME_VER1;
-    b[1] = 0;
-    b[2] = (uint8_t) TM_SHA1_LEN;
-    memcpy(b + 3, cli->trig_bwd, TM_SHA1_LEN);
+    uint8_t body[3 + TM_SHA1_LEN];
+    body[0] = TM_SENDME_VER1;
+    body[1] = 0;
+    body[2] = (uint8_t) TM_SHA1_LEN;
+    memcpy(body + 3, cli->trig_bwd, TM_SHA1_LEN);
     tm_buf sb;
     tm_buf_init(&sb);
     tm_circuit_wrap(cli->circ, tm_circuit_nops(cli->circ), TM_RELAY_SENDME, 0,
-                    b, sizeof b, &sb);
-    tm_chan_send_cell(cli->chan, cli->circid, TM_CMD_RELAY, sb.b, sb.len);
+                    body, sizeof body, &sb);
+    tm_chan_send_cell(cli->chan, cli->circid, TM_CMD_RELAY, sb.bytes, sb.len);
     tm_buf_free(&sb);
 }
 
@@ -366,20 +366,21 @@ send_relay (tm_client * cli, int cmd, int dest_hop, uint16_t sid,
 {
     if (!cli->up)
         return -1;
-    tm_buf b;
-    tm_buf_init(&b);
-    if (tm_circuit_wrap(cli->circ, dest_hop, (uint8_t) cmd, sid, data, dl, &b))
+    tm_buf buf;
+    tm_buf_init(&buf);
+    if (tm_circuit_wrap(cli->circ, dest_hop, (uint8_t) cmd, sid, data, dl,
+                        &buf))
     {
-        tm_buf_free(&b);
+        tm_buf_free(&buf);
         return -1;
     }
     if (tm_trace & TM_TRACE_CELLS)
         tm_log(TM_LOG_D, "cell out: cmd=%d dest=%d cid=%08x dl=%zu", cmd,
                dest_hop, cli->circid, dl);
     int rc = tm_chan_send_cell(cli->chan, cli->circid,
-                               early ? TM_CMD_RELAY_EARLY : TM_CMD_RELAY, b.b,
-                               b.len);
-    tm_buf_free(&b);
+                               early ? TM_CMD_RELAY_EARLY : TM_CMD_RELAY,
+                               buf.bytes, buf.len);
+    tm_buf_free(&buf);
     cli->sent_cells++;
     if (!rc && cmd == TM_RELAY_DATA)
         flow_note_sent_data(cli); /* windows: DATA only */
@@ -395,8 +396,8 @@ tm_client_destroy_circuit (tm_client * cli)
     {
         /* DESTROY reason 0 = NONE:
            docs/torspec/spec/tor-spec/tearing-down-circuits.md */
-        uint8_t b[1] = {0}; /* DESTROY reason 0 = NONE */
-        tm_chan_send_cell(cli->chan, cli->circid, TM_CMD_DESTROY, b, 1);
+        uint8_t reason[1] = {0}; /* DESTROY reason 0 = NONE */
+        tm_chan_send_cell(cli->chan, cli->circid, TM_CMD_DESTROY, reason, 1);
     }
     if (cli->circ)
     {
@@ -426,28 +427,29 @@ tm_stream_open (tm_client * cli, const char * host, uint16_t port,
 {
     if (!cli->up)
         return NULL;
-    tm_stream * s = tm_calloc(sizeof *s);
-    if (!s)
+    tm_stream * stream = tm_calloc(sizeof *stream);
+    if (!stream)
         return NULL;
-    s->cl = cli;
-    tm_buf_init(&s->rx);
-    s->sid       = next_stream_id(cli);
-    s->next      = cli->streams;
-    cli->streams = s;
+    stream->cl = cli;
+    tm_buf_init(&stream->rx);
+    stream->sid  = next_stream_id(cli);
+    stream->next = cli->streams;
+    cli->streams = stream;
 
-    tm_buf b;
-    tm_buf_init(&b); /* BEGIN body: "ADDR:PORT", NUL-terminated
-                      * docs/torspec/spec/tor-spec/opening-streams.md#opening */
+    tm_buf buf;
+    /* BEGIN body: "ADDR:PORT", NUL-terminated
+     * docs/torspec/spec/tor-spec/opening-streams.md#opening */
+    tm_buf_init(&buf);
     char ap[300];
     int  al = snprintf(ap, sizeof ap, "%s:%u", host, (unsigned) port);
     if (al < 0 || al >= (int) sizeof ap)
     {
-        tm_buf_free(&b);
-        tm_stream_close(s);
+        tm_buf_free(&buf);
+        tm_stream_close(stream);
         return NULL;
     }
-    tm_buf_put(&b, ap, (size_t) al);
-    tm_buf_putc(&b, 0); /* FLAGS absent (== 0) -> omitted */
+    tm_buf_put(&buf, ap, (size_t) al);
+    tm_buf_putc(&buf, 0); /* FLAGS absent (== 0) -> omitted */
     /* Client-side guess from the exit's port SUMMARY only: the spec says
      * clients "can only guess whether a relay accepts their request, try
      * the BEGIN, and might get end-reason-exit-policy" (item:p:approximate
@@ -459,36 +461,37 @@ tm_stream_open (tm_client * cli, const char * host, uint16_t port,
         if (ex >= 0 && ex < 3 &&
             !tm_policy_allows_public_port(&cli->md[ex].pol, port))
         {
-            s->end_reason = TM_END_REASON_EXITPOLICY;
+            stream->end_reason = TM_END_REASON_EXITPOLICY;
             tm_log(TM_LOG_D, "exit %s summary does not list port %u",
                    cli->hops[ex] ? cli->hops[ex]->nick : "?", (unsigned) port);
-            tm_buf_free(&b);
-            tm_stream_close(s);
+            tm_buf_free(&buf);
+            tm_stream_close(stream);
             return NULL;
         }
     }
-    if (send_relay(cli, TM_RELAY_BEGIN, nops, s->sid, b.b, b.len, 0))
+    if (send_relay(cli, TM_RELAY_BEGIN, nops, stream->sid, buf.bytes, buf.len,
+                   0))
     {
-        tm_buf_free(&b);
-        tm_stream_close(s);
+        tm_buf_free(&buf);
+        tm_stream_close(stream);
         return NULL;
     }
-    tm_buf_free(&b);
+    tm_buf_free(&buf);
 
     int64_t t0 = tm_mono_ms();
-    while (s->state == 0 && tm_mono_ms() - t0 < timeout_ms)
+    while (stream->state == 0 && tm_mono_ms() - t0 < timeout_ms)
     {
         if (pump_once(cli, POLL_STEP_MS) < 0)
             break;
     }
-    if (s->state != 1)
+    if (stream->state != 1)
     { /* no CONNECTED (END/timeout/down) */
-        tm_log(TM_LOG_D, "stream_open failed: state=%d sid=%u", s->state,
-               (unsigned) s->sid);
-        tm_stream_close(s);
+        tm_log(TM_LOG_D, "stream_open failed: state=%d sid=%u", stream->state,
+               (unsigned) stream->sid);
+        tm_stream_close(stream);
         return NULL;
     }
-    return s;
+    return stream;
 }
 
 int
@@ -503,7 +506,7 @@ tm_stream_read (tm_stream * stream, void * buf, size_t cap, size_t * n,
         {
             size_t avail = stream->rx.len - stream->rx.off;
             size_t take  = avail < cap ? avail : cap;
-            memcpy(buf, stream->rx.b + stream->rx.off, take);
+            memcpy(buf, stream->rx.bytes + stream->rx.off, take);
             tm_buf_consume(&stream->rx, take);
             *n = take;
             return 0;
@@ -571,16 +574,16 @@ tm_stream_close (tm_stream * stream)
 {
     if (!stream)
         return;
-    tm_client * c = stream->cl;
-    if (c->up && stream->state < 2)
+    tm_client * cli = stream->cl;
+    if (cli->up && stream->state < 2)
     {
         /* docs/torspec/spec/tor-spec/closing-streams.md: originators SHOULD
          * send REASON_MISC */
         uint8_t reason = TM_END_REASON_MISC;
-        send_relay(c, TM_RELAY_END, tm_circuit_nops(c->circ), stream->sid,
+        send_relay(cli, TM_RELAY_END, tm_circuit_nops(cli->circ), stream->sid,
                    &reason, 1, 0);
     }
-    tm_stream ** pp = &c->streams;
+    tm_stream ** pp = &cli->streams;
     while (*pp)
     {
         if (*pp == stream)
@@ -603,20 +606,20 @@ resolve_want (tm_client * cli, const char * name, int wants_type,
 {
     if (!cli->up)
         return -1;
-    tm_buf b;
-    tm_buf_init(&b);
-    tm_buf_put(&b, name, strlen(name));
+    tm_buf buf;
+    tm_buf_init(&buf);
+    tm_buf_put(&buf, name, strlen(name));
     /* hostname NUL: docs/torspec/spec/tor-spec/remote-hostname-lookup.md */
-    tm_buf_putc(&b, 0); /* remote-hostname-lookup: hostname NUL; FLAGS absent */
+    tm_buf_putc(&buf, 0); /* remote-hostname-lookup: NUL; FLAGS absent */
     int      dest = tm_circuit_nops(cli->circ);
     uint16_t rsid = next_stream_id(cli);
     cli->res_sid  = rsid;
-    if (send_relay(cli, TM_RELAY_RESOLVE, dest, rsid, b.b, b.len, 0))
+    if (send_relay(cli, TM_RELAY_RESOLVE, dest, rsid, buf.bytes, buf.len, 0))
     {
-        tm_buf_free(&b);
+        tm_buf_free(&buf);
         return -1;
     }
-    tm_buf_free(&b);
+    tm_buf_free(&buf);
     cli->res_done     = 0;
     cli->res_type     = 0;
     cli->res_name_len = 0;

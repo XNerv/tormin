@@ -17,89 +17,89 @@ tm_rand (void * buf, size_t n)
 {
     /* tor-spec/preliminaries.md#random-values: fail-stop contract — the
      * backend aborts on CSPRNG failure; a missing backend aborts likewise. */
-    const tormin_crypto * c = CR();
-    if (!c)
+    const tormin_crypto * crypto = CR();
+    if (!crypto)
         abort();
-    c->rand(buf, n);
+    crypto->rand(buf, n);
 }
 
 int
 tm_sha1 (const void * msg, size_t n, uint8_t out[TM_SHA1_LEN])
 {
-    const tormin_crypto * c = CR();
-    return c ? c->sha1(msg, n, out) : -1;
+    const tormin_crypto * crypto = CR();
+    return crypto ? crypto->sha1(msg, n, out) : -1;
 }
 int
 tm_sha256 (const void * msg, size_t n, uint8_t out[TM_SHA256_LEN])
 {
-    const tormin_crypto * c = CR();
-    return c ? c->sha256(msg, n, out) : -1;
+    const tormin_crypto * crypto = CR();
+    return crypto ? crypto->sha256(msg, n, out) : -1;
 }
 int
 tm_sha3_256 (const void * msg, size_t n, uint8_t out[TM_SHA256_LEN])
 {
-    const tormin_crypto * c = CR();
-    return c ? c->sha3_256(msg, n, out) : -1;
+    const tormin_crypto * crypto = CR();
+    return crypto ? crypto->sha3_256(msg, n, out) : -1;
 }
 
 int
 tm_shake256 (const void * msg, size_t n, uint8_t * out, size_t outlen)
 {
-    const tormin_crypto * c = CR();
-    return c ? c->shake256(msg, n, out, outlen) : -1;
+    const tormin_crypto * crypto = CR();
+    return crypto ? crypto->shake256(msg, n, out, outlen) : -1;
 }
 
 tm_md *
 tm_md_new_sha1 (void)
 {
-    const tormin_crypto * c = CR();
-    return c ? (tm_md *) c->md_new(0) : NULL;
+    const tormin_crypto * crypto = CR();
+    return crypto ? (tm_md *) crypto->md_new(0) : NULL;
 }
 tm_md *
 tm_md_new_sha3_256 (void)
 {
-    const tormin_crypto * c = CR();
-    return c ? (tm_md *) c->md_new(1) : NULL;
+    const tormin_crypto * crypto = CR();
+    return crypto ? (tm_md *) crypto->md_new(1) : NULL;
 }
 int
 tm_md_update (tm_md * md, const void * msg, size_t n)
 {
-    const tormin_crypto * c = CR();
-    return c ? c->md_update(md, msg, n) : -1;
+    const tormin_crypto * crypto = CR();
+    return crypto ? crypto->md_update(md, msg, n) : -1;
 }
 int
 tm_md_final (tm_md * md, uint8_t * out, size_t cap)
 {
-    const tormin_crypto * c = CR();
-    return c ? c->md_final(md, out, cap) : -1;
+    const tormin_crypto * crypto = CR();
+    return crypto ? crypto->md_final(md, out, cap) : -1;
 }
 
 int
 tm_md_digest_now (tm_md * md, uint8_t * out, size_t cap)
 {
-    const tormin_crypto * c = CR();
-    return c ? c->md_now(md, out, cap) : -1;
+    const tormin_crypto * crypto = CR();
+    return crypto ? crypto->md_now(md, out, cap) : -1;
 }
 tm_md *
 tm_md_clone (const tm_md * md)
 {
-    const tormin_crypto * c = CR();
-    return c ? (tm_md *) c->md_clone(md) : NULL;
+    const tormin_crypto * crypto = CR();
+    return crypto ? (tm_md *) crypto->md_clone(md) : NULL;
 }
 void
 tm_md_free (tm_md * md)
 {
-    const tormin_crypto * c = CR();
-    if (c)
-        c->md_free(md);
+    const tormin_crypto * crypto = CR();
+    if (crypto)
+        crypto->md_free(md);
 }
 
 int
 tm_hmac_sha256 (const uint8_t * key, size_t klen, const void * msg, size_t n,
                 uint8_t out[32])
 {
-    const tormin_crypto * c = CR();
-    return c ? c->hmac_sha256(key, klen, msg, n, out) : -1;
+    const tormin_crypto * crypto = CR();
+    return crypto ? crypto->hmac_sha256(key, klen, msg, n, out) : -1;
 }
 
 int
@@ -107,9 +107,10 @@ tm_kdf_rfc5869 (const uint8_t * key_seed, size_t klen, const uint8_t * info,
                 size_t ilen, uint8_t * out, size_t outlen)
 {
     /* HKDF-Expand-SHA256: tor-spec KDF (setting-circuit-keys.md#kdf-rfc5869) */
-    const tormin_crypto * c = CR();
-    return c ? c->hkdf_sha256_expand(key_seed, klen, info, ilen, out, outlen)
-             : -1;
+    const tormin_crypto * crypto = CR();
+    return crypto ? crypto->hkdf_sha256_expand(key_seed, klen, info, ilen, out,
+                                               outlen)
+                  : -1;
 }
 
 int
@@ -136,96 +137,98 @@ tm_aes_ctr_oneshot (const uint8_t key[32], uint8_t * out, const uint8_t * in,
                     size_t n)
 {
     static const uint8_t  zero_iv[16] = {0};
-    const tormin_crypto * c           = CR();
-    return c ? c->aes256_ctr_iv(key, zero_iv, out, in, n) : -1;
+    const tormin_crypto * crypto      = CR();
+    return crypto ? crypto->aes256_ctr_iv(key, zero_iv, out, in, n) : -1;
 }
 tm_aes *
 tm_aes_ctr_new (const uint8_t key[16])
 {
     /* zero IV; the state keeps counting across calls (rolling keystream) */
-    const tormin_crypto * c = CR();
-    return c ? (tm_aes *) c->aes_new(key, 16) : NULL;
+    const tormin_crypto * crypto = CR();
+    return crypto ? (tm_aes *) crypto->aes_new(key, 16) : NULL;
 }
 tm_aes *
 tm_aes256_ctr_new (const uint8_t key[32])
 {
-    const tormin_crypto * c = CR();
-    return c ? (tm_aes *) c->aes_new(key, 32) : NULL;
+    const tormin_crypto * crypto = CR();
+    return crypto ? (tm_aes *) crypto->aes_new(key, 32) : NULL;
 }
 int
 tm_aes256_ctr_iv (const uint8_t key[32], const uint8_t iv[16], uint8_t * out,
                   const uint8_t * in, size_t n)
 {
     /* STREAM(iv, k) XOR of [HS-DESC-ENCRYPTION-KEYS], hsdesc-encrypt.md:560 */
-    const tormin_crypto * c = CR();
-    return c ? c->aes256_ctr_iv(key, iv, out, in, n) : -1;
+    const tormin_crypto * crypto = CR();
+    return crypto ? crypto->aes256_ctr_iv(key, iv, out, in, n) : -1;
 }
 int
 tm_aes_ctr_crypt (tm_aes * aes, const uint8_t * in, size_t n, uint8_t * out)
 {
-    const tormin_crypto * c = CR();
-    return c ? c->aes_crypt(aes, in, n, out) : -1;
+    const tormin_crypto * crypto = CR();
+    return crypto ? crypto->aes_crypt(aes, in, n, out) : -1;
 }
 void
 tm_aes_ctr_free (tm_aes * aes)
 {
-    const tormin_crypto * c = CR();
-    if (c)
-        c->aes_free(aes);
+    const tormin_crypto * crypto = CR();
+    if (crypto)
+        crypto->aes_free(aes);
 }
 
 int
 tm_x25519_keygen (uint8_t priv[32], uint8_t pub[32])
 {
-    const tormin_crypto * c = CR();
-    return c ? c->x25519_keygen(priv, pub) : -1;
+    const tormin_crypto * crypto = CR();
+    return crypto ? crypto->x25519_keygen(priv, pub) : -1;
 }
 
 int
 tm_x25519_scalarmult (uint8_t out[32], const uint8_t priv[32],
                       const uint8_t pub[32])
 {
-    const tormin_crypto * c = CR();
-    return c ? c->x25519(out, priv, pub) : -1;
+    const tormin_crypto * crypto = CR();
+    return crypto ? crypto->x25519(out, priv, pub) : -1;
 }
 
 int
 tm_ed25519_keygen (uint8_t seed[32], uint8_t pub[32])
 {
-    const tormin_crypto * c = CR();
-    return c ? c->ed25519_keygen(seed, pub) : -1;
+    const tormin_crypto * crypto = CR();
+    return crypto ? crypto->ed25519_keygen(seed, pub) : -1;
 }
 
 int
 tm_ed25519_sign (const uint8_t seed[32], const uint8_t pub[32],
                  const void * msg, size_t n, uint8_t sig[64])
 {
-    const tormin_crypto * c = CR();
-    return c ? c->ed25519_sign(seed, pub, msg, n, sig) : -1;
+    const tormin_crypto * crypto = CR();
+    return crypto ? crypto->ed25519_sign(seed, pub, msg, n, sig) : -1;
 }
 
 int
 tm_ed25519_verify (const uint8_t pub[32], const void * msg, size_t n,
                    const uint8_t sig[64])
 {
-    const tormin_crypto * c = CR();
-    return c ? c->ed25519_verify(pub, msg, n, sig) : -1;
+    const tormin_crypto * crypto = CR();
+    return crypto ? crypto->ed25519_verify(pub, msg, n, sig) : -1;
 }
 
 int
 tm_rsa_p1_sha1_verify (const uint8_t * pub_der, size_t dlen, const void * msg,
                        size_t n, const uint8_t * sig, size_t slen)
 {
-    const tormin_crypto * c = CR();
-    return c ? c->rsa_verify(0, pub_der, dlen, msg, n, sig, slen) : -1;
+    const tormin_crypto * crypto = CR();
+    return crypto ? crypto->rsa_verify(0, pub_der, dlen, msg, n, sig, slen)
+                  : -1;
 }
 
 int
 tm_rsa_p1_sha256_verify (const uint8_t * pub_der, size_t dlen, const void * msg,
                          size_t n, const uint8_t * sig, size_t slen)
 {
-    const tormin_crypto * c = CR();
-    return c ? c->rsa_verify(1, pub_der, dlen, msg, n, sig, slen) : -1;
+    const tormin_crypto * crypto = CR();
+    return crypto ? crypto->rsa_verify(1, pub_der, dlen, msg, n, sig, slen)
+                  : -1;
 }
 
 int

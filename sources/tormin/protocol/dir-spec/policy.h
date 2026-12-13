@@ -24,7 +24,7 @@ typedef struct
 
 typedef struct
 {
-    tm_pol_rule * r;
+    tm_pol_rule * rules;
     int           n, cap;
     int           saw_any; /* at least one p-line parsed */
     int mode; /* 0 = accept-list default-closed, 1 = reject-list default-open */

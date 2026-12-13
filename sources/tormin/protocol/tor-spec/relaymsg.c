@@ -30,13 +30,13 @@ tm_relay_encode (tm_buf * out, uint8_t cmd, uint16_t streamid,
     {
         /* four zero bytes then random fill:
            docs/torspec/spec/tor-spec/relay-cells.md#relay-cell-padding */
-        size_t z = pad < 4 ? pad : 4;
-        tm_buf_put(out, "\0\0\0\0", z);
-        if (pad > z)
+        size_t chunk = pad < 4 ? pad : 4;
+        tm_buf_put(out, "\0\0\0\0", chunk);
+        if (pad > chunk)
         {
-            uint8_t r[TM_RELAY_BODY_LEN];
-            tm_rand(r, pad - z);
-            tm_buf_put(out, r, pad - z);
+            uint8_t fill[TM_RELAY_BODY_LEN];
+            tm_rand(fill, pad - chunk);
+            tm_buf_put(out, fill, pad - chunk);
         }
     }
     return 0;
@@ -55,11 +55,11 @@ tm_relay_decode (const uint8_t * body, size_t len, uint8_t * cmd,
     *recognized = (body[TOR_RELAY_REC_OFF] | body[TOR_RELAY_REC_OFF + 1]) != 0;
     *streamid   = (uint16_t) ((body[TOR_RELAY_SID_OFF] << 8) |
                             body[TOR_RELAY_SID_OFF + 1]);
-    size_t l =
+    size_t dlen =
         (size_t) ((body[TOR_RELAY_LEN_OFF] << 8) | body[TOR_RELAY_LEN_OFF + 1]);
-    if (l > len - TM_RELAY_HEADER_LEN)
-        l = len - TM_RELAY_HEADER_LEN;
+    if (dlen > len - TM_RELAY_HEADER_LEN)
+        dlen = len - TM_RELAY_HEADER_LEN;
     *data = body + TM_RELAY_HEADER_LEN;
-    *dl   = l;
+    *dl   = dlen;
     return 0;
 }

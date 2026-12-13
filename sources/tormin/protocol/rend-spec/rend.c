@@ -74,14 +74,15 @@ b32_val (char c)
 static unsigned
 b5_at (const uint8_t * buf, size_t i)
 {
-    size_t   bit = i * 5;
-    unsigned v   = 0;
+    size_t   bit   = i * 5;
+    unsigned value = 0;
     for (size_t k = 0; k < 5; k++)
     {
         size_t pos = bit + k;
-        v = (v << 1) | (unsigned) ((buf[pos / 8] >> (7 - (pos % 8))) & 1u);
+        value =
+            (value << 1) | (unsigned) ((buf[pos / 8] >> (7 - (pos % 8))) & 1u);
     }
-    return v;
+    return value;
 }
 
 static void
@@ -107,17 +108,18 @@ hs_checksum (const uint8_t pubkey32[32], uint8_t out2[2])
     memcpy(buf, pubkey32, 32);
     buf[32] = (uint8_t) TM_HS_VERSION;
     {
-        tm_md * h = tm_md_new_sha3_256();
-        if (!h)
+        tm_md * ctx = tm_md_new_sha3_256();
+        if (!ctx)
             return TM_HS_ERR;
-        if (tm_md_update(h, TM_HS_CHECKSUM_PREFIX,
+        if (tm_md_update(ctx, TM_HS_CHECKSUM_PREFIX,
                          sizeof TM_HS_CHECKSUM_PREFIX - 1) ||
-            tm_md_update(h, buf, sizeof buf) || tm_md_final(h, dig, sizeof dig))
+            tm_md_update(ctx, buf, sizeof buf) ||
+            tm_md_final(ctx, dig, sizeof dig))
         {
-            tm_md_free(h);
+            tm_md_free(ctx);
             return TM_HS_ERR;
         }
-        tm_md_free(h);
+        tm_md_free(ctx);
     }
     out2[0] = dig[0];
     out2[1] = dig[1];
@@ -175,10 +177,10 @@ tm_hs32_decode (const char * onion56, uint8_t pubkey32[32])
     memset(raw, 0, sizeof raw);
     for (size_t i = 0; i < TM_HS_B32_LEN; i++)
     {
-        int v = b32_val(onion56[i]);
-        if (v < 0)
+        int value = b32_val(onion56[i]);
+        if (value < 0)
             return TM_HS_ERR;
-        b5_put(raw, i, (unsigned) v);
+        b5_put(raw, i, (unsigned) value);
     }
     return hs_payload_verify(raw, pubkey32);
 }
@@ -217,13 +219,13 @@ tm_hs_credential (const uint8_t pubkey32[32], uint8_t out32[32])
 {
     /* wire form cited in rend.h;
      * (docs/torspec/spec/rend-spec/deriving-keys.md:28-35) */
-    tm_buf b;
+    tm_buf scratch;
     int    rc;
-    tm_buf_init(&b);
-    tm_buf_put(&b, TM_HS_CRED_STRING, sizeof TM_HS_CRED_STRING - 1);
-    tm_buf_put(&b, pubkey32, 32);
-    rc = sha3_blob(b.b, b.len, out32);
-    tm_buf_free(&b);
+    tm_buf_init(&scratch);
+    tm_buf_put(&scratch, TM_HS_CRED_STRING, sizeof TM_HS_CRED_STRING - 1);
+    tm_buf_put(&scratch, pubkey32, 32);
+    rc = sha3_blob(scratch.bytes, scratch.len, out32);
+    tm_buf_free(&scratch);
     return rc;
 }
 
@@ -234,8 +236,8 @@ tm_hs_blind_len (const uint8_t pubkey[32], uint64_t period,
 {
     int     rc = TM_HS_ERR, blind_ok = 0;
     uint8_t dig[32], pn[8], pl[8];
-    tm_buf  b;
-    tm_buf_init(&b);
+    tm_buf  scratch;
+    tm_buf_init(&scratch);
     if (!pubkey || !blinded_pub)
         return TM_HS_ERR;
     if (!tm_if || !tm_if->crypto)
@@ -245,16 +247,16 @@ tm_hs_blind_len (const uint8_t pubkey[32], uint64_t period,
      * onion services, so it contributes zero bytes here (:63-66). */
     b64_be(pn, period);
     b64_be(pl, period_minutes ? period_minutes : TM_HS_PERIOD_MINUTES);
-    tm_buf_put(&b, TM_HS_BLIND_STRING, sizeof TM_HS_BLIND_STRING - 1);
-    tm_buf_putc(&b, 0); /* INT_1(0) */
-    tm_buf_put(&b, pubkey, 32);
-    tm_buf_put(&b, BLIND_B_STR, sizeof BLIND_B_STR - 1);
-    tm_buf_put(&b, TM_HS_BLIND_NONCE, sizeof TM_HS_BLIND_NONCE - 1);
-    tm_buf_put(&b, pn, 8);
-    tm_buf_put(&b, pl, 8);
+    tm_buf_put(&scratch, TM_HS_BLIND_STRING, sizeof TM_HS_BLIND_STRING - 1);
+    tm_buf_putc(&scratch, 0); /* INT_1(0) */
+    tm_buf_put(&scratch, pubkey, 32);
+    tm_buf_put(&scratch, BLIND_B_STR, sizeof BLIND_B_STR - 1);
+    tm_buf_put(&scratch, TM_HS_BLIND_NONCE, sizeof TM_HS_BLIND_NONCE - 1);
+    tm_buf_put(&scratch, pn, 8);
+    tm_buf_put(&scratch, pl, 8);
     do
     {
-        if (sha3_blob(b.b, b.len, dig))
+        if (sha3_blob(scratch.bytes, scratch.len, dig))
             break;
         /* the ed25519 clamp, verbatim from keyblinding-scheme.md:68-72 */
         dig[0]  = (uint8_t) (dig[0] & 248);
@@ -270,20 +272,20 @@ tm_hs_blind_len (const uint8_t pubkey[32], uint64_t period,
              * blinded-public-key)
              * (docs/torspec/spec/rend-spec/deriving-keys.md:22-26) */
             uint8_t cred[32];
-            b.len = 0;
-            b.off = 0;
+            scratch.len = 0;
+            scratch.off = 0;
             if (tm_hs_credential(pubkey, cred))
                 break;
-            tm_buf_put(&b, TM_HS_SUBCRED_STRING,
+            tm_buf_put(&scratch, TM_HS_SUBCRED_STRING,
                        sizeof TM_HS_SUBCRED_STRING - 1);
-            tm_buf_put(&b, cred, 32);
-            tm_buf_put(&b, blinded_pub, 32);
-            if (sha3_blob(b.b, b.len, subcred_out))
+            tm_buf_put(&scratch, cred, 32);
+            tm_buf_put(&scratch, blinded_pub, 32);
+            if (sha3_blob(scratch.bytes, scratch.len, subcred_out))
                 break;
         }
         rc = TM_HS_OK;
     } while (0);
-    tm_buf_free(&b);
+    tm_buf_free(&scratch);
     /* a failure inside the blinding step itself reports NOBLIND: the caller
      * must degrade rather than ship a document indexed by a wrong key */
     if (rc == TM_HS_ERR && !blind_ok)
@@ -334,8 +336,10 @@ typedef struct
 static int
 node_cmp (const void * a, const void * b)
 {
-    const hs_node *x = a, *y = b;
-    return memcmp(x->idx, y->idx, 32);
+    const hs_node * left  = a;
+    const hs_node * right = b;
+
+    return memcmp(left->idx, right->idx, 32);
 }
 
 int
@@ -415,13 +419,13 @@ tm_hs_hsdirs_fetch_anon_ed (const tm_consensus * cons, uint64_t period,
 static int
 hs_hsdir_eligible (const tm_consensus * cons, size_t i)
 {
-    if (!tm_cons_flag((tm_consensus *) cons, &cons->r[i], "HSDir"))
+    if (!tm_cons_flag((tm_consensus *) cons, &cons->relays[i], "HSDir"))
         return 0;
     /* [HSDIR]: descriptors live on servers with the HSDir flag AND the
      * HSDir=2 subprotocol (docs/torspec/spec/rend-spec/hsdesc.md:5-8);
      * a consensus whose pr lines say nothing (hsdir_proto 0) is taken
      * at the flag's word. */
-    if (cons->r[i].hsdir_proto && cons->r[i].hsdir_proto < 2)
+    if (cons->relays[i].hsdir_proto && cons->relays[i].hsdir_proto < 2)
         return 0;
     return 1;
 }
@@ -434,7 +438,7 @@ hs_node_known (const tm_consensus * cons, const uint8_t (*eds)[32], size_t i)
 {
     uint8_t acc = 0;
     if (!eds)
-        return cons->r[i].has_ed;
+        return cons->relays[i].has_ed;
     for (int k = 0; k < 32; k++)
         acc |= eds[i][k];
     return acc != 0;
@@ -467,7 +471,7 @@ hs_disaster_value (tm_buf * scratch, const uint8_t pl[8], const uint8_t pn[8],
                sizeof TM_HS_SRDISASTER_STRING - 1);
     tm_buf_put(scratch, pl, 8);
     tm_buf_put(scratch, pn, 8);
-    return sha3_blob(scratch->b, scratch->len, out32);
+    return sha3_blob(scratch->bytes, scratch->len, out32);
 }
 
 /* hs_relay_index(node) = SHA3_256("node-idx" | node_identity |
@@ -486,7 +490,7 @@ hs_node_index (tm_buf * scratch, const uint8_t node_id[32],
     tm_buf_put(scratch, srv, 32);
     tm_buf_put(scratch, pn, 8);
     tm_buf_put(scratch, pl, 8);
-    return sha3_blob(scratch->b, scratch->len, out32);
+    return sha3_blob(scratch->bytes, scratch->len, out32);
 }
 
 /* hs_service_index(replicanum) = SHA3_256("store-at-idx" |
@@ -505,7 +509,7 @@ hs_service_index (tm_buf * scratch, const uint8_t blinded[32],
     tm_buf_put(scratch, rn, 8);
     tm_buf_put(scratch, pl, 8);
     tm_buf_put(scratch, pn, 8);
-    return sha3_blob(scratch->b, scratch->len, out32);
+    return sha3_blob(scratch->bytes, scratch->len, out32);
 }
 
 /* the ring's indexed pool: hs_relay_index of every eligible relay whose
@@ -528,8 +532,8 @@ hs_ring_index (const tm_consensus * cons, const uint8_t (*eds)[32],
             continue;
         if (!hs_node_known(cons, eds, i))
             continue; /* cannot place the relay on the ring */
-        if (hs_node_index(scratch, eds ? eds[i] : cons->r[i].ed_pub, srv, pn,
-                          pl, nodes[n].idx))
+        if (hs_node_index(scratch, eds ? eds[i] : cons->relays[i].ed_pub, srv,
+                          pn, pl, nodes[n].idx))
             return -1;
         nodes[n].relay = (int) i;
         n++;
@@ -598,7 +602,7 @@ hs_ring_sweep (const tm_consensus * cons, const hs_node * nodes, int n,
 {
     for (int i = 0; i < n && *chosen < TM_HS_HSDIRS_MAX; i++)
     {
-        if (!anon && !cons->r[nodes[i].relay].dirport)
+        if (!anon && !cons->relays[nodes[i].relay].dirport)
             continue;
         if (hs_out_has(out, *chosen, nodes[i].relay))
             continue;
@@ -645,11 +649,11 @@ hsdirs_rank (const tm_consensus * cons, uint64_t period,
      * the client-side engine supplies the table from fetched microdescriptors.
      * eds == NULL keeps the historical rule: the consensus's own has_ed. */
     uint8_t srv[32], pl[8], pn[8];
-    tm_buf  b;
-    tm_buf_init(&b);
+    tm_buf  scratch;
+    tm_buf_init(&scratch);
     if (!cons || !blinded || !out)
     {
-        tm_buf_free(&b);
+        tm_buf_free(&scratch);
         return TM_HS_ERR;
     }
     do
@@ -661,14 +665,14 @@ hsdirs_rank (const tm_consensus * cons, uint64_t period,
         {
             memcpy(srv, sr32, 32);
         }
-        else if (hs_disaster_value(&b, pl, pn, srv))
+        else if (hs_disaster_value(&scratch, pl, pn, srv))
         {
             break; /* the [client-disaster] value could not be derived */
         }
         nodes = tm_calloc((cons->n + 1) * sizeof *nodes);
         if (!nodes)
             break;
-        n = hs_ring_index(cons, eds, srv, pn, pl, &b, nodes);
+        n = hs_ring_index(cons, eds, srv, pn, pl, &scratch, nodes);
         if (n < 0)
             break; /* a relay index digest failed */
         if (!n)
@@ -678,7 +682,8 @@ hsdirs_rank (const tm_consensus * cons, uint64_t period,
             break;
         }
         qsort(nodes, (size_t) n, sizeof *nodes, node_cmp);
-        if (hs_ring_pick_replicas(&b, nodes, n, blinded, pl, pn, out, &chosen))
+        if (hs_ring_pick_replicas(&scratch, nodes, n, blinded, pl, pn, out,
+                                  &chosen))
             break; /* a service index digest failed */
         hs_ring_sweep(cons, nodes, n, anon, out, &chosen);
         if (eds)
@@ -687,7 +692,7 @@ hsdirs_rank (const tm_consensus * cons, uint64_t period,
         rc     = TM_HS_OK;
     } while (0);
     free(nodes);
-    tm_buf_free(&b);
+    tm_buf_free(&scratch);
     return rc;
 }
 
@@ -699,13 +704,13 @@ tm_hs_url (const uint8_t blinded[32], char * url, size_t cap)
     /* GET /tor/hs/<version>/<z>; the legacy ".z" suffix is explicitly not
      * supported for these URLs
      * (docs/torspec/spec/rend-spec/deriving-keys.md:429-437) */
-    char * b  = tm_b64_enc(blinded, 32);
-    int    rc = TM_HS_ERR;
-    if (!b)
+    char * b64 = tm_b64_enc(blinded, 32);
+    int    rc  = TM_HS_ERR;
+    if (!b64)
         return TM_HS_ERR;
-    if (snprintf(url, cap, TOR_DIR_HS3_PREFIX "%s", b) < (int) cap)
+    if (snprintf(url, cap, TOR_DIR_HS3_PREFIX "%s", b64) < (int) cap)
         rc = TM_HS_OK;
-    free(b);
+    free(b64);
     return rc;
 }
 
@@ -803,17 +808,17 @@ skip_object (const uint8_t * doc, size_t len, const uint8_t * raw,
              size_t rawlen, const char * label)
 {
     /* step over the closing "-----END <label>-----" line (netdoc.md:69-71) */
-    const uint8_t *q = raw + rawlen, *end = doc + len;
+    const uint8_t *cur = raw + rawlen, *end = doc + len;
     (void) label;
-    while (q < end && *q != '\n')
-        q++;
-    return q < end ? q + 1 : end;
+    while (cur < end && *cur != '\n')
+        cur++;
+    return cur < end ? cur + 1 : end;
 }
 
 int
 tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
 {
-    const uint8_t *p, *end;
+    const uint8_t *pos, *end;
     size_t         llen     = 0;
     int            saw_cert = 0, saw_rev = 0, saw_super = 0, saw_sig = 0;
     if (!doc || !out)
@@ -821,62 +826,64 @@ tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
     memset(out, 0, sizeof *out);
     out->doc     = doc;
     out->doc_len = len;
-    p            = doc;
+    pos          = doc;
     end          = doc + len;
-    while (p < end && (*p == '\r' || *p == '\n'))
-        p++;
+    while (pos < end && (*pos == '\r' || *pos == '\n'))
+        pos++;
     /* "hs-descriptor" SP version-number NL, at start exactly once; "Current
      * version is 3" (docs/torspec/spec/rend-spec/hsdesc-outer.md:8-14) */
     {
         size_t          al = 0;
-        const uint8_t * a;
+        const uint8_t * arg;
         char            tmp[24];
-        if ((size_t) (end - p) < sizeof TOR_HS_KEYWORD ||
-            memcmp(p, TOR_HS_KEYWORD, sizeof TOR_HS_KEYWORD - 1))
+        if ((size_t) (end - pos) < sizeof TOR_HS_KEYWORD ||
+            memcmp(pos, TOR_HS_KEYWORD, sizeof TOR_HS_KEYWORD - 1))
             return TM_HS_ERR;
-        a = line_arg(p, (size_t) (end - p), sizeof TOR_HS_KEYWORD - 1, &al);
-        if (!a || al >= sizeof tmp)
+        arg =
+            line_arg(pos, (size_t) (end - pos), sizeof TOR_HS_KEYWORD - 1, &al);
+        if (!arg || al >= sizeof tmp)
             return TM_HS_ERR;
-        memcpy(tmp, a, al);
+        memcpy(tmp, arg, al);
         tmp[al]      = 0;
         out->version = strtoull(tmp, NULL, 10);
         if (out->version != TM_HS_VERSION)
             return TM_HS_ERR;
     }
-    while (p < end)
+    while (pos < end)
     {
-        const char * nl = (const char *) memchr(p, '\n', (size_t) (end - p));
-        size_t       ll = nl ? (size_t) (nl - p) : (size_t) (end - p);
-        llen            = ll + (size_t) ((p + ll) < end ? 1 : 0);
+        const char * nl =
+            (const char *) memchr(pos, '\n', (size_t) (end - pos));
+        size_t ll = nl ? (size_t) (nl - pos) : (size_t) (end - pos);
+        llen      = ll + (size_t) ((pos + ll) < end ? 1 : 0);
         if (ll >= sizeof TOR_HS_LIFETIME - 1 &&
-            !memcmp(p, TOR_HS_LIFETIME, sizeof TOR_HS_LIFETIME - 1))
+            !memcmp(pos, TOR_HS_LIFETIME, sizeof TOR_HS_LIFETIME - 1))
         {
             /* "descriptor-lifetime" SP LifetimeMinutes NL, exactly once, and
              * LifetimeMinutes is between 30 and 720
              * (docs/torspec/spec/rend-spec/hsdesc-outer.md:16-25) */
             size_t          al = 0;
-            const uint8_t * a =
-                line_arg(p, llen, sizeof TOR_HS_LIFETIME - 1, &al);
+            const uint8_t * arg =
+                line_arg(pos, llen, sizeof TOR_HS_LIFETIME - 1, &al);
             char tmp[24];
-            if (!a || al >= sizeof tmp)
+            if (!arg || al >= sizeof tmp)
                 return TM_HS_ERR;
-            memcpy(tmp, a, al);
+            memcpy(tmp, arg, al);
             tmp[al]               = 0;
             out->lifetime_minutes = strtoull(tmp, NULL, 10);
             if (out->lifetime_minutes < TM_HS_LIFETIME_MIN ||
                 out->lifetime_minutes > TM_HS_LIFETIME_MAX)
                 return TM_HS_ERR;
-            p += llen;
+            pos += llen;
             continue;
         }
         if (ll >= sizeof TOR_HS_CERT - 1 &&
-            !memcmp(p, TOR_HS_CERT, sizeof TOR_HS_CERT - 1))
+            !memcmp(pos, TOR_HS_CERT, sizeof TOR_HS_CERT - 1))
         {
             /* "descriptor-signing-key-cert" NL certificate NL, exactly once
              * (docs/torspec/spec/rend-spec/hsdesc-outer.md:30-38) */
             tm_buf          der;
             tm_torcert      tc;
-            const uint8_t * after  = p + llen;
+            const uint8_t * after  = pos + llen;
             const uint8_t * raw    = NULL;
             size_t          rawlen = 0;
             if (saw_cert)
@@ -887,7 +894,7 @@ tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
             tm_buf_init(&der);
             if (tm_b64_dec((const char *) raw, rawlen, &der) ||
                 der.len < TOR_CERT_MIN_DER ||
-                tm_torcert_parse(der.b, der.len, &tc))
+                tm_torcert_parse(der.bytes, der.len, &tc))
             {
                 tm_buf_free(&der);
                 return TM_HS_ERR;
@@ -901,31 +908,32 @@ tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
             }
             free((void *) out->cert_der);
             out->cert_der =
-                der.b; /* owned by the tm_hs_desc; tm_hs_desc_free() */
+                der.bytes; /* owned by the tm_hs_desc; tm_hs_desc_free() */
             out->cert_der_len = der.len;
             saw_cert          = 1;
-            p = skip_object(doc, len, raw, rawlen, "ED25519 CERT");
+            pos = skip_object(doc, len, raw, rawlen, "ED25519 CERT");
             continue;
         }
         if (ll >= sizeof TOR_HS_REV - 1 &&
-            !memcmp(p, TOR_HS_REV, sizeof TOR_HS_REV - 1))
+            !memcmp(pos, TOR_HS_REV, sizeof TOR_HS_REV - 1))
         {
             size_t          al = 0;
-            const uint8_t * a  = line_arg(p, llen, sizeof TOR_HS_REV - 1, &al);
-            char            tmp[24];
-            if (!a || al >= sizeof tmp)
+            const uint8_t * arg =
+                line_arg(pos, llen, sizeof TOR_HS_REV - 1, &al);
+            char tmp[24];
+            if (!arg || al >= sizeof tmp)
                 return TM_HS_ERR;
-            memcpy(tmp, a, al);
+            memcpy(tmp, arg, al);
             tmp[al] = 0;
             /* "Implementations MUST be able to parse 64-bit values for these
              * counters" (docs/torspec/spec/rend-spec/hsdesc-outer.md:42-56) */
             out->revision_counter = strtoull(tmp, NULL, 10);
             saw_rev               = 1;
-            p += llen;
+            pos += llen;
             continue;
         }
         if (ll >= sizeof TOR_HS_SUPER - 1 &&
-            !memcmp(p, TOR_HS_SUPER, sizeof TOR_HS_SUPER - 1))
+            !memcmp(pos, TOR_HS_SUPER, sizeof TOR_HS_SUPER - 1))
         {
             /* "superencrypted" NL encrypted-string, exactly once; the blob is
              * base64 inside BEGIN/END MESSAGE armor (hsdesc-outer.md:60-68).
@@ -934,18 +942,18 @@ tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
             size_t          rawlen = 0;
             if (saw_super)
                 return TM_HS_ERR;
-            if (p + llen > end ||
-                pem_object(doc, len, p + llen, "MESSAGE", &raw, &rawlen))
+            if (pos + llen > end ||
+                pem_object(doc, len, pos + llen, "MESSAGE", &raw, &rawlen))
                 return TM_HS_ERR;
             out->superenc     = raw;
             out->superenc_len = rawlen;
             saw_super         = 1;
-            p                 = skip_object(doc, len, raw, rawlen, "MESSAGE");
+            pos               = skip_object(doc, len, raw, rawlen, "MESSAGE");
             continue;
         }
         if (ll >= sizeof TOR_HS_SIG - 1 &&
-            !memcmp(p, TOR_HS_SIG, sizeof TOR_HS_SIG - 1) &&
-            (ll == sizeof TOR_HS_SIG - 1 || p[sizeof TOR_HS_SIG - 1] == ' '))
+            !memcmp(pos, TOR_HS_SIG, sizeof TOR_HS_SIG - 1) &&
+            (ll == sizeof TOR_HS_SIG - 1 || pos[sizeof TOR_HS_SIG - 1] == ' '))
         {
             /* "signature" SP signature NL, exactly once, at end
              * (docs/torspec/spec/rend-spec/hsdesc-outer.md:71-73). The payload
@@ -953,41 +961,42 @@ tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
              * "ed25519" key-type argument is accepted but not required, since
              * the page spells neither. */
             size_t          al = 0;
-            const uint8_t * a  = line_arg(p, llen, sizeof TOR_HS_SIG - 1, &al);
+            const uint8_t * arg =
+                line_arg(pos, llen, sizeof TOR_HS_SIG - 1, &al);
             if (saw_sig)
                 return TM_HS_ERR;
             /* "A signature of all previous fields": the covered bytes stop at
              * the start of this line
              * (docs/torspec/spec/rend-spec/hsdesc-outer.md:75) */
-            out->signed_prefix_len = (size_t) (p - doc);
-            if (a && al >= 7 && !memcmp(a, "ed25519", 7))
+            out->signed_prefix_len = (size_t) (pos - doc);
+            if (arg && al >= 7 && !memcmp(arg, "ed25519", 7))
             {
                 out->sig_type_ed25519 = 1;
-                a = line_arg(p, llen, sizeof TOR_HS_SIG - 1 + 8, &al);
+                arg = line_arg(pos, llen, sizeof TOR_HS_SIG - 1 + 8, &al);
             }
-            if (a && al)
+            if (arg && al)
             {
-                out->sig     = a;
+                out->sig     = arg;
                 out->sig_len = al;
             }
             else
             {
                 const uint8_t * raw    = NULL;
                 size_t          rawlen = 0;
-                if (p + llen > end ||
-                    pem_object(doc, len, p + llen, "SIGNATURE", &raw, &rawlen))
+                if (pos + llen > end || pem_object(doc, len, pos + llen,
+                                                   "SIGNATURE", &raw, &rawlen))
                     return TM_HS_ERR;
                 out->sig     = raw;
                 out->sig_len = rawlen;
-                p            = skip_object(doc, len, raw, rawlen, "SIGNATURE");
+                pos          = skip_object(doc, len, raw, rawlen, "SIGNATURE");
                 saw_sig      = 1;
                 continue;
             }
             saw_sig = 1;
-            p += llen;
+            pos += llen;
             continue;
         }
-        p += llen; /* unknown item: ignore it (dir-spec/netdoc.md
+        pos += llen; /* unknown item: ignore it (dir-spec/netdoc.md
                       #netdoc-extensibility) */
     }
     /* multiplicity: version at start once, lifetime, cert, revision-counter,
@@ -1058,7 +1067,8 @@ tm_hs_desc_verify_sig (const tm_hs_desc * desc)
         if (tm_b64_dec((const char *) desc->sig, desc->sig_len, &sig) ||
             sig.len != TM_ED_SIG_LEN)
             break;
-        if (tm_ed25519_verify(desc->signing_pub, msg.b, msg.len, sig.b) == 0)
+        if (tm_ed25519_verify(desc->signing_pub, msg.bytes, msg.len,
+                              sig.bytes) == 0)
             rc = TM_HS_OK;
     } while (0);
     tm_buf_free(&msg);

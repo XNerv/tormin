@@ -37,13 +37,13 @@ tm_realloc (void * ptr, size_t n)
 void
 tm_buf_init (tm_buf * buf)
 {
-    buf->b   = NULL;
+    buf->bytes = NULL;
     buf->len = buf->cap = buf->off = 0;
 }
 void
 tm_buf_free (tm_buf * buf)
 {
-    free(buf->b);
+    free(buf->bytes);
     tm_buf_init(buf);
 }
 
@@ -55,11 +55,11 @@ tm_buf_reserve (tm_buf * buf, size_t extra)
     size_t cap = buf->cap ? buf->cap * 2 : 256; /* grow geometrically */
     while (cap < buf->len + extra)
         cap *= 2;
-    uint8_t * nb = realloc(buf->b, cap);
+    uint8_t * nb = realloc(buf->bytes, cap);
     if (!nb)
         return -1;
-    buf->b   = nb;
-    buf->cap = cap;
+    buf->bytes = nb;
+    buf->cap   = cap;
     return 0;
 }
 int
@@ -67,9 +67,9 @@ tm_buf_put (tm_buf * buf, const void * src, size_t n)
 {
     if (tm_buf_reserve(buf, n + 1))
         return -1; /* +1: NUL sentinel */
-    memcpy(buf->b + buf->len, src, n);
+    memcpy(buf->bytes + buf->len, src, n);
     buf->len += n;
-    buf->b[buf->len] = 0;
+    buf->bytes[buf->len] = 0;
     return 0;
 }
 int
@@ -94,16 +94,16 @@ tm_buf_consume (tm_buf * buf, size_t n)
     if (buf->off == buf->len)
     {
         buf->off = buf->len = 0;
-        if (buf->b)
-            buf->b[0] = 0;
+        if (buf->bytes)
+            buf->bytes[0] = 0;
     }
     /* compact when >4 KiB are consumed and they are over half the buffer */
     else if (buf->off > BUF_COMPACT_MIN && buf->off * 2 > buf->len)
     {
-        memmove(buf->b, buf->b + buf->off, buf->len - buf->off);
+        memmove(buf->bytes, buf->bytes + buf->off, buf->len - buf->off);
         buf->len -= buf->off;
-        buf->off         = 0;
-        buf->b[buf->len] = 0;
+        buf->off             = 0;
+        buf->bytes[buf->len] = 0;
     }
 }
 int
@@ -112,7 +112,7 @@ tm_buf_get (tm_buf * buf, void * dst, size_t n)
     if (buf->len - buf->off < n)
         return -1;
     if (dst)
-        memcpy(dst, buf->b + buf->off, n);
+        memcpy(dst, buf->bytes + buf->off, n);
     tm_buf_consume(buf, n);
     return 0;
 }
@@ -366,7 +366,7 @@ tm_b64_exact (const char * text, size_t n, void * dst, size_t want)
     (void) tm_b64_dec(text, n, &scratch);
     int ok = (scratch.len == want);
     if (ok)
-        memcpy(dst, scratch.b, want);
+        memcpy(dst, scratch.bytes, want);
     tm_buf_free(&scratch);
     return ok ? 0 : -1;
 }

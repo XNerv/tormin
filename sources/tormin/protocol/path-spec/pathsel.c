@@ -62,15 +62,16 @@ static int
 eligible (tm_consensus * cons, size_t i, int role, uint16_t port,
           const tm_mdx * mds, int n_mds)
 {
-    tm_cons_relay * r = &cons->r[i];
-    if (!tm_cons_flag(cons, r, "Running") || !tm_cons_flag(cons, r, "Valid"))
+    tm_cons_relay * relay = &cons->relays[i];
+    if (!tm_cons_flag(cons, relay, "Running") ||
+        !tm_cons_flag(cons, relay, "Valid"))
         return 0;
-    if (!tm_cons_flag(cons, r, "Fast"))
+    if (!tm_cons_flag(cons, relay, "Fast"))
         return 0;
     /* docs/torspec/spec/path-spec/path-selection-constraints.md: relays
      * flagged BadExit are believed unusable; never chosen for a normal
      * circuit (spec text: for the exit position) */
-    if (tm_cons_flag(cons, r, "BadExit"))
+    if (tm_cons_flag(cons, relay, "BadExit"))
         return 0;
     if (mds)
     { /* refined filter when mds are cached */
@@ -81,14 +82,14 @@ eligible (tm_consensus * cons, size_t i, int role, uint16_t port,
     switch (role)
     {
         case 0: /* guard */
-            return tm_cons_flag(cons, r, "Guard") &&
-                   tm_cons_flag(cons, r, "Stable") &&
-                   tm_cons_flag(cons, r, "V2Dir");
+            return tm_cons_flag(cons, relay, "Guard") &&
+                   tm_cons_flag(cons, relay, "Stable") &&
+                   tm_cons_flag(cons, relay, "V2Dir");
         case 1: /* middle: neither guard nor exit (simple preference) */
-            return !tm_cons_flag(cons, r, "Guard") &&
-                   !tm_cons_flag(cons, r, "Exit");
+            return !tm_cons_flag(cons, relay, "Guard") &&
+                   !tm_cons_flag(cons, relay, "Exit");
         case 2: /* exit: policy lives in microdescriptors (md flavour) */
-            return tm_cons_flag(cons, r, "Exit");
+            return tm_cons_flag(cons, relay, "Exit");
     }
     return 0;
 }
@@ -124,7 +125,7 @@ pick_weighted (tm_consensus * cons, int role, uint16_t port, const tm_mdx * mds,
         }
         if (ok)
         {
-            tot += (cons->r[i].bw ? cons->r[i].bw : 1);
+            tot += (cons->relays[i].bw ? cons->relays[i].bw : 1);
         }
         cum[i] = tot;
     }
@@ -178,8 +179,10 @@ tm_path_pick_one (tm_consensus * cons, int role, uint16_t want_port,
         for (int k = 0; k < nb; k++)
             /* loopback test mesh: the /16 rule does not apply there
                (docs/torspec/spec/path-spec/path-selection-constraints.md) */
-            if (!is_loopback(cons->r + cand) || !is_loopback(cons->r + ban[k]))
-                if (tm_same_subnet16(&cons->r[cand], &cons->r[ban[k]]))
+            if (!is_loopback(cons->relays + cand) ||
+                !is_loopback(cons->relays + ban[k]))
+                if (tm_same_subnet16(&cons->relays[cand],
+                                     &cons->relays[ban[k]]))
                     coll = 1;
         if (!coll)
             return cand;

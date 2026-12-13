@@ -47,17 +47,17 @@ rdn (tm_conn * cli, tm_buf * rx, void * buf, size_t n, int timeout_ms)
     {
         if (rx->len - rx->off >= n)
         {
-            memcpy(buf, rx->b + rx->off, n);
+            memcpy(buf, rx->bytes + rx->off, n);
             tm_buf_consume(rx, n);
             return 0;
         }
         if (tm_sock_pending_data(cli->fd, POLL_STEP_MS) < 0)
             return -1;
         uint8_t tmp[RECV_BUF];
-        int     r = tm_recv_nb(cli->fd, tmp, sizeof tmp);
-        if (r > 0)
-            tm_buf_put(rx, tmp, (size_t) r);
-        else if (r < 0)
+        int     rc = tm_recv_nb(cli->fd, tmp, sizeof tmp);
+        if (rc > 0)
+            tm_buf_put(rx, tmp, (size_t) rc);
+        else if (rc < 0)
             return -1; /* error or orderly EOF; 0 = would-block, keep polling */
         if (tm_mono_ms() - t0 > timeout_ms)
             return -1;
@@ -70,10 +70,10 @@ wr (tm_conn * cli, const void * buf, size_t n)
     size_t off = 0;
     while (off < n)
     {
-        int r = tm_send_nb(cli->fd, (const char *) buf + off, (int) (n - off));
-        if (r <= 0)
+        int rc = tm_send_nb(cli->fd, (const char *) buf + off, (int) (n - off));
+        if (rc <= 0)
             return -1;
-        off += (size_t) r;
+        off += (size_t) rc;
     }
     return 0;
 }
@@ -184,10 +184,11 @@ socks_target (tm_conn * cli, tm_buf * rxp, int atyp, char * host, size_t hostsz,
 {
     if (atyp == 1)
     {
-        uint8_t a[4];
-        if (rdn(cli, rxp, a, 4, timeout_ms))
+        uint8_t addr[4];
+        if (rdn(cli, rxp, addr, 4, timeout_ms))
             return -1;
-        snprintf(host, hostsz, "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
+        snprintf(host, hostsz, "%u.%u.%u.%u", addr[0], addr[1], addr[2],
+                 addr[3]);
     }
     else if (atyp == 3)
     {
@@ -204,8 +205,8 @@ socks_target (tm_conn * cli, tm_buf * rxp, int atyp, char * host, size_t hostsz,
     }
     else if (atyp == 2)
     {
-        uint8_t a[16];
-        if (rdn(cli, rxp, a, 16, timeout_ms))
+        uint8_t addr[16];
+        if (rdn(cli, rxp, addr, 16, timeout_ms))
             return -1;
         socks_reply(cli, 0x04);
         return 1;
@@ -249,7 +250,7 @@ socks_relay (tm_socks * sock, tm_conn * cli, tm_buf * rxp, const char * host,
     if (rxp->len > rxp->off)
     {
         size_t extra = rxp->len - rxp->off, n = 0;
-        tm_stream_write(st, rxp->b + rxp->off, extra, &n, SOCKS_WAIT_MS);
+        tm_stream_write(st, rxp->bytes + rxp->off, extra, &n, SOCKS_WAIT_MS);
         tm_buf_consume(rxp, extra);
     }
 
@@ -270,14 +271,14 @@ socks_relay (tm_socks * sock, tm_conn * cli, tm_buf * rxp, const char * host,
         int rdy = tm_sock_pending_data(cli->fd, POLL_STEP_MS);
         if (rdy > 0)
         {
-            int r = tm_recv_nb(cli->fd, buf, sizeof buf);
-            if (r > 0)
+            int rc = tm_recv_nb(cli->fd, buf, sizeof buf);
+            if (rc > 0)
             {
-                if (tm_stream_write(st, buf, (size_t) r, &n, SOCKS_WAIT_MS))
+                if (tm_stream_write(st, buf, (size_t) rc, &n, SOCKS_WAIT_MS))
                     break;
                 t0 = tm_mono_ms();
             }
-            else if (r == 0)
+            else if (rc == 0)
                 break;
             else
                 break;
@@ -295,13 +296,13 @@ tm_socks_serve (tm_socks * sock, tm_conn * cli, int timeout_ms, tm_buf * rxp)
     if (socks_greeting(cli, rxp, timeout_ms))
         return -1;
 
-    uint8_t g[4];
-    if (rdn(cli, rxp, g, 4, timeout_ms))
+    uint8_t hdr[4];
+    if (rdn(cli, rxp, hdr, 4, timeout_ms))
         return -1; /* VER CMD RSV ATYP */
-    if (g[0] != 5)
+    if (hdr[0] != 5)
         return -1;
-    int cmd  = g[1];
-    int atyp = g[3];
+    int cmd  = hdr[1];
+    int atyp = hdr[3];
 
     if (cmd == TM_SOCKS_CMD_RESOLVE || cmd == TM_SOCKS_CMD_RESOLVE_PTR)
         return socks_resolve(sock, cli, rxp, cmd, atyp, timeout_ms);
@@ -329,9 +330,9 @@ tm_socks_serve_once (tm_socks * sock, tm_sock listener, int timeout_ms)
     tm_conn cli;
     memset(&cli, 0, sizeof cli);
     cli.fd = TM_SOCK_BAD;
-    int r  = tm_accept_nb(listener, &cli);
-    if (r != 1)
-        return r;
+    int rc = tm_accept_nb(listener, &cli);
+    if (rc != 1)
+        return rc;
     tm_socks_handle(sock, &cli, 30000); /* protocol timeout, not poll */
     tm_sock_close(cli.fd);
     return 1;

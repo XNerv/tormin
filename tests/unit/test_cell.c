@@ -36,13 +36,13 @@ t_fixed (void)
         T_EQINT(c.circid, 0x1234);
         T_EQINT(c.cmd, TM_CMD_RELAY);
         T_EQINT(c.body.len, 509);
-        T_EQBIN(c.body.b, body, 100);
+        T_EQBIN(c.body.bytes, body, 100);
     }
 
     AND("the rest of the body is zero padding")
     {
         for (int i = 100; i < 509; i++)
-            if (c.body.b[i])
+            if (c.body.bytes[i])
             {
                 T_CHECK(0);
                 break;
@@ -108,7 +108,7 @@ t_varlen (void)
         T_EQINT(tm_cell_read(&s, 0, &c), 1);
         T_EQINT(c.cmd, TM_CMD_CERTS);
         T_EQINT(c.body.len, 300);
-        T_EQBIN(c.body.b, body, 300);
+        T_EQBIN(c.body.bytes, body, 300);
     }
 
     tm_cell_free(&c);
@@ -120,7 +120,7 @@ t_varlen (void)
          * bytes */
         tm_buf_init(&s);
         T_CHECK(tm_cell_write(&s, 1, 0x8000, TM_CMD_VERSIONS, vs, 7) == 0);
-        T_EQINT(s.b[0], 0x80); /* high byte of the truncated CircID */
+        T_EQINT(s.bytes[0], 0x80); /* high byte of the truncated CircID */
         T_EQINT(s.len, 2 + 1 + 2 + 7);
     }
 
@@ -128,7 +128,7 @@ t_varlen (void)
     {
         T_EQINT(tm_cell_read(&s, 1, &c), 1);
         T_EQINT(c.cmd, TM_CMD_VERSIONS);
-        T_EQBIN(c.body.b, vs, 7);
+        T_EQBIN(c.body.bytes, vs, 7);
     }
 
     tm_cell_free(&c);
@@ -160,7 +160,7 @@ t_partial (void)
     {
         for (size_t i = 0; i < full.len; i++)
         {
-            tm_buf_putc(&part, full.b[i]);
+            tm_buf_putc(&part, full.bytes[i]);
             int r = tm_cell_read(&part, 0, &c);
             if (i + 1 < full.len)
                 T_EQINT(r, 0); /* incomplete: consume nothing */

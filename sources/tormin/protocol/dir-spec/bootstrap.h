@@ -34,14 +34,14 @@ int tm_boot_init (tm_bootstrap * boot);
  * docs/torspec/spec/dir-spec/client-operation.md) */
 int tm_boot_load_consensus (tm_bootstrap * boot, int timeout_ms, int * sigs_ok);
 /* fetch microdescriptors for the given relay indices (parallel arrays);
- * boot in: loaded consensus; idx in: relay indices into boot->cons.r,
+ * boot in: loaded consensus; idx in: relay indices into boot->cons.relays,
  * n entries; n in: element count; out out: array of n tm_microdesc,
  * caller-owned, release each with tm_microdesc_free. Returns 0 on
  * success, -1 on allocation or fetch failure */
 int tm_boot_fetch_mds (tm_bootstrap * boot, const int * idx, int n,
                        tm_microdesc * out);
 /* one microdescriptor by relay index; cons in: loaded consensus;
- * idx in: index into cons->r; out out: filled microdescriptor,
+ * idx in: index into cons->relays; out out: filled microdescriptor,
  * caller-owned. Returns 0 on success, -1 on fetch failure */
 int tm_boot_fetch_one_md (tm_consensus * cons, int idx, tm_microdesc * out);
 /* release all owned storage; boot out: zeroed, unusable until re-init */

@@ -34,7 +34,7 @@ t_build_parse (void)
 
     THEN("the header fields read back as written")
     {
-        T_CHECK(tm_torcert_parse(c4.b, c4.len, &pc) == 0);
+        T_CHECK(tm_torcert_parse(c4.bytes, c4.len, &pc) == 0);
         T_EQINT(pc.cert_type, 0x04);
         T_EQINT(pc.key_type, 0x01);
     }
@@ -52,19 +52,19 @@ t_build_parse (void)
     {
         /* NULL means: take the signer from the extension
          * (cert-spec.md#signed-with-ed25519) */
-        T_CHECK(tm_torcert_verify(c4.b, c4.len, NULL) == 0);
-        T_CHECK(tm_torcert_verify(c4.b, c4.len, id_pub) == 0);
+        T_CHECK(tm_torcert_verify(c4.bytes, c4.len, NULL) == 0);
+        T_CHECK(tm_torcert_verify(c4.bytes, c4.len, id_pub) == 0);
     }
 
     WHEN("the low bit of the first EXPIRATION_DATE byte is flipped")
     {
-        c4.b[3] ^= 1;
+        c4.bytes[3] ^= 1;
     }
 
     THEN("verification fails, because every field before the AUTH is signed")
     {
-        T_CHECK(tm_torcert_verify(c4.b, c4.len, id_pub) != 0);
-        c4.b[3] ^= 1; /* restore before freeing */
+        T_CHECK(tm_torcert_verify(c4.bytes, c4.len, id_pub) != 0);
+        c4.bytes[3] ^= 1; /* restore before freeing */
     }
 
     tm_buf_free(&c4);
@@ -105,14 +105,15 @@ t_chain (void)
         T_CHECK(tm_torcert_build(&c5, TM_CERTTYPE_SIGNING_V_TLS_CERT,
                                  TM_KEYTYPE_SHA256_X509, thash, 0xFFFF0000u, 0,
                                  NULL, sg_seed, sg_pub) == 0);
-        tm_cert_wire_item items[2] = {{4, c4.b, c4.len}, {5, c5.b, c5.len}};
+        tm_cert_wire_item items[2] = {{4, c4.bytes, c4.len},
+                                      {5, c5.bytes, c5.len}};
         T_CHECK(tm_certs_cell_build(&certs, items, 2) == 0);
     }
 
     WHEN("the chain is verified against the presented TLS certificate and the "
          "expected identity")
     {
-        T_CHECK(tm_verify_relay_identity(certs.b, certs.len, tls_der,
+        T_CHECK(tm_verify_relay_identity(certs.bytes, certs.len, tls_der,
                                          sizeof tls_der, id_pub,
                                          signing_out) == 0);
     }
@@ -124,7 +125,7 @@ t_chain (void)
 
     AND("a TLS certificate other than the certified one is rejected")
     {
-        T_CHECK(tm_verify_relay_identity(certs.b, certs.len, tls_der,
+        T_CHECK(tm_verify_relay_identity(certs.bytes, certs.len, tls_der,
                                          sizeof tls_der - 1, id_pub,
                                          signing_out) != 0);
     }
@@ -132,15 +133,16 @@ t_chain (void)
     AND("an identity that the chain does not name is rejected")
     {
         tm_ed25519_keygen(other_seed, other_id);
-        T_CHECK(tm_verify_relay_identity(certs.b, certs.len, tls_der,
+        T_CHECK(tm_verify_relay_identity(certs.bytes, certs.len, tls_der,
                                          sizeof tls_der, other_id,
                                          signing_out) != 0);
     }
 
     AND("a tampered certificate is rejected")
     {
-        certs.b[6] ^= 0x40; /* EXPIRATION_DATE byte of the type 4 certificate */
-        T_CHECK(tm_verify_relay_identity(certs.b, certs.len, tls_der,
+        /* EXPIRATION_DATE byte of the type 4 certificate */
+        certs.bytes[6] ^= 0x40;
+        T_CHECK(tm_verify_relay_identity(certs.bytes, certs.len, tls_der,
                                          sizeof tls_der, id_pub,
                                          signing_out) != 0);
     }
@@ -178,11 +180,11 @@ t_certs_parse (void)
     WHEN("the two blobs are packed into a CERTS cell as types 4 and 5 and that "
          "cell is parsed back")
     {
-        tm_cert_wire_item it[2] = {{4, der1.b, der1.len},
-                                   {5, der2.b, der2.len}};
+        tm_cert_wire_item it[2] = {{4, der1.bytes, der1.len},
+                                   {5, der2.bytes, der2.len}};
         tm_buf_init(&cell);
         T_CHECK(tm_certs_cell_build(&cell, it, 2) == 0);
-        T_CHECK(tm_certs_cell_parse(cell.b, cell.len, out, 4, &cnt) == 0);
+        T_CHECK(tm_certs_cell_parse(cell.bytes, cell.len, out, 4, &cnt) == 0);
     }
 
     THEN("both items keep their wire type and their DER bytes")
@@ -191,7 +193,7 @@ t_certs_parse (void)
         T_EQINT(out[0].cert_wire_type, 4);
         T_EQINT(out[0].der.len, 40);
         T_EQINT(out[1].cert_wire_type, 5);
-        T_EQBIN(out[1].der.b, der2.b, 200);
+        T_EQBIN(out[1].der.bytes, der2.bytes, 200);
     }
 
     for (int i = 0; i < cnt; i++)

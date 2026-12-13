@@ -28,7 +28,7 @@ t_buf (void)
     THEN("the content is the big-endian encoding of what was written")
     {
         T_EQINT(x.len, 9);
-        T_EQBIN(x.b, "\x01\x02\x03\x01\x02\xde\xad\xbe\xef", 9);
+        T_EQBIN(x.bytes, "\x01\x02\x03\x01\x02\xde\xad\xbe\xef", 9);
     }
 
     WHEN("the same integers are read back")
@@ -142,7 +142,7 @@ t_b64 (void)
             T_CHECK(tm_b64_dec(v[i].enc, strlen(v[i].enc), &out) == 0);
             T_EQINT(out.len, strlen(v[i].raw));
             if (out.len == strlen(v[i].raw))
-                T_EQBIN(out.b, v[i].raw, out.len);
+                T_EQBIN(out.bytes, v[i].raw, out.len);
             tm_buf_free(&out);
             /* without padding (Tor style: '=' removed) */
             char nopad[16];
@@ -154,7 +154,7 @@ t_b64 (void)
             T_CHECK(tm_b64_dec(nopad, (size_t) j, &out) == 0);
             T_EQINT(out.len, strlen(v[i].raw));
             if (out.len == strlen(v[i].raw))
-                T_EQBIN(out.b, v[i].raw, out.len);
+                T_EQBIN(out.bytes, v[i].raw, out.len);
             tm_buf_free(&out);
         }
     }
@@ -163,7 +163,7 @@ t_b64 (void)
     {
         tm_buf_init(&out);
         T_CHECK(tm_b64_dec_wrapped("Zm9v\nYmFy\n", 10, &out) == 0);
-        T_EQSTR((char *) out.b, "foobar");
+        T_EQSTR((char *) out.bytes, "foobar");
         tm_buf_free(&out);
     }
 }

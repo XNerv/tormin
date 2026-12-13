@@ -53,7 +53,8 @@ t_onehop (void)
     THEN("the relay strips its layer and recognizes the cell through its "
          "forward digest")
     {
-        T_CHECK(tm_circuit_relay_recv_fwd(r1, body.b, 509, plain, &rec) == 1);
+        T_CHECK(tm_circuit_relay_recv_fwd(r1, body.bytes, 509, plain, &rec) ==
+                1);
         T_EQINT(rec, 1);
     }
 
@@ -71,7 +72,7 @@ t_onehop (void)
     WHEN("the relay originates a DATA reply, stamped with its backward digest")
     {
         T_CHECK(tm_relay_encode(&back, TM_RELAY_DATA, 7, "world", 5) == 0);
-        memcpy(b2, back.b, 509);
+        memcpy(b2, back.bytes, 509);
         T_CHECK(tm_circuit_relay_send_back(r1, b2, 509, 1) == 0);
     }
 
@@ -96,14 +97,15 @@ t_onehop (void)
         tm_buf_free(&body);
         tm_buf_init(&body);
         T_CHECK(tm_circuit_wrap(cl, 1, TM_RELAY_DATA, 8, "abc", 3, &body) == 0);
-        body.b[100] ^= 0x10;
+        body.bytes[100] ^= 0x10;
     }
 
     THEN("the digest check fails and the relay forwards it unrecognized")
     {
         /* relay-cells.md#relay-cells: unrecognized bytes must not enter the
          * running digest */
-        T_CHECK(tm_circuit_relay_recv_fwd(r1, body.b, 509, plain, &rec) == 0);
+        T_CHECK(tm_circuit_relay_recv_fwd(r1, body.bytes, 509, plain, &rec) ==
+                0);
         T_EQINT(rec, 0);
     }
 
@@ -157,15 +159,18 @@ t_threehop (void)
 
     THEN("hops 1 and 2 strip their layer and pass the cell through")
     {
-        T_CHECK(tm_circuit_relay_recv_fwd(r1, body.b, 509, plain, &rec) == 0);
+        T_CHECK(tm_circuit_relay_recv_fwd(r1, body.bytes, 509, plain, &rec) ==
+                0);
         T_EQINT(rec, 0);
-        T_CHECK(tm_circuit_relay_recv_fwd(r2, body.b, 509, plain, &rec) == 0);
+        T_CHECK(tm_circuit_relay_recv_fwd(r2, body.bytes, 509, plain, &rec) ==
+                0);
         T_EQINT(rec, 0);
     }
 
     AND("hop 3, the destination, recognizes it and recovers the payload")
     {
-        T_CHECK(tm_circuit_relay_recv_fwd(r3, body.b, 509, plain, &rec) == 1);
+        T_CHECK(tm_circuit_relay_recv_fwd(r3, body.bytes, 509, plain, &rec) ==
+                1);
         T_EQINT(rec, 1);
         T_CHECK(tm_relay_decode(plain, 509, &cmd, &sid, &d, &dl, &r) == 0);
         T_EQINT(cmd, TM_RELAY_DATA);
@@ -184,13 +189,13 @@ t_threehop (void)
 
     THEN("the client recognizes the answer on hop 3's backward digest")
     {
-        T_CHECK(tm_circuit_unwrap_back(cl, plain, 509, &from, body.b) == 1);
+        T_CHECK(tm_circuit_unwrap_back(cl, plain, 509, &from, body.bytes) == 1);
         T_EQINT(from, 3);
     }
 
     AND("the payload is the one hop 3 received")
     {
-        T_CHECK(tm_relay_decode(body.b, 509, &cmd, &sid, &d, &dl, &r) == 0);
+        T_CHECK(tm_relay_decode(body.bytes, 509, &cmd, &sid, &d, &dl, &r) == 0);
         T_EQINT(cmd, TM_RELAY_DATA);
         T_EQINT(sid, 9);
         T_EQBIN(d, "xyz", 3);
@@ -208,8 +213,10 @@ t_threehop (void)
 
     THEN("EXTEND2 to hop 2 is only recognized by the second relay")
     {
-        T_CHECK(tm_circuit_relay_recv_fwd(r1, body.b, 509, plain, &rec) == 0);
-        T_CHECK(tm_circuit_relay_recv_fwd(r2, body.b, 509, plain, &rec) == 1);
+        T_CHECK(tm_circuit_relay_recv_fwd(r1, body.bytes, 509, plain, &rec) ==
+                0);
+        T_CHECK(tm_circuit_relay_recv_fwd(r2, body.bytes, 509, plain, &rec) ==
+                1);
         /* 'plain' now holds the cell as hop 2 sees it; its bytes are not
          * asserted */
     }
@@ -222,14 +229,14 @@ t_threehop (void)
 
     THEN("the client sees the reply as coming from hop 2")
     {
-        T_CHECK(tm_circuit_unwrap_back(cl, plain, 509, &from, body.b) == 1);
+        T_CHECK(tm_circuit_unwrap_back(cl, plain, 509, &from, body.bytes) == 1);
         T_EQINT(from, 2);
     }
 
     AND("the mock relay echoes the envelope it received, so the command still "
         "reads EXTEND2")
     {
-        T_CHECK(tm_relay_decode(body.b, 509, &cmd, &sid, &d, &dl, &r) == 0);
+        T_CHECK(tm_relay_decode(body.bytes, 509, &cmd, &sid, &d, &dl, &r) == 0);
         T_EQINT(cmd, TM_RELAY_EXTEND2);
     }
 
@@ -281,7 +288,7 @@ t_rolling (void)
     THEN("one pass of the Kf keystream removes the onion layer")
     {
         s0 = tm_aes_ctr_new(k + 40);
-        T_CHECK(s0 && tm_aes_ctr_crypt(s0, A.b, 509, pA) == 0);
+        T_CHECK(s0 && tm_aes_ctr_crypt(s0, A.bytes, 509, pA) == 0);
         tm_aes_ctr_free(s0);
         T_CHECK(tm_relay_decode(pA, 509, &cmd, &sid, &d, &dl, &r) == 0);
         T_EQINT(cmd, TM_RELAY_DATA);
@@ -306,9 +313,9 @@ t_rolling (void)
          "to read it")
     {
         s1 = tm_aes_ctr_new(k + 40);
-        T_CHECK(tm_aes_ctr_crypt(s1, B.b, 509, adv) ==
+        T_CHECK(tm_aes_ctr_crypt(s1, B.bytes, 509, adv) ==
                 0); /* keystream discarded */
-        T_CHECK(tm_aes_ctr_crypt(s1, B.b, 509, pB) == 0);
+        T_CHECK(tm_aes_ctr_crypt(s1, B.bytes, 509, pB) == 0);
         tm_aes_ctr_free(s1);
         T_CHECK(tm_relay_decode(pB, 509, &cmd, &sid, &d, &dl, &r) == 0);
         T_EQINT(cmd, TM_RELAY_DATA);

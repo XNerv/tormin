@@ -116,7 +116,7 @@ t_g1 (void)
                                                sizeof pt, &body),
                     TM_HS_OK);
             T_EQINT(body.len, sizeof want);
-            T_EQBIN(body.b, want, sizeof want);
+            T_EQBIN(body.bytes, want, sizeof want);
         }
     }
     WHEN("the service's RENDEZVOUS2 HANDSHAKE_INFO (SERVER_PK | AUTH) arrives")
@@ -176,7 +176,7 @@ t_e2e_roundtrip (void)
             tm_buf_init(&ob);
             T_EQINT(tm_relay_encode(&ob, TM_RELAY_DATA, 7, "hello service", 13),
                     0);
-            memcpy(body, ob.b, TM_RELAY_BODY_LEN);
+            memcpy(body, ob.bytes, TM_RELAY_BODY_LEN);
             tm_buf_free(&ob);
         }
         memcpy(orig, body, sizeof body);
@@ -289,7 +289,7 @@ t_envelope (void)
             o += 32;
             putstr(&l2, "create2-formats 2\nports 80,443\nintroduction-point ");
             tm_buf_put(&tmp, link, o);
-            b64 = tm_b64_enc(tmp.b, tmp.len);
+            b64 = tm_b64_enc(tmp.bytes, tmp.len);
             putstr(&l2, b64);
             free(b64);
             tm_buf_free(&tmp);
@@ -298,18 +298,18 @@ t_envelope (void)
             tm_buf_put(
                 &tmp, link,
                 32); /* any 32 bytes: the link head doubles as "ntor key" */
-            b64 = tm_b64_enc(tmp.b, tmp.len);
+            b64 = tm_b64_enc(tmp.bytes, tmp.len);
             putstr(&l2, b64);
             free(b64);
             tm_buf_free(&tmp);
             putstr(&l2, "\nauth-key\n-----BEGIN ED25519 CERT-----\n");
-            b64 = tm_b64_enc(cert9.b, cert9.len);
+            b64 = tm_b64_enc(cert9.bytes, cert9.len);
             putstr(&l2, b64);
             free(b64);
             putstr(&l2, "\n-----END ED25519 CERT-----\nenc-key ntor ");
             tm_buf_init(&tmp);
             tm_buf_put(&tmp, enc, 32);
-            b64 = tm_b64_enc(tmp.b, tmp.len);
+            b64 = tm_b64_enc(tmp.bytes, tmp.len);
             putstr(&l2, b64);
             free(b64);
             tm_buf_free(&tmp);
@@ -318,8 +318,8 @@ t_envelope (void)
         THEN(
             "layer 2 seals with hsdir-encrypted-data over blinded|empty-cookie")
         {
-            T_EQINT(tm_hs_envelope_seal(l2.b, l2.len, blinded, 32, subcred, rev,
-                                        TM_HS_L2_STRCONST, &env2),
+            T_EQINT(tm_hs_envelope_seal(l2.bytes, l2.len, blinded, 32, subcred,
+                                        rev, TM_HS_L2_STRCONST, &env2),
                     TM_HS_OK);
         }
         AND("layer 1 wraps the encrypted Object, NUL-padded to a 10k multiple")
@@ -329,7 +329,7 @@ t_envelope (void)
                 &l1,
                 "desc-auth-type x25519\n"); /* fake restricted-discovery line */
             putstr(&l1, "encrypted\n-----BEGIN MESSAGE-----\n");
-            b64 = tm_b64_enc(env2.b, env2.len);
+            b64 = tm_b64_enc(env2.bytes, env2.len);
             putstr(&l1, b64);
             free(b64);
             putstr(&l1, "\n-----END MESSAGE-----\n");
@@ -337,8 +337,8 @@ t_envelope (void)
             for (size_t i = 0; i < pad; i++)
                 tm_buf_putc(&l1, 0);
             T_EQINT(l1.len % TM_HS_L1_PAD_MULTIPLE, 0);
-            T_EQINT(tm_hs_envelope_seal(l1.b, l1.len, blinded, 32, subcred, rev,
-                                        TM_HS_L1_STRCONST, &env1),
+            T_EQINT(tm_hs_envelope_seal(l1.bytes, l1.len, blinded, 32, subcred,
+                                        rev, TM_HS_L1_STRCONST, &env1),
                     TM_HS_OK);
         }
         AND("the outer document binds the blinded key and signs with the desc "
@@ -348,7 +348,7 @@ t_envelope (void)
                 &doc,
                 "hs-descriptor 3\ndescriptor-lifetime 180\n"
                 "descriptor-signing-key-cert\n-----BEGIN ED25519 CERT-----\n");
-            b64 = tm_b64_enc(cert8.b, cert8.len);
+            b64 = tm_b64_enc(cert8.bytes, cert8.len);
             putstr(&doc, b64);
             free(b64);
             putstr(&doc, "\n-----END ED25519 CERT-----\nrevision-counter ");
@@ -358,7 +358,7 @@ t_envelope (void)
                 putstr(&doc, rn);
             }
             putstr(&doc, "superencrypted\n-----BEGIN MESSAGE-----\n");
-            b64 = tm_b64_enc(env1.b, env1.len);
+            b64 = tm_b64_enc(env1.bytes, env1.len);
             putstr(&doc, b64);
             free(b64);
             putstr(&doc, "\n-----END MESSAGE-----\nsignature ");
@@ -369,10 +369,10 @@ t_envelope (void)
                 tm_buf_init(&msg);
                 tm_buf_put(&msg, TM_HS_DESC_SIG_PREFIX,
                            sizeof TM_HS_DESC_SIG_PREFIX - 1);
-                tm_buf_put(&msg, doc.b, cut);
-                T_EQINT(
-                    tm_ed25519_sign(sign_seed, sign_pub, msg.b, msg.len, sig),
-                    0);
+                tm_buf_put(&msg, doc.bytes, cut);
+                T_EQINT(tm_ed25519_sign(sign_seed, sign_pub, msg.bytes, msg.len,
+                                        sig),
+                        0);
                 tm_buf_free(&msg);
                 b64 = tm_b64_enc(sig, sizeof sig);
                 putstr(&doc, b64);
@@ -380,7 +380,7 @@ t_envelope (void)
                 putstr(&doc, "\n");
             }
             memset(&d, 0, sizeof d);
-            rc = tm_hs_desc_parse_outer(doc.b, doc.len, &d);
+            rc = tm_hs_desc_parse_outer(doc.bytes, doc.len, &d);
             T_EQINT(rc, TM_HS_OK);
             T_EQINT(tm_hs_desc_check_cert(&d, blinded), TM_HS_OK);
             T_EQINT(tm_hs_desc_verify_sig(&d), TM_HS_OK);
@@ -391,7 +391,7 @@ t_envelope (void)
             rc = tm_hs_desc_decrypt(&d, blinded, subcred, &svc);
             T_EQINT(rc, TM_HS_OK);
             T_EQINT(svc.plain_len, l2.len);
-            T_EQBIN(svc.plain, l2.b, l2.len);
+            T_EQBIN(svc.plain, l2.bytes, l2.len);
             T_EQINT(svc.n_intro, 1);
             T_CHECK(svc.has_ports);
             T_CHECK(svc.intro[0].has_auth_key);
@@ -412,12 +412,14 @@ t_envelope (void)
             tm_buf        dcopy;
             memset(&bad, 0, sizeof bad);
             tm_buf_init(&dcopy);
-            tm_buf_put(&dcopy, doc.b, doc.len);
-            dcopy.b[doc.len / 3] ^= 0x40; /* inside the superencrypted armor */
+            tm_buf_put(&dcopy, doc.bytes, doc.len);
+            /* inside the superencrypted armor */
+            dcopy.bytes[doc.len / 3] ^= 0x40;
             {
                 tm_hs_desc d2;
                 memset(&d2, 0, sizeof d2);
-                if (tm_hs_desc_parse_outer(dcopy.b, dcopy.len, &d2) == TM_HS_OK)
+                if (tm_hs_desc_parse_outer(dcopy.bytes, dcopy.len, &d2) ==
+                    TM_HS_OK)
                     T_EQINT(tm_hs_desc_decrypt(&d2, blinded, subcred, &bad),
                             TM_HS_ERR);
                 else
@@ -465,14 +467,14 @@ t_intro_plain (void)
                                               490, &pt),
                     TM_HS_OK);
             T_EQINT(pt.len, 370);
-            T_EQBIN(pt.b, cookie, 20);
-            T_EQINT(pt.b[20], 0); /* N_EXTENSIONS */
-            T_EQINT(pt.b[21], 1); /* ONION_KEY_TYPE ntor */
-            T_EQINT((pt.b[22] << 8) | pt.b[23], 32);
-            T_EQBIN(pt.b + 24, rp, 32);
-            T_EQBIN(pt.b + 56, link, sizeof link);
+            T_EQBIN(pt.bytes, cookie, 20);
+            T_EQINT(pt.bytes[20], 0); /* N_EXTENSIONS */
+            T_EQINT(pt.bytes[21], 1); /* ONION_KEY_TYPE ntor */
+            T_EQINT((pt.bytes[22] << 8) | pt.bytes[23], 32);
+            T_EQBIN(pt.bytes + 24, rp, 32);
+            T_EQBIN(pt.bytes + 56, link, sizeof link);
             for (size_t i = 56 + sizeof link; i < pt.len; i++)
-                T_EQINT(pt.b[i], 0); /* PAD of zeros (:462-464) */
+                T_EQINT(pt.bytes[i], 0); /* PAD of zeros (:462-464) */
         }
         AND("the size cap holds: a body beyond 490-120 minus the fields is "
             "refused")
@@ -612,7 +614,7 @@ hs_blinding_factor (const hs_service * s, BIGNUM * h)
     hs_be8(pl, TM_HS_PERIOD_MINUTES);
     tm_buf_put(&b, pn, 8);
     tm_buf_put(&b, pl, 8);
-    int rc = tm_sha3_256(b.b, b.len, dig);
+    int rc = tm_sha3_256(b.bytes, b.len, dig);
     tm_buf_free(&b);
     if (rc)
         return -1;
@@ -728,7 +730,7 @@ hs_env_seal (const uint8_t * plain, size_t plen, const uint8_t * sd, size_t sdl,
     tm_buf_put(&kdf, strconst, strlen(strconst));
     do
     {
-        if (tm_shake256(kdf.b, kdf.len, keys, sizeof keys))
+        if (tm_shake256(kdf.bytes, kdf.len, keys, sizeof keys))
             break;
         enc = tm_malloc(plen ? plen : 1);
         if (!enc)
@@ -741,7 +743,7 @@ hs_env_seal (const uint8_t * plain, size_t plen, const uint8_t * sd, size_t sdl,
         tm_buf_put_be(&mm, TM_HS_ENV_SALT_LEN, 8); /* salt_len = htonll(16) */
         tm_buf_put(&mm, salt, TM_HS_ENV_SALT_LEN);
         tm_buf_put(&mm, enc, plen);
-        if (tm_sha3_256(mm.b, mm.len, mac))
+        if (tm_sha3_256(mm.bytes, mm.len, mac))
             break;
         tm_buf_put(out, salt, TM_HS_ENV_SALT_LEN);
         tm_buf_put(out, enc, plen);
@@ -782,7 +784,7 @@ hs_env_open (const uint8_t * blob, size_t blen, const uint8_t * sd, size_t sdl,
     tm_buf_put(&kdf, strconst, strlen(strconst));
     do
     {
-        if (tm_shake256(kdf.b, kdf.len, keys, sizeof keys))
+        if (tm_shake256(kdf.bytes, kdf.len, keys, sizeof keys))
             break;
         tm_buf_put_be(&mm, TM_HS_ENV_MAC_LEN, 8);
         tm_buf_put(&mm, keys + TM_HS_ENV_KEY_LEN + TM_HS_ENV_IV_LEN,
@@ -790,7 +792,7 @@ hs_env_open (const uint8_t * blob, size_t blen, const uint8_t * sd, size_t sdl,
         tm_buf_put_be(&mm, TM_HS_ENV_SALT_LEN, 8);
         tm_buf_put(&mm, salt, TM_HS_ENV_SALT_LEN);
         tm_buf_put(&mm, enc, enc_len);
-        if (tm_sha3_256(mm.b, mm.len, mac))
+        if (tm_sha3_256(mm.bytes, mm.len, mac))
             break;
         if (!tm_memeq(mac, want, TM_HS_ENV_MAC_LEN))
             break; /* MAC before decrypt */
@@ -848,7 +850,7 @@ hs_cert08 (const hs_service * s, tm_buf * der)
     tm_buf_putc(der, TM_CERTEXT_SIGNED_WITH_ED25519_KEY);
     tm_buf_putc(der, 1);             /* AFFECTS_VALIDATION */
     tm_buf_put(der, s->blinded, 32); /* the blinded public key itself */
-    if (hs_blinded_sign(s, der->b + start, der->len - start, sig))
+    if (hs_blinded_sign(s, der->bytes + start, der->len - start, sig))
         return -1;
     tm_buf_put(der, sig, sizeof sig);
     return 0;
@@ -903,7 +905,7 @@ hs_build_doc (const hs_service * s, const hs_intro * ips, int n_ips,
             else
             {
                 putstr(&l2, "\nauth-key\n");
-                hs_object(&l2, "ED25519 CERT", c9.b, c9.len);
+                hs_object(&l2, "ED25519 CERT", c9.bytes, c9.len);
                 tm_buf_free(&c9);
                 putstr(&l2, "enc-key ntor ");
                 b64 = tm_b64_enc(ip->enc, 32);
@@ -918,8 +920,8 @@ hs_build_doc (const hs_service * s, const hs_intro * ips, int n_ips,
          * with restricted discovery off (hsdesc-encrypt.md:205-209) */
         for (int i = 0; i < TM_HS_ENV_SALT_LEN; i++)
             salt2[i] = (uint8_t) (0x20 + i);
-        if (hs_env_seal(l2.b, l2.len, s->blinded, 32, s->subcred, s->revision,
-                        TM_HS_L2_STRCONST, salt2, &env2))
+        if (hs_env_seal(l2.bytes, l2.len, s->blinded, 32, s->subcred,
+                        s->revision, TM_HS_L2_STRCONST, salt2, &env2))
             break;
         putstr(&l1, "desc-auth-type x25519\n"); /* :65-75, x25519 either way */
         putstr(&l1, "desc-auth-ephemeral-key ");
@@ -954,7 +956,7 @@ hs_build_doc (const hs_service * s, const hs_intro * ips, int n_ips,
             free(c3);
         }
         putstr(&l1, "encrypted\n");
-        hs_object(&l1, "MESSAGE", env2.b, env2.len);
+        hs_object(&l1, "MESSAGE", env2.bytes, env2.len);
         /* NUL padding to the nearest multiple of 10k (:41-42) */
         pad = TM_HS_L1_PAD_MULTIPLE - (l1.len % TM_HS_L1_PAD_MULTIPLE);
         if (pad == TM_HS_L1_PAD_MULTIPLE)
@@ -963,14 +965,14 @@ hs_build_doc (const hs_service * s, const hs_intro * ips, int n_ips,
             tm_buf_putc(&l1, 0);
         for (int i = 0; i < TM_HS_ENV_SALT_LEN; i++)
             salt1[i] = (uint8_t) (0x10 + i);
-        if (hs_env_seal(l1.b, l1.len, s->blinded, 32, s->subcred, s->revision,
-                        TM_HS_L1_STRCONST, salt1, &env1))
+        if (hs_env_seal(l1.bytes, l1.len, s->blinded, 32, s->subcred,
+                        s->revision, TM_HS_L1_STRCONST, salt1, &env1))
             break;
         if (hs_cert08(s, &cert8))
             break;
         putstr(doc, "hs-descriptor 3\ndescriptor-lifetime 90\n");
         putstr(doc, "descriptor-signing-key-cert\n");
-        hs_object(doc, "ED25519 CERT", cert8.b, cert8.len);
+        hs_object(doc, "ED25519 CERT", cert8.bytes, cert8.len);
         {
             char rn[32];
             snprintf(rn, sizeof rn, "revision-counter %llu\n",
@@ -978,7 +980,7 @@ hs_build_doc (const hs_service * s, const hs_intro * ips, int n_ips,
             putstr(doc, rn);
         }
         putstr(doc, "superencrypted\n");
-        hs_object(doc, "MESSAGE", env1.b, env1.len);
+        hs_object(doc, "MESSAGE", env1.bytes, env1.len);
         /* "signature" over the [DESC-OUTER] prefix plus every byte before the
          * line (hsdesc-outer.md:71-79), by the key the certificate certifies */
         start = doc->len;
@@ -988,8 +990,9 @@ hs_build_doc (const hs_service * s, const hs_intro * ips, int n_ips,
             tm_buf_init(&msg);
             tm_buf_put(&msg, TM_HS_DESC_SIG_PREFIX,
                        sizeof TM_HS_DESC_SIG_PREFIX - 1);
-            tm_buf_put(&msg, doc->b, start);
-            if (tm_ed25519_sign(s->sign_seed, s->sign_pub, msg.b, msg.len, sig))
+            tm_buf_put(&msg, doc->bytes, start);
+            if (tm_ed25519_sign(s->sign_seed, s->sign_pub, msg.bytes, msg.len,
+                                sig))
             {
                 tm_buf_free(&msg);
                 break;
@@ -1100,7 +1103,7 @@ test_hs_fetch_desc (const char * addr, tm_bootstrap * boot, tm_buf * out)
             return TM_HS_ERR;
         for (int i = 0; i < cand.n; i++)
         {
-            const tm_cons_relay * r = &boot->cons.r[cand.idx[i]];
+            const tm_cons_relay * r = &boot->cons.relays[cand.idx[i]];
             char                  url[96];
             tm_buf                body;
             int                   status = 0;
@@ -1115,7 +1118,8 @@ test_hs_fetch_desc (const char * addr, tm_bootstrap * boot, tm_buf * out)
             {
                 tm_hs_desc d;
                 int        ok;
-                if (tm_hs_desc_parse_outer(body.b, body.len, &d) != TM_HS_OK)
+                if (tm_hs_desc_parse_outer(body.bytes, body.len, &d) !=
+                    TM_HS_OK)
                 {
                     tm_buf_free(&body);
                     return TM_HS_ERR;
@@ -1124,7 +1128,7 @@ test_hs_fetch_desc (const char * addr, tm_bootstrap * boot, tm_buf * out)
                 tm_hs_desc_free(&d);
                 if (ok)
                 {
-                    tm_buf_put(out, body.b, body.len);
+                    tm_buf_put(out, body.bytes, body.len);
                     tm_buf_free(&body);
                     return TM_HS_OK;
                 }
@@ -1248,7 +1252,7 @@ t_mocknet_fetch (void)
         T_EQINT(hs_build_doc(&s, ips, 3, &doc), 0);
         T_CHECK(doc.len > 10240); /* the layer-1 padding is in there */
         T_CHECK(doc.len < (size_t) TM_HS_DESC_MAX);
-        T_EQINT(tm_mocknet_hs_serve(m, s.blinded, doc.b, doc.len), 0);
+        T_EQINT(tm_mocknet_hs_serve(m, s.blinded, doc.bytes, doc.len), 0);
     }
     AND("the directory answers that URL on the wire, for this z and only this "
         "z")
@@ -1267,7 +1271,7 @@ t_mocknet_fetch (void)
             T_EQINT(st, 200);
             T_EQINT((int) body.len, (int) doc.len);
             if (body.len == doc.len)
-                T_EQBIN(body.b, doc.b, doc.len);
+                T_EQBIN(body.bytes, doc.bytes, doc.len);
         }
         AND("a blinded key it holds nothing for is a 404, not somebody else's "
             "document")
@@ -1303,7 +1307,7 @@ t_mocknet_fetch (void)
             T_EQINT(rc, TM_HS_OK);
             T_EQINT((int) got.len, (int) doc.len);
             if (got.len == doc.len)
-                T_EQBIN(got.b, doc.b, doc.len);
+                T_EQBIN(got.bytes, doc.bytes, doc.len);
             T_CHECK(tm_mocknet_hs_requests(m) >= 1);
             T_CHECK(ms < 5000);
             printf("   fetch took %d ms for %zu bytes, %d directory requests\n",
@@ -1312,7 +1316,7 @@ t_mocknet_fetch (void)
     }
     WHEN("the fetched document goes through the parse and decrypt chain")
     {
-        T_EQINT(tm_hs_desc_parse_outer(got.b, got.len, &d), TM_HS_OK);
+        T_EQINT(tm_hs_desc_parse_outer(got.bytes, got.len, &d), TM_HS_OK);
         THEN("the outer layer is version 3, the lifetime is as written and the "
              "counter is "
              "64-bit")
@@ -1493,19 +1497,19 @@ t_envelope_crossval (void)
     WHEN(
         "this file seals with the [HS-DESC-ENCRYPTION-KEYS] recipe of the page")
     {
-        T_EQINT(hs_env_seal(plain.b, plain.len, sd, 32, sub,
+        T_EQINT(hs_env_seal(plain.bytes, plain.len, sd, 32, sub,
                             0x0102030405060708ULL, TM_HS_L1_STRCONST, salt,
                             &mine),
                 0);
         THEN("the library's opener recovers the plaintext byte for byte")
         {
             T_EQINT(mine.len, (size_t) TM_HS_ENV_OVERHEAD + plain.len);
-            T_EQINT(tm_hs_envelope_open(mine.b, mine.len, sd, 32, sub,
+            T_EQINT(tm_hs_envelope_open(mine.bytes, mine.len, sd, 32, sub,
                                         0x0102030405060708ULL,
                                         TM_HS_L1_STRCONST, &back),
                     TM_HS_OK);
             T_EQINT((int) back.len, (int) plain.len);
-            T_EQBIN(back.b, plain.b, plain.len);
+            T_EQBIN(back.bytes, plain.bytes, plain.len);
         }
         AND("the library's own sealer, opened here, agrees too")
         {
@@ -1513,26 +1517,26 @@ t_envelope_crossval (void)
             tm_buf_init(&theirs2);
             tm_buf_free(&back);
             tm_buf_init(&back);
-            T_EQINT(tm_hs_envelope_seal(plain.b, plain.len, sd, 32, sub,
+            T_EQINT(tm_hs_envelope_seal(plain.bytes, plain.len, sd, 32, sub,
                                         0x0102030405060708ULL,
                                         TM_HS_L2_STRCONST, &theirs2),
                     TM_HS_OK);
-            T_EQINT(hs_env_open(theirs2.b, theirs2.len, sd, 32, sub,
+            T_EQINT(hs_env_open(theirs2.bytes, theirs2.len, sd, 32, sub,
                                 0x0102030405060708ULL, TM_HS_L2_STRCONST,
                                 &back),
                     0);
-            T_EQBIN(back.b, plain.b, plain.len);
+            T_EQBIN(back.bytes, plain.bytes, plain.len);
             tm_buf_free(&theirs2);
         }
         AND("a flipped MAC byte is caught before any plaintext is produced")
         {
             tm_buf junk;
             tm_buf_init(&junk);
-            mine.b[mine.len - 1] ^= 0x08;
-            T_CHECK(hs_env_open(mine.b, mine.len, sd, 32, sub,
+            mine.bytes[mine.len - 1] ^= 0x08;
+            T_CHECK(hs_env_open(mine.bytes, mine.len, sd, 32, sub,
                                 0x0102030405060708ULL, TM_HS_L1_STRCONST,
                                 &junk) != 0);
-            T_CHECK(tm_hs_envelope_open(mine.b, mine.len, sd, 32, sub,
+            T_CHECK(tm_hs_envelope_open(mine.bytes, mine.len, sd, 32, sub,
                                         0x0102030405060708ULL,
                                         TM_HS_L1_STRCONST, &junk) != TM_HS_OK);
             T_EQINT((int) junk.len, 0);
@@ -1613,7 +1617,7 @@ t_desc_chain_direct (void)
     }
     WHEN("the document is parsed, bound, verified and decrypted")
     {
-        T_EQINT(tm_hs_desc_parse_outer(doc.b, doc.len, &d), TM_HS_OK);
+        T_EQINT(tm_hs_desc_parse_outer(doc.bytes, doc.len, &d), TM_HS_OK);
         T_EQINT(tm_hs_desc_check_cert(&d, blinded), TM_HS_OK);
         T_EQINT(tm_hs_desc_verify_sig(&d), TM_HS_OK);
         T_EQINT(tm_hs_desc_decrypt(&d, blinded, subcred, &svc), TM_HS_OK);

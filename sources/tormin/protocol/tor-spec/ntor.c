@@ -20,7 +20,7 @@ tm_ntor_pack_hdata (tm_buf * dst, int use3, const tm_buf * hdata)
 {
     tm_buf_put_be(dst, use3 ? TOR_HTYPE_NTOR_V3 : TOR_HTYPE_NTOR, 2);
     tm_buf_put_be(dst, hdata->len, 2);
-    tm_buf_put(dst, hdata->b, hdata->len);
+    tm_buf_put(dst, hdata->bytes, hdata->len);
 }
 
 #define PROTOID "ntor-curve25519-sha256-1"
@@ -115,7 +115,7 @@ tm_ntor_client_finish (tm_ntor_cstate * st, const uint8_t * hdata, size_t hlen,
     tm_buf_put(&si, Y, 32);
     tm_buf_put(&si, PROTOID, strlen(PROTOID));
     uint8_t verify[32];
-    if (derive_keys(si.b + si.off, si.len - si.off, keys, verify))
+    if (derive_keys(si.bytes + si.off, si.len - si.off, keys, verify))
     {
         tm_buf_free(&si);
         return -1;
@@ -133,7 +133,7 @@ tm_ntor_client_finish (tm_ntor_cstate * st, const uint8_t * hdata, size_t hlen,
     tm_buf_put(&ai, PROTOID, strlen(PROTOID));
     tm_buf_put(&ai, SERVER, sizeof SERVER - 1);
     uint8_t expect[32];
-    if (Hx(ai.b + ai.off, ai.len - ai.off, T_MAC, expect))
+    if (Hx(ai.bytes + ai.off, ai.len - ai.off, T_MAC, expect))
     {
         tm_buf_free(&ai);
         return -1;
@@ -175,7 +175,7 @@ tm_ntor_server_handle (const tm_ntor_keys * onion,
     tm_buf_put(&si, Y, 32);
     tm_buf_put(&si, PROTOID, strlen(PROTOID));
     uint8_t verify[32];
-    if (derive_keys(si.b + si.off, si.len - si.off, keys, verify))
+    if (derive_keys(si.bytes + si.off, si.len - si.off, keys, verify))
     {
         tm_buf_free(&si);
         return -1;
@@ -191,7 +191,7 @@ tm_ntor_server_handle (const tm_ntor_keys * onion,
     tm_buf_put(&ai, PROTOID, strlen(PROTOID));
     tm_buf_put(&ai, SERVER, sizeof SERVER - 1);
     uint8_t auth[32];
-    if (Hx(ai.b + ai.off, ai.len - ai.off, T_MAC, auth))
+    if (Hx(ai.bytes + ai.off, ai.len - ai.off, T_MAC, auth))
     {
         tm_buf_free(&ai);
         return -1;
@@ -235,12 +235,12 @@ encap_put (tm_buf * buf, const uint8_t * src, size_t sl)
 static int
 h3 (const tm_buf * tag, const uint8_t * src, size_t sl, uint8_t out[32])
 {
-    tm_buf m;
-    tm_buf_init(&m);
-    encap_put(&m, tag->b, tag->len);
-    tm_buf_put(&m, src, sl);
-    int rc = tm_sha3_256(m.b, m.len, out);
-    tm_buf_free(&m);
+    tm_buf scratch;
+    tm_buf_init(&scratch);
+    encap_put(&scratch, tag->bytes, tag->len);
+    tm_buf_put(&scratch, src, sl);
+    int rc = tm_sha3_256(scratch.bytes, scratch.len, out);
+    tm_buf_free(&scratch);
     return rc;
 }
 /* MAC(k, msg, t): SHA3_256(ENCAP(tag)|ENCAP(key 32B)|msg): key (in:
@@ -249,13 +249,13 @@ static int
 mac3 (const uint8_t key[32], const tm_buf * tag, const uint8_t * src, size_t sl,
       uint8_t out[32])
 {
-    tm_buf m;
-    tm_buf_init(&m);
-    encap_put(&m, tag->b, tag->len);
-    encap_put(&m, key, 32);
-    tm_buf_put(&m, src, sl);
-    int rc = tm_sha3_256(m.b, m.len, out);
-    tm_buf_free(&m);
+    tm_buf scratch;
+    tm_buf_init(&scratch);
+    encap_put(&scratch, tag->bytes, tag->len);
+    encap_put(&scratch, key, 32);
+    tm_buf_put(&scratch, src, sl);
+    int rc = tm_sha3_256(scratch.bytes, scratch.len, out);
+    tm_buf_free(&scratch);
     return rc;
 }
 /* build a plain C string buffer for h3/mac3: tag (out: aliases str,
@@ -264,8 +264,8 @@ static void
 tagbuf (tm_buf * tag, const char * str)
 {
     tm_buf_init(tag);
-    tag->b   = (uint8_t *) str;
-    tag->len = strlen(str);
+    tag->bytes = (uint8_t *) str;
+    tag->len   = strlen(str);
 }
 
 /* key_seed = h3(ENCAP(T3_KEYSEED) | si (in: sl bytes)); out (out: 32B). */
@@ -284,13 +284,13 @@ v3_final_keys (const uint8_t seed[32], uint8_t keys[TM_NTOR_KEYS_LEN],
 {
     tm_buf t;
     tagbuf(&t, T3_FINAL);
-    tm_buf m;
-    tm_buf_init(&m);
-    encap_put(&m, t.b, t.len);
-    tm_buf_put(&m, seed, 32);
+    tm_buf scratch;
+    tm_buf_init(&scratch);
+    encap_put(&scratch, t.bytes, t.len);
+    tm_buf_put(&scratch, seed, 32);
     uint8_t raw[TM_SHA256_LEN + TM_NTOR_KEYS_LEN];
-    int     rc = tm_shake256(m.b, m.len, raw, sizeof raw);
-    tm_buf_free(&m);
+    int     rc = tm_shake256(scratch.bytes, scratch.len, raw, sizeof raw);
+    tm_buf_free(&scratch);
     if (rc)
         return rc;
     /* SHAKE output: enc_key(32) | keys(92)
@@ -339,12 +339,12 @@ tm_ntor3_client_create_x (tm_ntor3_cstate * st, const uint8_t x[32],
     encap_put(&si, ver, verlen);
     uint8_t ph[64];
     {
-        tm_buf m;
-        tm_buf_init(&m);
-        encap_put(&m, t.b, t.len);
-        tm_buf_put(&m, si.b, si.len);
-        int rc = tm_shake256(m.b, m.len, ph, sizeof ph);
-        tm_buf_free(&m);
+        tm_buf scratch;
+        tm_buf_init(&scratch);
+        encap_put(&scratch, t.bytes, t.len);
+        tm_buf_put(&scratch, si.bytes, si.len);
+        int rc = tm_shake256(scratch.bytes, scratch.len, ph, sizeof ph);
+        tm_buf_free(&scratch);
         if (rc)
         {
             tm_buf_free(&si);
@@ -372,7 +372,7 @@ tm_ntor3_client_create_x (tm_ntor3_cstate * st, const uint8_t x[32],
     {
         tm_buf tg;
         tagbuf(&tg, T3_MSGMAC);
-        if (mac3(mk, &tg, body.b, body.len, st->msg_mac))
+        if (mac3(mk, &tg, body.bytes, body.len, st->msg_mac))
         {
             tm_buf_free(&body);
             free(msg);
@@ -418,7 +418,7 @@ tm_ntor3_client_finish_x (tm_ntor3_cstate * st, const uint8_t * hdata,
     tm_buf_put(&si, PROTOID3, strlen(PROTOID3));
     encap_put(&si, ver, verlen);
     uint8_t seed[32], verify[32];
-    if (v3_keyseed(si.b, si.len, seed))
+    if (v3_keyseed(si.bytes, si.len, seed))
     {
         tm_buf_free(&si);
         return -1;
@@ -426,7 +426,7 @@ tm_ntor3_client_finish_x (tm_ntor3_cstate * st, const uint8_t * hdata,
     {
         tm_buf t;
         tagbuf(&t, T3_VERIFY);
-        if (h3(&t, si.b, si.len, verify))
+        if (h3(&t, si.bytes, si.len, verify))
         {
             tm_buf_free(&si);
             return -1;
@@ -449,7 +449,7 @@ tm_ntor3_client_finish_x (tm_ntor3_cstate * st, const uint8_t * hdata,
         tm_buf t;
         tagbuf(&t, T3_AUTH);
         uint8_t auth[32];
-        if (h3(&t, ai.b, ai.len, auth))
+        if (h3(&t, ai.bytes, ai.len, auth))
         {
             tm_buf_free(&ai);
             return -1;
@@ -505,12 +505,12 @@ tm_ntor3_server_handle (const tm_ntor_keys * onion,
     encap_put(&si, T3_VER, T3_VER_LEN);
     uint8_t ph[64];
     {
-        tm_buf m;
-        tm_buf_init(&m);
-        encap_put(&m, t.b, t.len);
-        tm_buf_put(&m, si.b, si.len);
-        int rc = tm_shake256(m.b, m.len, ph, sizeof ph);
-        tm_buf_free(&m);
+        tm_buf scratch;
+        tm_buf_init(&scratch);
+        encap_put(&scratch, t.bytes, t.len);
+        tm_buf_put(&scratch, si.bytes, si.len);
+        int rc = tm_shake256(scratch.bytes, scratch.len, ph, sizeof ph);
+        tm_buf_free(&scratch);
         if (rc)
         {
             tm_buf_free(&si);
@@ -528,7 +528,7 @@ tm_ntor3_server_handle (const tm_ntor_keys * onion,
     {
         tm_buf tg;
         tagbuf(&tg, T3_MSGMAC);
-        if (mac3(ph + 32, &tg, body.b, body.len, expmac))
+        if (mac3(ph + 32, &tg, body.bytes, body.len, expmac))
         {
             tm_buf_free(&body);
             return -1;
@@ -555,24 +555,24 @@ tm_ntor3_server_handle (const tm_ntor_keys * onion,
             tm_buf_free(&body);
             return -1;
         }
-        size_t ne = cm[0], o = 1;
-        for (size_t e = 0; e < ne && o <= cmlen; e++)
+        size_t ne = cm[0], pos = 1;
+        for (size_t idx = 0; idx < ne && pos <= cmlen; idx++)
         {
-            if (o + 2 > cmlen)
+            if (pos + 2 > cmlen)
             {
                 tm_buf_free(&body);
                 return -1;
             }
-            size_t el = cm[o + 1];
-            o += 2;
-            if (o + el > cmlen)
+            size_t el = cm[pos + 1];
+            pos += 2;
+            if (pos + el > cmlen)
             {
                 tm_buf_free(&body);
                 return -1;
             }
-            o += el;
+            pos += el;
         }
-        if (o != cmlen)
+        if (pos != cmlen)
         {
             tm_buf_free(&body);
             return -1;
@@ -597,7 +597,7 @@ tm_ntor3_server_handle (const tm_ntor_keys * onion,
     tm_buf_put(&si2, PROTOID3, strlen(PROTOID3));
     encap_put(&si2, T3_VER, T3_VER_LEN);
     uint8_t seed[32], verify[32];
-    if (v3_keyseed(si2.b, si2.len, seed))
+    if (v3_keyseed(si2.bytes, si2.len, seed))
     {
         tm_buf_free(&si2);
         return -1;
@@ -605,7 +605,7 @@ tm_ntor3_server_handle (const tm_ntor_keys * onion,
     {
         tm_buf t2;
         tagbuf(&t2, T3_VERIFY);
-        if (h3(&t2, si2.b, si2.len, verify))
+        if (h3(&t2, si2.bytes, si2.len, verify))
         {
             tm_buf_free(&si2);
             return -1;
@@ -635,7 +635,7 @@ tm_ntor3_server_handle (const tm_ntor_keys * onion,
         tm_buf t3;
         tagbuf(&t3, T3_AUTH);
         uint8_t auth[32];
-        if (h3(&t3, ai.b, ai.len, auth))
+        if (h3(&t3, ai.bytes, ai.len, auth))
         {
             tm_buf_free(&ai);
             return -1;

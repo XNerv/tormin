@@ -9,12 +9,12 @@
 /* the three hops of one circuit, per role: guard, middle, exit */
 typedef struct
 {
-    int idx[3]; /* index into cons->r: guard, middle, exit; -1 none */
-    tm_cons_relay * r[3];
+    int idx[3]; /* index into cons->relays: guard, middle, exit; -1 none */
+    tm_cons_relay * relay[3];
     tm_microdesc *  md[3];
 } tm_path;
 
-/* microdescriptors already fetched (aligned with cons->r by idx) */
+/* microdescriptors already fetched (aligned with cons->relays by idx) */
 typedef struct
 {
     int          idx;

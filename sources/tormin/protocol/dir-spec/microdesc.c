@@ -119,13 +119,13 @@ build_url (const uint8_t (*digests)[32], int n, char * url, size_t cap)
     {
         if (i)
             url[used++] = '-';
-        char * b  = tm_b64_enc(digests[i], 32);
-        size_t bl = strlen(b);
-        while (bl && b[bl - 1] == '=')
+        char * b64 = tm_b64_enc(digests[i], 32);
+        size_t bl  = strlen(b64);
+        while (bl && b64[bl - 1] == '=')
             bl--; /* 43 chars per SHA-256 digest */
-        memcpy(url + used, b, bl);
+        memcpy(url + used, b64, bl);
         used += bl;
-        free(b);
+        free(b64);
     }
     url[used] = 0;
 }
@@ -151,7 +151,7 @@ md_from_cache (tm_microdesc * md, const uint8_t want[32])
     if (tm_cache_get(nmf, &doc) == 0 && doc.len >= 9)
     {
         char * dup = tm_malloc(doc.len + 2);
-        memcpy(dup, doc.b, doc.len);
+        memcpy(dup, doc.bytes, doc.len);
         dup[doc.len] = 0;
         size_t dl    = doc.len;
         while (dl && dup[dl - 1] == '\n')
@@ -159,9 +159,9 @@ md_from_cache (tm_microdesc * md, const uint8_t want[32])
         dup[dl]     = '\n';
         dup[dl + 1] = 0;
         dl++;
-        uint8_t h[32];
-        tm_sha256(dup, dl, h);
-        if (!memcmp(h, want, 32))
+        uint8_t dig[32];
+        tm_sha256(dup, dl, dig);
+        if (!memcmp(dig, want, 32))
         {
             tm_microdesc_parse(md, dup, dl); /* dup becomes md->raw */
             found = 1;
@@ -208,12 +208,12 @@ md_match_adopt (tm_microdesc * out, const uint8_t (*digests)[32],
                 const int * miss, int done, int batch, char * dup, size_t dl,
                 int use_cache)
 {
-    uint8_t h[32];
-    tm_sha256(dup, dl + 1, h);
+    uint8_t dig[32];
+    tm_sha256(dup, dl + 1, dig);
     int pos = -1;
     for (int k2 = 0; k2 < batch; k2++)
     {
-        if (!memcmp(digests[miss[done + k2]], h, 32))
+        if (!memcmp(digests[miss[done + k2]], dig, 32))
         {
             pos = k2;
             break;
@@ -227,7 +227,7 @@ md_match_adopt (tm_microdesc * out, const uint8_t (*digests)[32],
     tm_microdesc_parse(&out[miss[done + pos]], dup, dl + 1);
     if (use_cache)
     {
-        char * hx = tm_hex_enc(h, 32);
+        char * hx = tm_hex_enc(dig, 32);
         char   nmf[80];
         snprintf(nmf, sizeof nmf, "md_%s.txt", hx);
         free(hx);
@@ -250,10 +250,10 @@ md_take_batch (tm_microdesc * out, const uint8_t (*digests)[32],
     int            novr;
     const tm_dir * ovr = tm_dir_get_overrides(&novr);
     int ndirs = novr ? novr : (tm_n_authorities < 4 ? tm_n_authorities : 4);
-    for (int t = 0; t < ndirs && !got; t++)
+    for (int idx = 0; idx < ndirs && !got; idx++)
     {
-        const char * ip   = novr ? ovr[t].ip : tm_authorities[t].ip;
-        uint16_t     port = novr ? ovr[t].port : tm_authorities[t].dirport;
+        const char * ip   = novr ? ovr[idx].ip : tm_authorities[idx].ip;
+        uint16_t     port = novr ? ovr[idx].port : tm_authorities[idx].dirport;
         tm_buf       body;
         tm_buf_init(&body);
         int status = 0;
@@ -269,28 +269,28 @@ md_take_batch (tm_microdesc * out, const uint8_t (*digests)[32],
             /* response bodies grow with the batch: each document is
              * found by its own digest in md_match_adopt, so URL order
              * and document count stay generic */
-            const char * p   = (const char *) body.b;
-            const char * end = p + body.len;
-            while (p < end && (size_t) (end - p) >= 9)
+            const char * pos = (const char *) body.bytes;
+            const char * end = pos + body.len;
+            while (pos < end && (size_t) (end - pos) >= 9)
             {
-                while (p < end && (*p == '\r' || *p == '\n'))
-                    p++;
-                if (end - p < 9 || memcmp(p, TOR_MD_FIRST_ITEM, 9))
+                while (pos < end && (*pos == '\r' || *pos == '\n'))
+                    pos++;
+                if (end - pos < 9 || memcmp(pos, TOR_MD_FIRST_ITEM, 9))
                     break; /* not a doc start: give up the rest */
-                const char * q = p + 9;
-                while (q + 9 < end &&
-                       (q[-1] != '\n' || memcmp(q, TOR_MD_FIRST_ITEM, 9)))
-                    q++;
-                const char * b2   = q + 9 < end ? q : NULL;
+                const char * cur = pos + 9;
+                while (cur + 9 < end &&
+                       (cur[-1] != '\n' || memcmp(cur, TOR_MD_FIRST_ITEM, 9)))
+                    cur++;
+                const char * b2   = cur + 9 < end ? cur : NULL;
                 const char * dend = b2 ? b2 : end;
-                size_t       dl   = (size_t) (dend - p);
-                while (dl && p[dl - 1] == '\n')
+                size_t       dl   = (size_t) (dend - pos);
+                while (dl && pos[dl - 1] == '\n')
                     dl--; /* normaliza: exactly one trailing '\n' before
                            * hashing (ADR-008 per-document digest rule) */
                 if (dl >= 9)
                 {
                     char * dup = tm_malloc(dl + 2);
-                    memcpy(dup, p, dl);
+                    memcpy(dup, pos, dl);
                     dup[dl]     = '\n';
                     dup[dl + 1] = 0;
                     got += md_match_adopt(out, digests, miss, done, batch, dup,
@@ -298,7 +298,7 @@ md_take_batch (tm_microdesc * out, const uint8_t (*digests)[32],
                 }
                 if (!b2)
                     break;
-                p = b2;
+                pos = b2;
             }
         }
         tm_buf_free(&body);

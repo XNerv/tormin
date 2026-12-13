@@ -55,15 +55,15 @@ tm_tests_run (void)
            builder, not here */
         for (size_t i = 0; i < C.n; i++)
         {
-            if (tm_cons_flag(&C, &C.r[i], "Guard") &&
-                tm_cons_flag(&C, &C.r[i], "Stable") &&
-                tm_cons_flag(&C, &C.r[i], "V2Dir") &&
-                tm_cons_flag(&C, &C.r[i], "Fast") &&
-                tm_cons_flag(&C, &C.r[i], "Running") &&
-                tm_cons_flag(&C, &C.r[i], "Valid"))
+            if (tm_cons_flag(&C, &C.relays[i], "Guard") &&
+                tm_cons_flag(&C, &C.relays[i], "Stable") &&
+                tm_cons_flag(&C, &C.relays[i], "V2Dir") &&
+                tm_cons_flag(&C, &C.relays[i], "Fast") &&
+                tm_cons_flag(&C, &C.relays[i], "Running") &&
+                tm_cons_flag(&C, &C.relays[i], "Valid"))
                 guards++;
-            if (tm_cons_flag(&C, &C.r[i], "Exit") &&
-                tm_cons_flag(&C, &C.r[i], "Fast"))
+            if (tm_cons_flag(&C, &C.relays[i], "Exit") &&
+                tm_cons_flag(&C, &C.relays[i], "Fast"))
                 exits++;
         }
     }
@@ -103,7 +103,7 @@ tm_tests_run (void)
                     T_CHECK(0);
                     break;
                 }
-                tm_cons_relay * r = &C.r[pick];
+                tm_cons_relay * r = &C.relays[pick];
                 T_CHECK(tm_cons_flag(&C, r, "Running") &&
                         tm_cons_flag(&C, r, "Valid") &&
                         tm_cons_flag(&C, r, "Fast"));
@@ -118,7 +118,7 @@ tm_tests_run (void)
                     T_CHECK(tm_cons_flag(&C, r, "Exit"));
                 for (int k = 0; k < role; k++)
                     if (already[k] >= 0)
-                        T_CHECK(!tm_same_subnet16(r, &C.r[already[k]]));
+                        T_CHECK(!tm_same_subnet16(r, &C.relays[already[k]]));
                 already[role] = pick;
             }
         }

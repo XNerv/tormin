@@ -446,7 +446,7 @@ t_url (void)
                                &d),
                     0);
             T_EQINT(d.len, 32);
-            T_EQBIN(d.b, blinded, 32);
+            T_EQBIN(d.bytes, blinded, 32);
             tm_buf_free(&d);
         }
     }
@@ -535,9 +535,10 @@ build_consensus (tm_consensus * c, const uint8_t * sr_cur,
     putstr(&g_cons_doc, "directory-footer\n");
     tm_buf_putc(&g_cons_doc, 0);
     g_cons_doc.len--; /* parse takes an exact length; the NUL is our sentinel */
-    T_EQINT(tm_consensus_parse(c, (const char *) g_cons_doc.b, g_cons_doc.len),
-            0);
-    c->doc  = (const char *) g_cons_doc.b;
+    T_EQINT(
+        tm_consensus_parse(c, (const char *) g_cons_doc.bytes, g_cons_doc.len),
+        0);
+    c->doc  = (const char *) g_cons_doc.bytes;
     c->dlen = g_cons_doc.len;
 }
 
@@ -588,7 +589,7 @@ t_hsdirs (void)
             "relays only")
         {
             for (i = 0; i < set.n; i++)
-                T_CHECK(tm_cons_flag(&c, &c.r[set.idx[i]], "HSDir"));
+                T_CHECK(tm_cons_flag(&c, &c.relays[set.idx[i]], "HSDir"));
         }
         AND("no candidate is the relay that advertises HSDir=1, because v3 "
             "needs 2")
@@ -596,7 +597,7 @@ t_hsdirs (void)
             for (i = 0; i < set.n; i++)
             {
                 T_CHECK(set.idx[i] != 7);
-                T_EQINT(c.r[set.idx[i]].hsdir_proto, 2);
+                T_EQINT(c.relays[set.idx[i]].hsdir_proto, 2);
             }
         }
         AND("no relay appears twice, which the replica skip rule guarantees")
@@ -762,7 +763,7 @@ t_desc (void)
         putstr(&doc,
                "hs-descriptor 3\ndescriptor-lifetime 180\n"
                "descriptor-signing-key-cert\n-----BEGIN ED25519 CERT-----\n");
-        b64 = tm_b64_enc(der.b, der.len);
+        b64 = tm_b64_enc(der.bytes, der.len);
         putstr(&doc, b64);
         free(b64);
         putstr(&doc,
@@ -779,9 +780,10 @@ t_desc (void)
             tm_buf_init(&msg);
             tm_buf_put(&msg, TM_HS_DESC_SIG_PREFIX,
                        sizeof TM_HS_DESC_SIG_PREFIX - 1);
-            tm_buf_put(&msg, doc.b, cut);
-            T_EQINT(tm_ed25519_sign(sign_seed, sign_pub, msg.b, msg.len, sig),
-                    0);
+            tm_buf_put(&msg, doc.bytes, cut);
+            T_EQINT(
+                tm_ed25519_sign(sign_seed, sign_pub, msg.bytes, msg.len, sig),
+                0);
             tm_buf_free(&msg);
         }
         b64 = tm_b64_enc(sig, sizeof sig);
@@ -793,7 +795,7 @@ t_desc (void)
     {
         tm_hs_desc d;
         memset(&d, 0, sizeof d);
-        T_EQINT(tm_hs_desc_parse_outer(doc.b, doc.len, &d), TM_HS_OK);
+        T_EQINT(tm_hs_desc_parse_outer(doc.bytes, doc.len, &d), TM_HS_OK);
         THEN("version, lifetime and the 64-bit revision counter come out as "
              "written")
         {
@@ -814,7 +816,7 @@ t_desc (void)
             T_EQINT(tm_b64_dec((const char *) d.superenc, d.superenc_len, &got),
                     0);
             T_EQINT(got.len, sizeof blob);
-            T_EQBIN(got.b, blob, sizeof blob);
+            T_EQBIN(got.bytes, blob, sizeof blob);
             tm_buf_free(&got);
         }
         AND("the trailing signature verifies over the prefix string plus all "
@@ -830,9 +832,9 @@ t_desc (void)
         }
         AND("one tampered document byte breaks the signature")
         {
-            doc.b[sizeof "hs-descriptor 3\ndescriptor-lifetime "] ^= 0x01;
+            doc.bytes[sizeof "hs-descriptor 3\ndescriptor-lifetime "] ^= 0x01;
             T_EQINT(tm_hs_desc_verify_sig(&d), TM_HS_ERR);
-            doc.b[sizeof "hs-descriptor 3\ndescriptor-lifetime "] ^= 0x01;
+            doc.bytes[sizeof "hs-descriptor 3\ndescriptor-lifetime "] ^= 0x01;
             T_EQINT(tm_hs_desc_verify_sig(&d), TM_HS_OK);
         }
         tm_hs_desc_free(&d);
@@ -851,7 +853,8 @@ t_desc (void)
         {
             THEN("the parse refuses it: only version 3 is specified")
             {
-                T_EQINT(tm_hs_desc_parse_outer(bad.b, bad.len, &d), TM_HS_ERR);
+                T_EQINT(tm_hs_desc_parse_outer(bad.bytes, bad.len, &d),
+                        TM_HS_ERR);
             }
         }
         tm_buf_free(&bad);
@@ -866,7 +869,8 @@ t_desc (void)
         {
             THEN("the parse refuses it (hsdesc-outer.md:24-25)")
             {
-                T_EQINT(tm_hs_desc_parse_outer(bad.b, bad.len, &d), TM_HS_ERR);
+                T_EQINT(tm_hs_desc_parse_outer(bad.bytes, bad.len, &d),
+                        TM_HS_ERR);
             }
         }
         tm_buf_free(&bad);
@@ -883,7 +887,8 @@ t_desc (void)
         {
             THEN("the parse refuses it: those three items are exactly-once")
             {
-                T_EQINT(tm_hs_desc_parse_outer(bad.b, bad.len, &d), TM_HS_ERR);
+                T_EQINT(tm_hs_desc_parse_outer(bad.bytes, bad.len, &d),
+                        TM_HS_ERR);
             }
         }
         tm_buf_free(&bad);
@@ -964,16 +969,16 @@ t_inner (void)
         }
         tm_buf_init(&ls);
         tm_buf_put(&ls, link, o);
-        b64  = tm_b64_enc(ls.b, ls.len);
-        b64c = tm_b64_enc(cert.b, cert.len);
+        b64  = tm_b64_enc(ls.bytes, ls.len);
+        b64c = tm_b64_enc(cert.bytes, cert.len);
         tm_buf_free(&ls);
         tm_buf_init(&b);
         tm_buf_put(&b, onionkey, 32);
-        char * b64o = tm_b64_enc(b.b, b.len);
+        char * b64o = tm_b64_enc(b.bytes, b.len);
         tm_buf_free(&b);
         tm_buf_init(&b);
         tm_buf_put(&b, enckey, 32);
-        char * b64e = tm_b64_enc(b.b, b.len);
+        char * b64e = tm_b64_enc(b.bytes, b.len);
         tm_buf_free(&b);
         tm_buf_init(&plain);
         putstr(&plain, "create2-formats 2\n"); /* ignored item (:268-286) */
@@ -997,7 +1002,8 @@ t_inner (void)
         THEN("the intro point fields come back byte-exact and the ports list "
              "is live")
         {
-            T_EQINT(tm_hs_desc_parse_inner(plain.b, plain.len, &svc), TM_HS_OK);
+            T_EQINT(tm_hs_desc_parse_inner(plain.bytes, plain.len, &svc),
+                    TM_HS_OK);
             T_EQINT(svc.n_intro, 1);
             T_CHECK(svc.has_ports);
             T_EQINT(svc.n_ports, 3);

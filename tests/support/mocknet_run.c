@@ -236,7 +236,7 @@ send_back_up (mcirc * K, uint8_t cmd, uint16_t sid, const void * data,
         tm_buf_free(&b);
         return -1;
     }
-    memcpy(body, b.b, TM_RELAY_BODY_LEN);
+    memcpy(body, b.bytes, TM_RELAY_BODY_LEN);
     tm_buf_free(&b);
     if (tm_circuit_relay_send_back(K->self, body, sizeof body, originated))
         return -1;
@@ -646,7 +646,7 @@ deliver_channel (m_relay * R, mchan * m)
         if (cell.cmd == TM_CMD_CREATE2)
         {
             /* new circuit (originator = client or upstream relay) */
-            const uint8_t * h = cell.body.b;
+            const uint8_t * h = cell.body.bytes;
             uint16_t        ht =
                 cell.body.len >= 2 ? (uint16_t) ((h[0] << 8) | h[1]) : 0;
             if (cell.body.len >= 4 &&
@@ -677,10 +677,10 @@ deliver_channel (m_relay * R, mchan * m)
                         tm_buf out;
                         tm_buf_init(&out);
                         tm_buf_put_be(&out, rep.len, 2);
-                        tm_buf_put(&out, rep.b, rep.len);
-                        int xr =
-                            tm_chan_send_cell(m->ch, cell.circid,
-                                              TM_CMD_CREATED2, out.b, out.len);
+                        tm_buf_put(&out, rep.bytes, rep.len);
+                        int xr = tm_chan_send_cell(m->ch, cell.circid,
+                                                   TM_CMD_CREATED2, out.bytes,
+                                                   out.len);
                         tm_buf_free(&out);
                     }
                     else
@@ -711,14 +711,14 @@ deliver_channel (m_relay * R, mchan * m)
                     K->down_cid == cell.circid)
                 {
                     K->pending_ext = 0;
-                    size_t hl2 =
-                        cell.body.len >= 2
-                            ? (size_t) ((cell.body.b[0] << 8) | cell.body.b[1])
-                            : 0;
-                    int er = -1;
+                    size_t hl2     = cell.body.len >= 2
+                                         ? (size_t) ((cell.body.bytes[0] << 8) |
+                                                 cell.body.bytes[1])
+                                         : 0;
+                    int    er      = -1;
                     if (2 + hl2 <= cell.body.len)
-                        er = send_back_up(K, TM_RELAY_EXTENDED2, 0, cell.body.b,
-                                          2 + hl2, 1);
+                        er = send_back_up(K, TM_RELAY_EXTENDED2, 0,
+                                          cell.body.bytes, 2 + hl2, 1);
                     break;
                 }
             }
@@ -737,7 +737,7 @@ deliver_channel (m_relay * R, mchan * m)
             {
                 /* cell coming from above (client side) */
                 uint8_t buf[TM_RELAY_BODY_LEN], plain[TM_RELAY_BODY_LEN];
-                memcpy(buf, cell.body.b, TM_RELAY_BODY_LEN);
+                memcpy(buf, cell.body.bytes, TM_RELAY_BODY_LEN);
                 int rec = 0;
                 int rr  = tm_circuit_relay_recv_fwd(
                     K->self, buf, TM_RELAY_BODY_LEN, plain, &rec);
@@ -759,7 +759,7 @@ deliver_channel (m_relay * R, mchan * m)
                  * originator stamped it), then re-forward up
                  * docs/torspec/spec/tor-spec/routing-relay-cells.md */
                 uint8_t buf[TM_RELAY_BODY_LEN];
-                memcpy(buf, cell.body.b, TM_RELAY_BODY_LEN);
+                memcpy(buf, cell.body.bytes, TM_RELAY_BODY_LEN);
                 if (tm_circuit_relay_send_back(K->self, buf, TM_RELAY_BODY_LEN,
                                                0) == 0)
                     tm_chan_send_cell(K->up->ch, K->up_cid, TM_CMD_RELAY, buf,
@@ -854,7 +854,7 @@ hs_lookup (tm_mocknet * m, const char * path, const uint8_t ** body,
     tm_buf_init(&k);
     if (tm_b64_dec(z, strlen(z), &k) == 0 && k.len == 32)
     {
-        memcpy(key, k.b, 32);
+        memcpy(key, k.bytes, 32);
         have_key = 1;
     }
     tm_buf_free(&k);
@@ -1045,11 +1045,11 @@ relay_init (m_relay * R, int idx, mocknet_material * mm, uint16_t port)
                      TM_KEYTYPE_SHA256_X509, thash, 0xFFFFFF00u, 0, NULL,
                      R->keys->sg_seed, R->keys->sg_pub);
     tm_cert_wire_item items[2] = {
-        {TM_CERTTYPE_IDENTITY_V_SIGNING, c4.b, c4.len},
-        {TM_CERTTYPE_SIGNING_V_TLS_CERT, c5.b, c5.len}};
+        {TM_CERTTYPE_IDENTITY_V_SIGNING, c4.bytes, c4.len},
+        {TM_CERTTYPE_SIGNING_V_TLS_CERT, c5.bytes, c5.len}};
     tm_certs_cell_build(&certs, items, 2);
     R->certs_len = certs.len < sizeof R->certs ? certs.len : sizeof R->certs;
-    memcpy(R->certs, certs.b, R->certs_len);
+    memcpy(R->certs, certs.bytes, R->certs_len);
     tm_buf_free(&c4);
     tm_buf_free(&c5);
     tm_buf_free(&certs);
@@ -1134,7 +1134,7 @@ dir_thread (void * arg)
                     {
                         for (int i = 0; i < MOCK_MAX_RELAYS; i++)
                         {
-                            if (m->mdl[i] && !memcmp(dg.b, m->mdd[i], 32))
+                            if (m->mdl[i] && !memcmp(dg.bytes, m->mdd[i], 32))
                             {
                                 if (bb.len)
                                     tm_buf_put(&bb, "\n", 1);
@@ -1151,7 +1151,7 @@ dir_thread (void * arg)
                  */
                 static char * dyn;
                 free(dyn);
-                dyn = (char *) bb.b;
+                dyn = (char *) bb.bytes;
                 tm_buf_init(&bb);
                 body   = dyn;
                 blen   = dyn ? strlen(dyn) : 0;

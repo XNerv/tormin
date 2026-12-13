@@ -160,7 +160,7 @@ tm_tests_run (void)
                     break;
             }
             char body[128];
-            body_of((char *) resp.b, resp.len, body, sizeof body);
+            body_of((char *) resp.bytes, resp.len, body, sizeof body);
             snprintf(via_tor, sizeof via_tor, "%s", body);
             printf("   IP via Tor: %s (%zu bytes of response)\n", via_tor,
                    resp.len);
@@ -187,7 +187,7 @@ tm_tests_run (void)
             if (tm_http_get(ipn, 80, "/", &b, &dst, 20000) == 0)
             {
                 char bd[128];
-                body_of((char *) b.b, b.len, bd, sizeof bd);
+                body_of((char *) b.bytes, b.len, bd, sizeof bd);
                 snprintf(direct, sizeof direct, "%s", bd);
             }
             tm_buf_free(&b);

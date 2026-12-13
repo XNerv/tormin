@@ -20,14 +20,14 @@ tm_cache_put (const char * name, const void * src, size_t n)
 int
 tm_cache_get (const char * name, tm_buf * out)
 {
-    void * p   = NULL;
-    size_t len = 0;
+    void * payload = NULL;
+    size_t len     = 0;
     int    rc;
     if (!tm_if || !tm_if->store)
         return -1;
-    if (tm_if->store->get(name, &p, &len))
+    if (tm_if->store->get(name, &payload, &len))
         return -1;
-    rc = tm_buf_put(out, p, len);
-    free(p);
+    rc = tm_buf_put(out, payload, len);
+    free(payload);
     return rc ? -1 : (out->len ? 0 : -1);
 }

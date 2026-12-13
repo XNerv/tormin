@@ -9,11 +9,11 @@ extern int tm_trace;     /* default 0; set via --trace flags in the CLI */
 #include <stdint.h>
 #include <time.h>
 
-/* growable byte buffer: b[0..len) is content (b[len] stays a NUL sentinel),
- * cap the allocation size, off the prefix already consumed */
+/* growable byte buffer: bytes[0..len) is content (bytes[len] stays a
+ * NUL sentinel), cap the allocation size, off the prefix consumed */
 typedef struct
 {
-    uint8_t * b;
+    uint8_t * bytes;
     size_t    len, cap, off;
 } tm_buf;
 

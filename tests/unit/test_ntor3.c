@@ -40,13 +40,13 @@ tm_tests_run (void)
     {
         T_EQINT(hd.len, TM_NTOR3_HDATA_CLIENT_LEN);
         /* the KEYID in the hdata must be B */
-        T_CHECK(!memcmp(hd.b + 32, kp.pub, 32));
+        T_CHECK(!memcmp(hd.bytes + 32, kp.pub, 32));
     }
 
     WHEN("the server handles the handshake")
     {
         tm_buf_init(&rep);
-        T_CHECK(tm_ntor3_server_handle(&kp, id_pub, hd.b, hd.len, &rep,
+        T_CHECK(tm_ntor3_server_handle(&kp, id_pub, hd.bytes, hd.len, &rep,
                                        keys_s) == 0);
     }
 
@@ -57,7 +57,7 @@ tm_tests_run (void)
 
     WHEN("the client finishes the handshake")
     {
-        T_CHECK(tm_ntor3_client_finish(&cs, rep.b, rep.len, keys_c) == 0);
+        T_CHECK(tm_ntor3_client_finish(&cs, rep.bytes, rep.len, keys_c) == 0);
     }
 
     THEN("both sides derive the same 92 bytes of keys")
@@ -83,7 +83,7 @@ tm_tests_run (void)
     WHEN("a router presenting that other identity processes the same handshake "
          "DATA")
     {
-        T_CHECK(tm_ntor3_server_handle(&kp, other_pub, hd.b, hd.len, &rep2,
+        T_CHECK(tm_ntor3_server_handle(&kp, other_pub, hd.bytes, hd.len, &rep2,
                                        k2) != 0);
     }
 
@@ -105,11 +105,11 @@ tm_tests_run (void)
         /* rep still holds Y | AUTH | MSG(1) from the handshake above */
     }
 
-    WHEN("one bit of AUTH in that reply is flipped") { rep.b[40] ^= 0x01; }
+    WHEN("one bit of AUTH in that reply is flipped") { rep.bytes[40] ^= 0x01; }
 
     THEN("the client refuses to derive keys from it")
     {
-        T_CHECK(tm_ntor3_client_finish(&cs, rep.b, rep.len, keys_c) != 0);
+        T_CHECK(tm_ntor3_client_finish(&cs, rep.bytes, rep.len, keys_c) != 0);
     }
     tm_buf_free(&rep);
     tm_buf_free(&hd);

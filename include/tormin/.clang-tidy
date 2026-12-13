@@ -1,0 +1,9 @@
+# Public-header naming gate (scripts/ci.ps1 "identifier gate", CODING_STYLE
+# rule 10, docs/GLOSSARY.md). Only identifier LENGTH is enforced on the
+# public surface; single-letter names stay legal for loop counters and for
+# n as byte/element count. The tree-wide naming family (g_/gp_/_t) is the
+# separate open phase-5 item tracked in docs/COMPLIANCE.md.
+Checks: 'readability-identifier-length'
+WarningsAsErrors: '*'
+CheckOptions:
+  readability-identifier-length.IgnoredNames: 'n;i;j;k'

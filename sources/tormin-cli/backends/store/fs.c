@@ -55,59 +55,59 @@ cache_file (char * out, size_t cap, const char * name)
 static int
 st_put (const char * name, const void * data, size_t len)
 {
-    char   p[MAX_PATH * 2];
-    size_t w;
-    FILE * f;
-    cache_file(p, sizeof p, name);
-    f = fopen(p, "wb");
-    if (!f)
+    char   path[MAX_PATH * 2];
+    size_t written;
+    FILE * file;
+    cache_file(path, sizeof path, name);
+    file = fopen(path, "wb");
+    if (!file)
         return -1;
-    w = fwrite(data, 1, len, f);
-    fclose(f);
-    return w == len ? 0 : -1;
+    written = fwrite(data, 1, len, file);
+    fclose(file);
+    return written == len ? 0 : -1;
 }
 
 static int
 st_get (const char * name, void ** data, size_t * len)
 {
-    char      p[MAX_PATH * 2];
-    FILE *    f;
+    char      path[MAX_PATH * 2];
+    FILE *    file;
     long      sz;
     uint8_t * buf;
     size_t    rd, total;
-    cache_file(p, sizeof p, name);
-    f = fopen(p, "rb");
-    if (!f)
+    cache_file(path, sizeof path, name);
+    file = fopen(path, "rb");
+    if (!file)
         return -1;
-    if (fseek(f, 0, SEEK_END))
+    if (fseek(file, 0, SEEK_END))
     {
-        fclose(f);
+        fclose(file);
         return -1;
     }
-    sz = ftell(f);
+    sz = ftell(file);
     if (sz <= 0)
     {
-        fclose(f);
+        fclose(file);
         return -1;
     }
-    rewind(f);
+    rewind(file);
     buf = (uint8_t *) malloc((size_t) sz);
     if (!buf)
     {
-        fclose(f);
+        fclose(file);
         return -1;
     }
     for (total = 0; total < (size_t) sz; total += rd)
     {
-        rd = fread(buf + total, 1, (size_t) sz - total, f);
+        rd = fread(buf + total, 1, (size_t) sz - total, file);
         if (rd == 0)
         {
             free(buf);
-            fclose(f);
+            fclose(file);
             return -1;
         }
     }
-    fclose(f);
+    fclose(file);
     *data = buf;
     *len  = (size_t) sz;
     return 0;

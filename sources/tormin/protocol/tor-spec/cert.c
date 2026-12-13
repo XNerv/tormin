@@ -28,49 +28,49 @@ tm_torcert_parse (const uint8_t * der, size_t n, tm_torcert * cert)
     memset(cert, 0, sizeof *cert);
     if (n < TOR_CERT_MIN_DER)
         return -1;
-    size_t p      = 0;
-    cert->version = der[p++];
+    size_t pos    = 0;
+    cert->version = der[pos++];
     if (cert->version != TM_CERT_VERSION)
         return -1;
-    cert->cert_type     = der[p++];
-    cert->expires_hours = GET32(der + p);
-    p += 4;
-    cert->key_type = der[p++];
-    memcpy(cert->certified, der + p, 32);
-    p += 32;
+    cert->cert_type     = der[pos++];
+    cert->expires_hours = GET32(der + pos);
+    pos += 4;
+    cert->key_type = der[pos++];
+    memcpy(cert->certified, der + pos, 32);
+    pos += 32;
     uint8_t next =
-        der[p++]; /* N_EXTENSIONS; later replaced by next-list offsets */
+        der[pos++]; /* N_EXTENSIONS; later replaced by next-list offsets */
     for (int i = 0; i < next; i++)
     {
-        if (p + 4 > n)
+        if (pos + 4 > n)
             return -1;
-        uint16_t el = GET16(der + p);
-        p += 2;
-        uint8_t et = der[p++];
-        uint8_t fl = der[p++];
-        if (p + el > n)
+        uint16_t el = GET16(der + pos);
+        pos += 2;
+        uint8_t et = der[pos++];
+        uint8_t fl = der[pos++];
+        if (pos + el > n)
             return -1;
         (void) fl;
         if (et == TM_CERTEXT_SIGNED_WITH_ED25519_KEY)
         {
             if (el == 32)
             {
-                memcpy(cert->ext_ed_key, der + p, 32);
+                memcpy(cert->ext_ed_key, der + pos, 32);
                 cert->has_ext_ed_key = 1;
             }
         }
-        p += el;
+        pos += el;
         if (i + 1 < next)
         { /* jump to the next extension list */
-            if (p >= n)
+            if (pos >= n)
                 return -1;
-            next =
-                der[p++]; /* next-list byte (legacy chained form); the
-                           * ed-certs of docs/torspec/spec/cert-spec.md carry a
-                           * single N_EXTENSIONS list, so this loop runs once */
+            next = der[pos++]; /* next-list byte (legacy chained form); the
+                                * ed-certs of docs/torspec/spec/cert-spec.md
+                                * carry a single N_EXTENSIONS list, so this loop
+                                * runs once */
         }
     }
-    if (n < p + TOR_CERT_SIG_LEN)
+    if (n < pos + TOR_CERT_SIG_LEN)
         return -1;
     cert->sig = der + n - TOR_CERT_SIG_LEN;
     return 0;
@@ -79,16 +79,16 @@ tm_torcert_parse (const uint8_t * der, size_t n, tm_torcert * cert)
 int
 tm_torcert_verify (const uint8_t * der, size_t n, const uint8_t * signer_pub)
 {
-    tm_torcert c;
-    if (tm_torcert_parse(der, n, &c))
+    tm_torcert cert;
+    if (tm_torcert_parse(der, n, &cert))
         return -1;
     if (!signer_pub)
     {
-        if (!c.has_ext_ed_key)
+        if (!cert.has_ext_ed_key)
             return -1;
-        signer_pub = c.ext_ed_key;
+        signer_pub = cert.ext_ed_key;
     }
-    return tm_ed25519_verify(signer_pub, der, n - TOR_CERT_SIG_LEN, c.sig);
+    return tm_ed25519_verify(signer_pub, der, n - TOR_CERT_SIG_LEN, cert.sig);
 }
 
 int
@@ -116,7 +116,7 @@ tm_torcert_build (tm_buf * out, uint8_t cert_type, uint8_t key_type,
         tm_buf_putc(out, 0);
     }
     uint8_t sig[TOR_CERT_SIG_LEN];
-    if (tm_ed25519_sign(signer_seed, signer_pub, out->b + start,
+    if (tm_ed25519_sign(signer_seed, signer_pub, out->bytes + start,
                         out->len - start, sig))
         return -1;
     tm_buf_put(out, sig, TOR_CERT_SIG_LEN);
@@ -140,22 +140,22 @@ tm_certs_cell_parse (const uint8_t * body, size_t n, tm_cert_item * items,
     if (n < 1)
         return -1;
     size_t cnt = body[0];
-    size_t p   = 1;
+    size_t pos = 1;
     *count     = 0;
     for (size_t i = 0; i < cnt; i++)
     {
         /* CERTS cell entry header: Type(1) Len(2);
            docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells */
-        if (p + 3 > n)
+        if (pos + 3 > n)
         { /* Type(1) Len(2) */
             certs_fail(items, count);
             return -1;
         }
-        uint16_t wt = body[p];
-        p += 1;
-        uint16_t len = GET16(body + p);
-        p += 2;
-        if (p + len > n)
+        uint16_t wt = body[pos];
+        pos += 1;
+        uint16_t len = GET16(body + pos);
+        pos += 2;
+        if (pos + len > n)
         {
             certs_fail(items, count);
             return -1;
@@ -167,9 +167,9 @@ tm_certs_cell_parse (const uint8_t * body, size_t n, tm_cert_item * items,
         }
         items[*count].cert_wire_type = wt;
         tm_buf_init(&items[*count].der);
-        tm_buf_put(&items[*count].der, body + p, len);
+        tm_buf_put(&items[*count].der, body + pos, len);
         (*count)++;
-        p += len;
+        pos += len;
     }
     return 0; /* trailing bytes ignored */
 }
@@ -216,14 +216,14 @@ chain_validate (tm_cert_item * items, int cnt, const uint8_t * tls_der,
         {
             if (d4)
                 return -1;
-            d4 = items[i].der.b;
+            d4 = items[i].der.bytes;
             l4 = items[i].der.len;
         }
         else if (items[i].cert_wire_type == TM_CERTTYPE_SIGNING_V_TLS_CERT)
         {
             if (d5)
                 return -1;
-            d5 = items[i].der.b;
+            d5 = items[i].der.bytes;
             l5 = items[i].der.len;
         }
     }
@@ -262,10 +262,10 @@ chain_validate (tm_cert_item * items, int cnt, const uint8_t * tls_der,
         return -1;
     /* type-5 certifies SHA-256 of the TLS certificate DER (cert binding):
      * docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells */
-    uint8_t h[32];
-    if (tm_sha256(tls_der, tls_len, h))
+    uint8_t dig[32];
+    if (tm_sha256(tls_der, tls_len, dig))
         return -1;
-    if (memcmp(h, c5.certified, 32))
+    if (memcmp(dig, c5.certified, 32))
         return -1;
     if (out_signing_pub)
         memcpy(out_signing_pub, c4.certified, 32);

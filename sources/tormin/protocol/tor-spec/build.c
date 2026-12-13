@@ -129,7 +129,7 @@ extend_hop (tm_client * cli, int hop /*1-based*/, tm_cons_relay * target,
      * RELAY_EARLY for the first cells of a circuit under construction;
      * EXTEND2 is only ever meaningful inside RELAY_EARLY */
     int early = 1;
-    if (send_relay(cli, TM_RELAY_EXTEND2, dest, 0, body.b, body.len, early))
+    if (send_relay(cli, TM_RELAY_EXTEND2, dest, 0, body.bytes, body.len, early))
     {
         tm_buf_free(&body);
         return -1;
@@ -178,9 +178,9 @@ tm_client_build (tm_client * cli, uint16_t want_port, int timeout_ms)
             int banacc[3], nb2 = 0;
             for (int k = 0; k < 3; k++)
                 if (sel[k])
-                    banacc[nb2++] = (int) (sel[k] - cli->boot->cons.r);
-            for (int g = 0; g < CANDIDATE_PICK_TRIALS && nc < CANDIDATE_POOL;
-                 g++)
+                    banacc[nb2++] = (int) (sel[k] - cli->boot->cons.relays);
+            for (int trial = 0;
+                 trial < CANDIDATE_PICK_TRIALS && nc < CANDIDATE_POOL; trial++)
             {
                 int all[CANDIDATE_POOL + 3];
                 int nall = 0; /* bans + already sampled */
@@ -188,17 +188,17 @@ tm_client_build (tm_client * cli, uint16_t want_port, int timeout_ms)
                     all[nall++] = banacc[k];
                 for (int k = 0; k < nc && nall < CANDIDATE_POOL + 3; k++)
                     all[nall++] = cand[k];
-                int p = tm_path_pick_one(&cli->boot->cons, role, want_port, all,
-                                         nall);
-                if (p < 0)
+                int pick = tm_path_pick_one(&cli->boot->cons, role, want_port,
+                                            all, nall);
+                if (pick < 0)
                     break;
                 int dup = 0;
                 for (int k = 0; k < nc; k++)
-                    if (cand[k] == p)
+                    if (cand[k] == pick)
                         dup = 1;
                 if (dup)
                     continue;
-                cand[nc++] = p;
+                cand[nc++] = pick;
             }
             if (!nc)
             {
@@ -208,9 +208,9 @@ tm_client_build (tm_client * cli, uint16_t want_port, int timeout_ms)
             tm_microdesc * ms = tm_calloc(sizeof *ms * (size_t) nc);
             tm_boot_fetch_mds(cli->boot, cand, nc, ms);
             int tc = -1;
-            for (int t = 0; t < nc && tc < 0; t++)
+            for (int idx = 0; idx < nc && tc < 0; idx++)
             {
-                if (!ms[t].has_ntor || !ms[t].has_ed)
+                if (!ms[idx].has_ntor || !ms[idx].has_ed)
                     continue;
                 /* exit eligibility via the full policy engine (policy.h):
                  * ADR-011 - eligible ONLY if the summary lists the wanted
@@ -218,26 +218,26 @@ tm_client_build (tm_client * cli, uint16_t want_port, int timeout_ms)
                  * ("no policy lines: not an exit"). With want_port 0
                  * (--build-only) there is no port to guess: no filter. */
                 if (role == 2 && want_port &&
-                    !tm_policy_allows_public_port(&ms[t].pol, want_port))
+                    !tm_policy_allows_public_port(&ms[idx].pol, want_port))
                     continue;
-                tc = t;
+                tc = idx;
             }
             if (tc < 0)
             {
                 tm_log(TM_LOG_D, "role %d: %d candidates, no valid md", role,
                        nc);
-                for (int t = 0; t < nc; t++)
-                    tm_microdesc_free(&ms[t]);
+                for (int idx = 0; idx < nc; idx++)
+                    tm_microdesc_free(&ms[idx]);
                 free(ms);
                 fail = 1;
                 break;
             }
             tm_log(TM_LOG_D, "role %d: %d candidates, tc=%d ok", role, nc, tc);
-            sel[role] = &cli->boot->cons.r[cand[tc]];
+            sel[role] = &cli->boot->cons.relays[cand[tc]];
             md[role]  = ms[tc];
-            for (int t = 0; t < nc; t++)
-                if (t != tc)
-                    tm_microdesc_free(&ms[t]);
+            for (int idx = 0; idx < nc; idx++)
+                if (idx != tc)
+                    tm_microdesc_free(&ms[idx]);
             free(ms);
         }
         if (fail)
@@ -290,7 +290,7 @@ tm_client_build (tm_client * cli, uint16_t want_port, int timeout_ms)
         tm_buf_init(&cb);
         tm_ntor_pack_hdata(&cb, use3, &hd);
         tm_buf_free(&hd); /* skin copied into cb; hd no longer needed */
-        if (tm_chan_send_cell(cli->chan, cli->circid, TM_CMD_CREATE2, cb.b,
+        if (tm_chan_send_cell(cli->chan, cli->circid, TM_CMD_CREATE2, cb.bytes,
                               cb.len))
         {
             tm_buf_free(&cb);
@@ -307,8 +307,8 @@ tm_client_build (tm_client * cli, uint16_t want_port, int timeout_ms)
         {
             tm_chan_pump(cli->chan);
             tm_cell cell;
-            int     r = tm_chan_next_cell(cli->chan, &cell);
-            if (r == 1)
+            int     rc = tm_chan_next_cell(cli->chan, &cell);
+            if (rc == 1)
             {
                 if ((cell.cmd == TM_CMD_RELAY ||
                      cell.cmd == TM_CMD_RELAY_EARLY) &&
@@ -316,7 +316,7 @@ tm_client_build (tm_client * cli, uint16_t want_port, int timeout_ms)
                 {
                     uint8_t pl[TM_RELAY_BODY_LEN];
                     int     fh = 0;
-                    if (tm_circuit_unwrap_back(cli->circ, cell.body.b,
+                    if (tm_circuit_unwrap_back(cli->circ, cell.body.bytes,
                                                TM_RELAY_BODY_LEN, &fh, pl) == 1)
                     {
                         uint8_t         rc2;
@@ -343,14 +343,14 @@ tm_client_build (tm_client * cli, uint16_t want_port, int timeout_ms)
                 if (cell.cmd == TM_CMD_CREATED2 && cell.circid == cli->circid &&
                     cell.body.len >= 2)
                 {
-                    size_t hl =
-                        (size_t) ((cell.body.b[0] << 8) | cell.body.b[1]);
-                    int frc = -99;
+                    size_t hl  = (size_t) ((cell.body.bytes[0] << 8) |
+                                          cell.body.bytes[1]);
+                    int    frc = -99;
                     if (cell.body.len >= 2 + hl)
                         frc = use3 ? tm_ntor3_client_finish(
-                                         &cs3, cell.body.b + 2, hl, keys)
-                                   : tm_ntor_client_finish(&cs, cell.body.b + 2,
-                                                           hl, keys);
+                                         &cs3, cell.body.bytes + 2, hl, keys)
+                                   : tm_ntor_client_finish(
+                                         &cs, cell.body.bytes + 2, hl, keys);
                     tm_log(TM_LOG_D,
                            "CREATED2 from %s: hl=%zu bodylen=%zu finish_rc=%d",
                            sel[0]->nick, hl, cell.body.len, frc);

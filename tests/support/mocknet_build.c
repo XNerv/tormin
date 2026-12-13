@@ -158,9 +158,9 @@ mocknet_microdesc (const mock_relay_keys * r, char * out, size_t cap,
         tm_buf_free(&b);
         return 0;
     }
-    memcpy(out, b.b, b.len);
+    memcpy(out, b.bytes, b.len);
     out[b.len] = 0;
-    tm_sha256(b.b, b.len, digest);
+    tm_sha256(b.bytes, b.len, digest);
     size_t l = b.len;
     tm_buf_free(&b);
     return l;
@@ -197,13 +197,14 @@ mocknet_consensus (const mocknet_material * mm, const size_t *      md_len,
             "contact mock@localhost\nvote-digest "
             "0000000000000000000000000000000000000000\n");
 #ifdef MKCONS_TRACE
-    printf("[tr] after header len=%zu tail=[%.40s]\n", c.len, c.b + c.len - 20);
+    printf("[tr] after header len=%zu tail=[%.40s]\n", c.len,
+           c.bytes + c.len - 20);
 #endif
     for (int i = 0; i < mm->n; i++)
     {
 #ifdef MKCONS_TRACE
         printf("[tr] loop i=%d len=%zu tail=[%.30s]\n", i, c.len,
-               c.b + (c.len > 30 ? c.len - 30 : 0));
+               c.bytes + (c.len > 30 ? c.len - 30 : 0));
 #endif
         const mock_relay_keys * r = &mm->r[i];
         tm_buf                  d;
@@ -215,7 +216,7 @@ mocknet_consensus (const mocknet_material * mm, const size_t *      md_len,
          * (docs/torspec/spec/dir-spec/consensus-formats.md#item:r) */
         snprintf(line, sizeof line,
                  "r M%02d %s 2026-01-01 00:00:00 127.0.0.1 %u %u\n", i + 1,
-                 (char *) d.b, ports[i], mm->dirports[i]);
+                 (char *) d.bytes, ports[i], mm->dirports[i]);
         tm_buf_put(&c, line, strlen(line));
 #ifdef MKCONS_TRACE
         printf("[tr] rline i=%d slen=%zu out=[%s]\n", i, strlen(line), line);
@@ -261,7 +262,7 @@ mocknet_consensus (const mocknet_material * mm, const size_t *      md_len,
         uint8_t dig[32];
         size_t  signed_len = c.len;
         PUT(&c, TOR_ND_ALG_SHA256 " ");
-        tm_sha256(c.b, signed_len, dig);
+        tm_sha256(c.bytes, signed_len, dig);
         int r =
             RSA_private_encrypt(32, dig, sig, mm->auth_sign, RSA_PKCS1_PADDING);
         if (r <= 0)
@@ -283,7 +284,7 @@ mocknet_consensus (const mocknet_material * mm, const size_t *      md_len,
         sig_obj(&c, sig, (size_t) r, "SIGNATURE");
     }
     char * doc = tm_malloc(c.len + 1);
-    memcpy(doc, c.b, c.len);
+    memcpy(doc, c.bytes, c.len);
     doc[c.len] = 0;
     *out_len   = c.len;
     tm_buf_free(&c);
@@ -332,13 +333,13 @@ mocknet_keys_all (const mocknet_material * mm, size_t * out_len)
     {
         PUT(&k, TOR_ND_KEY_CERTIFICATION "\n");
         uint8_t dig[20], sig[1024];
-        tm_sha1(k.b, k.len, dig);
+        tm_sha1(k.bytes, k.len, dig);
         int r =
             RSA_private_encrypt(20, dig, sig, mm->auth_id, RSA_PKCS1_PADDING);
         sig_obj(&k, sig, (size_t) r, "SIGNATURE");
     }
     char * doc = tm_malloc(k.len + 1);
-    memcpy(doc, k.b, k.len);
+    memcpy(doc, k.bytes, k.len);
     doc[k.len] = 0;
     *out_len   = k.len;
     tm_buf_free(&k);

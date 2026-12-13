@@ -142,7 +142,7 @@ t_exact_rules (void)
     }
     THEN("port 0 parses without error")
     {
-        T_CHECK(p.n == 1 && p.r[0].plo == 0 && p.r[0].phi == 0);
+        T_CHECK(p.n == 1 && p.rules[0].plo == 0 && p.rules[0].phi == 0);
     }
     tm_policy_free(&p);
 }

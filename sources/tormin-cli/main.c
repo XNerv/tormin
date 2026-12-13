@@ -13,17 +13,17 @@
 /* strict unsigned decimal for argv knobs: digits only, no sign, bounded.
  * The core's tm_parse_num is not visible here (public-API-only consumer). */
 static int
-cli_num (const char * s, long max, long * out)
+cli_num (const char * text, long max, long * out)
 {
     char * endp;
-    long   v;
-    if (*s < '0' || *s > '9')
+    long   value;
+    if (*text < '0' || *text > '9')
         return -1;
     errno = 0;
-    v     = strtol(s, &endp, 10);
-    if (errno || *endp || v < 0 || v > max)
+    value = strtol(text, &endp, 10);
+    if (errno || *endp || value < 0 || value > max)
         return -1;
-    *out = v;
+    *out = value;
     return 0;
 }
 
@@ -36,14 +36,14 @@ url_split (const char * url, char * host, size_t hcap, uint16_t * port,
 {
     if (strncmp(url, "http://", 7))
         return -1;
-    const char * p   = url + 7;
-    const char * sl  = strchr(p, '/');
-    const char * end = sl ? sl : p + strlen(p);
-    const char * col = (const char *) memchr(p, ':', (size_t) (end - p));
-    size_t       hl  = (size_t) (col ? (size_t) (col - p) : (size_t) (end - p));
+    const char * pos = url + 7;
+    const char * sl  = strchr(pos, '/');
+    const char * end = sl ? sl : pos + strlen(pos);
+    const char * col = (const char *) memchr(pos, ':', (size_t) (end - pos));
+    size_t hl = (size_t) (col ? (size_t) (col - pos) : (size_t) (end - pos));
     if (hl == 0 || hl >= hcap)
         return -1;
-    memcpy(host, p, hl);
+    memcpy(host, pos, hl);
     host[hl] = 0;
     *port    = 80;
     if (col)
@@ -125,10 +125,10 @@ main (int argc, char ** argv)
         }
         else if (!strcmp(argv[i], "--trace"))
         {
-            const char * w = (i + 1 < argc) ? argv[++i] : NULL;
-            if (w && !strcmp(w, "cells"))
+            const char * word = (i + 1 < argc) ? argv[++i] : NULL;
+            if (word && !strcmp(word, "cells"))
                 tormin_set_trace(TORMIN_TRACE_CELLS);
-            else if (w && !strcmp(w, "wire"))
+            else if (word && !strcmp(word, "wire"))
                 tormin_set_trace(TORMIN_TRACE_WIRE);
             else
             {
@@ -155,8 +155,8 @@ main (int argc, char ** argv)
         return 1;
     }
     fprintf(stderr, "%s bootstrapping...\n", tormin_version());
-    tormin * t = tormin_new();
-    if (!t)
+    tormin * client = tormin_new();
+    if (!client)
     {
         fprintf(stderr, "out of memory\n");
         return 1;
@@ -167,10 +167,11 @@ main (int argc, char ** argv)
     {
         if (fetch_url || resolve_host)
         {
-            if (tormin_bootstrap(t, timeout))
+            if (tormin_bootstrap(client, timeout))
             {
                 fprintf(stderr, "bootstrap failed: %s\n",
-                        tormin_last_error(t) ? tormin_last_error(t) : "?");
+                        tormin_last_error(client) ? tormin_last_error(client)
+                                                  : "?");
                 break;
             }
         }
@@ -195,19 +196,24 @@ main (int argc, char ** argv)
                  * for circuits/streams, rend-spec for the introduction and
                  * rendezvous handshakes): blinded HSDir fetch, hs-ntor,
                  * then the same stream API as clearnet. */
-                tormin_onion * o = tormin_onion_open(t, host, timeout);
-                if (!o)
+                tormin_onion * rend = tormin_onion_open(client, host, timeout);
+                if (!rend)
                 {
                     fprintf(stderr, "onion open failed: %s\n",
-                            tormin_last_error(t) ? tormin_last_error(t) : "?");
+                            tormin_last_error(client)
+                                ? tormin_last_error(client)
+                                : "?");
                     break;
                 }
-                tormin_stream * s = tormin_onion_connect(o, port, timeout);
-                if (!s)
+                tormin_stream * stream =
+                    tormin_onion_connect(rend, port, timeout);
+                if (!stream)
                 {
                     fprintf(stderr, "onion connect failed: %s\n",
-                            tormin_last_error(t) ? tormin_last_error(t) : "?");
-                    tormin_onion_close(o);
+                            tormin_last_error(client)
+                                ? tormin_last_error(client)
+                                : "?");
+                    tormin_onion_close(rend);
                     break;
                 }
                 char req[1500];
@@ -218,13 +224,13 @@ main (int argc, char ** argv)
                                     path, host);
                 int  err = rl < 0 || rl >= (int) sizeof req;
                 int  n   = 0;
-                if (!err && tormin_stream_write(s, req, rl, &n, timeout))
+                if (!err && tormin_stream_write(stream, req, rl, &n, timeout))
                     err = 1;
                 size_t total = 0;
                 while (!err && total < sizeof body - 1)
                 {
                     int got = 0;
-                    if (tormin_stream_read(s, body + total,
+                    if (tormin_stream_read(stream, body + total,
                                            (int) (sizeof body - 1 - total),
                                            &got, timeout))
                         break; /* read error: print what arrived */
@@ -235,8 +241,9 @@ main (int argc, char ** argv)
                 body[total] = 0;
                 if (err)
                     fprintf(stderr, "onion fetch failed: %s\n",
-                            tormin_last_error(t) ? tormin_last_error(t)
-                                                 : "stream write");
+                            tormin_last_error(client)
+                                ? tormin_last_error(client)
+                                : "stream write");
                 else
                 {
                     strip_headers(body, &total);
@@ -244,16 +251,18 @@ main (int argc, char ** argv)
                     fflush(stdout);
                     rc = 0;
                 }
-                tormin_stream_close(s);
-                tormin_onion_close(o);
+                tormin_stream_close(stream);
+                tormin_onion_close(rend);
             }
             else
             {
-                if (tormin_http_get(t, fetch_url, body, (int) sizeof body,
+                if (tormin_http_get(client, fetch_url, body, (int) sizeof body,
                                     &status, timeout))
                 {
                     fprintf(stderr, "fetch failed (status %d): %s\n", status,
-                            tormin_last_error(t) ? tormin_last_error(t) : "?");
+                            tormin_last_error(client)
+                                ? tormin_last_error(client)
+                                : "?");
                     break;
                 }
                 fputs(body, stdout);
@@ -265,10 +274,12 @@ main (int argc, char ** argv)
         else if (resolve_host)
         {
             char ip[16];
-            if (tormin_resolve(t, resolve_host, ip, (int) sizeof ip, timeout))
+            if (tormin_resolve(client, resolve_host, ip, (int) sizeof ip,
+                               timeout))
             {
                 fprintf(stderr, "resolve failed: %s\n",
-                        tormin_last_error(t) ? tormin_last_error(t) : "?");
+                        tormin_last_error(client) ? tormin_last_error(client)
+                                                  : "?");
                 break;
             }
             printf("%s\n", ip);
@@ -276,7 +287,7 @@ main (int argc, char ** argv)
         }
         else if (build_only)
         {
-            if (tormin_build_circuit(t, 0, timeout))
+            if (tormin_build_circuit(client, 0, timeout))
             {
                 fprintf(stderr, "circuit build failed\n");
                 break;
@@ -314,9 +325,9 @@ main (int argc, char ** argv)
                 memcpy(ip, socks_ep, el);
                 ip[el] = 0;
             }
-            rc = tormin_serve_socks(t, ip, port) ? 1 : 0;
+            rc = tormin_serve_socks(client, ip, port) ? 1 : 0;
         }
     } while (0);
-    tormin_free(t);
+    tormin_free(client);
     return rc;
 }

@@ -53,40 +53,41 @@ http_headers (tm_buf * raw, size_t * hdr_end, int * content_len, int * st,
 {
     if (*header_done)
         return 0;
-    const uint8_t * e = dh_memmem(raw->b, raw->len, "\r\n\r\n", 4);
-    if (!e)
+    const uint8_t * sep = dh_memmem(raw->bytes, raw->len, "\r\n\r\n", 4);
+    if (!sep)
         return 0;
-    *hdr_end = (size_t) (e - raw->b) + 4;
-    char * h = tm_calloc(*hdr_end + 1);
-    if (!h)
+    *hdr_end       = (size_t) (sep - raw->bytes) + 4;
+    char * headers = tm_calloc(*hdr_end + 1);
+    if (!headers)
         return -1;
-    memcpy(h, raw->b, *hdr_end);
+    memcpy(headers, raw->bytes, *hdr_end);
     char proto[16] = {0};
     *header_done   = 1;
-    if (sscanf(h, "HTTP/%15s %d", proto, st) != 2 || *st < 100 || *st > 999)
+    if (sscanf(headers, "HTTP/%15s %d", proto, st) != 2 || *st < 100 ||
+        *st > 999)
     {
-        free(h);
+        free(headers);
         return -1; /* status line is not "<proto> <3-digit code>" */
     }
-    char * cl = strstr(h, "\r\nContent-Length:");
+    char * cl = strstr(headers, "\r\nContent-Length:");
     if (cl)
     {
         const char * vs = cl + sizeof "\r\nContent-Length:" - 1;
-        uint64_t     v;
-        if (tm_parse_num(vs, strcspn(vs, "\r\n"), 0, DIR_BODY_MAX, &v))
+        uint64_t     value;
+        if (tm_parse_num(vs, strcspn(vs, "\r\n"), 0, DIR_BODY_MAX, &value))
         {
-            free(h);
+            free(headers);
             return -1; /* junk or oversized body promise: read nothing */
         }
-        *content_len = (int) v;
+        *content_len = (int) value;
     }
-    char * cc = strstr(h, "\r\nConnection:");
+    char * cc = strstr(headers, "\r\nConnection:");
     if (cc && strstr(cc, "close"))
         *content_len = HTTP_READ_UNTIL_EOF;
     if (*content_len < 0 &&
         (assume_close_delimited || !strncmp(proto, "1.0", 3)))
         *content_len = HTTP_READ_UNTIL_EOF; /* HTTP/1.0 w/o CL: read to EOF */
-    free(h);
+    free(headers);
     return 0;
 }
 
@@ -94,23 +95,23 @@ int
 tm_http_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
              int * status, int timeout_ms)
 {
-    tm_conn c;
-    memset(&c, 0, sizeof c);
-    if (tm_conn_connect_nb(&c, ip, port) < 0)
+    tm_conn conn;
+    memset(&conn, 0, sizeof conn);
+    if (tm_conn_connect_nb(&conn, ip, port) < 0)
         return -1;
     int64_t t0 = tm_mono_ms();
-    while (tm_conn_connect_poll(&c) == 0)
+    while (tm_conn_connect_poll(&conn) == 0)
     {
         if (tm_mono_ms() - t0 > timeout_ms)
         {
-            tm_sock_close(c.fd);
+            tm_sock_close(conn.fd);
             return -1;
         }
-        tm_sock_pending_data(c.fd, 20);
+        tm_sock_pending_data(conn.fd, 20);
     }
-    if (tm_conn_connect_poll(&c) < 0)
+    if (tm_conn_connect_poll(&conn) < 0)
     {
-        tm_sock_close(c.fd);
+        tm_sock_close(conn.fd);
         return -1;
     }
 
@@ -127,19 +128,19 @@ tm_http_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
     {
         if (tm_mono_ms() > deadline)
         {
-            tm_sock_close(c.fd);
+            tm_sock_close(conn.fd);
             return -1;
         }
-        int n = tm_send_nb(c.fd, req + sent, rl - sent);
+        int n = tm_send_nb(conn.fd, req + sent, rl - sent);
         if (n > 0)
             sent += n;
         else if (n < 0)
         {
-            tm_sock_close(c.fd);
+            tm_sock_close(conn.fd);
             return -1;
         }
         else
-            tm_sock_pending_data(c.fd, 10); /* short spin; deadline rules */
+            tm_sock_pending_data(conn.fd, 10); /* short spin; deadline rules */
     }
 
     tm_buf raw;
@@ -154,10 +155,10 @@ tm_http_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
         if (tm_mono_ms() > deadline)
         {
             tm_buf_free(&raw);
-            tm_sock_close(c.fd);
+            tm_sock_close(conn.fd);
             return -1;
         }
-        int rdy = tm_sock_pending_data(c.fd, 50);
+        int rdy = tm_sock_pending_data(conn.fd, 50);
         if (rdy < 0)
             break;
         if (rdy == 0)
@@ -172,7 +173,7 @@ tm_http_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
             continue;
         }
         uint8_t tmp[16384];
-        int     n = tm_recv_nb(c.fd, tmp, sizeof tmp);
+        int     n = tm_recv_nb(conn.fd, tmp, sizeof tmp);
         if (n == 0)
             continue; /* would-block */
         if (n == -2)
@@ -188,7 +189,7 @@ tm_http_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
         if (http_headers(&raw, &hdr_end, &content_len, &st, &header_done, 0))
         {
             tm_buf_free(&raw);
-            tm_sock_close(c.fd);
+            tm_sock_close(conn.fd);
             return -1;
         }
         if (header_done &&
@@ -196,7 +197,7 @@ tm_http_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
                      (int) (raw.len - hdr_end) >= content_len)))
             break;
     }
-    tm_sock_close(c.fd);
+    tm_sock_close(conn.fd);
     if (!header_done)
     {
         tm_buf_free(&raw);
@@ -205,7 +206,7 @@ tm_http_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
     if (status)
         *status = st;
     if (body && raw.len > hdr_end)
-        tm_buf_put(body, raw.b + hdr_end, raw.len - hdr_end);
+        tm_buf_put(body, raw.bytes + hdr_end, raw.len - hdr_end);
     tm_buf_free(&raw);
     if (st < 200 || st >= 300)
         return st;
@@ -219,45 +220,45 @@ int
 tm_https_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
               int * status, int timeout_ms)
 {
-    tm_conn c;
-    memset(&c, 0, sizeof c);
-    if (tm_conn_connect_nb(&c, ip, port) < 0)
+    tm_conn conn;
+    memset(&conn, 0, sizeof conn);
+    if (tm_conn_connect_nb(&conn, ip, port) < 0)
         return -1;
     int64_t t0 = tm_mono_ms();
-    while (tm_conn_connect_poll(&c) == 0)
+    while (tm_conn_connect_poll(&conn) == 0)
     {
         if (tm_mono_ms() - t0 > timeout_ms)
         {
-            tm_sock_close(c.fd);
+            tm_sock_close(conn.fd);
             return -1;
         }
-        tm_sock_pending_data(c.fd, 20);
+        tm_sock_pending_data(conn.fd, 20);
     }
-    if (tm_conn_connect_poll(&c) < 0)
+    if (tm_conn_connect_poll(&conn) < 0)
     {
-        tm_sock_close(c.fd);
+        tm_sock_close(conn.fd);
         return -1;
     }
     tm_tlsctx * ctx      = tm_tls_client_ctx();
-    tm_tls *    t        = tm_tls_new(ctx, c.fd, 0, NULL);
+    tm_tls *    tls      = tm_tls_new(ctx, conn.fd, 0, NULL);
     int64_t     deadline = tm_mono_ms() + timeout_ms;
     int         hs;
-    while ((hs = tm_tls_handshake(t)) == TM_TLS_AGAIN)
+    while ((hs = tm_tls_handshake(tls)) == TM_TLS_AGAIN)
     {
         if (tm_mono_ms() > deadline)
         {
-            tm_tls_free(t);
+            tm_tls_free(tls);
             tm_tlsctx_free(ctx);
-            tm_sock_close(c.fd);
+            tm_sock_close(conn.fd);
             return -1;
         }
-        tm_sock_pending_data(c.fd, 20);
+        tm_sock_pending_data(conn.fd, 20);
     }
     if (hs != TM_TLS_OK)
     {
-        tm_tls_free(t);
+        tm_tls_free(tls);
         tm_tlsctx_free(ctx);
-        tm_sock_close(c.fd);
+        tm_sock_close(conn.fd);
         return -1;
     }
     char req[HTTP_REQ_BUF];
@@ -268,18 +269,18 @@ tm_https_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
     int sent = 0;
     while (sent < rl)
     {
-        int w = tm_tls_write(t, req + sent, (size_t) (rl - sent));
-        if (w > 0)
-            sent += w;
-        else if (w == TM_TLS_AGAIN)
-            tm_sock_pending_data(c.fd, 20);
+        int written = tm_tls_write(tls, req + sent, (size_t) (rl - sent));
+        if (written > 0)
+            sent += written;
+        else if (written == TM_TLS_AGAIN)
+            tm_sock_pending_data(conn.fd, 20);
         else
             break;
         if (tm_mono_ms() > deadline)
         {
-            tm_tls_free(t);
+            tm_tls_free(tls);
             tm_tlsctx_free(ctx);
-            tm_sock_close(c.fd);
+            tm_sock_close(conn.fd);
             return -1;
         }
     }
@@ -294,28 +295,28 @@ tm_https_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
     {
         if (tm_mono_ms() > deadline)
             break;
-        int r = tm_tls_read(t, &raw);
-        if (r == TM_TLS_AGAIN)
+        int rc = tm_tls_read(tls, &raw);
+        if (rc == TM_TLS_AGAIN)
         {
-            tm_sock_pending_data(c.fd, 20);
+            tm_sock_pending_data(conn.fd, 20);
             continue;
         }
-        if (r < 0)
+        if (rc < 0)
             eof = 1;
         if (http_headers(&raw, &hdr_end, &content_len, &st, &header_done, 1))
         {
-            tm_tls_free(t);
+            tm_tls_free(tls);
             tm_tlsctx_free(ctx);
-            tm_sock_close(c.fd);
+            tm_sock_close(conn.fd);
             return -1;
         }
         if (header_done && (eof || (content_len != HTTP_READ_UNTIL_EOF &&
                                     (int) (raw.len - hdr_end) >= content_len)))
             break;
     }
-    tm_tls_free(t);
+    tm_tls_free(tls);
     tm_tlsctx_free(ctx);
-    tm_sock_close(c.fd);
+    tm_sock_close(conn.fd);
     if (!header_done)
     {
         tm_buf_free(&raw);
@@ -324,7 +325,7 @@ tm_https_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
     if (status)
         *status = st;
     if (body && raw.len > hdr_end)
-        tm_buf_put(body, raw.b + hdr_end, raw.len - hdr_end);
+        tm_buf_put(body, raw.bytes + hdr_end, raw.len - hdr_end);
     tm_buf_free(&raw);
     if (st < 200 || st >= 300)
         return st;

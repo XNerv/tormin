@@ -56,10 +56,10 @@ t_channel_handshake (void)
         T_CHECK(tm_torcert_build(&c5, 0x05, 0x03, thash, 0xFFFFFF00u, 0, NULL,
                                  sg_seed, sg_pub) == 0);
         items[0].wire_type = 4;
-        items[0].der       = c4.b;
+        items[0].der       = c4.bytes;
         items[0].len       = c4.len;
         items[1].wire_type = 5;
-        items[1].der       = c5.b;
+        items[1].der       = c5.bytes;
         items[1].len       = c5.len;
         T_CHECK(tm_certs_cell_build(&certs, items, 2) == 0);
     }
@@ -92,7 +92,7 @@ t_channel_handshake (void)
         stls = tm_tls_new(sctx, srv.fd, 1, NULL);
         cc   = tm_chan_new_client(
             ctls, id_pub); /* expected identity, as from the consensus */
-        sc = tm_chan_new_responder(stls, certs.b, certs.len);
+        sc = tm_chan_new_responder(stls, certs.bytes, certs.len);
 
         while (spins++ < 50000)
         {
@@ -147,7 +147,7 @@ t_channel_handshake (void)
         {
             T_EQINT(got.cmd, TM_CMD_RELAY);
             T_EQINT(got.circid, cid);
-            T_EQBIN(got.body.b, body, 509);
+            T_EQBIN(got.body.bytes, body, 509);
             tm_cell_free(&got);
         }
     }
@@ -234,10 +234,10 @@ t_bad_identity (void)
         tm_torcert_build(&c5, 0x05, 0x03, thash, 0xFFFFFF00u, 0, NULL, sg_seed,
                          sg_pub);
         items[0].wire_type = 4;
-        items[0].der       = c4.b;
+        items[0].der       = c4.bytes;
         items[0].len       = c4.len;
         items[1].wire_type = 5;
-        items[1].der       = c5.b;
+        items[1].der       = c5.bytes;
         items[1].len       = c5.len;
         tm_certs_cell_build(&certs, items, 2);
     }
@@ -257,8 +257,8 @@ t_bad_identity (void)
         T_CHECK(srv.fd != TM_SOCK_BAD);
         tm_conn_connect_poll(&cli);
         cc = tm_chan_new_client(tm_tls_new(cctx, cli.fd, 0, NULL), x_pub);
-        sc = tm_chan_new_responder(tm_tls_new(sctx, srv.fd, 1, NULL), certs.b,
-                                   certs.len);
+        sc = tm_chan_new_responder(tm_tls_new(sctx, srv.fd, 1, NULL),
+                                   certs.bytes, certs.len);
         for (int i = 0; i < 5000; i++)
         {
             tm_chan_pump(cc);

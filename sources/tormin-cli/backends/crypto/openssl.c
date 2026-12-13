@@ -24,13 +24,13 @@ x_calloc (size_t n)
 }
 
 static void
-cr_rand (void * p, size_t n)
+cr_rand (void * dst, size_t n)
 {
     /* tor-spec/preliminaries.md#random-values: protocol randomness MUST come
      * from a CSPRNG; the interface contract is fail-stop, no fallback path. */
-    if (RAND_bytes(p, (int) n) == 1)
+    if (RAND_bytes(dst, (int) n) == 1)
         return;
-    if (RAND_bytes(p, (int) n) == 1)
+    if (RAND_bytes(dst, (int) n) == 1)
         return; /* one retry: transient reseed */
     abort();    /* never weak keys */
 }
@@ -63,19 +63,19 @@ cr_sha3_256 (const void * m, size_t n, uint8_t out[32])
 static int
 cr_shake256 (const void * m, size_t n, uint8_t * out, size_t outlen)
 {
-    EVP_MD_CTX * c  = EVP_MD_CTX_new();
-    int          rc = -1;
-    if (c && EVP_DigestInit_ex(c, EVP_shake256(), NULL) == 1 &&
-        EVP_DigestUpdate(c, m, n) == 1 &&
-        EVP_DigestFinalXOF(c, out, outlen) == 1)
+    EVP_MD_CTX * ctx = EVP_MD_CTX_new();
+    int          rc  = -1;
+    if (ctx && EVP_DigestInit_ex(ctx, EVP_shake256(), NULL) == 1 &&
+        EVP_DigestUpdate(ctx, m, n) == 1 &&
+        EVP_DigestFinalXOF(ctx, out, outlen) == 1)
         rc = 0;
-    EVP_MD_CTX_free(c);
+    EVP_MD_CTX_free(ctx);
     return rc;
 }
 
 struct md_h
 {
-    EVP_MD_CTX * c;
+    EVP_MD_CTX * ctx;
     int          len;
 };
 static void *
@@ -84,13 +84,14 @@ cr_md_new (int algo)
     struct md_h * h = x_calloc(sizeof *h);
     if (!h)
         return NULL;
-    h->c   = EVP_MD_CTX_new();
+    h->ctx = EVP_MD_CTX_new();
     h->len = algo == 0 ? 20 : 32;
-    if (!h->c || EVP_DigestInit_ex(
-                     h->c, algo == 0 ? EVP_sha1() : EVP_sha3_256(), NULL) != 1)
+    if (!h->ctx ||
+        EVP_DigestInit_ex(h->ctx, algo == 0 ? EVP_sha1() : EVP_sha3_256(),
+                          NULL) != 1)
     {
-        if (h->c)
-            EVP_MD_CTX_free(h->c);
+        if (h->ctx)
+            EVP_MD_CTX_free(h->ctx);
         free(h);
         return NULL;
     }
@@ -102,16 +103,16 @@ cr_md_update (void * h, const void * m, size_t n)
     struct md_h * g = h;
     if (!n)
         return 0;
-    return EVP_DigestUpdate(g->c, m, n) == 1 ? 0 : -1;
+    return EVP_DigestUpdate(g->ctx, m, n) == 1 ? 0 : -1;
 }
 static int
 cr_md_final (void * h, uint8_t * out, size_t cap)
 {
-    struct md_h * g = h;
-    unsigned      l = 0;
+    struct md_h * g    = h;
+    unsigned      olen = 0;
     if (cap < (size_t) g->len)
         return -1;
-    if (EVP_DigestFinal_ex(g->c, out, &l) != 1 || (int) l != g->len)
+    if (EVP_DigestFinal_ex(g->ctx, out, &olen) != 1 || (int) olen != g->len)
         return -1;
     return 0;
 }
@@ -131,20 +132,20 @@ cr_md_now (void * h, uint8_t * out, size_t cap)
 static void *
 cr_md_clone (const void * h)
 {
-    const struct md_h * g = h;
-    struct md_h *       n = x_calloc(sizeof *n);
-    if (!n)
+    const struct md_h * g   = h;
+    struct md_h *       dup = x_calloc(sizeof *dup);
+    if (!dup)
         return NULL;
-    n->c   = EVP_MD_CTX_new();
-    n->len = g->len;
-    if (!n->c || EVP_MD_CTX_copy_ex(n->c, g->c) != 1)
+    dup->ctx = EVP_MD_CTX_new();
+    dup->len = g->len;
+    if (!dup->ctx || EVP_MD_CTX_copy_ex(dup->ctx, g->ctx) != 1)
     {
-        if (n->c)
-            EVP_MD_CTX_free(n->c);
-        free(n);
+        if (dup->ctx)
+            EVP_MD_CTX_free(dup->ctx);
+        free(dup);
         return NULL;
     }
-    return n;
+    return dup;
 }
 static void
 cr_md_free (void * h)
@@ -152,8 +153,8 @@ cr_md_free (void * h)
     struct md_h * g = h;
     if (!g)
         return;
-    if (g->c)
-        EVP_MD_CTX_free(g->c);
+    if (g->ctx)
+        EVP_MD_CTX_free(g->ctx);
     free(g);
 }
 
@@ -161,8 +162,8 @@ static int
 cr_hmac_sha256 (const uint8_t * key, size_t klen, const void * m, size_t n,
                 uint8_t out[32])
 {
-    unsigned l = 0;
-    if (!HMAC(EVP_sha256(), key, (int) klen, m, n, out, &l) || l != 32)
+    unsigned olen = 0;
+    if (!HMAC(EVP_sha256(), key, (int) klen, m, n, out, &olen) || olen != 32)
         return -1;
     return 0;
 }
@@ -180,16 +181,16 @@ cr_hkdf (const uint8_t * prk, size_t plen, const uint8_t * info, size_t ilen,
     if (!kc)
         return -1;
     int        mode = EVP_KDF_HKDF_MODE_EXPAND_ONLY;
-    OSSL_PARAM p[5];
+    OSSL_PARAM params[5];
     char       dg[] = "SHA256";
-    p[0]            = OSSL_PARAM_construct_int(OSSL_KDF_PARAM_MODE, &mode);
-    p[1] = OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST, dg, 0);
-    p[2] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY, (void *) prk,
-                                             plen);
-    p[3] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_INFO, (void *) info,
-                                             ilen);
-    p[4] = OSSL_PARAM_construct_end();
-    if (EVP_KDF_derive(kc, out, outlen, p) > 0)
+    params[0]       = OSSL_PARAM_construct_int(OSSL_KDF_PARAM_MODE, &mode);
+    params[1] = OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST, dg, 0);
+    params[2] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY,
+                                                  (void *) prk, plen);
+    params[3] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_INFO,
+                                                  (void *) info, ilen);
+    params[4] = OSSL_PARAM_construct_end();
+    if (EVP_KDF_derive(kc, out, outlen, params) > 0)
         rc = 0;
     EVP_KDF_CTX_free(kc);
     return rc;
@@ -197,45 +198,47 @@ cr_hkdf (const uint8_t * prk, size_t plen, const uint8_t * info, size_t ilen,
 
 struct aes_h
 {
-    EVP_CIPHER_CTX * c;
+    EVP_CIPHER_CTX * ctx;
 };
 static void *
 cr_aes_new (const uint8_t * key, int keylen)
 {
-    struct aes_h *       a      = x_calloc(sizeof *a);
+    struct aes_h *       aes    = x_calloc(sizeof *aes);
     static const uint8_t iv[16] = {
         0}; /* zero IV; ctx keeps counting (rolling) */
-    if (!a)
+    if (!aes)
         return NULL;
-    a->c = EVP_CIPHER_CTX_new();
-    if (!a->c || EVP_EncryptInit_ex(
-                     a->c, keylen == 32 ? EVP_aes_256_ctr() : EVP_aes_128_ctr(),
-                     NULL, key, iv) != 1)
+    aes->ctx = EVP_CIPHER_CTX_new();
+    if (!aes->ctx ||
+        EVP_EncryptInit_ex(aes->ctx,
+                           keylen == 32 ? EVP_aes_256_ctr() : EVP_aes_128_ctr(),
+                           NULL, key, iv) != 1)
     {
-        if (a->c)
-            EVP_CIPHER_CTX_free(a->c);
-        free(a);
+        if (aes->ctx)
+            EVP_CIPHER_CTX_free(aes->ctx);
+        free(aes);
         return NULL;
     }
-    return a;
+    return aes;
 }
 static int
-cr_aes_crypt (void * a, const uint8_t * in, size_t n, uint8_t * out)
+cr_aes_crypt (void * aes, const uint8_t * in, size_t n, uint8_t * out)
 {
-    struct aes_h * g  = a;
+    struct aes_h * g  = aes;
     int            ol = 0;
-    if (EVP_EncryptUpdate(g->c, out, &ol, in, (int) n) != 1 || (size_t) ol != n)
+    if (EVP_EncryptUpdate(g->ctx, out, &ol, in, (int) n) != 1 ||
+        (size_t) ol != n)
         return -1;
     return 0;
 }
 static void
-cr_aes_free (void * a)
+cr_aes_free (void * aes)
 {
-    struct aes_h * g = a;
+    struct aes_h * g = aes;
     if (!g)
         return;
-    if (g->c)
-        EVP_CIPHER_CTX_free(g->c);
+    if (g->ctx)
+        EVP_CIPHER_CTX_free(g->ctx);
     free(g);
 }
 static int
@@ -243,12 +246,12 @@ cr_aes256_ctr_iv (const uint8_t key[32], const uint8_t iv[16], uint8_t * out,
                   const uint8_t * in, size_t n)
 {
     /* STREAM(iv, k) XOR of [HS-DESC-ENCRYPTION-KEYS], hsdesc-encrypt.md:560 */
-    EVP_CIPHER_CTX * cx = EVP_CIPHER_CTX_new();
-    int              l = 0, l2 = 0, rc = -1;
+    EVP_CIPHER_CTX * cx   = EVP_CIPHER_CTX_new();
+    int              olen = 0, l2 = 0, rc = -1;
     if (cx && EVP_EncryptInit_ex(cx, EVP_aes_256_ctr(), NULL, key, iv) == 1 &&
-        EVP_EncryptUpdate(cx, out, &l, in, (int) n) == 1 &&
-        EVP_EncryptFinal_ex(cx, out + l, &l2) == 1 && l2 == 0 &&
-        (size_t) l == n)
+        EVP_EncryptUpdate(cx, out, &olen, in, (int) n) == 1 &&
+        EVP_EncryptFinal_ex(cx, out + olen, &l2) == 1 && l2 == 0 &&
+        (size_t) olen == n)
         rc = 0;
     EVP_CIPHER_CTX_free(cx);
     return rc;
@@ -257,15 +260,15 @@ cr_aes256_ctr_iv (const uint8_t key[32], const uint8_t iv[16], uint8_t * out,
 static int
 cr_x25519_keygen (uint8_t priv[32], uint8_t pub[32])
 {
-    EVP_PKEY *     k = NULL;
-    EVP_PKEY_CTX * c = EVP_PKEY_CTX_new_id(EVP_PKEY_X25519, NULL);
-    if (!c || EVP_PKEY_keygen_init(c) <= 0 || EVP_PKEY_keygen(c, &k) <= 0)
+    EVP_PKEY *     k   = NULL;
+    EVP_PKEY_CTX * ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_X25519, NULL);
+    if (!ctx || EVP_PKEY_keygen_init(ctx) <= 0 || EVP_PKEY_keygen(ctx, &k) <= 0)
     {
-        if (c)
-            EVP_PKEY_CTX_free(c);
+        if (ctx)
+            EVP_PKEY_CTX_free(ctx);
         return -1;
     }
-    EVP_PKEY_CTX_free(c);
+    EVP_PKEY_CTX_free(ctx);
     size_t l1 = 32, l2 = 32;
     int    r1 = EVP_PKEY_get_raw_private_key(k, priv, &l1);
     int    r2 = EVP_PKEY_get_raw_public_key(k, pub, &l2);
@@ -286,17 +289,17 @@ cr_x25519 (uint8_t out[32], const uint8_t priv[32], const uint8_t pub[32])
     EVP_PKEY * sk =
         pk ? EVP_PKEY_new_raw_private_key(EVP_PKEY_X25519, NULL, priv, 32)
            : NULL;
-    EVP_PKEY_CTX * c  = sk ? EVP_PKEY_CTX_new(sk, NULL) : NULL;
-    int            rc = -1;
-    if (c)
+    EVP_PKEY_CTX * ctx = sk ? EVP_PKEY_CTX_new(sk, NULL) : NULL;
+    int            rc  = -1;
+    if (ctx)
     {
-        size_t l = 32;
-        if (EVP_PKEY_derive_init(c) > 0 &&
-            EVP_PKEY_derive_set_peer(c, pk) > 0 &&
-            EVP_PKEY_derive(c, out, &l) > 0 && l == 32)
+        size_t len = 32;
+        if (EVP_PKEY_derive_init(ctx) > 0 &&
+            EVP_PKEY_derive_set_peer(ctx, pk) > 0 &&
+            EVP_PKEY_derive(ctx, out, &len) > 0 && len == 32)
             rc = 0;
     }
-    EVP_PKEY_CTX_free(c);
+    EVP_PKEY_CTX_free(ctx);
     EVP_PKEY_free(sk);
     EVP_PKEY_free(pk);
     return rc;
@@ -305,19 +308,19 @@ cr_x25519 (uint8_t out[32], const uint8_t priv[32], const uint8_t pub[32])
 static int
 cr_ed25519_keygen (uint8_t seed[32], uint8_t pub[32])
 {
-    EVP_PKEY *     k = NULL;
-    EVP_PKEY_CTX * c = EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, NULL);
-    if (!c || EVP_PKEY_keygen_init(c) <= 0 || EVP_PKEY_keygen(c, &k) <= 0)
+    EVP_PKEY *     k   = NULL;
+    EVP_PKEY_CTX * ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, NULL);
+    if (!ctx || EVP_PKEY_keygen_init(ctx) <= 0 || EVP_PKEY_keygen(ctx, &k) <= 0)
     {
-        if (c)
-            EVP_PKEY_CTX_free(c);
+        if (ctx)
+            EVP_PKEY_CTX_free(ctx);
         return -1;
     }
-    EVP_PKEY_CTX_free(c);
-    size_t l  = 32;
-    int    r1 = EVP_PKEY_get_raw_private_key(k, seed, &l);
-    l         = 32;
-    int r2    = EVP_PKEY_get_raw_public_key(k, pub, &l);
+    EVP_PKEY_CTX_free(ctx);
+    size_t len = 32;
+    int    r1  = EVP_PKEY_get_raw_private_key(k, seed, &len);
+    len        = 32;
+    int r2     = EVP_PKEY_get_raw_public_key(k, pub, &len);
     EVP_PKEY_free(k);
     return (r1 == 1 && r2 == 1) ? 0 : -1;
 }
@@ -385,15 +388,15 @@ rsa_p1_verify (const uint8_t * pub_der, size_t dlen, const void * m, size_t n,
         RSA_free(rsa);
         return -1;
     }
-    EVP_MD_CTX * c  = EVP_MD_CTX_new();
-    int          rc = -1;
-    if (c && EVP_DigestVerifyInit(c, NULL, md, NULL, k) == 1)
+    EVP_MD_CTX * ctx = EVP_MD_CTX_new();
+    int          rc  = -1;
+    if (ctx && EVP_DigestVerifyInit(ctx, NULL, md, NULL, k) == 1)
     {
-        if (EVP_DigestVerify(c, sig, slen, m, n) == 1)
+        if (EVP_DigestVerify(ctx, sig, slen, m, n) == 1)
             rc = 0; /* PKCS1-v1_5 + DigestInfo */
     }
-    if (c)
-        EVP_MD_CTX_free(c);
+    if (ctx)
+        EVP_MD_CTX_free(ctx);
     EVP_PKEY_free(k); /* takes ownership: also frees rsa */
     if (rc == 0)
         return 0;
@@ -409,9 +412,9 @@ rsa_p1_verify (const uint8_t * pub_der, size_t dlen, const void * m, size_t n,
     unsigned dl = 0;
     if (EVP_Digest(m, n, dig, &dl, md, NULL) == 1 && dl <= sizeof dig)
     {
-        int r =
+        int result =
             RSA_public_decrypt((int) slen, sig, rec, rsa, RSA_PKCS1_PADDING);
-        if (r == (int) dl && !memcmp(rec, dig, dl))
+        if (result == (int) dl && !memcmp(rec, dig, dl))
             rc = 0;
     }
     RSA_free(rsa);

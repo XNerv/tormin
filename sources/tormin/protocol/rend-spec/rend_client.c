@@ -488,8 +488,8 @@ hs_probe_md (tm_oc * oc, const char * role, tm_consensus * cons, int idx,
         hs_row_add(HS_ST_MD, (long long) dur);
         hs_probe_log(oc, "md_fetch",
                      "role=%s nick=%s outcome=%s dur=%lldms ntor=%d", role,
-                     cons->r[idx].nick, rc ? "FAILED" : "ok", (long long) dur,
-                     rc ? 0 : md->has_ntor);
+                     cons->relays[idx].nick, rc ? "FAILED" : "ok",
+                     (long long) dur, rc ? 0 : md->has_ntor);
     }
     return rc;
 }
@@ -499,38 +499,38 @@ static void
 hs_head_text (const uint8_t * buf, size_t n, size_t maxb, char * out,
               size_t cap)
 {
-    size_t i, j = 0;
+    size_t i, pos = 0;
     if (n > maxb)
         n = maxb;
-    for (i = 0; i < n && j + 6 < cap; i++)
+    for (i = 0; i < n && pos + 6 < cap; i++)
     {
         if (buf[i] >= 0x20 && buf[i] < 0x7f)
         {
-            out[j++] = (char) buf[i];
+            out[pos++] = (char) buf[i];
         }
         else if (buf[i] == '\r')
         {
-            out[j++] = '\\';
-            out[j++] = 'r';
+            out[pos++] = '\\';
+            out[pos++] = 'r';
         }
         else if (buf[i] == '\n')
         {
-            out[j++] = '\\';
-            out[j++] = 'n';
+            out[pos++] = '\\';
+            out[pos++] = 'n';
         }
         else
         {
-            j += (size_t) snprintf(out + j, cap - j, "\\x%02x",
-                                   (unsigned) buf[i]);
+            pos += (size_t) snprintf(out + pos, cap - pos, "\\x%02x",
+                                     (unsigned) buf[i]);
         }
     }
-    out[j] = 0;
+    out[pos] = 0;
 }
 
 typedef struct
 {
-    uint8_t      v;
-    const char * n;
+    uint8_t      value;
+    const char * name;
 } tm_name_val;
 
 static const tm_name_val HS_CELL_NAMES[] = {
@@ -571,11 +571,11 @@ static const tm_name_val HS_RELAY_NAMES[] = {
                                                    * rend-spec/overview.md */
 
 static const char *
-name_of (const tm_name_val * t, size_t n, uint8_t cmd, const char * dflt)
+name_of (const tm_name_val * tbl, size_t n, uint8_t cmd, const char * dflt)
 {
     for (size_t i = 0; i < n; i++)
-        if (t[i].v == cmd)
-            return t[i].n;
+        if (tbl[i].value == cmd)
+            return tbl[i].name;
     return dflt;
 }
 
@@ -702,32 +702,32 @@ oc_destroy (tm_oc * oc)
         return;
     while (oc->streams)
     {
-        tm_hsstream * s = oc->streams;
-        oc->streams     = s->next;
-        s->oc           = NULL;
-        s->state        = 3;
-        stream_detach(s); /* per-client list */
+        tm_hsstream * stream = oc->streams;
+        oc->streams          = stream->next;
+        stream->oc           = NULL;
+        stream->state        = 3;
+        stream_detach(stream); /* per-client list */
         {
             tm_hsstream ** aq = &g_all_streams;
             while (*aq)
             {
-                if (*aq == s)
+                if (*aq == stream)
                 {
-                    *aq = s->anext;
+                    *aq = stream->anext;
                     break;
                 }
                 aq = &(*aq)->anext;
             }
         }
-        tm_buf_free(&s->rx);
-        free(s);
+        tm_buf_free(&stream->rx);
+        free(stream);
     }
     if (oc->ch && oc->cid)
     {
         /* DESTROY reason NONE:
          * docs/torspec/spec/tor-spec/tearing-down-circuits.md */
-        uint8_t b[1] = {0};
-        tm_chan_send_cell(oc->ch, oc->cid, TM_CMD_DESTROY, b, 1);
+        uint8_t buf[1] = {0};
+        tm_chan_send_cell(oc->ch, oc->cid, TM_CMD_DESTROY, buf, 1);
     }
     if (oc->circ)
         tm_circuit_free(oc->circ);
@@ -748,7 +748,7 @@ static int
 oc_send (tm_oc * oc, uint8_t cmd, int dest, uint16_t sid, const void * data,
          size_t dl, int early)
 {
-    tm_buf b;
+    tm_buf buf;
     int    nops;
     int    rc;
     if (!oc || oc->dead || !oc->circ)
@@ -762,31 +762,31 @@ oc_send (tm_oc * oc, uint8_t cmd, int dest, uint16_t sid, const void * data,
                      hs_relay_name(cmd), (unsigned) cmd, dest, nops);
         dest = dest < nops ? dest : nops;
     }
-    tm_buf_init(&b);
+    tm_buf_init(&buf);
     if (dest == nops + 1)
     {
         uint8_t body[TM_RELAY_BODY_LEN];
         if (!oc->e2e_ready)
         {
-            tm_buf_free(&b);
+            tm_buf_free(&buf);
             return -1;
         }
-        if (tm_relay_encode(&b, cmd, sid, data, dl))
+        if (tm_relay_encode(&buf, cmd, sid, data, dl))
         {
-            tm_buf_free(&b);
+            tm_buf_free(&buf);
             return -1;
         }
-        memcpy(body, b.b, TM_RELAY_BODY_LEN);
+        memcpy(body, buf.bytes, TM_RELAY_BODY_LEN);
         if (tm_hs_e2e_seal(&oc->e2e, body) ||
             tm_circuit_layer_forward(oc->circ, body))
         {
-            tm_buf_free(&b);
+            tm_buf_free(&buf);
             return -1;
         }
         rc = tm_chan_send_cell(oc->ch, oc->cid,
                                early ? TM_CMD_RELAY_EARLY : TM_CMD_RELAY, body,
                                TM_RELAY_BODY_LEN);
-        tm_buf_free(&b);
+        tm_buf_free(&buf);
         if (!rc && cmd == TM_RELAY_DATA)
         {
             if (oc->pack_w)
@@ -795,14 +795,15 @@ oc_send (tm_oc * oc, uint8_t cmd, int dest, uint16_t sid, const void * data,
         }
         return rc;
     }
-    if (tm_circuit_wrap(oc->circ, dest, cmd, sid, data, dl, &b))
+    if (tm_circuit_wrap(oc->circ, dest, cmd, sid, data, dl, &buf))
     {
-        tm_buf_free(&b);
+        tm_buf_free(&buf);
         return -1;
     }
-    rc = tm_chan_send_cell(
-        oc->ch, oc->cid, early ? TM_CMD_RELAY_EARLY : TM_CMD_RELAY, b.b, b.len);
-    tm_buf_free(&b);
+    rc = tm_chan_send_cell(oc->ch, oc->cid,
+                           early ? TM_CMD_RELAY_EARLY : TM_CMD_RELAY, buf.bytes,
+                           buf.len);
+    tm_buf_free(&buf);
     if (!rc && cmd == TM_RELAY_DATA)
     {
         if (oc->pack_w)
@@ -824,13 +825,13 @@ oc_sendme (tm_oc * oc)
      * from its originated cells, which the d_recv mirror tracks on both
      * sides; for cells of a joined service the relay-originated cells are
      * the ones that carried the stamp (flow-control.md:114-124 note) */
-    uint8_t b[3 + 20];
-    b[0] = TM_SENDME_VER1;
-    b[1] = 0;
-    b[2] = TM_SHA1_LEN;
-    if (tm_circuit_digest_at(oc->circ, oc_last_hop(oc), 1, b + 3))
+    uint8_t buf[3 + 20];
+    buf[0] = TM_SENDME_VER1;
+    buf[1] = 0;
+    buf[2] = TM_SHA1_LEN;
+    if (tm_circuit_digest_at(oc->circ, oc_last_hop(oc), 1, buf + 3))
         return;
-    oc_send(oc, TM_RELAY_SENDME, oc_last_hop(oc), 0, b, sizeof b, 0);
+    oc_send(oc, TM_RELAY_SENDME, oc_last_hop(oc), 0, buf, sizeof buf, 0);
     /* the deliver window refills when the peer's package grows; we simply
      * re-arm locally, exactly like client.c (flow-control.md) */
     oc->deliv_w = TM_CIRC_WINDOW;
@@ -856,11 +857,11 @@ relay_dispatch (tm_oc * oc, const uint8_t * plain, int from_hop)
 {
     uint8_t              cmd;
     uint16_t             sid;
-    const uint8_t *      d;
+    const uint8_t *      data;
     size_t               dl;
     int                  rec;
-    struct tm_hsstream * s;
-    if (tm_relay_decode(plain, TM_RELAY_BODY_LEN, &cmd, &sid, &d, &dl, &rec))
+    struct tm_hsstream * stream;
+    if (tm_relay_decode(plain, TM_RELAY_BODY_LEN, &cmd, &sid, &data, &dl, &rec))
     {
         if (hs_probe_want_cell(oc))
         {
@@ -880,16 +881,16 @@ relay_dispatch (tm_oc * oc, const uint8_t * plain, int from_hop)
         case TM_RELAY_EXTENDED2:
             if (!oc->ev_ext && dl <= sizeof oc->ext2)
             {
-                memcpy(oc->ext2, d, dl);
+                memcpy(oc->ext2, data, dl);
                 oc->ext2_len = dl;
                 oc->ev_ext   = 1;
             }
             return;
         case TM_RELAY_CONNECTED:
-            for (s = oc->streams; s; s = s->next)
+            for (stream = oc->streams; stream; stream = stream->next)
             {
-                if (s->sid == sid)
-                    s->state = 1;
+                if (stream->sid == sid)
+                    stream->state = 1;
             }
             if (oc->is_dir && sid == oc->dir_sid)
             {
@@ -911,12 +912,12 @@ relay_dispatch (tm_oc * oc, const uint8_t * plain, int from_hop)
             if (oc->is_dir && sid == oc->dir_sid && !oc->ev_end)
             {
                 if (dl)
-                    tm_buf_put(&oc->dir_rx, d, dl);
+                    tm_buf_put(&oc->dir_rx, data, dl);
                 if (oc->probing && !oc->probe_first_data && dl)
                 {
                     char head[HS_HEAD_LOG * 4 + 1];
                     oc->probe_first_data = 1;
-                    hs_head_text(d, dl, HS_HEAD_LOG, head, sizeof head);
+                    hs_head_text(data, dl, HS_HEAD_LOG, head, sizeof head);
                     if (oc->probe_mark)
                     {
                         hs_row_add(HS_ST_FIRSTDATA,
@@ -934,13 +935,13 @@ relay_dispatch (tm_oc * oc, const uint8_t * plain, int from_hop)
                     oc_sendme(oc);
                 return;
             }
-            for (s = oc->streams; s; s = s->next)
+            for (stream = oc->streams; stream; stream = stream->next)
             {
-                if (s->sid != sid)
+                if (stream->sid != sid)
                     continue;
-                if (dl && s->state < 2)
-                    tm_buf_put(&s->rx, d, dl);
-                stream_note_recv(oc, s);
+                if (dl && stream->state < 2)
+                    tm_buf_put(&stream->rx, data, dl);
+                stream_note_recv(oc, stream);
                 return;
             }
             return;
@@ -949,13 +950,13 @@ relay_dispatch (tm_oc * oc, const uint8_t * plain, int from_hop)
             /* docs/torspec/spec/tor-spec/closing-streams.md: 1-byte reason;
              * REASON_NOTDIRECTORY (14) answers BEGIN_DIR to a non-directory
              * relay (closing-streams.md:33-34) */
-            int reason = dl >= 1 ? (int) d[0] : TM_END_REASON_MISC;
-            for (s = oc->streams; s; s = s->next)
+            int reason = dl >= 1 ? (int) data[0] : TM_END_REASON_MISC;
+            for (stream = oc->streams; stream; stream = stream->next)
             {
-                if (s->sid == sid)
+                if (stream->sid == sid)
                 {
-                    s->state      = 2;
-                    s->end_reason = reason;
+                    stream->state      = 2;
+                    stream->end_reason = reason;
                 }
             }
             if (sid == oc->dir_sid)
@@ -977,14 +978,14 @@ relay_dispatch (tm_oc * oc, const uint8_t * plain, int from_hop)
         case TM_RELAY_SENDME:
             if (sid != 0)
                 return;
-            if (dl >= 3 && d[0] == TM_SENDME_VER1)
+            if (dl >= 3 && data[0] == TM_SENDME_VER1)
             {
                 /* on a joined circuit the RP's trigger mirrors the
                  * last-hop d_recv state the client tracks too; a mismatch is
                  * logged, not fatal (engineering tolerance; the strict rule
                  * for plain circuits is client.c's) */
                 if (dl >= 3 + TM_SHA1_LEN && !oc->e2e_ready &&
-                    !tm_memeq(d + 3, oc->trig_fwd, TM_SHA1_LEN))
+                    !tm_memeq(data + 3, oc->trig_fwd, TM_SHA1_LEN))
                 {
                     tm_log(TM_LOG_W, "SENDME v1 trigger mismatch (hop %d)",
                            from_hop);
@@ -1000,7 +1001,7 @@ relay_dispatch (tm_oc * oc, const uint8_t * plain, int from_hop)
              * (docs/torspec/spec/rend-spec/introduction-protocol.md:361-379) */
             if (dl >= 2)
             {
-                oc->ack_status = (d[0] << 8) | d[1];
+                oc->ack_status = (data[0] << 8) | data[1];
                 oc->ev_ack     = 1;
             }
             return;
@@ -1019,14 +1020,14 @@ relay_dispatch (tm_oc * oc, const uint8_t * plain, int from_hop)
                  * test-vectors.md G.1 (rendezvous-protocol.md:73-88) */
                 for (i = 0; i < 32; i++)
                 {
-                    snprintf(hxa + 3 * i, 4, "%02x ", d[i]);
-                    snprintf(hxb + 3 * i, 4, "%02x ", d[32 + i]);
+                    snprintf(hxa + 3 * i, 4, "%02x ", data[i]);
+                    snprintf(hxb + 3 * i, 4, "%02x ", data[32 + i]);
                 }
                 tm_log(TM_LOG_D,
                        "onion: RENDEZVOUS2 %zu B SERVER_PK=[%s] AUTH=[%s] "
                        "tail=%zu",
                        dl, hxa, hxb, dl - 64);
-                memcpy(oc->rend2, d, dl);
+                memcpy(oc->rend2, data, dl);
                 oc->rend2_len = dl;
                 oc->ev_rend2  = 1;
             }
@@ -1066,30 +1067,30 @@ e2e_dispatch (tm_oc * oc, const uint8_t * plain)
 {
     uint8_t              cmd;
     uint16_t             sid;
-    const uint8_t *      d;
+    const uint8_t *      data;
     size_t               dl;
     int                  rec;
-    struct tm_hsstream * s;
-    if (tm_relay_decode(plain, TM_RELAY_BODY_LEN, &cmd, &sid, &d, &dl, &rec))
+    struct tm_hsstream * stream;
+    if (tm_relay_decode(plain, TM_RELAY_BODY_LEN, &cmd, &sid, &data, &dl, &rec))
         return;
-    for (s = oc->streams; s; s = s->next)
+    for (stream = oc->streams; stream; stream = stream->next)
     {
-        if (s->sid != sid)
+        if (stream->sid != sid)
             continue;
         if (cmd == TM_RELAY_DATA)
         {
-            if (dl && s->state < 2)
-                tm_buf_put(&s->rx, d, dl);
-            stream_note_recv(oc, s);
+            if (dl && stream->state < 2)
+                tm_buf_put(&stream->rx, data, dl);
+            stream_note_recv(oc, stream);
         }
         else if (cmd == TM_RELAY_CONNECTED)
         {
-            s->state = 1;
+            stream->state = 1;
         }
         else if (cmd == TM_RELAY_END)
         {
-            s->state      = 2;
-            s->end_reason = dl >= 1 ? (int) d[0] : TM_END_REASON_MISC;
+            stream->state      = 2;
+            stream->end_reason = dl >= 1 ? (int) data[0] : TM_END_REASON_MISC;
         }
         return;
     }
@@ -1118,13 +1119,13 @@ pump_once_all (tm_hsclient * cli, int wait_ms)
         for (int guard = 0; guard < 10000; guard++)
         {
             tm_cell cell;
-            int     r = tm_chan_next_cell(oc->ch, &cell);
-            if (r == 0)
+            int     rc = tm_chan_next_cell(oc->ch, &cell);
+            if (rc == 0)
                 break;
-            if (r < 0)
+            if (rc < 0)
             {
                 /* death 2 of 4: the cell stream broke mid-read */
-                hs_slot_death(oc, i, "cell_read_error", "rc=%d guard=%d", r,
+                hs_slot_death(oc, i, "cell_read_error", "rc=%d guard=%d", rc,
                               guard);
                 oc->dead = 1;
                 break;
@@ -1149,13 +1150,13 @@ pump_once_all (tm_hsclient * cli, int wait_ms)
             }
             if (cell.cmd == TM_CMD_CREATED2 && !oc->ev_created)
             {
-                tm_buf_put(&oc->created, cell.body.b, cell.body.len);
+                tm_buf_put(&oc->created, cell.body.bytes, cell.body.len);
                 oc->ev_created = 1;
             }
             else if (cell.cmd == TM_CMD_DESTROY)
             {
                 hs_slot_death(oc, i, "destroy", "reason=%d",
-                              cell.body.len ? (int) cell.body.b[0] : -1);
+                              cell.body.len ? (int) cell.body.bytes[0] : -1);
                 oc->dead = 1;
             }
             else if (cell.cmd == TM_CMD_RELAY && oc->circ)
@@ -1163,7 +1164,7 @@ pump_once_all (tm_hsclient * cli, int wait_ms)
                 uint8_t plain[TM_RELAY_BODY_LEN];
                 int     from = 0;
                 int     ur   = tm_circuit_unwrap_back_ex(
-                    oc->circ, cell.body.b, TM_RELAY_BODY_LEN, &from, plain);
+                    oc->circ, cell.body.bytes, TM_RELAY_BODY_LEN, &from, plain);
                 if (ur == 1)
                 {
                     relay_dispatch(oc, plain, from);
@@ -1369,7 +1370,7 @@ oc_first_hop (tm_hsclient * cli, tm_oc * oc, tm_microdesc * md)
     tm_buf_free(&hd);
     oc->circ = tm_circuit_new_client();
     oc->cid  = tm_chan_new_circid(oc->ch);
-    if (tm_chan_send_cell(oc->ch, oc->cid, TM_CMD_CREATE2, cb.b, cb.len))
+    if (tm_chan_send_cell(oc->ch, oc->cid, TM_CMD_CREATE2, cb.bytes, cb.len))
     {
         hs_probe_log(oc, "send_failed", "cmd=CREATE2(10) bytes=%zu", cb.len);
         tm_buf_free(&cb);
@@ -1385,11 +1386,11 @@ oc_first_hop (tm_hsclient * cli, tm_oc * oc, tm_microdesc * md)
                  oc->nops);
     if (oc->created.len < 2)
         return -1;
-    size_t hl = (size_t) ((oc->created.b[0] << 8) | oc->created.b[1]);
+    size_t hl = (size_t) ((oc->created.bytes[0] << 8) | oc->created.bytes[1]);
     if (oc->created.len < 2 + hl)
         return -1;
-    if (use3 ? tm_ntor3_client_finish(&cs3, oc->created.b + 2, hl, keys)
-             : tm_ntor_client_finish(&cs, oc->created.b + 2, hl, keys))
+    if (use3 ? tm_ntor3_client_finish(&cs3, oc->created.bytes + 2, hl, keys)
+             : tm_ntor_client_finish(&cs, oc->created.bytes + 2, hl, keys))
         return -1;
     if (tm_circuit_append_hop(oc->circ, keys, md->rsa_id_digest))
         return -1;
@@ -1425,7 +1426,8 @@ oc_extend_to (tm_hsclient * cli, tm_oc * oc, const uint8_t * linkblock,
     oc->ev_ext = 0;
     /* RELAY_EARLY for cells of a circuit under construction
      * (docs/torspec/spec/tor-spec/relay-early.md) */
-    if (oc_send(oc, TM_RELAY_EXTEND2, oc_last_hop(oc), 0, body.b, body.len, 1))
+    if (oc_send(oc, TM_RELAY_EXTEND2, oc_last_hop(oc), 0, body.bytes, body.len,
+                1))
     {
         hs_probe_log(oc, "send_failed",
                      "cmd=EXTEND2(14) bytes=%zu dest=%d hops=%d", body.len,
@@ -1590,45 +1592,48 @@ hs_build_three (tm_hsclient * cli, tm_oc * oc, int final_idx,
             break;
         }
         {
-            tm_cons_relay * g = &cons->r[guard_i];
-            tm_cons_relay * m = &cons->r[middle_i];
-            tm_cons_relay * f = final_idx >= 0 ? &cons->r[final_idx] : NULL;
-            uint8_t         mlink[TM_HS_LINK_MAX];
-            size_t          mlink_len;
-            int             hr;
+            tm_cons_relay * guard  = &cons->relays[guard_i];
+            tm_cons_relay * middle = &cons->relays[middle_i];
+            tm_cons_relay * final =
+                final_idx >= 0 ? &cons->relays[final_idx] : NULL;
+            uint8_t mlink[TM_HS_LINK_MAX];
+            size_t  mlink_len;
+            int     hr;
             tstep = tm_mono_ms();
             hs_probe_wait(oc, "tcp_channel");
-            if (open_channel_to(cli, oc, g->address, g->orport,
-                                md0.has_ed ? md0.ed_pub : g->ed_pub))
+            if (open_channel_to(cli, oc, guard->address, guard->orport,
+                                md0.has_ed ? md0.ed_pub : guard->ed_pub))
             {
-                hs_probe_hop(oc, "channel", HS_ST_CHANNEL, g, 0, tstep);
-                tm_log(TM_LOG_D, "build3: channel to guard %s failed", g->nick);
+                hs_probe_hop(oc, "channel", HS_ST_CHANNEL, guard, 0, tstep);
+                tm_log(TM_LOG_D, "build3: channel to guard %s failed",
+                       guard->nick);
                 break;
             }
-            hs_probe_hop(oc, "channel", HS_ST_CHANNEL, g, 1, tstep);
+            hs_probe_hop(oc, "channel", HS_ST_CHANNEL, guard, 1, tstep);
             /* every hop of the attempt says who answered it and for how long
              * (docs/torspec/spec/tor-spec/creating-circuits.md) */
             tstep = tm_mono_ms();
             hs_probe_wait(oc, "hop1_create");
             hr = oc_first_hop(cli, oc, &md0);
-            hs_probe_hop(oc, "hop1_create", HS_ST_HOP1, g, hr == 0, tstep);
+            hs_probe_hop(oc, "hop1_create", HS_ST_HOP1, guard, hr == 0, tstep);
             if (hr)
             {
                 tm_log(TM_LOG_D, "build3: create at guard failed");
                 break;
             }
             tstep = tm_mono_ms();
-            hr    = cons_link_block(m, &md1, mlink, &mlink_len);
+            hr    = cons_link_block(middle, &md1, mlink, &mlink_len);
             hs_probe_log(oc, "link_block",
                          "role=middle nick=%s ip=%s rc=%d bytes=%zu dur=%lldms",
-                         m->nick, m->address, hr, hr ? (size_t) 0 : mlink_len,
+                         middle->nick, middle->address, hr,
+                         hr ? (size_t) 0 : mlink_len,
                          (long long) (tm_mono_ms() - tstep));
             if (hr)
                 break;
             tstep = tm_mono_ms();
             hs_probe_wait(oc, "hop2_extend");
             hr = oc_extend_to(cli, oc, mlink, mlink_len, &md1);
-            hs_probe_hop(oc, "hop2_extend", HS_ST_HOP2, m, hr == 0, tstep);
+            hs_probe_hop(oc, "hop2_extend", HS_ST_HOP2, middle, hr == 0, tstep);
             if (hr)
             {
                 tm_log(TM_LOG_D, "build3: extend to middle failed");
@@ -1637,10 +1642,10 @@ hs_build_three (tm_hsclient * cli, tm_oc * oc, int final_idx,
             if (!ip_link)
             {
                 tstep = tm_mono_ms();
-                hr    = cons_link_block(f, &mdF, link, &link_len);
+                hr    = cons_link_block(final, &mdF, link, &link_len);
                 hs_probe_log(oc, "link_block",
                              "role=final nick=%s rc=%d bytes=%zu dur=%lldms",
-                             f->nick, hr, hr ? (size_t) 0 : link_len,
+                             final->nick, hr, hr ? (size_t) 0 : link_len,
                              (long long) (tm_mono_ms() - tstep));
                 if (hr)
                     break;
@@ -1648,7 +1653,7 @@ hs_build_three (tm_hsclient * cli, tm_oc * oc, int final_idx,
             tstep = tm_mono_ms();
             hs_probe_wait(oc, "hop3_extend");
             hr = oc_extend_to(cli, oc, link, link_len, &mdF);
-            hs_probe_hop(oc, "hop3_extend", HS_ST_HOP3, f, hr == 0, tstep);
+            hs_probe_hop(oc, "hop3_extend", HS_ST_HOP3, final, hr == 0, tstep);
             if (hr)
             {
                 tm_log(TM_LOG_D, "build3: extend to final failed");
@@ -1658,7 +1663,7 @@ hs_build_three (tm_hsclient * cli, tm_oc * oc, int final_idx,
             {
                 /* captured AFTER the third extend succeeded: `link` is the
                  * FINAL hop's (the RP's) link-specifier block from
-                 * cons_link_block(f,..) above and mdF is the RP's
+                 * cons_link_block(final,..) above and mdF is the RP's
                  * microdescriptor - never mlink/mid1 (task suspect (a);
                  * rendezvous fields: introduction-protocol.md:412-427 +
                  * :454-460) */
@@ -1695,19 +1700,19 @@ dir_http_finish (tm_hsclient * cli, tm_oc * oc, tm_buf * out_body,
     int    content_len = -1, have_len = 0, st = 0;
     for (;;)
     {
-        uint8_t * b = oc->dir_rx.b;
-        size_t    n = oc->dir_rx.len;
+        uint8_t * buf = oc->dir_rx.bytes;
+        size_t    n   = oc->dir_rx.len;
         if (!hdr_end)
         {
             const uint8_t * sep =
-                (const uint8_t *) tm_memmem(b, n, "\r\n\r\n", 4);
+                (const uint8_t *) tm_memmem(buf, n, "\r\n\r\n", 4);
             if (sep)
             {
-                hdr_end = (size_t) (sep - b) + 4;
+                hdr_end = (size_t) (sep - buf) + 4;
                 char   head[512];
                 size_t hl =
                     hdr_end < sizeof head - 1 ? hdr_end : sizeof head - 1;
-                memcpy(head, b, hl);
+                memcpy(head, buf, hl);
                 head[hl] = 0;
                 {
                     char proto[16] = {0};
@@ -1721,11 +1726,11 @@ dir_http_finish (tm_hsclient * cli, tm_oc * oc, tm_buf * out_body,
                 if (cl)
                 {
                     const char * vs = cl + sizeof "\r\nContent-Length:" - 1;
-                    uint64_t     v;
+                    uint64_t     value;
                     if (tm_parse_num(vs, strcspn(vs, "\r\n"), 0, DIR_BODY_MAX,
-                                     &v))
+                                     &value))
                         return -1;
-                    content_len = (int) v;
+                    content_len = (int) value;
                     have_len    = 1;
                 }
                 char hh[160 * 4 + 1];
@@ -1734,7 +1739,7 @@ dir_http_finish (tm_hsclient * cli, tm_oc * oc, tm_buf * out_body,
                  * directory used although only identity was offered
                  * (deriving-keys.md:439-443, standards-compliance.md:125-128)
                  */
-                hs_head_text(b, hdr_end, 160, hh, sizeof hh);
+                hs_head_text(buf, hdr_end, 160, hh, sizeof hh);
                 hs_probe_log(oc, "http_head", "head=%zu \"%s\"", hdr_end, hh);
                 if (strstr(head, "\r\nContent-Encoding:") ||
                     strstr(head, "\r\ncontent-encoding:"))
@@ -1774,7 +1779,8 @@ dir_http_finish (tm_hsclient * cli, tm_oc * oc, tm_buf * out_body,
     *status_out = st;
     if (st == 200 && hdr_end)
     {
-        tm_buf_put(out_body, oc->dir_rx.b + hdr_end, oc->dir_rx.len - hdr_end);
+        tm_buf_put(out_body, oc->dir_rx.bytes + hdr_end,
+                   oc->dir_rx.len - hdr_end);
         return 0;
     }
     return st ? st : -1;
@@ -1817,19 +1823,19 @@ hs_build_eds (tm_hsclient * cli)
     cli->hseds       = tbl;
     cli->hseds_owned = 1; /* owned unless the pass below can publish it */
     for (size_t i = 0; i < cons->n; i++)
-        if (cons->r[i].has_ed)
-            memcpy(tbl[i], cons->r[i].ed_pub, 32); /* a method 39+ line */
+        if (cons->relays[i].has_ed)
+            memcpy(tbl[i], cons->relays[i].ed_pub, 32); /* a method 39+ line */
     for (size_t base = 0; base < cons->n;)
     {
         int n = 0;
         for (; base < cons->n && n < batch_n; base++)
         {
             uint8_t acc = 0;
-            if (!tm_cons_flag(cons, &cons->r[base], "HSDir"))
+            if (!tm_cons_flag(cons, &cons->relays[base], "HSDir"))
                 continue;
             for (int k = 0; k < 32; k++)
                 acc |= tbl[base][k];
-            if (acc || !cons->r[base].mdigest)
+            if (acc || !cons->relays[base].mdigest)
                 continue; /* known or unindexed */
             idx[n++] = (int) base;
         }
@@ -1950,11 +1956,11 @@ hs_fetch_anon (tm_hsclient * cli, int timeout_ms)
         for (int i = 0; i < cand.n; i++)
         {
             int             idx = cand.idx[i];
-            tm_cons_relay * r;
+            tm_cons_relay * relay;
             tm_microdesc    md;
             tm_oc *         oc;
             tm_buf          doc;
-            tm_hs_desc      d;
+            tm_hs_desc      desc;
             int             status = 0, rc;
             int             ev_end = 0, end_reason = 0;
             size_t          rx = 0;
@@ -1996,9 +2002,9 @@ hs_fetch_anon (tm_hsclient * cli, int timeout_ms)
              * cap never cuts them (deriving-keys.md:180-192) */
             if (tried_this_phase++ >= 12)
                 break;
-            r = &cli->boot->cons.r[idx];
+            relay = &cli->boot->cons.relays[idx];
             memset(&md, 0, sizeof md);
-            memset(&d, 0, sizeof d);
+            memset(&desc, 0, sizeof desc);
             tm_buf_init(&doc);
             oc = oc_alloc(cli);
             if (!oc)
@@ -2008,7 +2014,7 @@ hs_fetch_anon (tm_hsclient * cli, int timeout_ms)
                 return -1;
             }
             oc->is_dir = 1;
-            hs_probe_begin(oc, r, phase, period, cand.replica[i]);
+            hs_probe_begin(oc, relay, phase, period, cand.replica[i]);
             if (hs_probe_md(oc, "hsdir", &cli->boot->cons, idx, &md) ||
                 !md.has_ntor)
             {
@@ -2034,8 +2040,8 @@ hs_fetch_anon (tm_hsclient * cli, int timeout_ms)
                 if (oc->probe_cap_hit)
                 {
                     hs_probe_log(oc, "abort",
-                                 "nick=%s cap=%dms circuit=DESTROYed", r->nick,
-                                 HS_ATTEMPT_CAP_MS);
+                                 "nick=%s cap=%dms circuit=DESTROYed",
+                                 relay->nick, HS_ATTEMPT_CAP_MS);
                 }
                 else
                 {
@@ -2044,7 +2050,7 @@ hs_fetch_anon (tm_hsclient * cli, int timeout_ms)
                 hs_probe_end(oc, oc->probe_cap_hit ? "build_cap_abort"
                                                    : "build_failed");
                 tm_log(TM_LOG_D, "onion fetch: circuit to %s did not build",
-                       r->nick);
+                       relay->nick);
                 oc_destroy(oc);
                 tm_buf_free(&doc);
                 continue;
@@ -2075,12 +2081,12 @@ hs_fetch_anon (tm_hsclient * cli, int timeout_ms)
             if (rc || (!oc->ev_conn && oc->ev_end))
             {
                 tm_log(TM_LOG_D, "onion fetch: %s dir stream %s w=%d reason=%d",
-                       r->nick, oc->ev_end ? "ENDed" : "stalled", rc,
+                       relay->nick, oc->ev_end ? "ENDed" : "stalled", rc,
                        (int) oc->end_reason);
                 if (oc->ev_end && oc->end_reason == TM_END_REASON_NOTDIRECTORY)
                 {
                     tm_log(TM_LOG_D, "%s: END NOTDIRECTORY (reason 14)",
-                           r->nick);
+                           relay->nick);
                 }
                 hs_probe_end(oc, rc == -2 ? "circuit_died"
                                           : (oc->ev_end ? "end_before_connected"
@@ -2119,7 +2125,7 @@ hs_fetch_anon (tm_hsclient * cli, int timeout_ms)
                                   "GET %s HTTP/1.0\r\nHost: "
                                   "%s\r\nAccept-Encoding: identity\r\n"
                                   "\r\n",
-                                  url, r->address);
+                                  url, relay->address);
                 if (rl <= 0 || rl >= (int) sizeof req ||
                     oc_send(oc, TM_RELAY_DATA, oc_last_hop(oc), oc->dir_sid,
                             req, (size_t) rl, 0))
@@ -2181,25 +2187,26 @@ hs_fetch_anon (tm_hsclient * cli, int timeout_ms)
                  * library takes behavior only from parameters, per
                  * tools/diag/README.md; probe the served bytes offline
                  * with tests/unit/test_onion.c's mock HSDir instead) */
-                if (tm_hs_desc_parse_outer(doc.b, doc.len, &d) != TM_HS_OK ||
-                    tm_hs_desc_check_cert(&d, cli->blinded) != TM_HS_OK)
+                if (tm_hs_desc_parse_outer(doc.bytes, doc.len, &desc) !=
+                        TM_HS_OK ||
+                    tm_hs_desc_check_cert(&desc, cli->blinded) != TM_HS_OK)
                 {
                     tm_log(TM_LOG_D, "descriptor at %s failed the outer checks",
-                           r->address);
+                           relay->address);
                     hs_probe_log(oc, "outer_fail", "bytes=%zu", doc.len);
                     hs_probe_end(oc, "outer_checks_failed");
-                    tm_hs_desc_free(&d);
+                    tm_hs_desc_free(&desc);
                     oc_destroy(oc);
                     tm_buf_free(&doc);
                     continue;
                 }
-                if (tm_hs_desc_verify_sig(&d) != TM_HS_OK)
+                if (tm_hs_desc_verify_sig(&desc) != TM_HS_OK)
                 {
                     tm_log(TM_LOG_W, "descriptor signature did not verify");
                     hs_probe_log(oc, "sig_fail", "bytes=%zu", doc.len);
                 }
                 tm_hs_service_free(&cli->svc);
-                rc = tm_hs_desc_decrypt(&d, cli->blinded, cli->subcred,
+                rc = tm_hs_desc_decrypt(&desc, cli->blinded, cli->subcred,
                                         &cli->svc);
                 if (rc == TM_HS_OK)
                 {
@@ -2208,16 +2215,16 @@ hs_fetch_anon (tm_hsclient * cli, int timeout_ms)
                     hs_probe_log(oc, "found", "bytes=%zu intro_points=%d",
                                  doc.len, cli->svc.n_intro);
                     hs_probe_end(oc, "descriptor_found");
-                    tm_hs_desc_free(&d);
+                    tm_hs_desc_free(&desc);
                     oc_destroy(oc);
                     tm_buf_free(&doc);
                     return 0;
                 }
                 fail_at(cli, TM_HSSTAGE_DECRYPT,
-                        "envelope/inner parse failed at %s", r->address);
+                        "envelope/inner parse failed at %s", relay->address);
                 hs_probe_log(oc, "decrypt_fail", "bytes=%zu", doc.len);
                 hs_probe_end(oc, "envelope_parse_failed");
-                tm_hs_desc_free(&d);
+                tm_hs_desc_free(&desc);
                 oc_destroy(oc);
                 tm_buf_free(&doc);
                 /* decrypt failure at a directory holding a bound+signed doc is
@@ -2262,13 +2269,13 @@ pick_rp (tm_hsclient * cli, int * idx_out)
     for (size_t i = 0; i < cons->n; i++)
     {
         int k, is_intro = 0;
-        if (!tm_cons_flag(cons, &cons->r[i], "Running"))
+        if (!tm_cons_flag(cons, &cons->relays[i], "Running"))
             continue;
-        if (!tm_cons_flag(cons, &cons->r[i], "Valid"))
+        if (!tm_cons_flag(cons, &cons->relays[i], "Valid"))
             continue;
-        if (!tm_cons_flag(cons, &cons->r[i], "Stable"))
+        if (!tm_cons_flag(cons, &cons->relays[i], "Stable"))
             continue;
-        if (tm_cons_flag(cons, &cons->r[i], "BadExit"))
+        if (tm_cons_flag(cons, &cons->relays[i], "BadExit"))
             continue;
         if ((int) i == cli->rp_prev || (int) i == cli->rp_idx)
             continue;
@@ -2288,13 +2295,14 @@ pick_rp (tm_hsclient * cli, int * idx_out)
                 const tm_hs_intro * ip = &cli->svc.intro[k];
                 const uint8_t *     dg =
                     tm_ls_find(ip->link, ip->link_len, TOR_LS_DIGEST, 20);
-                if (dg && !memcmp(dg, cons->r[i].digest, 20))
+                if (dg && !memcmp(dg, cons->relays[i].digest, 20))
                     is_intro = 1;
                 if (!is_intro && ip->has_ipv4)
                 {
-                    uint32_t a = 0;
-                    if (!tm_ip4_parse(cons->r[i].address, &a) &&
-                        a == ip->ipv4_be && cons->r[i].orport == ip->ipv4_port)
+                    uint32_t value = 0;
+                    if (!tm_ip4_parse(cons->relays[i].address, &value) &&
+                        value == ip->ipv4_be &&
+                        cons->relays[i].orport == ip->ipv4_port)
                         is_intro = 1;
                 }
             }
@@ -2305,17 +2313,17 @@ pick_rp (tm_hsclient * cli, int * idx_out)
     }
     if (n)
     {
-        uint32_t r;
-        tm_rand(&r, sizeof r);
-        rc = pool[r % (uint32_t) n]; /* uniform among the eligible set:
-                                      * protocol-overview.md:25-26 says "at
-                                      * random" */
+        uint32_t value;
+        tm_rand(&value, sizeof value);
+        rc = pool[value % (uint32_t) n]; /* uniform among the eligible set:
+                                          * protocol-overview.md:25-26 says
+                                          * "at random" */
     }
     free(pool);
     if (rc < 0)
         return NULL;
     *idx_out = rc;
-    return &cons->r[rc];
+    return &cons->relays[rc];
 }
 
 static int
@@ -2397,7 +2405,7 @@ rp_oc (tm_hsclient * cli)
 static int
 hs_introduce (tm_hsclient * cli, const tm_hs_intro * intro, int timeout_ms)
 {
-    tm_cons_relay * r = NULL;
+    tm_cons_relay * relay = NULL;
     tm_microdesc    md;
     tm_oc *         rp = rp_oc(cli), *ioc;
     tm_buf          pt, body;
@@ -2408,10 +2416,10 @@ hs_introduce (tm_hsclient * cli, const tm_hs_intro * intro, int timeout_ms)
      * the candidates and each one's microdescriptor must confirm the [03]
      * identity (rend-spec/overview.md:152-176,
      * dir-spec/computing-microdescriptors.md:312-325) */
-    r = tm_consensus_find_ed(&cli->boot->cons, intro->ed);
-    if (r)
+    relay = tm_consensus_find_ed(&cli->boot->cons, intro->ed);
+    if (relay)
     {
-        final_idx = (int) (r - cli->boot->cons.r);
+        final_idx = (int) (relay - cli->boot->cons.relays);
     }
     else if (intro->has_ipv4)
     {
@@ -2421,9 +2429,9 @@ hs_introduce (tm_hsclient * cli, const tm_hs_intro * intro, int timeout_ms)
                  (unsigned) ((intro->ipv4_be >> 16) & 0xffu),
                  (unsigned) ((intro->ipv4_be >> 8) & 0xffu),
                  (unsigned) (intro->ipv4_be & 0xffu));
-        for (size_t i = 0; i < cli->boot->cons.n && !r; i++)
+        for (size_t i = 0; i < cli->boot->cons.n && !relay; i++)
         {
-            tm_cons_relay * cand = &cli->boot->cons.r[i];
+            tm_cons_relay * cand = &cli->boot->cons.relays[i];
             tm_microdesc    cmd;
             if (cand->orport != intro->ipv4_port ||
                 strcmp(cand->address, ipstr))
@@ -2435,15 +2443,15 @@ hs_introduce (tm_hsclient * cli, const tm_hs_intro * intro, int timeout_ms)
             if (tm_boot_fetch_one_md(&cli->boot->cons, (int) i, &cmd) == 0 &&
                 cmd.has_ed && !memcmp(cmd.ed_pub, intro->ed, 32))
             {
-                r         = cand;
+                relay     = cand;
                 final_idx = (int) i;
             }
             tm_microdesc_free(&cmd);
         }
     }
-    if (!r && !intro->has_ed)
+    if (!relay && !intro->has_ed)
         return -1;
-    if (!r && final_idx < 0)
+    if (!relay && final_idx < 0)
     {
         /* Intro points need not be consensus members: EXTEND2 with the
          * descriptor's VERBATIM link specifier (passed by the previous hop)
@@ -2451,15 +2459,15 @@ hs_introduce (tm_hsclient * cli, const tm_hs_intro * intro, int timeout_ms)
          * (docs/torspec/spec/rend-spec/overview.md:152-176); build_three in
          * link mode below needs no consensus row for the final hop. */
     }
-    else if (!r)
+    else if (!relay)
     {
         return -1;
     }
-    if (r && (!tm_cons_flag(&cli->boot->cons, r, "Running") ||
-              !tm_cons_flag(&cli->boot->cons, r, "Valid")))
+    if (relay && (!tm_cons_flag(&cli->boot->cons, relay, "Running") ||
+                  !tm_cons_flag(&cli->boot->cons, relay, "Valid")))
         return -1;
-    if (r && (tm_boot_fetch_one_md(&cli->boot->cons, final_idx, &md) ||
-              !md.has_ntor))
+    if (relay && (tm_boot_fetch_one_md(&cli->boot->cons, final_idx, &md) ||
+                  !md.has_ntor))
     {
         tm_microdesc_free(&md);
         return -1;
@@ -2478,7 +2486,7 @@ hs_introduce (tm_hsclient * cli, const tm_hs_intro * intro, int timeout_ms)
      */
     do
     {
-        if (hs_build_three(cli, ioc, final_idx, r ? NULL : intro, 0,
+        if (hs_build_three(cli, ioc, final_idx, relay ? NULL : intro, 0,
                            timeout_ms))
         {
             fail_at(cli, TM_HSSTAGE_INTRO,
@@ -2505,12 +2513,12 @@ hs_introduce (tm_hsclient * cli, const tm_hs_intro * intro, int timeout_ms)
                                       cli->rp_link_len, HS_INTRO_BODY_MAX, &pt))
             break;
         if (tm_hs_ntor_client_create(&cli->ntor, intro->enc_key,
-                                     intro->auth_key, cli->subcred, pt.b,
+                                     intro->auth_key, cli->subcred, pt.bytes,
                                      pt.len, &body))
             break;
         if (body.len > HS_INTRO_BODY_MAX)
             break; /* [FMT_INTRO1] 490 cap */
-        if (oc_send(ioc, TM_HSRELAY_INTRODUCE1, oc_last_hop(ioc), 0, body.b,
+        if (oc_send(ioc, TM_HSRELAY_INTRODUCE1, oc_last_hop(ioc), 0, body.bytes,
                     body.len, 0))
         {
             break;
@@ -2703,7 +2711,7 @@ tm_hsstream *
 tm_hsclient_connect (tm_hsclient * cli, uint16_t port, int timeout_ms)
 {
     tm_oc *       rp = rp_oc(cli);
-    tm_hsstream * s;
+    tm_hsstream * stream;
     char          ap[16];
     int           al;
     if (!cli || !rp || !rp->e2e_ready)
@@ -2718,37 +2726,37 @@ tm_hsclient_connect (tm_hsclient * cli, uint16_t port, int timeout_ms)
                 "port %u not in the descriptor's ports list", port);
         return NULL;
     }
-    s = tm_calloc(sizeof *s);
-    if (!s)
+    stream = tm_calloc(sizeof *stream);
+    if (!stream)
         return NULL;
-    s->cli = cli;
-    s->oc  = rp;
-    tm_buf_init(&s->rx);
-    s->sid        = hs_next_sid(cli);
-    s->next       = rp->streams;
-    rp->streams   = s;
-    s->gnext      = cli->gstreams;
-    cli->gstreams = s;
-    s->anext      = g_all_streams;
-    g_all_streams = s;
+    stream->cli = cli;
+    stream->oc  = rp;
+    tm_buf_init(&stream->rx);
+    stream->sid   = hs_next_sid(cli);
+    stream->next  = rp->streams;
+    rp->streams   = stream;
+    stream->gnext = cli->gstreams;
+    cli->gstreams = stream;
+    stream->anext = g_all_streams;
+    g_all_streams = stream;
     /* BEGIN with an EMPTY address, ":port" only, no flags
      * (docs/torspec/spec/rend-spec/managing-streams.md:9-18) */
     al = snprintf(ap, sizeof ap, ":%u", (unsigned) port);
     if (al <= 0 || al >= (int) sizeof ap)
     {
-        tm_hsstream_close(s);
+        tm_hsstream_close(stream);
         return NULL;
     }
-    if (oc_send(rp, TM_RELAY_BEGIN, oc_last_hop(rp) + 1, s->sid, ap,
+    if (oc_send(rp, TM_RELAY_BEGIN, oc_last_hop(rp) + 1, stream->sid, ap,
                 (size_t) al + 1, 0))
     {
-        tm_hsstream_close(s);
+        tm_hsstream_close(stream);
         fail_at(cli, TM_HSSTAGE_STREAM, "BEGIN send failed");
         return NULL;
     }
     {
         int64_t t0 = tm_mono_ms();
-        while (s->state == 0 && tm_mono_ms() - t0 < timeout_ms)
+        while (stream->state == 0 && tm_mono_ms() - t0 < timeout_ms)
         {
             if (pump_once_all(cli, POLL_STEP_MS) < 0)
                 break;
@@ -2756,14 +2764,14 @@ tm_hsclient_connect (tm_hsclient * cli, uint16_t port, int timeout_ms)
                 break;
         }
     }
-    if (s->state != 1)
+    if (stream->state != 1)
     {
-        tm_hsstream_close(s);
+        tm_hsstream_close(stream);
         fail_at(cli, TM_HSSTAGE_STREAM, "no CONNECTED (state %d reason %d)",
-                s->state, s->end_reason);
+                stream->state, stream->end_reason);
         return NULL;
     }
-    return s;
+    return stream;
 }
 
 int
@@ -2778,7 +2786,7 @@ tm_hsstream_read (tm_hsstream * st, void * buf, size_t cap, size_t * n,
         {
             size_t avail = st->rx.len - st->rx.off;
             size_t take  = avail < cap ? avail : cap;
-            memcpy(buf, st->rx.b + st->rx.off, take);
+            memcpy(buf, st->rx.bytes + st->rx.off, take);
             tm_buf_consume(&st->rx, take);
             *n = take;
             return 0;
@@ -2874,8 +2882,8 @@ tm_hsstream_close (tm_hsstream * st)
 int
 tm_hsstream_is (const void * handle)
 {
-    for (tm_hsstream * s = g_all_streams; s; s = s->anext)
-        if (s == (tm_hsstream *) handle)
+    for (tm_hsstream * stream = g_all_streams; stream; stream = stream->anext)
+        if (stream == (tm_hsstream *) handle)
             return 1;
     return 0;
 }

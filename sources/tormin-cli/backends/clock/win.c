@@ -11,23 +11,23 @@ static int64_t
 clk_now_ms (void)
 {
     static LARGE_INTEGER freq;
-    LARGE_INTEGER        t;
+    LARGE_INTEGER        counter;
     if (!freq.QuadPart)
         QueryPerformanceFrequency(&freq);
-    QueryPerformanceCounter(&t);
-    return (int64_t) (t.QuadPart * 1000 / freq.QuadPart);
+    QueryPerformanceCounter(&counter);
+    return (int64_t) (counter.QuadPart * 1000 / freq.QuadPart);
 }
 
 static int64_t
 clk_wall_ms (void)
 {
     FILETIME       ft;
-    ULARGE_INTEGER u;
+    ULARGE_INTEGER stamp;
     GetSystemTimeAsFileTime(&ft);
-    u.LowPart  = ft.dwLowDateTime;
-    u.HighPart = ft.dwHighDateTime;
+    stamp.LowPart  = ft.dwLowDateTime;
+    stamp.HighPart = ft.dwHighDateTime;
     /* 100ns ticks since 1601 -> ms since 1970 */
-    return (int64_t) ((u.QuadPart - 116444736000000000ULL) / 10000ULL);
+    return (int64_t) ((stamp.QuadPart - 116444736000000000ULL) / 10000ULL);
 }
 
 static void

@@ -34,7 +34,7 @@ tm_boot_init (tm_bootstrap * boot)
             {
                 tm_authkeys tmp;
                 tm_authkeys_init(&tmp);
-                if (tm_authkeys_parse(&tmp, (char *) doc.b, doc.len) == 0)
+                if (tm_authkeys_parse(&tmp, (char *) doc.bytes, doc.len) == 0)
                     tm_authkeys_merge(&boot->keys, &tmp);
                 tm_authkeys_free(&tmp);
             }
@@ -78,7 +78,7 @@ fetch_parallel (tm_buf * dst, const char * path, int budget_ms)
                             path, &body, &st, (int) left);
             if (rc == 0 && st == 200 && body.len > DIR_BODY_MIN_OK)
             {
-                tm_buf_put(dst, body.b, body.len);
+                tm_buf_put(dst, body.bytes, body.len);
                 tm_buf_free(&body);
                 return 0;
             }
@@ -165,7 +165,7 @@ tm_boot_load_consensus (tm_bootstrap * boot, int timeout_ms, int * sigs_ok)
         tm_buf_init(&doc);
         if (tm_cache_get(TOR_DOC_CONSENSUS, &doc) == 0 && doc.len > 10000)
         {
-            boot->doc     = (char *) doc.b;
+            boot->doc     = (char *) doc.bytes;
             boot->doc_len = doc.len;
             if (tm_consensus_parse(&boot->cons, boot->doc, boot->doc_len) == 0)
             {
@@ -197,9 +197,9 @@ tm_boot_load_consensus (tm_bootstrap * boot, int timeout_ms, int * sigs_ok)
                 return -1;
             }
             if (!novr)
-                tm_cache_put(TOR_DOC_CONSENSUS, doc.b, doc.len);
+                tm_cache_put(TOR_DOC_CONSENSUS, doc.bytes, doc.len);
             free(boot->doc);
-            boot->doc     = (char *) doc.b;
+            boot->doc     = (char *) doc.bytes;
             boot->doc_len = doc.len;
             if (tm_consensus_parse(&boot->cons, boot->doc, boot->doc_len))
                 return -1;
@@ -248,8 +248,8 @@ tm_boot_fetch_mds (tm_bootstrap * boot, const int * idx, int n,
     int nd = 0;
     for (int i = 0; i < n; i++)
     {
-        tm_cons_relay * r = &boot->cons.r[idx[i]];
-        memcpy(digs[nd], r->mdigest, 32);
+        tm_cons_relay * relay = &boot->cons.relays[idx[i]];
+        memcpy(digs[nd], relay->mdigest, 32);
         nd++;
     }
     if (!nd)
@@ -264,7 +264,7 @@ int
 tm_boot_fetch_one_md (tm_consensus * cons, int idx, tm_microdesc * out)
 {
     uint8_t dig[32];
-    memcpy(dig, cons->r[idx].mdigest, 32);
+    memcpy(dig, cons->relays[idx].mdigest, 32);
     int novr;
     (void) tm_dir_get_overrides(&novr);
     return tm_microdesc_fetch((const uint8_t(*)[32]) & dig, 1, out,

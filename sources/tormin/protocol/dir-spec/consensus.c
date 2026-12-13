@@ -22,18 +22,19 @@
 static int
 parse_netdoc_datetime (const char * line, int64_t * out)
 {
-    int Y, Mo, D, h, m, sec;
-    if (sscanf(line, "%d-%d-%d %d:%d:%d", &Y, &Mo, &D, &h, &m, &sec) != 6)
+    int year, month, day, hour, minute, sec;
+    if (sscanf(line, "%d-%d-%d %d:%d:%d", &year, &month, &day, &hour, &minute,
+               &sec) != 6)
         return -1;
-    struct tm t;
-    memset(&t, 0, sizeof t);
-    t.tm_year = Y - 1900;
-    t.tm_mon  = Mo - 1;
-    t.tm_mday = D;
-    t.tm_hour = h;
-    t.tm_min  = m;
-    t.tm_sec  = sec;
-    *out      = tm_timegm(&t);
+    struct tm parts;
+    memset(&parts, 0, sizeof parts);
+    parts.tm_year = year - 1900;
+    parts.tm_mon  = month - 1;
+    parts.tm_mday = day;
+    parts.tm_hour = hour;
+    parts.tm_min  = minute;
+    parts.tm_sec  = sec;
+    *out          = tm_timegm(&parts);
     return 0;
 }
 
@@ -46,14 +47,14 @@ tm_consensus_init (tm_consensus * cons)
 void
 tm_consensus_free (tm_consensus * cons)
 {
-    if (cons->r)
+    if (cons->relays)
     {
         for (size_t i = 0; i < cons->n; i++)
         {
-            free(cons->r[i].accept);
-            free(cons->r[i].reject);
+            free(cons->relays[i].accept);
+            free(cons->relays[i].reject);
         }
-        free(cons->r);
+        free(cons->relays);
     }
     for (int i = 0; i < cons->n_flags && i < TOR_ND_KNOWN_FLAGS_MAX; i++)
         free((void *) cons->flag_names[i]);
@@ -68,7 +69,7 @@ tm_consensus_free (tm_consensus * cons)
 static int
 parse_srv_value (const char * line, size_t llen, uint8_t out[32])
 {
-    tm_buf d;
+    tm_buf buf;
     size_t i  = 0;
     int    rc = -1;
     while (i < llen && (line[i] == ' ' || line[i] == '\t'))
@@ -77,13 +78,13 @@ parse_srv_value (const char * line, size_t llen, uint8_t out[32])
         i++; /* NUM_REVEALS */
     while (i < llen && (line[i] == ' ' || line[i] == '\t'))
         i++;
-    tm_buf_init(&d);
-    if (i < llen && tm_b64_dec(line + i, llen - i, &d) == 0 && d.len == 32)
+    tm_buf_init(&buf);
+    if (i < llen && tm_b64_dec(line + i, llen - i, &buf) == 0 && buf.len == 32)
     {
-        memcpy(out, d.b, 32);
+        memcpy(out, buf.bytes, 32);
         rc = 0;
     }
-    tm_buf_free(&d);
+    tm_buf_free(&buf);
     return rc;
 }
 
@@ -91,7 +92,7 @@ parse_srv_value (const char * line, size_t llen, uint8_t out[32])
 static tm_cons_relay *
 cur_relay (tm_consensus * cons)
 {
-    return cons->n ? &cons->r[cons->n - 1] : NULL;
+    return cons->n ? &cons->relays[cons->n - 1] : NULL;
 }
 /* append a zeroed relay row (growth CONS_GROW_INIT then doubling, cap
  * TM_CONS_MAX_RELAYS); cons in/out; returns the new row or NULL */
@@ -103,16 +104,16 @@ push_relay (tm_consensus * cons)
     if (cons->n == cons->cap)
     {
         size_t          ncap = cons->cap ? cons->cap * 2 : CONS_GROW_INIT;
-        tm_cons_relay * nr   = tm_realloc(cons->r, ncap * sizeof *nr);
+        tm_cons_relay * nr   = tm_realloc(cons->relays, ncap * sizeof *nr);
         if (!nr)
             return NULL;
         memset(nr + cons->cap, 0, (ncap - cons->cap) * sizeof *nr);
-        cons->r   = nr;
-        cons->cap = ncap;
+        cons->relays = nr;
+        cons->cap    = ncap;
     }
-    tm_cons_relay * r = &cons->r[cons->n++];
-    memset(r, 0, sizeof *r);
-    return r;
+    tm_cons_relay * relay = &cons->relays[cons->n++];
+    memset(relay, 0, sizeof *relay);
+    return relay;
 }
 
 /* positional bit of a flag name in the known-flags line: name in: flag
@@ -134,10 +135,10 @@ tm_cons_flag (tm_consensus * cons, const tm_cons_relay * relay,
     size_t i = 0;
     while (name[i])
         i++;
-    int b = flag_bit(cons, name, i);
-    if (b < 0)
+    int bit = flag_bit(cons, name, i);
+    if (bit < 0)
         return 0;
-    return (relay->flagbits >> b) & 1;
+    return (relay->flagbits >> bit) & 1;
 }
 
 /* split the known-flags payload into cons->flag_names (heap, freed by
@@ -152,17 +153,17 @@ split_flags (tm_consensus * cons, const char * line, size_t llen)
         while (pos < llen &&
                (line[pos] == ' ' || line[pos] == '\r' || line[pos] == '\n'))
             pos++;
-        size_t s = pos;
+        size_t start = pos;
         while (pos < llen && line[pos] != ' ' && line[pos] != '\r' &&
                line[pos] != '\n')
             pos++;
-        if (pos > s)
+        if (pos > start)
         {
-            char * nm = tm_malloc(pos - s + 1);
+            char * nm = tm_malloc(pos - start + 1);
             if (!nm)
                 break;
-            memcpy(nm, line + s, pos - s);
-            nm[pos - s]                       = 0;
+            memcpy(nm, line + start, pos - start);
+            nm[pos - start]                   = 0;
             cons->flag_names[cons->n_flags++] = nm;
         }
     }
@@ -193,14 +194,14 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
     if (pos)
     {
         /* strict value parse: anything else is a malformed consensus */
-        uint64_t m;
+        uint64_t value;
         if (linelen < sizeof TOR_ND_CONSENSUS_METHOD)
             return -1;
         if (tm_parse_num(pos + sizeof TOR_ND_CONSENSUS_METHOD,
                          linelen - sizeof TOR_ND_CONSENSUS_METHOD, 0,
-                         TOR_PORT_MAX, &m))
+                         TOR_PORT_MAX, &value))
             return -1;
-        cons->method = (int) m;
+        cons->method = (int) value;
     }
     if ((pos = tm_find_line(doc, len, TOR_ND_VALID_AFTER, &linelen)))
         if (parse_netdoc_datetime(pos + sizeof TOR_ND_VALID_AFTER,
@@ -258,44 +259,44 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
                               idb64, d1, d2, ip, &orp, &dirp);
             if (got >= 6)
             {
-                tm_cons_relay * r = push_relay(cons);
-                if (!r)
+                tm_cons_relay * relay = push_relay(cons);
+                if (!relay)
                     break;
-                strncpy(r->nick, name, sizeof r->nick - 1);
-                int okd = (tm_b64_exact(idb64, strlen(idb64), r->digest,
+                strncpy(relay->nick, name, sizeof relay->nick - 1);
+                int okd = (tm_b64_exact(idb64, strlen(idb64), relay->digest,
                                         TM_SHA1_LEN) == 0);
                 if (!okd)
                 {
                     cons->n--;
                     break;
                 }
-                strncpy(r->address, ip, sizeof r->address - 1);
-                r->orport = (uint16_t) orp;
+                strncpy(relay->address, ip, sizeof relay->address - 1);
+                relay->orport = (uint16_t) orp;
                 /* the DirPort column decides whether a descriptor can be
                  * fetched over HTTP from this relay at all
                  * (docs/torspec/spec/dir-spec/consensus-formats.md:666-698) */
-                r->dirport = (uint16_t) dirp;
+                relay->dirport = (uint16_t) dirp;
             }
         }
         else if (ll >= 2 && line[0] == 's' && line[1] == ' ')
         {
-            tm_cons_relay * r = cur_relay(cons);
-            if (r)
+            tm_cons_relay * relay = cur_relay(cons);
+            if (relay)
             {
                 size_t i = 2;
                 while (i < ll)
                 {
                     while (i < ll && (line[i] == ' ' || line[i] == '\r'))
                         i++;
-                    size_t s = i;
+                    size_t start = i;
                     while (i < ll && line[i] != ' ' && line[i] != '\r' &&
                            line[i] != '\n')
                         i++;
-                    if (i > s)
+                    if (i > start)
                     {
-                        int b = flag_bit(cons, line + s, i - s);
-                        if (b >= 0)
-                            r->flagbits |= 1ull << b;
+                        int bit = flag_bit(cons, line + start, i - start);
+                        if (bit >= 0)
+                            relay->flagbits |= 1ull << bit;
                     }
                 }
             }
@@ -310,79 +311,80 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
                docs/torspec/spec/tor-spec/subprotocol-versioning.md:47). Ranges
                such as HSDir=1-2 advertise every value in the range, so the
                upper bound is what we keep. */
-            tm_cons_relay * r = cur_relay(cons);
-            const char *    t =
-                r ? (const char *) tm_memmem(line, ll, "HSDir=", 6) : NULL;
-            if (t)
+            tm_cons_relay * relay = cur_relay(cons);
+            const char *    hsdir =
+                relay ? (const char *) tm_memmem(line, ll, "HSDir=", 6) : NULL;
+            if (hsdir)
             {
-                long         v = strtol(t + 6, NULL, 10);
-                const char * u = t + 6;
-                while (*u && *u >= '0' && *u <= '9')
-                    u++;
-                if (*u == '-')
-                    v = strtol(u + 1, NULL, 10); /* upper bound of a range */
-                if (v > 0 && v < 256)
-                    r->hsdir_proto = (uint8_t) v;
+                long         value = strtol(hsdir + 6, NULL, 10);
+                const char * cur   = hsdir + 6;
+                while (*cur && *cur >= '0' && *cur <= '9')
+                    cur++;
+                if (*cur == '-')
+                    value = strtol(cur + 1, NULL, 10); /* range upper bound */
+                if (value > 0 && value < 256)
+                    relay->hsdir_proto = (uint8_t) value;
             }
         }
         else if (ll >= 2 && line[0] == 'w' && line[1] == ' ')
         {
-            tm_cons_relay * r  = cur_relay(cons);
-            const char *    bw = (const char *) tm_memmem(
+            tm_cons_relay * relay = cur_relay(cons);
+            const char *    bw    = (const char *) tm_memmem(
                 line, ll, TOR_ND_BANDWIDTH, sizeof(TOR_ND_BANDWIDTH) - 1);
-            if (r && bw)
+            if (relay && bw)
             {
                 const char * val =
                     bw + sizeof(TOR_ND_BANDWIDTH) - 1; /* after "Bandwidth=" */
-                unsigned long long v    = strtoull(val, NULL, 10);
-                const char *       unit = val;
+                unsigned long long value = strtoull(val, NULL, 10);
+                const char *       unit  = val;
                 while (*unit && *unit >= '0' && *unit <= '9')
                     unit++;
                 if (*unit == 'G')
-                    v *= 1000000;
+                    value *= 1000000;
                 else if (*unit == 'M')
-                    v *= 1000;
-                r->bw = v;
+                    value *= 1000;
+                relay->bw = value;
             }
         }
         else if (ll >= 2 && line[0] == 'm' && line[1] == ' ')
         {
-            tm_cons_relay * r = cur_relay(cons);
-            if (r)
+            tm_cons_relay * relay = cur_relay(cons);
+            if (relay)
             {
-                size_t s = 2, e = s;
-                while (e < ll && line[e] != ' ' && line[e] != '\r')
-                    e++;
+                size_t start = 2, stop = start;
+                while (stop < ll && line[stop] != ' ' && line[stop] != '\r')
+                    stop++;
                 /* m = unpadded base64 SHA256 of the microdescriptor:
                    docs/torspec/spec/dir-spec/computing-consensus.md#item:md:m
                    (a legacy SHA1-length m line decodes to 20 bytes and is
                    left unsupported, exactly as the old hand-rolled form) */
-                (void) tm_b64_exact(line + s, e - s, r->mdigest, TM_SHA256_LEN);
+                (void) tm_b64_exact(line + start, stop - start, relay->mdigest,
+                                    TM_SHA256_LEN);
             }
         }
         else if (ll >= 4 && line[0] == 'i' && line[1] == 'd' &&
                  line[2] == ' ' && line[3] == 'e')
         {
             /* id ed25519 b64 */
-            tm_cons_relay * r = cur_relay(cons);
-            if (r)
+            tm_cons_relay * relay = cur_relay(cons);
+            if (relay)
             {
                 /* id line:
                  * docs/torspec/spec/dir-spec/consensus-formats.md#item:id */
-                size_t s = 11, e = s; /* "id ed25519 " = 11-char prefix */
-                while (e < ll && line[e] != ' ' && line[e] != '\r' &&
-                       line[e] != '\n')
-                    e++;
-                if (tm_b64_exact(line + s, e - s, r->ed_pub, TM_ED_PUB_LEN) ==
-                    0)
-                    r->has_ed = 1;
+                size_t start = 11, stop = start; /* len of "id ed25519 " */
+                while (stop < ll && line[stop] != ' ' && line[stop] != '\r' &&
+                       line[stop] != '\n')
+                    stop++;
+                if (tm_b64_exact(line + start, stop - start, relay->ed_pub,
+                                 TM_ED_PUB_LEN) == 0)
+                    relay->has_ed = 1;
             }
         }
         else if (ll >= 2 && line[0] == 'p' && line[1] == ' ' && ll > 9 &&
                  !strncmp(line, TOR_MD_P_ACCEPT, 8) /* full-descriptor form */)
         {
-            tm_cons_relay * r = cur_relay(cons);
-            if (r)
+            tm_cons_relay * relay = cur_relay(cons);
+            if (relay)
             {
                 tm_port_range * prs;
                 size_t          np;
@@ -392,16 +394,18 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
                     if (np)
                     {
                         tm_port_range * tmp = tm_realloc(
-                            r->accept, (r->n_accept + np) * sizeof *r->accept);
+                            relay->accept,
+                            (relay->n_accept + np) * sizeof *relay->accept);
                         if (!tmp)
                         {
                             free(prs);
                             return -1; /* OOM: dropping the policy line is
                                           fail-open */
                         }
-                        r->accept = tmp;
-                        memcpy(r->accept + r->n_accept, prs, np * sizeof *prs);
-                        r->n_accept += np;
+                        relay->accept = tmp;
+                        memcpy(relay->accept + relay->n_accept, prs,
+                               np * sizeof *prs);
+                        relay->n_accept += np;
                     }
                     free(prs);
                 }
@@ -410,8 +414,8 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
         else if (ll >= 2 && line[0] == 'p' && line[1] == ' ' && ll > 9 &&
                  !strncmp(line, TOR_MD_P_REJECT, 8))
         {
-            tm_cons_relay * r = cur_relay(cons);
-            if (r)
+            tm_cons_relay * relay = cur_relay(cons);
+            if (relay)
             {
                 tm_port_range * prs;
                 size_t          np;
@@ -420,16 +424,18 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
                     if (np)
                     {
                         tm_port_range * tmp = tm_realloc(
-                            r->reject, (r->n_reject + np) * sizeof *r->reject);
+                            relay->reject,
+                            (relay->n_reject + np) * sizeof *relay->reject);
                         if (!tmp)
                         {
                             free(prs);
                             return -1; /* OOM: dropping the policy line is
                                           fail-open */
                         }
-                        r->reject = tmp;
-                        memcpy(r->reject + r->n_reject, prs, np * sizeof *prs);
-                        r->n_reject += np;
+                        relay->reject = tmp;
+                        memcpy(relay->reject + relay->n_reject, prs,
+                               np * sizeof *prs);
+                        relay->n_reject += np;
                     }
                     free(prs);
                 }
@@ -502,7 +508,7 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
                     cp = end;
                 cons->sigs[cons->nsig].sig =
                     tm_malloc((size_t) (sig.len ? sig.len : 1));
-                memcpy((void *) cons->sigs[cons->nsig].sig, sig.b, sig.len);
+                memcpy((void *) cons->sigs[cons->nsig].sig, sig.bytes, sig.len);
                 cons->sigs[cons->nsig].sig_len = sig.len;
                 tm_buf_free(&sig);
                 cons->nsig++;
@@ -533,8 +539,8 @@ tm_cons_relay *
 tm_consensus_find_ed (tm_consensus * cons, const uint8_t ed[32])
 {
     for (size_t i = 0; i < cons->n; i++)
-        if (cons->r[i].has_ed && !memcmp(cons->r[i].ed_pub, ed, 32))
-            return &cons->r[i];
+        if (cons->relays[i].has_ed && !memcmp(cons->relays[i].ed_pub, ed, 32))
+            return &cons->relays[i];
     return NULL;
 }
 
@@ -563,10 +569,10 @@ tm_consensus_verify (tm_consensus * cons, const tm_authkeys * auth)
          * do NOT read this variable as a boolean) */
         int rc = cons->sigs[i].sha256
                      ? tm_rsa_p1_sha256_verify(
-                           k->sign_der.b, k->sign_der.len, cons->doc,
+                           k->sign_der.bytes, k->sign_der.len, cons->doc,
                            cons->signed_prefix_len, cons->sigs[i].sig,
                            cons->sigs[i].sig_len)
-                     : tm_rsa_p1_sha1_verify(k->sign_der.b, k->sign_der.len,
+                     : tm_rsa_p1_sha1_verify(k->sign_der.bytes, k->sign_der.len,
                                              cons->doc, cons->signed_prefix_len,
                                              cons->sigs[i].sig,
                                              cons->sigs[i].sig_len);

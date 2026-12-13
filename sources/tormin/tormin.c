@@ -296,17 +296,17 @@ tormin_http_get (tormin * client, const char * url, char * buf, int buf_cap,
     char         host[256];
     uint16_t     port = 80;
     char         path[1024];
-    const char * p    = url + 7;
-    const char * sl   = strchr(p, '/');
-    const char * end  = sl ? sl : p + strlen(p);
-    const char * col  = (const char *) memchr(p, ':', (size_t) (end - p));
-    size_t       hlen = (size_t) (col ? col : end) - (size_t) p;
+    const char * pos  = url + 7;
+    const char * sl   = strchr(pos, '/');
+    const char * end  = sl ? sl : pos + strlen(pos);
+    const char * col  = (const char *) memchr(pos, ':', (size_t) (end - pos));
+    size_t       hlen = (size_t) (col ? col : end) - (size_t) pos;
     if (hlen == 0 || hlen >= sizeof host)
     {
         fail(client, "malformed URL host");
         return -1;
     }
-    memcpy(host, p, hlen);
+    memcpy(host, pos, hlen);
     host[hlen] = 0;
     if (col)
     {
@@ -403,9 +403,9 @@ tormin_serve_socks (tormin * client, const char * addr, uint16_t port)
 {
     if (!client || !addr)
         return -1;
-    uint16_t got = 0;
-    tm_sock  l   = tm_listen(addr, port, &got);
-    if (l == TM_SOCK_BAD)
+    uint16_t got      = 0;
+    tm_sock  listener = tm_listen(addr, port, &got);
+    if (listener == TM_SOCK_BAD)
     {
         fail(client, "SOCKS listen bind failed");
         return -1;
@@ -413,19 +413,19 @@ tormin_serve_socks (tormin * client, const char * addr, uint16_t port)
     tm_socks * sk = tm_socks_new(client->cl);
     if (!sk)
     {
-        tm_sock_close(l);
+        tm_sock_close(listener);
         fail(client, "socks allocation failed");
         return -1;
     }
     tm_log(TM_LOG_N, "SOCKS5 on %s:%u (Ctrl-C to quit)", addr, (unsigned) got);
     for (;;)
     {
-        int r = tm_socks_serve_once(sk, l, 1000);
-        if (r < 0)
+        int rc = tm_socks_serve_once(sk, listener, 1000);
+        if (rc < 0)
             break; /* listen socket died */
     }
     tm_socks_free(sk);
-    tm_sock_close(l);
+    tm_sock_close(listener);
     return 0;
 }
 

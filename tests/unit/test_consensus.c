@@ -46,11 +46,11 @@ t_parse (void)
     AND("the first relay is BaumiMiddleRelays and its identity digest decodes "
         "to AARRU4FvZE54rWG9Lt78faKFh6Q")
     {
-        T_EQSTR(c.r[0].nick, "BaumiMiddleRelays");
+        T_EQSTR(c.relays[0].nick, "BaumiMiddleRelays");
         tm_buf d;
         tm_buf_init(&d);
         tm_b64_dec("AARRU4FvZE54rWG9Lt78faKFh6Q", 27, &d);
-        T_EQBIN(c.r[0].digest, d.b, 20);
+        T_EQBIN(c.relays[0].digest, d.bytes, 20);
         tm_buf_free(&d);
     }
 
@@ -61,11 +61,11 @@ t_parse (void)
         int nexit = 0, nguard = 0, nm = 0;
         for (size_t i = 0; i < c.n; i++)
         {
-            if (tm_cons_flag(&c, &c.r[i], "Exit"))
+            if (tm_cons_flag(&c, &c.relays[i], "Exit"))
                 nexit++;
-            if (tm_cons_flag(&c, &c.r[i], "Guard"))
+            if (tm_cons_flag(&c, &c.relays[i], "Guard"))
                 nguard++;
-            if (c.r[i].mdigest[0])
+            if (c.relays[i].mdigest[0])
                 nm++;
         }
         T_CHECK(nexit > 100);
@@ -76,7 +76,7 @@ t_parse (void)
     AND("the first relay has a positive bandwidth")
     {
         /* bandwidth of one relay */
-        T_CHECK(c.r[0].bw > 0);
+        T_CHECK(c.relays[0].bw > 0);
     }
     tm_consensus_free(&c);
     free(doc);

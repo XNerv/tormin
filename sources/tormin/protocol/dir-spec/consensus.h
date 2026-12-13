@@ -46,7 +46,7 @@ typedef struct
     int             has_sr_prev;
     const char *    flag_names[64];
     int             n_flags;
-    tm_cons_relay * r;
+    tm_cons_relay * relays;
     size_t          n, cap;
     const char *    doc;
     size_t          dlen;
@@ -84,7 +84,7 @@ int tm_cons_flag (tm_consensus * cons, const tm_cons_relay * relay,
  * (docs/torspec/spec/dir-spec/consensus-formats.md, netdoc.md#signing) */
 int tm_consensus_verify (tm_consensus * cons, const tm_authkeys * auth);
 /* relay lookup by ed25519 identity / by index (index access is direct:
- * cons->r[idx]); cons in: parsed consensus, ed in: 32-byte key. Returns
+ * cons->relays[idx]); cons in: parsed consensus, ed in: 32-byte key. Returns
  * the matching row (owned by cons) or NULL */
 tm_cons_relay * tm_consensus_find_ed (tm_consensus * cons,
                                       const uint8_t  ed[32]);

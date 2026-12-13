@@ -160,9 +160,9 @@ tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len)
                         tm_buf_free(&k->sign_der);
                         return -1;
                     }
-                    int rc = tm_rsa_p1_sha1_verify(k->id_der.b, k->id_der.len,
-                                                   cert_start, prefix, sig.b,
-                                                   sig.len);
+                    int rc = tm_rsa_p1_sha1_verify(k->id_der.bytes,
+                                                   k->id_der.len, cert_start,
+                                                   prefix, sig.bytes, sig.len);
                     tm_buf_free(&sig);
                     if (rc)
                     {
@@ -186,8 +186,8 @@ tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len)
                 tm_buf_free(&k->sign_der);
                 return -1;
             }
-            tm_sha1(k->id_der.b, k->id_der.len, k->id_digest);
-            tm_sha1(k->sign_der.b, k->sign_der.len, k->sign_digest);
+            tm_sha1(k->id_der.bytes, k->id_der.len, k->id_digest);
+            tm_sha1(k->sign_der.bytes, k->sign_der.len, k->sign_digest);
             /* expires */
             auth->n++;
             pos = cp;
@@ -222,8 +222,9 @@ tm_authkeys_merge (tm_authkeys * auth, const tm_authkeys * src)
         k->expires   = src->keys[i].expires;
         tm_buf_init(&k->id_der);
         tm_buf_init(&k->sign_der);
-        tm_buf_put(&k->id_der, src->keys[i].id_der.b, src->keys[i].id_der.len);
-        tm_buf_put(&k->sign_der, src->keys[i].sign_der.b,
+        tm_buf_put(&k->id_der, src->keys[i].id_der.bytes,
+                   src->keys[i].id_der.len);
+        tm_buf_put(&k->sign_der, src->keys[i].sign_der.bytes,
                    src->keys[i].sign_der.len);
     }
     return auth->n;
@@ -246,7 +247,8 @@ tm_authkeys_fetch (tm_authkeys * auth)
             {
                 tm_authkeys_free(auth);
                 /* fresh state; frees any prior content */
-                if (tm_authkeys_parse(auth, (char *) body.b, body.len) == 0 &&
+                if (tm_authkeys_parse(auth, (char *) body.bytes, body.len) ==
+                        0 &&
                     auth->n >= 1)
                 {
                     tm_buf_free(&body);
@@ -271,10 +273,10 @@ tm_authkeys_fetch (tm_authkeys * auth)
                         TOR_DIR_KEYS_ALL, &body, &status, KEYS_FETCH_MS) == 0 &&
             status == 200)
         {
-            tm_cache_put(nm, body.b, body.len);
+            tm_cache_put(nm, body.bytes, body.len);
             tm_authkeys tmp;
             tm_authkeys_init(&tmp);
-            if (tm_authkeys_parse(&tmp, (char *) body.b, body.len) == 0)
+            if (tm_authkeys_parse(&tmp, (char *) body.bytes, body.len) == 0)
                 tm_authkeys_merge(auth, &tmp);
             tm_authkeys_free(&tmp);
         }

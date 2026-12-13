@@ -30,24 +30,24 @@ tm_cell_read (tm_buf * stream, int link4, tm_cell * out)
     int    cidlen = link4 ? 4 : 2;
     if (avail < (size_t) (cidlen + 1))
         return 0;
-    const uint8_t * p   = stream->b + stream->off;
+    const uint8_t * pos = stream->bytes + stream->off;
     uint32_t        cid = 0;
     for (int i = 0; i < cidlen; i++)
-        cid = (cid << 8) | p[i];
-    uint8_t cmd = p[cidlen];
+        cid = (cid << 8) | pos[i];
+    uint8_t cmd = pos[cidlen];
     size_t  need;
     if (TM_IS_VARLEN(cmd) && cmd != TM_CMD_VERSIONS)
     {
         if (avail < (size_t) (cidlen + 1 + 2))
             return 0;
-        size_t blen = ((size_t) p[cidlen + 1] << 8) | p[cidlen + 2];
+        size_t blen = ((size_t) pos[cidlen + 1] << 8) | pos[cidlen + 2];
         need        = cidlen + 1 + 2 + blen;
         if (avail < need)
             return 0;
         tm_cell_init(out);
         out->circid = cid;
         out->cmd    = cmd;
-        tm_buf_put(&out->body, p + cidlen + 3, blen);
+        tm_buf_put(&out->body, pos + cidlen + 3, blen);
     }
     else if (cmd == TM_CMD_VERSIONS)
     {
@@ -55,14 +55,14 @@ tm_cell_read (tm_buf * stream, int link4, tm_cell * out)
            docs/torspec/spec/tor-spec/cell-packet-format.md */
         if (avail < (size_t) (2 + 1 + 2))
             return 0; /* v0 framing: 2B circid */
-        size_t blen = ((size_t) p[3] << 8) | p[4];
+        size_t blen = ((size_t) pos[3] << 8) | pos[4];
         need        = 2 + 1 + 2 + blen;
         if (avail < need)
             return 0;
         tm_cell_init(out);
-        out->circid = ((uint32_t) p[0] << 8) | p[1];
+        out->circid = ((uint32_t) pos[0] << 8) | pos[1];
         out->cmd    = cmd;
-        tm_buf_put(&out->body, p + 5, blen);
+        tm_buf_put(&out->body, pos + 5, blen);
     }
     else
     {
@@ -75,7 +75,7 @@ tm_cell_read (tm_buf * stream, int link4, tm_cell * out)
         size_t blen = TM_CELL_BODY_LEN;
         /* do not stall on junk cells with an all-zero body: keep 509;
            decoders look at their own fields */
-        tm_buf_put(&out->body, p + cidlen + 1, blen);
+        tm_buf_put(&out->body, pos + cidlen + 1, blen);
     }
     tm_buf_consume(stream, need);
     return 1;
@@ -88,17 +88,17 @@ tm_cell_write (tm_buf * out, int link4, uint32_t cid, uint8_t cmd,
     int cidlen = link4 ? 4 : 2;
     if (cmd == TM_CMD_VERSIONS)
         cidlen = 2; /* always v0 framing */
-    uint8_t h[7];
+    uint8_t hdr[7];
     for (int i = 0; i < cidlen; i++)
-        h[i] = (uint8_t) (cid >> (8 * (cidlen - 1 - i)));
-    h[cidlen] = cmd;
+        hdr[i] = (uint8_t) (cid >> (8 * (cidlen - 1 - i)));
+    hdr[cidlen] = cmd;
     if (TM_IS_VARLEN(cmd))
     {
         if (blen > TOR_VAR_CELL_BODY_MAX)
             return -1;
-        h[cidlen + 1] = (uint8_t) (blen >> 8);
-        h[cidlen + 2] = (uint8_t) blen;
-        if (tm_buf_put(out, h, cidlen + 3))
+        hdr[cidlen + 1] = (uint8_t) (blen >> 8);
+        hdr[cidlen + 2] = (uint8_t) blen;
+        if (tm_buf_put(out, hdr, cidlen + 3))
             return -1;
         if (blen && tm_buf_put(out, body, blen))
             return -1;
@@ -107,7 +107,7 @@ tm_cell_write (tm_buf * out, int link4, uint32_t cid, uint8_t cmd,
     {
         if (blen > TM_CELL_BODY_LEN)
             return -1;
-        if (tm_buf_put(out, h, cidlen + 1))
+        if (tm_buf_put(out, hdr, cidlen + 1))
             return -1;
         if (blen && tm_buf_put(out, body, blen))
             return -1;

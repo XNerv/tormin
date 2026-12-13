@@ -86,25 +86,25 @@ hop_from_keys (const uint8_t keys[TM_NTOR_KEYS_LEN], hopsec * hop)
 tm_circuit *
 tm_circuit_new_client (void)
 {
-    tm_circuit * c = tm_calloc(sizeof *c);
-    if (c)
-        c->is_client = 1;
-    return c;
+    tm_circuit * circ = tm_calloc(sizeof *circ);
+    if (circ)
+        circ->is_client = 1;
+    return circ;
 }
 
 tm_circuit *
 tm_circuit_new_relay_side (const uint8_t keys[TM_NTOR_KEYS_LEN])
 {
-    tm_circuit * c = tm_calloc(sizeof *c);
-    if (!c)
+    tm_circuit * circ = tm_calloc(sizeof *circ);
+    if (!circ)
         return NULL;
-    if (!hop_from_keys(keys, &c->hops[0]))
+    if (!hop_from_keys(keys, &circ->hops[0]))
     {
-        free(c);
+        free(circ);
         return NULL;
     }
-    c->n = 1;
-    return c;
+    circ->n = 1;
+    return circ;
 }
 
 void
@@ -151,23 +151,23 @@ tm_circuit_digest_at (const tm_circuit * circ, int hop, int dir,
 {
     if (hop < 1 || hop > circ->n)
         return -1;
-    tm_md * s;
+    tm_md * md;
     switch (dir)
     {
         case 0:
-            s = circ->hops[hop - 1].d_send;
+            md = circ->hops[hop - 1].d_send;
             break; /* client -> hop chain */
         case 1:
-            s = circ->hops[hop - 1].d_recv;
+            md = circ->hops[hop - 1].d_recv;
             break; /* hop -> client chain */
         case 2:
-            s = circ->hops[hop - 1].d_recv_fwd;
+            md = circ->hops[hop - 1].d_recv_fwd;
             break; /* relay: fwd cells in */
         default:
-            s = circ->hops[hop - 1].d_bwd_send;
+            md = circ->hops[hop - 1].d_bwd_send;
             break; /* relay: cells out to client */
     }
-    return tm_md_digest_now(s, out, 20);
+    return tm_md_digest_now(md, out, 20);
 }
 
 /* stamp digest (state md) into the 509-byte body509 (in/out); md (inout)
@@ -225,7 +225,7 @@ tm_circuit_wrap (tm_circuit * circ, int dest_hop, uint8_t cmd,
     size_t before = body_out->len;
     if (tm_relay_encode(body_out, cmd, streamid, data, dl))
         return -1;
-    uint8_t * body = body_out->b + before; /* 509 bytes start here */
+    uint8_t * body = body_out->bytes + before; /* 509 bytes start here */
     if (stamp_digest(circ->hops[dest_hop - 1].d_send, body))
         return -1;
     /* layers: Kf_dest ... Kf_1 (apply in dest->1 order);
@@ -253,9 +253,9 @@ tm_circuit_unwrap_back (tm_circuit * circ, const uint8_t * body, size_t len,
         int             recognized;
         uint8_t         cmd;
         uint16_t        sid;
-        const uint8_t * d;
+        const uint8_t * data;
         size_t          dl;
-        if (tm_relay_decode(work, TM_RELAY_BODY_LEN, &cmd, &sid, &d, &dl,
+        if (tm_relay_decode(work, TM_RELAY_BODY_LEN, &cmd, &sid, &data, &dl,
                             &recognized) == 0 &&
             !recognized)
         {
@@ -288,9 +288,9 @@ tm_circuit_unwrap_back_ex (tm_circuit * circ, const uint8_t * body, size_t len,
         int             recognized;
         uint8_t         cmd;
         uint16_t        sid;
-        const uint8_t * d;
+        const uint8_t * data;
         size_t          dl;
-        if (tm_relay_decode(work, TM_RELAY_BODY_LEN, &cmd, &sid, &d, &dl,
+        if (tm_relay_decode(work, TM_RELAY_BODY_LEN, &cmd, &sid, &data, &dl,
                             &recognized) == 0 &&
             !recognized)
         {
@@ -335,11 +335,11 @@ tm_circuit_relay_recv_fwd (tm_circuit * circ, uint8_t * body, size_t len,
         return -1;
     uint8_t         cmd;
     uint16_t        sid;
-    const uint8_t * d;
+    const uint8_t * data;
     size_t          dl;
     int             rec;
-    if (tm_relay_decode(body, TM_RELAY_BODY_LEN, &cmd, &sid, &d, &dl, &rec) ==
-            0 &&
+    if (tm_relay_decode(body, TM_RELAY_BODY_LEN, &cmd, &sid, &data, &dl,
+                        &rec) == 0 &&
         !rec)
     {
         if (check_digest(&circ->hops[0].d_recv_fwd, body))
