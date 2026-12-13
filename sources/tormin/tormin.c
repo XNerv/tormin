@@ -73,80 +73,80 @@ tormin_set_trace (int bits)
 }
 
 static void
-fail (tormin * t, const char * msg)
+fail (tormin * client, const char * msg)
 {
-    if (!t)
+    if (!client)
         return;
-    strncpy(t->err, msg, sizeof t->err - 1);
-    t->err[sizeof t->err - 1] = 0;
+    strncpy(client->err, msg, sizeof client->err - 1);
+    client->err[sizeof client->err - 1] = 0;
 }
 
 const char *
-tormin_last_error (const tormin * t)
+tormin_last_error (const tormin * client)
 {
-    return (t && t->err[0]) ? t->err : NULL;
+    return (client && client->err[0]) ? client->err : NULL;
 }
 
 tormin *
 tormin_new (void)
 {
-    tormin * t = (tormin *) tm_calloc(sizeof *t);
-    if (!t)
+    tormin * client = (tormin *) tm_calloc(sizeof *client);
+    if (!client)
         return NULL;
-    t->cl = tm_client_new(&t->boot);
-    if (!t->cl)
+    client->cl = tm_client_new(&client->boot);
+    if (!client->cl)
     {
-        free(t);
+        free(client);
         return NULL;
     }
-    return t;
+    return client;
 }
 
 void
-tormin_free (tormin * t)
+tormin_free (tormin * client)
 {
-    if (!t)
+    if (!client)
         return;
-    tm_client_free(t->cl);
-    if (t->booted)
-        tm_boot_free(&t->boot);
-    free(t);
+    tm_client_free(client->cl);
+    if (client->booted)
+        tm_boot_free(&client->boot);
+    free(client);
 }
 
 int
-tormin_bootstrap (tormin * t, int timeout_ms)
+tormin_bootstrap (tormin * client, int timeout_ms)
 {
-    if (!t)
+    if (!client)
         return -1;
-    if (t->booted)
+    if (client->booted)
         return 0;
-    if (tm_boot_init(&t->boot))
+    if (tm_boot_init(&client->boot))
     {
-        fail(t, "directory authority key-certificate fetch failed");
+        fail(client, "directory authority key-certificate fetch failed");
         return -1;
     }
     int sigs = 0;
-    if (tm_boot_load_consensus(&t->boot, timeout_ms, &sigs))
+    if (tm_boot_load_consensus(&client->boot, timeout_ms, &sigs))
     {
-        tm_boot_free(&t->boot);
-        fail(t, "consensus fetch or signature quorum failed");
+        tm_boot_free(&client->boot);
+        fail(client, "consensus fetch or signature quorum failed");
         return -1;
     }
-    t->booted = 1;
+    client->booted = 1;
     return 0;
 }
 
 int
-tormin_build_circuit (tormin * t, uint16_t want_port, int timeout_ms)
+tormin_build_circuit (tormin * client, uint16_t want_port, int timeout_ms)
 {
-    if (!t)
+    if (!client)
         return -1;
-    if (tormin_bootstrap(t, timeout_ms > 30000 ? timeout_ms : 30000))
+    if (tormin_bootstrap(client, timeout_ms > 30000 ? timeout_ms : 30000))
         return -1;
     int64_t deadline = tm_mono_ms() + timeout_ms;
-    if (tm_client_build(t->cl, want_port, timeout_ms))
+    if (tm_client_build(client->cl, want_port, timeout_ms))
     {
-        fail(t, "circuit construction failed");
+        fail(client, "circuit construction failed");
         return -1;
     }
     (void) deadline;
@@ -154,60 +154,63 @@ tormin_build_circuit (tormin * t, uint16_t want_port, int timeout_ms)
 }
 
 int
-tormin_is_ready (const tormin * t)
+tormin_is_ready (const tormin * client)
 {
-    return t && t->booted && tm_client_up(t->cl);
+    return client && client->booted && tm_client_up(client->cl);
 }
 
 void
-tormin_destroy_circuit (tormin * t)
+tormin_destroy_circuit (tormin * client)
 {
-    if (t)
-        tm_client_destroy_circuit(t->cl);
+    if (client)
+        tm_client_destroy_circuit(client->cl);
 }
 
 tormin_stream *
-tormin_connect (tormin * t, const char * host, uint16_t port, int timeout_ms)
+tormin_connect (tormin * client, const char * host, uint16_t port,
+                int timeout_ms)
 {
-    if (!t || !host)
+    if (!client || !host)
         return NULL;
-    if (!tm_client_up(t->cl) && tormin_build_circuit(t, port, timeout_ms))
+    if (!tm_client_up(client->cl) &&
+        tormin_build_circuit(client, port, timeout_ms))
         return NULL;
     size_t n = 0;
     (void) n;
-    tm_stream * s = tm_stream_open(t->cl, host, port, timeout_ms);
-    if (!s)
-        fail(t, "stream open failed or exit policy denied");
-    return (tormin_stream *) s;
+    tm_stream * stream = tm_stream_open(client->cl, host, port, timeout_ms);
+    if (!stream)
+        fail(client, "stream open failed or exit policy denied");
+    return (tormin_stream *) stream;
 }
 
 int
-tormin_stream_write (tormin_stream * s, const void * data, int len,
+tormin_stream_write (tormin_stream * stream, const void * data, int len,
                      int * written, int timeout_ms)
 {
-    if (!s || len < 0)
+    if (!stream || len < 0)
         return -1;
     size_t n  = 0;
-    int    rc = tm_hsstream_is(s) ? tm_hsstream_write((tm_hsstream *) s, data,
-                                                      (size_t) len, &n, timeout_ms)
-                                  : tm_stream_write((tm_stream *) s, data,
-                                                    (size_t) len, &n, timeout_ms);
+    int    rc = tm_hsstream_is(stream)
+                    ? tm_hsstream_write((tm_hsstream *) stream, data, (size_t) len,
+                                        &n, timeout_ms)
+                    : tm_stream_write((tm_stream *) stream, data, (size_t) len, &n,
+                                      timeout_ms);
     if (written)
         *written = (int) n;
     return rc;
 }
 
 int
-tormin_stream_read (tormin_stream * s, void * buf, int cap, int * n,
+tormin_stream_read (tormin_stream * stream, void * buf, int cap, int * n,
                     int timeout_ms)
 {
-    if (!s || cap < 0)
+    if (!stream || cap < 0)
         return -1;
     size_t got = 0;
-    int    rc  = tm_hsstream_is(s)
-                     ? tm_hsstream_read((tm_hsstream *) s, buf, (size_t) cap, &got,
-                                        timeout_ms)
-                     : tm_stream_read((tm_stream *) s, buf, (size_t) cap, &got,
+    int    rc  = tm_hsstream_is(stream)
+                     ? tm_hsstream_read((tm_hsstream *) stream, buf, (size_t) cap,
+                                        &got, timeout_ms)
+                     : tm_stream_read((tm_stream *) stream, buf, (size_t) cap, &got,
                                       timeout_ms);
     if (n)
         *n = (int) got;
@@ -215,28 +218,28 @@ tormin_stream_read (tormin_stream * s, void * buf, int cap, int * n,
 }
 
 void
-tormin_stream_close (tormin_stream * s)
+tormin_stream_close (tormin_stream * stream)
 {
-    if (!s)
+    if (!stream)
         return;
-    if (tm_hsstream_is(s))
-        tm_hsstream_close((tm_hsstream *) s);
+    if (tm_hsstream_is(stream))
+        tm_hsstream_close((tm_hsstream *) stream);
     else
-        tm_stream_close((tm_stream *) s);
+        tm_stream_close((tm_stream *) stream);
 }
 
 int
-tormin_resolve (tormin * t, const char * host, char * out, int out_cap,
+tormin_resolve (tormin * client, const char * host, char * out, int out_cap,
                 int timeout_ms)
 {
-    if (!t || !host || !out || out_cap < 16)
+    if (!client || !host || !out || out_cap < 16)
         return -1;
-    if (!tormin_is_ready(t) && tormin_build_circuit(t, 0, timeout_ms))
+    if (!tormin_is_ready(client) && tormin_build_circuit(client, 0, timeout_ms))
         return -1;
     uint8_t ip4[4];
-    if (tm_client_resolve(t->cl, host, ip4, timeout_ms))
+    if (tm_client_resolve(client->cl, host, ip4, timeout_ms))
     {
-        fail(t, "resolve failed or timed out");
+        fail(client, "resolve failed or timed out");
         return -1;
     }
     uint32_t be = ((uint32_t) ip4[0] << 24) | ((uint32_t) ip4[1] << 16) |
@@ -251,42 +254,43 @@ tormin_resolve (tormin * t, const char * host, char * out, int out_cap,
 }
 
 int
-tormin_resolve_reverse (tormin * t, const char * ipv4, char * out, int out_cap,
-                        int timeout_ms)
+tormin_resolve_reverse (tormin * client, const char * ipv4, char * out,
+                        int out_cap, int timeout_ms)
 {
-    if (!t || !ipv4 || !out || out_cap < 32)
+    if (!client || !ipv4 || !out || out_cap < 32)
         return -1;
     uint32_t be = 0;
     if (tm_ip4_parse(ipv4, &be))
     {
-        fail(t, "not a dotted-quad");
+        fail(client, "not a dotted-quad");
         return -1;
     }
     char arpa[64];
     snprintf(arpa, sizeof arpa, "%u.%u.%u.%u.in-addr.arpa",
              (unsigned) (be & 255), (unsigned) ((be >> 8) & 255),
              (unsigned) ((be >> 16) & 255), (unsigned) ((be >> 24) & 255));
-    if (!tormin_is_ready(t) && tormin_build_circuit(t, 0, timeout_ms))
+    if (!tormin_is_ready(client) && tormin_build_circuit(client, 0, timeout_ms))
         return -1;
-    if (tm_client_resolve_ptr(t->cl, arpa, out, (size_t) out_cap, timeout_ms))
+    if (tm_client_resolve_ptr(client->cl, arpa, out, (size_t) out_cap,
+                              timeout_ms))
     {
-        fail(t, "reverse resolve failed");
+        fail(client, "reverse resolve failed");
         return -1;
     }
     return 0;
 }
 
 int
-tormin_http_get (tormin * t, const char * url, char * buf, int buf_cap,
+tormin_http_get (tormin * client, const char * url, char * buf, int buf_cap,
                  int * status, int timeout_ms)
 {
-    if (!t || !url || !buf || buf_cap < 1)
+    if (!client || !url || !buf || buf_cap < 1)
         return -1;
     if (status)
         *status = 0;
     if (strncmp(url, "http://", 7))
     {
-        fail(t, "only http:// URLs are supported");
+        fail(client, "only http:// URLs are supported");
         return -1;
     }
     char         host[256];
@@ -299,7 +303,7 @@ tormin_http_get (tormin * t, const char * url, char * buf, int buf_cap,
     size_t       hlen = (size_t) (col ? col : end) - (size_t) p;
     if (hlen == 0 || hlen >= sizeof host)
     {
-        fail(t, "malformed URL host");
+        fail(client, "malformed URL host");
         return -1;
     }
     memcpy(host, p, hlen);
@@ -310,15 +314,15 @@ tormin_http_get (tormin * t, const char * url, char * buf, int buf_cap,
         if (tm_parse_num(col + 1, (size_t) (end - col - 1), 1, TOR_PORT_MAX,
                          &pv))
         {
-            fail(t, "malformed URL port");
+            fail(client, "malformed URL port");
             return -1;
         }
         port = (uint16_t) pv;
     }
     snprintf(path, sizeof path, "%s", sl ? sl : "/");
 
-    tormin_stream * s = tormin_connect(t, host, port, timeout_ms);
-    if (!s)
+    tormin_stream * stream = tormin_connect(client, host, port, timeout_ms);
+    if (!stream)
         return -1;
     char req[1500];
     int  rl = snprintf(req, sizeof req,
@@ -327,22 +331,22 @@ tormin_http_get (tormin * t, const char * url, char * buf, int buf_cap,
                        path, host);
     if (rl < 0 || rl >= (int) sizeof req)
     {
-        tormin_stream_close(s);
-        fail(t, "URL too long for a request line");
+        tormin_stream_close(stream);
+        fail(client, "URL too long for a request line");
         return -1;
     }
     int n = 0;
-    if (tormin_stream_write(s, req, rl, &n, timeout_ms))
+    if (tormin_stream_write(stream, req, rl, &n, timeout_ms))
     {
-        tormin_stream_close(s);
+        tormin_stream_close(stream);
         return -1;
     }
     int total = 0;
     for (;;)
     {
         int got = 0;
-        int rc  = tormin_stream_read(s, buf + total, buf_cap - 1 - total, &got,
-                                     timeout_ms);
+        int rc  = tormin_stream_read(stream, buf + total, buf_cap - 1 - total,
+                                     &got, timeout_ms);
         if (got > 0)
             total += got;
         if (rc || got == 0)
@@ -350,7 +354,7 @@ tormin_http_get (tormin * t, const char * url, char * buf, int buf_cap,
         if (total >= buf_cap - 1)
             break;
     }
-    tormin_stream_close(s);
+    tormin_stream_close(stream);
     buf[total] = 0;
     int st     = 0;
     /* HTTP lines end CRLF (docs/torspec/spec/dir-spec/standards-compliance.md:
@@ -390,27 +394,27 @@ tormin_http_get (tormin * t, const char * url, char * buf, int buf_cap,
     /* body < 0: no delimiter seen - keep the buffer as-is (statusless/raw
      * responses); the status rule below still decides success */
     if (st < 200 || st >= 300)
-        fail(t, "non-2xx HTTP status");
+        fail(client, "non-2xx HTTP status");
     return (st >= 200 && st < 300) ? 0 : -1;
 }
 
 int
-tormin_serve_socks (tormin * t, const char * addr, uint16_t port)
+tormin_serve_socks (tormin * client, const char * addr, uint16_t port)
 {
-    if (!t || !addr)
+    if (!client || !addr)
         return -1;
     uint16_t got = 0;
     tm_sock  l   = tm_listen(addr, port, &got);
     if (l == TM_SOCK_BAD)
     {
-        fail(t, "SOCKS listen bind failed");
+        fail(client, "SOCKS listen bind failed");
         return -1;
     }
-    tm_socks * sk = tm_socks_new(t->cl);
+    tm_socks * sk = tm_socks_new(client->cl);
     if (!sk)
     {
         tm_sock_close(l);
-        fail(t, "socks allocation failed");
+        fail(client, "socks allocation failed");
         return -1;
     }
     tm_log(TM_LOG_N, "SOCKS5 on %s:%u (Ctrl-C to quit)", addr, (unsigned) got);
@@ -431,67 +435,68 @@ tormin_serve_socks (tormin * t, const char * addr, uint16_t port)
  * rend_intro.c / rend.c. (Formerly src/app/onion.c.) */
 struct tormin_onion
 {
-    tormin *      t;
+    tormin *      client;
     tm_hsclient * cli;
 };
 
 tormin_onion *
-tormin_onion_open (tormin * t, const char * onion_addr, int timeout_ms)
+tormin_onion_open (tormin * client, const char * onion_addr, int timeout_ms)
 {
-    tormin_onion * o;
-    if (!t || !onion_addr)
+    tormin_onion * rend;
+    if (!client || !onion_addr)
         return NULL;
-    if (tormin_bootstrap(t, timeout_ms > 30000 ? timeout_ms : 30000))
+    if (tormin_bootstrap(client, timeout_ms > 30000 ? timeout_ms : 30000))
         return NULL;
-    o = (tormin_onion *) tm_calloc(sizeof *o);
-    if (!o)
+    rend = (tormin_onion *) tm_calloc(sizeof *rend);
+    if (!rend)
         return NULL;
-    o->t   = t;
-    o->cli = tm_hsclient_new(&t->boot);
-    if (!o->cli)
+    rend->client = client;
+    rend->cli    = tm_hsclient_new(&client->boot);
+    if (!rend->cli)
     {
-        free(o);
+        free(rend);
         return NULL;
     }
-    if (tm_hsclient_open(o->cli, onion_addr, timeout_ms))
+    if (tm_hsclient_open(rend->cli, onion_addr, timeout_ms))
     {
         char msg[260];
         snprintf(msg, sizeof msg, "onion %s: stage=%s: %s",
-                 tm_hsclient_service_id(o->cli),
-                 tm_hsclient_stage_name(tm_hsclient_stage(o->cli)),
-                 tm_hsclient_stage_msg(o->cli));
-        tm_hsclient_free(o->cli);
-        free(o);
-        fail(t, msg);
+                 tm_hsclient_service_id(rend->cli),
+                 tm_hsclient_stage_name(tm_hsclient_stage(rend->cli)),
+                 tm_hsclient_stage_msg(rend->cli));
+        tm_hsclient_free(rend->cli);
+        free(rend);
+        fail(client, msg);
         return NULL;
     }
-    return o;
+    return rend;
 }
 
 int
-tormin_onion_close (tormin_onion * o)
+tormin_onion_close (tormin_onion * rend)
 {
-    if (!o)
+    if (!rend)
         return 0;
-    tm_hsclient_free(o->cli);
-    free(o);
+    tm_hsclient_free(rend->cli);
+    free(rend);
     return 0;
 }
 
 tormin_stream *
-tormin_onion_connect (tormin_onion * o, uint16_t port, int timeout_ms)
+tormin_onion_connect (tormin_onion * rend, uint16_t port, int timeout_ms)
 {
-    tm_hsstream * s;
-    if (!o)
+    tm_hsstream * stream;
+    if (!rend)
         return NULL;
-    s = tm_hsclient_connect(o->cli, port, timeout_ms > 0 ? timeout_ms : 60000);
-    if (!s)
-        fail(o->t, tm_hsclient_stage_msg(o->cli));
-    return (tormin_stream *) s;
+    stream = tm_hsclient_connect(rend->cli, port,
+                                 timeout_ms > 0 ? timeout_ms : 60000);
+    if (!stream)
+        fail(rend->client, tm_hsclient_stage_msg(rend->cli));
+    return (tormin_stream *) stream;
 }
 
 const char *
-tormin_onion_service_id (const tormin_onion * o)
+tormin_onion_service_id (const tormin_onion * rend)
 {
-    return o ? tm_hsclient_service_id(o->cli) : NULL;
+    return rend ? tm_hsclient_service_id(rend->cli) : NULL;
 }

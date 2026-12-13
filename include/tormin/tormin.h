@@ -1,20 +1,67 @@
-/* tormin - a minimal Tor client library.
+/**
+ * @file
+ * @brief tormin - a minimal Tor client library.
  *
  * This is the ONLY public header. Everything else in the tree is internal
  * (headers sit beside each module under sources/tormin/protocol/): wire
- * formats, crypto, directory parsing, path selection. No OpenSSL, no sockets,
- * no protocol structs appear here; C99 types only.
+ * formats, crypto, directory parsing, path selection. A Seção 1 (API
+ * pública) é C99 puro: nenhum tipo de socket, OpenSSL ou struct de
+ * protocolo aparece. A Seção 2 (backends) expõe handles opacos e,
+ * opcionalmente via tormin_transport.native, o file descriptor bruto para
+ * backends TLS que precisam anexar fds - isso é responsabilidade do
+ * embedder, não da API pública.
+ *
+ * Section 1 is the public client API: opaque handles, lifecycle, circuits,
+ * streams, directory lookups, convenience front-ends, v3 onion services and
+ * error reporting. Section 2 declares the backend interfaces (network,
+ * clock, storage, crypto, TLS) that an embedder MUST supply; the product
+ * libraries ship no implementation (ADR-013).
+ *
+ * Conventions across the whole API:
+ * - A call that can fail returns 0 (or a non-NULL handle) on success and
+ *   -1 (or NULL) on failure; consult tormin_last_error() for the cause.
+ * - Every timeout_ms is a whole-call budget in milliseconds.
+ * - Handles are opaque; never dereference or copy them.
+ * - Handle release follows a pattern: _free on the root handle (tormin),
+ *   _close on network resources (tormin_stream, tormin_onion), and _destroy
+ *   on the circuit (tormin_destroy_circuit). The difference is historical:
+ *   _destroy allows later reconstruction on the same handle, while
+ *   _close/_free release the handle.
+ * - The library does all work on the calling thread and spawns no threads;
+ *   drive each client from a single thread.
+ * - The public API uses int for lengths (len/cap/n) for compatibility with
+ *   Winsock sockets; the Section 2 backends use size_t because they do not
+ *   touch sockets directly. Negative lengths in the public API are treated
+ *   as error (-1).
  *
  * Typical use:
- *      tormin_init();
- *      tormin *t = tormin_new();
- *      tormin_bootstrap(t, 120000);
- *      tormin_build_circuit(t, 80, 90000);
- *      tormin_stream *s = tormin_connect(t, "example.com", 80, 30000);
- *      tormin_stream_write(s, req, reqlen, &n, 20000);
- *      while (tormin_stream_read(s, buf, sizeof buf, &n, 25000) == 0 && n)
- * fwrite(buf, 1, n, stdout); tormin_stream_close(s); tormin_free(t);
+ * @code
+ * tormin_set_interfaces(&tormin_interfaces_reference);
+ * tormin_init();
+ * tormin *client = tormin_new();
+ * tormin_bootstrap(client, 120000);
+ * if (tormin_build_circuit(client, 80, 90000) != 0)
+ * {
+ *     fprintf(stderr, "%s\n", tormin_last_error(client));
+ *     tormin_free(client);
+ *     return 1;
+ * }
+ * tormin_stream *stream = tormin_connect(client, "example.com", 80, 30000);
+ * if (!stream)
+ * {
+ *     fprintf(stderr, "%s\n", tormin_last_error(client));
+ *     tormin_free(client);
+ *     return 1;
+ * }
+ * tormin_stream_write(stream, req, reqlen, &n, 20000);
+ * while (tormin_stream_read(stream, buf, sizeof buf, &n, 25000) == 0 && n)
+ * {
+ *     fwrite(buf, 1, n, stdout);
+ * }
+ * tormin_stream_close(stream);
+ * tormin_free(client);
  * tormin_cleanup();
+ * @endcode
  */
 #ifndef TORMIN_H
 #define TORMIN_H
@@ -27,181 +74,303 @@ extern "C"
 {
 #endif
 
-    typedef struct tormin tormin; /* opaque client */
-    typedef struct tormin_stream
-        tormin_stream; /* one stream on its client's circuit */
+    /* =========================================================================
+     * Section 1 - PUBLIC CLIENT API
+     *
+     * Opaque client handles and the operations on them. One client instance
+     * drives one circuit; streams ride that circuit. See the file banner for
+     * the return-value and timeout conventions.
+     * =========================================================================
+     */
+
+    /* ---- opaque handles ---- */
+
+    /** @brief An opaque client instance.
+     *
+     * Created by tormin_new(), released by tormin_free(). Not copyable; one
+     * instance owns one circuit and the streams on it. */
+    typedef struct tormin tormin;
+
+    /** @brief One stream on its client's circuit.
+     *
+     * Created by tormin_connect() or tormin_onion_connect(); released by
+     * tormin_stream_close(). */
+    typedef struct tormin_stream tormin_stream;
+
+    /** @brief One rendezvous with a v3 onion service.
+     *
+     * Created by tormin_onion_open(); released by tormin_onion_close(). */
+    typedef struct tormin_onion tormin_onion;
 
     /* ---- library lifecycle ---- */
 
-    /* Initialize the library (network stack and crypto providers). Call once
-     * before any other function. Returns 0 on success.
-     * returns: 0 ok, -1 if no transport is registered or its init failed. */
+    /** @brief Initialize the library (network stack and crypto providers).
+     *
+     * Call once, before any other function.
+     * @return 0 on success; -1 if no transport is registered or its init
+     * failed.
+     */
     int tormin_init (void);
-    /* Release process-wide resources acquired by tormin_init(). */
+
+    /** @brief Release process-wide resources acquired by tormin_init(). */
     void tormin_cleanup (void);
-    /* Version string of this library, e.g. "tormin 0.2". Never NULL.
-     * returns: a static string, valid for the life of the process. */
+
+    /** @brief Version string of this library, e.g. "tormin 0.2".
+     * @return A static string, valid for the life of the process. Never NULL.
+     */
     const char * tormin_version (void);
 
-/* Diagnostics. Levels: 0 silent, 1 notices (default), 2 +warnings,
- * 3 +debug protocol trace. Trace selects bitmask streams: CELLS, WIRE. */
-#define TORMIN_LOG_SILENT 0
-#define TORMIN_LOG_NOTICE 1
-#define TORMIN_LOG_VERBOSE 2
-#define TORMIN_LOG_DEBUG 3
-    /* Set the verbosity floor. level: a TORMIN_LOG_* value (in). */
+    /* ---- diagnostics ---- */
+
+    /** @brief Log verbosity levels, for tormin_set_log_level(). */
+#define TORMIN_LOG_SILENT 0  /**< No output. */
+#define TORMIN_LOG_NOTICE 1  /**< Notices (default). */
+#define TORMIN_LOG_VERBOSE 2 /**< Notices + warnings. */
+#define TORMIN_LOG_DEBUG 3   /**< Notices + warnings + debug protocol trace. */
+
+    /** @brief Trace stream bitmasks, for tormin_set_trace(). */
+#define TORMIN_TRACE_CELLS 1 /**< Cell-level trace. */
+#define TORMIN_TRACE_WIRE 2  /**< Wire-level trace. */
+
+    /** @brief Set the verbosity floor.
+     * @param level A TORMIN_LOG_* value (in). */
     void tormin_set_log_level (int level);
-#define TORMIN_TRACE_CELLS 1
-#define TORMIN_TRACE_WIRE 2
-    /* Turn trace streams on. bits: TORMIN_TRACE_* mask (in); ORed into the
-     * current selection, never cleared from here. */
+
+    /** @brief Turn trace streams on.
+     * @param bits A TORMIN_TRACE_* mask (in); ORed into the current selection,
+     * never cleared from here.
+     * @note A API atual não expõe uma forma de DESLIGAR traces já ativados
+     * sem reiniciar o processo. Bits são apenas ORed; para limpar,
+     * reinicie. */
     void tormin_set_trace (int bits);
 
     /* ---- client instance ---- */
 
-    /* New client instance: allocates, touches nothing on the network.
-     * returns: the handle, NULL if it could not be allocated. */
+    /** @brief Create a new client instance.
+     *
+     * Allocates the handle; touches nothing on the network.
+     * @return The handle, or NULL if it could not be allocated. */
     tormin * tormin_new (void);
-    /* Close the circuit and release everything the instance owns.
-     * t: client handle (in; NULL is ignored). */
-    void tormin_free (tormin * t);
 
-    /* Directory bootstrap: authority key-certs, a signature-verified consensus
-     * and the documents it references. timeout_ms bounds the whole operation.
-     * t: client handle (in/out). timeout_ms: whole-call budget (in).
-     * returns: 0 ok (also 0 when already booted), -1 + tormin_last_error(). */
-    int tormin_bootstrap (tormin * t, int timeout_ms);
+    /** @brief Close the circuit and release everything the instance owns.
+     * @param client Client handle (in; NULL is ignored). */
+    void tormin_free (tormin * client);
 
-    /* Build a three-hop circuit (guard, middle, exit) able to carry streams to
-     * want_port (0: no particular port needed). Retries internally within the
-     * timeout. Returns 0 when the circuit is up.
-     * t: client handle (in/out; bootstraps on demand). want_port: the port a
-     * stream will need (in). timeout_ms: whole-call budget (in).
-     * returns: 0 ok, -1 + tormin_last_error(). */
-    int tormin_build_circuit (tormin * t, uint16_t want_port, int timeout_ms);
-    /* 1 if a live circuit is established, else 0.
-     * t: client handle (in; NULL reads as not ready). */
-    int tormin_is_ready (const tormin * t);
-    /* Tear the current circuit down (it is also rebuilt on demand).
-     * t: client handle (in; NULL is ignored). */
-    void tormin_destroy_circuit (tormin * t);
+    /** @brief Directory bootstrap: authority key-certs, a signature-verified
+     * consensus and the documents it references.
+     *
+     * timeout_ms bounds the whole operation. Idempotent: a second call on an
+     * already-booted client returns 0 without re-fetching.
+     * @param client Client handle (in/out).
+     * @param timeout_ms Whole-call budget (in).
+     * @return 0 on success (also 0 when already booted); -1 on failure
+     * (consult tormin_last_error()).
+     * @see tormin_build_circuit().
+     */
+    int tormin_bootstrap (tormin * client, int timeout_ms);
+
+    /** @brief Build a three-hop circuit (guard, middle, exit) able to carry
+     * streams to want_port.
+     *
+     * Retries internally within the timeout. want_port 0 means no particular
+     * port is needed. Bootstraps on demand.
+     * @param client Client handle (in/out; bootstraps on demand).
+     * @param want_port The port a stream will need (in).
+     * @param timeout_ms Whole-call budget (in).
+     * @return 0 when the circuit is up; -1 on failure (consult
+     * tormin_last_error()).
+     * @see tormin_bootstrap().
+     */
+    int tormin_build_circuit (tormin * client, uint16_t want_port,
+                              int timeout_ms);
+
+    /** @brief Report whether a live circuit is established.
+     * @param client Client handle (in; NULL reads as not ready).
+     * @return 1 if a live circuit is established, else 0. */
+    int tormin_is_ready (const tormin * client);
+
+    /** @brief Tear the current circuit down (it is also rebuilt on demand).
+     * @param client Client handle (in; NULL is ignored). */
+    void tormin_destroy_circuit (tormin * client);
 
     /* ---- streams ---- */
 
-    /* Open a stream to host:port through the exit. host may be a dotted IPv4
-     * (sent directly) or a hostname (resolved by the exit). NULL on failure;
-     * consult tormin_last_error() for the cause.
-     * t: client handle (in/out; builds a circuit on demand). host: the
-     * target (in). port: destination port (in). timeout_ms: whole-call
-     * budget (in). returns: the stream, NULL + tormin_last_error(). */
-    tormin_stream * tormin_connect (tormin * t, const char * host,
+    /** @brief Open a stream to host:port through the exit.
+     *
+     * host may be a dotted IPv4 (sent directly) or a hostname (resolved by the
+     * exit). Builds a circuit on demand.
+     * @param client Client handle (in/out; builds a circuit on demand).
+     * @param host The target (in).
+     * @param port Destination port (in).
+     * @param timeout_ms Whole-call budget (in).
+     * @return The stream, or NULL + tormin_last_error() for the cause.
+     * @see tormin_onion_connect(). */
+    tormin_stream * tormin_connect (tormin * client, const char * host,
                                     uint16_t port, int timeout_ms);
-    /* Write bytes; *written receives the count accepted. 0 ok, -1 failed.
-     * s: stream (in/out). data: bytes to send (in). len: count (in; a
-     * negative len fails). written: bytes accepted (out; may be NULL).
-     * timeout_ms: whole-call budget (in). returns: 0 ok, -1 + error. */
-    int tormin_stream_write (tormin_stream * s, const void * data, int len,
+
+    /** @brief Write bytes to a stream.
+     * @param stream Stream (in/out).
+     * @param data Bytes to send (in).
+     * @param len Count (in; a negative len fails).
+     * @param written Bytes accepted (out; may be NULL).
+     * @param timeout_ms Whole-call budget (in).
+     * @return 0 on success; -1 on failure (consult tormin_last_error()). */
+    int tormin_stream_write (tormin_stream * stream, const void * data, int len,
                              int * written, int timeout_ms);
-    /* Read up to cap bytes; *n == 0 means the peer closed (END received).
-     * Returns 0 while open, -1 on error or timeout.
-     * s: stream (in/out). buf: destination (out). cap: its size (in).
-     * n: bytes delivered (out; may be NULL). timeout_ms: wait budget (in). */
-    int tormin_stream_read (tormin_stream * s, void * buf, int cap, int * n,
-                            int timeout_ms);
-    /* Send END if the stream is still open and release the handle.
-     * s: stream (in; NULL is ignored). */
-    void tormin_stream_close (tormin_stream * s);
+
+    /** @brief Read up to cap bytes from a stream.
+     *
+     * *n == 0 means the peer closed (END received).
+     * @param stream Stream (in/out).
+     * @param buf Destination (out).
+     * @param cap Its size (in).
+     * @param n Bytes delivered (out; may be NULL).
+     * @param timeout_ms Wait budget (in).
+     * @return 0 while open (including a clean timeout - the stream remains
+     * reusable; consult tormin_last_error() to distinguish a timeout
+     * from normal progress). -1 on unrecoverable error (circuit down,
+     * stream closed by peer, or timeout exceeded the retry budget). */
+    int tormin_stream_read (tormin_stream * stream, void * buf, int cap,
+                            int * n, int timeout_ms);
+
+    /** @brief Send END if the stream is still open and release the handle.
+     * @param stream Stream (in; NULL is ignored).
+     * @see tormin_onion_close(). */
+    void tormin_stream_close (tormin_stream * stream);
 
     /* ---- directory lookups through the circuit ---- */
 
-    /* Resolve host to a dotted-quad string via the exit. out_cap >= 16.
-     * t: client handle (in/out; builds a circuit on demand). host: the name
-     * (in). out/out_cap: the quad (out). timeout_ms: whole-call budget (in).
-     * returns: 0 ok, -1 + tormin_last_error(). */
-    int tormin_resolve (tormin * t, const char * host, char * out, int out_cap,
-                        int timeout_ms);
-    /* Reverse lookup (in-addr.arpa) of a dotted-quad; out_cap >= 256.
-     * t: client handle (in/out; builds a circuit on demand). ipv4: the
-     * address to map (in). out/out_cap: the name (out). timeout_ms: whole-call
-     * budget (in). returns: 0 ok, -1 + tormin_last_error(). */
-    int tormin_resolve_reverse (tormin * t, const char * ipv4, char * out,
+    /** @brief Resolve host to a dotted-quad string via the exit.
+     *
+     * Builds a circuit on demand. out_cap must be >= 16.
+     * @param client Client handle (in/out; builds a circuit on demand).
+     * @param host The name (in).
+     * @param out The quad (out).
+     * @param out_cap Its size (in).
+     * @param timeout_ms Whole-call budget (in).
+     * @return 0 on success; -1 on failure (consult tormin_last_error()).
+     * @see tormin_resolve_reverse(). */
+    int tormin_resolve (tormin * client, const char * host, char * out,
+                        int out_cap, int timeout_ms);
+
+    /** @brief Reverse lookup (in-addr.arpa) of a dotted-quad.
+     *
+     * Builds a circuit on demand. out_cap must be >= 256.
+     * @param client Client handle (in/out; builds a circuit on demand).
+     * @param ipv4 The address to map (in).
+     * @param out The name (out).
+     * @param out_cap Its size (in).
+     * @param timeout_ms Whole-call budget (in).
+     * @return 0 on success; -1 on failure (consult tormin_last_error()).
+     * @see tormin_resolve(). */
+    int tormin_resolve_reverse (tormin * client, const char * ipv4, char * out,
                                 int out_cap, int timeout_ms);
 
     /* ---- convenience front-ends ---- */
 
-    /* Blocking HTTP/1.0 GET over a fresh stream. buf receives the response
-     * body (headers stripped); *status the HTTP code (0 on transport failure).
-     * Returns 0 on a 2xx response, -1 otherwise.
-     * t: client handle (in/out). url: an http:// URL (in). buf/buf_cap: the
-     * body (out, NUL-terminated). status: the code (out; may be NULL).
-     * timeout_ms: whole-call budget (in). returns: 0 on 2xx, else -1 (also
-     * -1 + tormin_last_error() on a malformed URL or a failed transport). */
-    int tormin_http_get (tormin * t, const char * url, char * buf, int buf_cap,
-                         int * status, int timeout_ms);
-    /* Serve SOCKS5 (CONNECT, RESOLVE extensions) on addr:port until interrupted
-     * by SIGINT. Blocks. Returns 0 after a clean shutdown, -1 on bind failure.
-     * t: client handle (in/out; it owns the circuits this serves). addr: the
-     * bind address (in). port: the listen port (in; 0 = ephemeral). */
-    int tormin_serve_socks (tormin * t, const char * addr, uint16_t port);
+    /** @brief Blocking HTTP/1.0 GET over a fresh stream.
+     *
+     * buf receives the response body (headers stripped); *status receives the
+     * HTTP code (0 on transport failure).
+     * @param client Client handle (in/out).
+     * @param url An http:// URL (in).
+     * @param buf The body (out, NUL-terminated).
+     * @param buf_cap Its size (in).
+     * @param status The code (out; may be NULL).
+     * @param timeout_ms Whole-call budget (in).
+     * @return 0 on a 2xx response; -1 on failure (consult
+     * tormin_last_error()). */
+    int tormin_http_get (tormin * client, const char * url, char * buf,
+                         int buf_cap, int * status, int timeout_ms);
+
+    /** @brief Serve SOCKS5 (CONNECT, RESOLVE extensions) on addr:port until
+     * interrupted by SIGINT. Blocks.
+     * @param client Client handle (in/out; it owns the circuits this serves).
+     * @param addr The bind address (in).
+     * @param port The listen port (in; 0 = ephemeral).
+     * @warning Bloqueia a thread chamadora até SIGINT. Enquanto serve
+     * SOCKS, o mesmo handle client NÃO pode ser usado para chamar outras
+     * funções da API (bootstrap, build_circuit, connect, etc.) - a
+     * biblioteca não cria threads. Use uma instância separada para
+     * trabalho concorrente.
+     * @return 0 after a clean shutdown; -1 on bind failure. */
+    int tormin_serve_socks (tormin * client, const char * addr, uint16_t port);
 
     /* ---- v3 onion services (client side) ---- */
 
-    typedef struct tormin_onion
-        tormin_onion; /* one rendezvous with a service */
-
-    /* Connect to a v3 onion service: resolve the descriptor ANONYMOUSLY over
-     * dedicated three-hop BEGIN_DIR circuits (single-hop requests are refused
-     * by the network; ADR-012 decision 1,
+    /** @brief Connect to a v3 onion service.
+     *
+     * @par Pipeline
+     * 1. Fetch - resolve the descriptor ANONYMOUSLY over dedicated three-hop
+     * BEGIN_DIR circuits (single-hop requests are refused by the network;
+     * ADR-012 decision 1,
      * docs/torspec/spec/tor-spec/opening-streams.md#opening-a-directory-stream,
-     * docs/torspec/spec/rend-spec/deriving-keys.md:434), decrypt both
-     * descriptor layers, establish a rendezvous circuit
-     * (rend-spec/rendezvous-protocol.md#EST_REND_POINT), introduce via an
-     * introduction circuit (rend-spec/introduction-protocol.md#SEND_INTRO1) and
-     * finish the hs-ntor handshake
-     * (rend-spec/rendezvous-protocol.md#JOIN_REND). timeout_ms bounds the whole
-     * pipeline. NULL on failure; consult tormin_last_error(), which names the
-     * failing stage: fetch, decrypt, rendezvous, intro, handshake or stream.
-     * t: client handle (in/out; bootstraps on demand).
-     * onion_addr_with_dotonion: "xxxxxxxx.onion" (in). timeout_ms: budget for
-     * the whole pipeline (in). returns: the rendezvous, NULL +
-     * tormin_last_error(). */
-    tormin_onion * tormin_onion_open (tormin *     t,
+     * docs/torspec/spec/rend-spec/deriving-keys.md:434).
+     * 2. Decrypt - decrypt both descriptor layers.
+     * 3. Rendezvous - establish a rendezvous circuit
+     * (docs/torspec/spec/rend-spec/rendezvous-protocol.md#EST_REND_POINT).
+     * 4. Intro - introduce via an introduction circuit
+     * (docs/torspec/spec/rend-spec/introduction-protocol.md#SEND_INTRO1).
+     * 5. Handshake - finish the hs-ntor handshake
+     * (docs/torspec/spec/rend-spec/rendezvous-protocol.md#JOIN_REND).
+     *
+     * timeout_ms bounds the whole pipeline.
+     * @param client Client handle (in/out; bootstraps on demand).
+     * @param onion_addr_with_dotonion "xxxxxxxx.onion" (in).
+     * @param timeout_ms Budget for the whole pipeline (in).
+     * @return The rendezvous, or NULL + tormin_last_error(), which names the
+     * failing stage: fetch, decrypt, rendezvous, intro, handshake or stream. */
+    tormin_onion * tormin_onion_open (tormin *     client,
                                       const char * onion_addr_with_dotonion,
                                       int          timeout_ms);
-    /* Close all circuits of this rendezvous and release the handle. 0 always.
-     * o: the rendezvous (in; NULL is accepted). returns: 0. */
-    int tormin_onion_close (tormin_onion * o);
-    /* Open a stream to the service on port: BEGIN ":<port>" with an empty
-     * target address on the joined rendezvous circuit
-     * (docs/torspec/spec/rend-spec/managing-streams.md#send-begin). The
-     * returned handle works with tormin_stream_read/write/close. NULL on
-     * failure.
-     * o: the rendezvous (in/out). port: the service port (in). timeout_ms:
-     * whole-call budget (in; <= 0 falls back to a built-in 60 s).
-     * returns: the stream, NULL + tormin_last_error(). */
-    tormin_stream * tormin_onion_connect (tormin_onion * o, uint16_t port,
+
+    /** @brief Close all circuits of this rendezvous and release the handle.
+     * @param rend The rendezvous (in; NULL is accepted).
+     * @return 0 always.
+     * @note Retorna int por simetria com tormin_stream_close e para
+     * permitir extensão futura (ex.: falha ao fechar um sub-circuito).
+     * Hoje sempre retorna 0, inclusive para NULL.
+     * @see tormin_stream_close(). */
+    int tormin_onion_close (tormin_onion * rend);
+
+    /** @brief Open a stream to the service on port.
+     *
+     * BEGIN ":<port>" with an empty target address on the joined rendezvous
+     * circuit (docs/torspec/spec/rend-spec/managing-streams.md#send-begin). The
+     * returned handle works with tormin_stream_read/write/close.
+     * @param rend The rendezvous (in/out).
+     * @param port The service port (in).
+     * @param timeout_ms Whole-call budget (in; <= 0 falls back to a built-in
+     *                   60 s).
+     * @return The stream, or NULL + tormin_last_error().
+     * @see tormin_connect(). */
+    tormin_stream * tormin_onion_connect (tormin_onion * rend, uint16_t port,
                                           int timeout_ms);
-    /* Canonical service id: 56 base32 characters + ".onion"
-     * (docs/torspec/spec/rend-spec/encoding-onion-addresses.md). Never NULL on
-     * a live handle.
-     * o: the rendezvous (in). returns: static-per-handle text, valid until
-     * tormin_onion_close(); NULL when o is NULL. */
-    const char * tormin_onion_service_id (const tormin_onion * o);
+
+    /** @brief Canonical service id: 56 base32 characters + ".onion"
+     * (docs/torspec/spec/rend-spec/encoding-onion-addresses.md).
+     * @param rend The rendezvous (in).
+     * @return Static-per-handle text, valid until tormin_onion_close(); NULL
+     * when o is NULL. Never NULL on a live handle. */
+    const char * tormin_onion_service_id (const tormin_onion * rend);
 
     /* ---- errors ---- */
 
-    /* NULL, or a short human-readable message about the last failure in this
-     * thread of client use. Valid until the next call on the same tormin.
-     * t: client handle (in; NULL gives NULL). */
-    const char * tormin_last_error (const tormin * t);
+    /** @brief Last error message for a client.
+     *
+     * NULL, or a short human-readable message about the last failure recorded
+     * for this client. Valid until the next call on the same tormin.
+     * @param client Client handle (in; NULL gives NULL).
+     * @return The message, or NULL when there is none. */
+    const char * tormin_last_error (const tormin * client);
 
     /* =========================================================================
-     * Section 2 — BACKEND INTERFACES
+     * Section 2 - BACKEND INTERFACES
      *
      * tormin touches the network, the clock, the filesystem, cryptography and
      * TLS ONLY through the function tables below. The product libraries ship NO
-     * implementation: IMPLEMENTATION IS REQUIRED by the embedder (ADR-013,
-     * CODING_STYLE rule 10). Reference implementations, one file per interface,
+     * implementation: IMPLEMENTATION IS REQUIRED by the embedder (ADR-013).
+     * Reference implementations, one file per interface,
      * live in sources/tormin-cli/backends/ and are aggregated in
      * tormin_interfaces_reference (link them, or provide your own tables).
      *
@@ -212,238 +381,450 @@ extern "C"
      * =========================================================================
      */
 
-    typedef uintptr_t tormin_handle; /* opaque transport handle; 0 = invalid */
+    /** @brief An opaque transport handle; 0 means invalid. */
+    typedef uintptr_t tormin_handle;
 
-    /* Network transport: nonblocking TCP, IPv4 dotted literals. */
+    /** @brief Network transport: nonblocking TCP over IPv4 dotted literals. */
     typedef struct tormin_transport
     {
-        /* Startup (socket library init). Idempotent; 0 on success, -1 fails. */
+        /** @brief Startup (socket library init). Idempotent.
+         * @return 0 on success; -1 fails. */
         int (*init)(void);
-        /* Start a nonblocking connect. 1 connected already, 0 in progress,
-         * -1 error. out: the new handle (out). ip: dotted-quad (in).
-         * port: the peer port (in). */
-        int (*dial)(tormin_handle * out, const char * ip, uint16_t port);
-        /* Poll a connect started with 0: 0 still connecting, 1 ok, -1 failed.
-         * h: the handle from dial (in). */
-        int (*dial_poll)(tormin_handle h);
-        /* Bind+listen on ip:port (port 0 = ephemeral; ip NULL = loopback).
-         * Returns the listener handle, 0 on error; *bound reports the port.
-         * ip/port: the endpoint (in). bound: the port actually taken (out;
-         * may be NULL). */
-        tormin_handle (*listen)(const char * ip, uint16_t port,
+
+        /** @brief Start a nonblocking connect.
+         * @param out The new handle (out).
+         * @param addr Dotted-quad (in).
+         * @param port The peer port (in).
+         * @return 1 connected already, 0 in progress, -1 error. */
+        int (*dial)(tormin_handle * out, const char * addr, uint16_t port);
+
+        /** @brief Poll a connect started with 0.
+         * @param sock The handle from dial (in).
+         * @return 0 still connecting, 1 ok, -1 failed. */
+        int (*dial_poll)(tormin_handle sock);
+
+        /** @brief Bind+listen on addr:port (port 0 = ephemeral; addr NULL =
+         * loopback).
+         * @param addr The endpoint (in).
+         * @param port The endpoint (in).
+         * @param bound The port actually taken (out; may be NULL).
+         * @return The listener handle, or 0 on error. */
+        tormin_handle (*listen)(const char * addr, uint16_t port,
                                 uint16_t * bound);
-        /* Nonblocking accept: 1 accepted (handle + peer filled), 0 nothing
-         * pending, -1 error. listener: the socket to take from (in).
-         * out: the peer handle (out). peer_ip_be/peer_port: the peer
-         * endpoint (out). peer_ip_be uses the same convention as
-         * dotted-quad parsing: the first octet is the low byte. */
+
+        /** @brief Nonblocking accept.
+         * @param listener The socket to take from (in).
+         * @param out The peer handle (out).
+         * @param peer_ip_be The peer address (out). Uses the same convention as
+         *                   dotted-quad parsing: the first octet is the low
+         * byte.
+         * @param peer_port The peer port (out).
+         * @return 1 accepted (handle + peer filled), 0 nothing pending, -1
+         * error.
+         */
         int (*accept)(tormin_handle listener, tormin_handle * out,
                       uint32_t * peer_ip_be, uint16_t * peer_port);
-        /* Wait readable: 1 yes, 0 timeout, -1 error. timeout_ms < 0 = poll.
-         * h: the handle (in). timeout_ms: the whole-wait budget (in). */
-        int (*readable)(tormin_handle h, int timeout_ms);
-        /* Write: bytes accepted (> 0), 0 would block, -1 error.
-         * h: the handle (in). buf: bytes to send (in). len: count (in). */
-        int (*send)(tormin_handle h, const void * buf, int len);
-        /* Read: bytes delivered (> 0), 0 would-block, -1 error, -2 peer closed
-         * (orderly EOF). h: the handle (in). buf: destination (out).
-         * cap: its size (in). */
-        int (*recv)(tormin_handle h, void * buf, int cap);
-        /* Close and release the handle. h: the handle (in; not used again
-         * afterwards). */
-        void (*close)(tormin_handle h);
-        /* OPTIONAL escape hatch: the underlying OS socket as an int, for TLS
-         * backends that attach file descriptors. h: the handle (in). */
-        int (*native)(tormin_handle h);
+
+        /** @brief Wait readable.
+         * @param sock The handle (in).
+         * @param timeout_ms The whole-wait budget (in; < 0 = poll).
+         * @return 1 yes, 0 timeout, -1 error. */
+        int (*readable)(tormin_handle sock, int timeout_ms);
+
+        /** @brief Write.
+         * @param sock The handle (in).
+         * @param buf Bytes to send (in).
+         * @param len Count (in).
+         * @return Bytes accepted (> 0), 0 would block, -1 error. */
+        int (*send)(tormin_handle sock, const void * buf, int len);
+
+        /** @brief Read.
+         * @param sock The handle (in).
+         * @param buf Destination (out).
+         * @param cap Its size (in).
+         * @return Bytes delivered (> 0), 0 would-block, -1 error, -2 peer
+         * closed (orderly EOF). */
+        int (*recv)(tormin_handle sock, void * buf, int cap);
+
+        /** @brief Close and release the handle.
+         * @param sock The handle (in; not used again afterwards). */
+        void (*close)(tormin_handle sock);
+
+        /** @brief OPTIONAL escape hatch: the underlying OS socket as an int,
+         * for TLS backends that attach file descriptors.
+         * @param sock The handle (in). */
+        int (*native)(tormin_handle sock);
     } tormin_transport;
 
-    /* Time. now_ms/wall_ms: no arguments; sleep_ms: ms (in; <= 0 returns
-     * immediately). */
+    /** @brief Time. All callbacks are no-argument except sleep_ms. */
     typedef struct tormin_clock
     {
-        int64_t (*now_ms)(void);  /* monotonic clock, milliseconds */
-        int64_t (*wall_ms)(void); /* wall clock, ms since Unix epoch */
-        void (*sleep_ms)(int ms);
+        /** @brief Monotonic clock, milliseconds. */
+        int64_t (*now_ms)(void);
+
+        /** @brief Wall clock, ms since the Unix epoch. */
+        int64_t (*wall_ms)(void);
+
+        /** @brief Sleep.
+         * @param millis Milliseconds (in; <= 0 returns immediately). */
+        void (*sleep_ms)(int millis);
     } tormin_clock;
 
-    /* Key/value document storage (directory caches; survive restarts). */
+    /** @brief Key/value document storage (directory caches; survive restarts).
+     */
     typedef struct tormin_store
     {
-        /* Persist `data` under `name` (0 ok, -1 error).
-         * name: the document key (in). data/len: the payload (in). */
+        /** @brief Persist data under name.
+         * @param name The document key (in).
+         * @param data The payload (in).
+         * @param len Its size (in).
+         * @return 0 on success; -1 error. */
         int (*put)(const char * name, const void * data, size_t len);
-        /* Load `name`: 0 ok (malloc OUT), -1 absent or error.
-         * name: the key (in). data: the payload (out; caller frees).
-         * len: its size (out). */
+
+        /** @brief Load name.
+         * @param name The key (in).
+         * @param data The payload (out; caller frees).
+         * @param len Its size (out).
+         * @return 0 on success (malloc OUT); -1 absent or error. */
         int (*get)(const char * name, void ** data, size_t * len);
-        /* OPTIONAL relocate storage root (NULL = backend default).
-         * dir: the new root (in; may be NULL). */
+
+        /** @brief OPTIONAL relocate storage root (NULL = backend default).
+         * @param dir The new root (in; may be NULL). */
         void (*set_dir)(const char * dir);
     } tormin_store;
 
-    /* Cryptographic primitives, byte-level (tor-spec/preliminaries.md).
-     * Everywhere below: m/n are the message (in: n bytes at m), out the
-     * destination (out), key/pub/priv/sig the key material (roles per
-     * member). 0 on success, -1 on failure unless stated otherwise. */
+    /** @brief Hash algorithm selectors, for md_new() and rsa_verify(). */
+#define TORMIN_HASH_SHA1 0     /**< SHA-1 (20-byte digest). */
+#define TORMIN_HASH_SHA256 1   /**< SHA-256 (32-byte digest). */
+#define TORMIN_HASH_SHA3_256 2 /**< SHA3-256 (32-byte digest; md_new only). */
+
+    /** @brief Cryptographic primitives, byte-level
+     * (docs/torspec/spec/tor-spec/preliminaries.md).
+     *
+     * Everywhere below: msg/n are the message (in: n bytes at msg), out the
+     * destination (out), key/pub/priv/sig the key material (roles per member).
+     *
+     * @par Spec
+     * - docs/torspec/spec/tor-spec/preliminaries.md: byte-level primitives,
+     *   random values, X25519, RSA digests.
+     * - docs/torspec/spec/tor-spec/setting-circuit-keys.md: HKDF-SHA256.
+     * - docs/torspec/spec/rend-spec/deriving-keys.md: Ed25519 keys.
+     * @return 0 on success, -1 on failure unless stated otherwise. */
     typedef struct tormin_crypto
     {
-        /* CSPRNG: the contract is fail-stop — a backend that cannot deliver
-         * entropy MUST abort, never return weak material
-         * (tor-spec/preliminaries.md#random-values).
-         * p: destination (out). n: byte count (in). No status is returned:
-         * a failure is fatal by contract. */
-        void (*rand)(void * p, size_t n); /* CSPRNG */
-        /* SHA-1: m/n (in) -> out (out: 20 bytes). */
-        int (*sha1)(const void * m, size_t n, uint8_t out[20]);
-        /* SHA-256: m/n (in) -> out (out: 32 bytes). */
-        int (*sha256)(const void * m, size_t n, uint8_t out[32]);
-        /* SHA3-256: m/n (in) -> out (out: 32 bytes). */
-        int (*sha3_256)(const void * m, size_t n, uint8_t out[32]);
-        /* SHAKE256 extendable output: m/n (in) -> out (out: outlen bytes). */
-        int (*shake256)(const void * m, size_t n, uint8_t * out, size_t outlen);
-        /* HMAC-SHA256: key (in: klen bytes), m/n (in) -> out (out: 32). */
-        int (*hmac_sha256)(const uint8_t * key, size_t klen, const void * m,
+        /** @brief CSPRNG.
+         * @warning Contrato fail-stop: um backend que não conseguir
+         * entropia DEVE abortar o processo, nunca retornar material fraco.
+         * Não há código de retorno; uma falha é fatal por contrato.
+         * Ver docs/torspec/spec/tor-spec/preliminaries.md#random-values.
+         * @param out Destination (out).
+         * @param n Byte count (in).
+         */
+        void (*rand)(void * out, size_t n);
+
+        /** @brief SHA-1.
+         * @warning SHA-1 is collision-broken. Use it only where the Tor spec
+         * mandates it; prefer SHA-256 or SHA3-256 for security-critical
+         * digests.
+         * @param msg Message (in).
+         * @param n Its size (in).
+         * @param out Destination (out: 20 bytes). */
+        int (*sha1)(const void * msg, size_t n, uint8_t out[20]);
+
+        /** @brief SHA-256.
+         * @param msg Message (in).
+         * @param n Its size (in).
+         * @param out Destination (out: 32 bytes). */
+        int (*sha256)(const void * msg, size_t n, uint8_t out[32]);
+
+        /** @brief SHA3-256.
+         * @param msg Message (in).
+         * @param n Its size (in).
+         * @param out Destination (out: 32 bytes). */
+        int (*sha3_256)(const void * msg, size_t n, uint8_t out[32]);
+
+        /** @brief SHAKE256 extendable output.
+         * @param msg Message (in).
+         * @param n Its size (in).
+         * @param out Destination (out).
+         * @param outlen Destination size (in). */
+        int (*shake256)(const void * msg, size_t n, uint8_t * out,
+                        size_t outlen);
+
+        /** @brief HMAC-SHA256.
+         * @param key Key (in: klen bytes).
+         * @param klen Key size (in).
+         * @param msg Message (in).
+         * @param n Its size (in).
+         * @param out Destination (out: 32 bytes). */
+        int (*hmac_sha256)(const uint8_t * key, size_t klen, const void * msg,
                            size_t n, uint8_t out[32]);
-        /* HKDF-SHA256 Expand only
-         * (tor-spec/setting-circuit-keys.md#kdf-rfc5869).
-         * prk/plen: the pseudorandom key (in). info/ilen: context (in).
-         * out/outlen: the expanded key material (out). */
+
+        /** @brief HKDF-SHA256 Expand only
+         * (docs/torspec/spec/tor-spec/setting-circuit-keys.md#kdf-rfc5869).
+         * @param prk The pseudorandom key (in).
+         * @param plen Its size (in).
+         * @param info Context (in).
+         * @param ilen Its size (in).
+         * @param out The expanded key material (out).
+         * @param outlen Its size (in).
+         * @warning Implementa SOMENTE o passo Expand do HKDF (RFC 5869). O
+         * passo Extract deve ser feito pelo chamador (via hmac_sha256)
+         * antes de invocar esta função. */
         int (*hkdf_sha256_expand)(const uint8_t * prk, size_t plen,
                                   const uint8_t * info, size_t ilen,
                                   uint8_t * out, size_t outlen);
-        /* Incremental digests. algo: 0 = SHA-1, 1 = SHA3-256 (in).
-         * returns: the context handle, NULL if it could not be made. */
+
+        /** @brief Start an incremental digest.
+         * @param algo TORMIN_HASH_SHA1 or TORMIN_HASH_SHA3_256 (in).
+         * @return The context handle, or NULL if it could not be made. */
         void * (*md_new)(int algo);
-        /* Append m/n (in) to the running context h (in/out). */
-        int (*md_update)(void * h, const void * m, size_t n);
-        int (*md_final)(void * h, uint8_t * out,
-                        size_t cap); /* no further update;
-                                       md_now/md_clone for
-                                       repeat reads */
-        int (*md_now)(void * h, uint8_t * out, size_t cap); /* keeps h live */
-        /* Copy of a live context h (in). returns: the clone, NULL on
-         * failure. */
-        void * (*md_clone)(const void * h);
-        /* Release the context h (in; may be NULL). */
-        void (*md_free)(void * h);
-        /* AES-CTR keystreams. keylen 16 or 32; zero initial counter.
-         * key (in: keylen bytes). returns: the stream, NULL on failure. */
+
+        /** @brief Append m/n (in) to the running context.
+         * @param ctx Context (in/out).
+         * @param msg Message (in).
+         * @param n Its size (in). */
+        int (*md_update)(void * ctx, const void * msg, size_t n);
+
+        /** @brief Finalize the digest; no further update (use md_now/md_clone
+         * for repeat reads).
+         * @param sock Context (in/out).
+         * @param out Destination (out).
+         * @param cap Its size (in). */
+        int (*md_final)(void * ctx, uint8_t * out, size_t cap);
+
+        /** @brief Read the running digest, keeping h live.
+         * @param sock Context (in/out).
+         * @param out Destination (out).
+         * @param cap Its size (in). */
+        int (*md_now)(void * ctx, uint8_t * out, size_t cap);
+
+        /** @brief Copy of a live context.
+         * @param ctx Context (in).
+         * @return The clone, or NULL on failure. */
+        void * (*md_clone)(const void * ctx);
+
+        /** @brief Release the context.
+         * @param ctx Context (in; may be NULL). */
+        void (*md_free)(void * ctx);
+
+        /** @brief AES-CTR keystream. keylen 16 or 32; zero initial counter.
+         * @param key Key (in: keylen bytes).
+         * @param keylen Key size (in).
+         * @return The stream, or NULL on failure. */
         void * (*aes_new)(const uint8_t * key, int keylen);
-        /* Crypt in (in: n bytes) through the stream a (in/out: keystream
-         * advances) into out (out). */
-        int (*aes_crypt)(void * a, const uint8_t * in, size_t n, uint8_t * out);
-        /* Release the stream a (in; may be NULL). */
-        void (*aes_free)(void * a);
-        /* One-shot AES-256-CTR with an explicit counter block: key/iv (in),
-         * in (in: n bytes) -> out (out). */
-        int (*aes256_ctr_iv)(const uint8_t key[32], const uint8_t iv[16],
-                             uint8_t * out, const uint8_t * in, size_t n);
-        /* X25519 (tor-spec/preliminaries.md#x25519). priv/pub: the pair
-         * (out: 32 bytes each). */
+
+        /** @brief Crypt input (in: n bytes at src) through the stream (the
+         * keystream advances) into out.
+         * @param ctx Cipher stream (in/out).
+         * @param src Input (in).
+         * @param n Count (in).
+         * @param out Destination (out). */
+        int (*aes_crypt)(void * ctx, const uint8_t * src, size_t n,
+                         uint8_t * out);
+
+        /** @brief Release the stream.
+         * @param ctx Cipher stream (in; may be NULL). */
+        void (*aes_free)(void * ctx);
+
+        /** @brief One-shot AES-256-CTR with an explicit counter block.
+         * @param key Key (in: 32 bytes).
+         * @param ctr Counter block (in: 16 bytes).
+         * @param out Destination (out).
+         * @param src Input (in).
+         * @param n Count (in). */
+        int (*aes256_ctr_iv)(const uint8_t key[32], const uint8_t ctr[16],
+                             uint8_t * out, const uint8_t * src, size_t n);
+
+        /** @brief X25519 key generation
+         * (docs/torspec/spec/tor-spec/preliminaries.md#x25519).
+         * @param priv Private key (out: 32 bytes).
+         * @param pub Public key (out: 32 bytes). */
         int (*x25519_keygen)(uint8_t priv[32], uint8_t pub[32]);
-        /* Shared secret out (out: 32 bytes) = priv (in) * pub (in). */
+
+        /** @brief X25519 shared secret: out = priv * pub.
+         * @param out Shared secret (out: 32 bytes).
+         * @param priv Private key (in: 32 bytes).
+         * @param pub Public key (in: 32 bytes). */
         int (*x25519)(uint8_t out[32], const uint8_t priv[32],
                       const uint8_t pub[32]);
-        /* Ed25519 over a 32-byte seed + public key
-         * (rend-spec/deriving-keys.md). Key pair: seed/pub (out: 32 bytes
-         * each). */
+
+        /** @brief Ed25519 key generation over a 32-byte seed + public key
+         * (docs/torspec/spec/rend-spec/deriving-keys.md).
+         * @param seed Seed (out: 32 bytes).
+         * @param pub Public key (out: 32 bytes). */
         int (*ed25519_keygen)(uint8_t seed[32], uint8_t pub[32]);
-        /* Signature: seed/pub (in), m/n (in) -> sig (out: 64 bytes). */
+
+        /** @brief Ed25519 signature.
+         * @param seed Seed (in).
+         * @param pub Public key (in).
+         * @param msg Message (in).
+         * @param n Its size (in).
+         * @param sig Signature (out: 64 bytes). */
         int (*ed25519_sign)(const uint8_t seed[32], const uint8_t pub[32],
-                            const void * m, size_t n, uint8_t sig[64]);
-        /* Verify: pub (in: 32 bytes), m/n (in), sig (in: 64 bytes).
-         * returns: 0 valid, -1 rejected or malformed. */
-        int (*ed25519_verify)(const uint8_t pub[32], const void * m, size_t n,
+                            const void * msg, size_t n, uint8_t sig[64]);
+
+        /** @brief Ed25519 verify.
+         * @param pub Public key (in: 32 bytes).
+         * @param msg Message (in).
+         * @param n Its size (in).
+         * @param sig Signature (in: 64 bytes).
+         * @return 0 valid; -1 rejected or malformed. */
+        int (*ed25519_verify)(const uint8_t pub[32], const void * msg, size_t n,
                               const uint8_t sig[64]);
-        /* RSA PKCS#1 v1.5 verify over a DER RSAPublicKey; hash: 0 = SHA-1,
-         * 1 = SHA-256 (tor-spec/preliminaries.md#rsa-digest).
-         * der/dlen: the public key (in). m/n: the message (in). sig/slen: the
-         * signature (in). returns: 0 valid, -1 rejected or malformed. */
+
+        /** @brief RSA PKCS#1 v1.5 verify over a DER RSAPublicKey.
+         * @param hash_alg TORMIN_HASH_SHA1 or TORMIN_HASH_SHA256
+         *                 (docs/torspec/spec/tor-spec/preliminaries.md#rsa-digest).
+         * @param der Public key (in).
+         * @param dlen Its size (in).
+         * @param msg Message (in).
+         * @param n Its size (in).
+         * @param sig Signature (in).
+         * @param slen Its size (in).
+         * @return 0 valid; -1 rejected or malformed. */
         int (*rsa_verify)(int hash_alg, const uint8_t * der, size_t dlen,
-                          const void * m, size_t n, const uint8_t * sig,
+                          const void * msg, size_t n, const uint8_t * sig,
                           size_t slen);
-        /* Ed25519 group arithmetic for onion services: 0 torsion-free
-         * (rend-spec/deriving-keys.md#check-torsion-free); blinded [h](s*B)
-         * point encode (keyblinding-scheme.md#blindedkeys).
-         * pub (in: 32 bytes). returns: 0 torsion-free, -1 rejected. */
+
+        /** @brief Ed25519 torsion-free check for onion services: 0 torsion-free
+         * (docs/torspec/spec/rend-spec/deriving-keys.md#check-torsion-free).
+         * @param pub Public key (in: 32 bytes).
+         * @return 0 torsion-free; -1 rejected. */
         int (*ed25519_no_torsion)(const uint8_t pub[32]);
-        /* Blinding: pub (in: 32 bytes) with the secret scalar s (in: slen
-         * bytes) -> out (out: 32 bytes, the blinded key). */
-        int (*ed25519_blind)(const uint8_t pub[32], const uint8_t * s,
+
+        /** @brief Ed25519 blinding: blinded [h](s*B) point encode
+         * (docs/torspec/spec/rend-spec/keyblinding-scheme.md#blindedkeys).
+         * @param pub Public key (in: 32 bytes).
+         * @param scalar Secret scalar (in: slen bytes).
+         * @param slen Its size (in).
+         * @param out The blinded key (out: 32 bytes). */
+        int (*ed25519_blind)(const uint8_t pub[32], const uint8_t * scalar,
                              size_t slen, uint8_t out[32]);
     } tormin_crypto;
 
-    /* TLS sessions (tor-spec/negotiating-channels.md), transport-handle based.
-     * t: the session (in/out unless a member says otherwise); 0 on success,
-     * -1 on failure unless stated. */
+    /** @brief TLS sessions
+     * (docs/torspec/spec/tor-spec/negotiating-channels.md), transport-handle
+     * based.
+     *
+     * tls is the session (in/out unless a member says otherwise).
+     * @return 0 on success, -1 on failure unless stated. */
     typedef struct tormin_tls
     {
-        /* Reusable client context (alpn/ciphers per spec).
-         * returns: the context, NULL on failure. */
+        /** @brief Reusable client context (alpn/ciphers per spec).
+         * @return The context, or NULL on failure. */
         void * (*ctx_client)(void);
-        /* Server context with a fresh self-signed cert; DER malloc OUT.
-         * der: the certificate (out; caller frees). len: its size (out).
-         * returns: the context, NULL on failure. */
+
+        /** @brief Server context with a fresh self-signed cert; DER malloc OUT.
+         * @param der The certificate (out; caller frees).
+         * @param len Its size (out).
+         * @return The context, or NULL on failure.
+         * @note O buffer DER retornado em *der é de propriedade do CHAMADOR
+         * e deve ser liberado com free() quando não for mais necessário.
+         * ctx_free libera apenas o contexto, nunca o DER. O chamador pode
+         * copiar o DER antes de chamar ctx_free se precisar mantê-lo. */
         void * (*ctx_server_selfsigned)(uint8_t ** der, size_t * len);
-        /* Release a context made above. c: the context (in; may be NULL). */
-        void (*ctx_free)(void * c);
-        /* Wrap a transport handle as client (sni may be NULL) or server.
-         * ctx: a context from above (in). sock: the transport handle (in).
-         * is_server: 1 server side, 0 client (in). sni: the peer name to
-         * advertise (in; may be NULL). returns: the session, NULL on
-         * failure. */
+
+        /** @brief Release a context made above.
+         * @param ctx The context (in; may be NULL). */
+        void (*ctx_free)(void * ctx);
+
+        /** @brief Wrap a transport handle as client (sni may be NULL) or
+         * server.
+         * @param ctx A context from above (in).
+         * @param sock The transport handle (in).
+         * @param is_server 1 server side, 0 client (in).
+         * @param sni The peer name to advertise (in; may be NULL).
+         * @return The session, or NULL on failure. */
         void * (*session)(void * ctx, tormin_handle sock, int is_server,
                           const char * sni);
-        int (*handshake)(void * t); /* advance; call while state()==1 */
-        int (*state)(void * t);     /* 1 pending, 0 complete, -1 error */
-        /* Negotiated protocol name (e.g. "TLSv1.3").
-         * returns: static text, NULL before the handshake completes. */
-        const char * (*version)(void * t);
-        int (*write)(void * t, const void * p,
-                     size_t n);                     /* bytes, 0 again, -1 */
-        int (*read)(void * t, void * buf, int cap); /* bytes, 0 none, -1 */
-        /* Peer certificate: der/len (out: the DER, owned by the session,
-         * valid until the session is freed). returns: the bytes, NULL with
-         * no peer. */
-        const uint8_t * (*peer_der)(void * t, size_t * len);
-        /* TLS key material exporter (tor-spec/negotiating-channels.md#tls
-         * KEY CERTAIN; works for TLS1.2 PRF and TLS1.3 exporter alike).
-         * label: the exporter label (in). ctx/clen: the context string (in;
-         * may be NULL/0). want: bytes wanted (in). out: destination (out). */
-        int (*exporter)(void * t, const char * label, const uint8_t * ctx,
+
+        /** @brief Advance the handshake; call while state() == 1.
+         * @param tls The session (in/out). */
+        int (*handshake)(void * tls);
+
+        /** @brief Handshake state.
+         * @param tls The session (in).
+         * @return 1 pending, 0 complete, -1 error. */
+        int (*state)(void * tls);
+
+        /** @brief Negotiated protocol name (e.g. "TLSv1.3").
+         * @param tls The session (in).
+         * @return Static text, or NULL before the handshake completes. */
+        const char * (*version)(void * tls);
+
+        /** @brief Write.
+         * @param tls The session (in/out).
+         * @param data Bytes (in).
+         * @param n Count (in).
+         * @return Bytes, 0 again, -1 error. */
+        int (*write)(void * tls, const void * data, size_t n);
+
+        /** @brief Read.
+         * @param tls The session (in/out).
+         * @param buf Destination (out).
+         * @param cap Its size (in).
+         * @return Bytes, 0 none, -1 error. */
+        int (*read)(void * tls, void * buf, int cap);
+
+        /** @brief Peer certificate.
+         * @param tls The session (in).
+         * @param len Its size (out).
+         * @return The DER (owned by the session, valid until the session is
+         * freed), or NULL with no peer. */
+        const uint8_t * (*peer_der)(void * tls, size_t * len);
+
+        /** @brief TLS key material exporter
+         * (docs/torspec/spec/tor-spec/negotiating-channels.md#tls KEY CERTAIN;
+         * works for TLS1.2 PRF and TLS1.3 exporter alike).
+         * @param tls The session (in).
+         * @param label The exporter label (in).
+         * @param ctx The context string (in; may be NULL/0).
+         * @param clen Its size (in).
+         * @param want Bytes wanted (in).
+         * @param out Destination (out). */
+        int (*exporter)(void * tls, const char * label, const uint8_t * ctx,
                         size_t clen, size_t want, uint8_t * out);
-        /* Close the session and release it. t: the session (in; not used
-         * afterwards). */
-        void (*free)(void * t);
+
+        /** @brief Close the session and release it.
+         * @param tls The session (in; not used afterwards). */
+        void (*free)(void * tls);
     } tormin_tls;
 
-    /* The five backend tables, in one bundle. Every member is REQUIRED
-     * (tormin_set_interfaces rejects a NULL one); the library keeps the
-     * pointers, so the tables must outlive every call made through them. */
+    /** @brief The five backend tables, in one bundle.
+     *
+     * Every member is REQUIRED (tormin_set_interfaces rejects a NULL one); the
+     * library keeps the pointers, so the tables must outlive every call made
+     * through them. */
     typedef struct tormin_interfaces
     {
-        const tormin_transport * transport;
-        const tormin_clock *     clock;
-        const tormin_store *     store;
-        const tormin_crypto *    crypto;
-        const tormin_tls *       tls;
+        const tormin_transport * transport; /**< Network transport. */
+        const tormin_clock *     clock;     /**< Time. */
+        const tormin_store *     store;     /**< Key/value document storage. */
+        const tormin_crypto *    crypto;    /**< Cryptographic primitives. */
+        const tormin_tls *       tls;       /**< TLS sessions. */
     } tormin_interfaces;
 
-    /* Register the backend tables before any other call; all five are
-     * REQUIRED. Re-registering the same complete bundle is idempotent.
-     * backends: the bundle (in; kept by pointer, must outlive the calls).
-     * returns: 0 ok, -1 if the bundle or any required table is NULL. */
+    /** @brief Register the backend tables before any other call.
+     *
+     * All five are REQUIRED. Re-registering the same complete bundle is
+     * idempotent.
+     * @param backends The bundle (in; kept by pointer, must outlive the calls).
+     * @return 0 on success; -1 if the bundle or any required table is NULL. */
     int tormin_set_interfaces (const tormin_interfaces * backends);
 
-    /* Reference bundle (winsock, files, win clock, OpenSSL crypto+TLS); present
-     * when the reference backend objects are linked. */
+    /** @brief Reference bundle (winsock, files, win clock, OpenSSL crypto+TLS);
+     * present when the reference backend objects are linked. */
     extern const tormin_interfaces tormin_interfaces_reference;
-    /* Individual reference tables, for embedders that mix and match. */
+
+    /** @name Individual reference tables, for embedders that mix and match. */
+    /** @{ */
     extern const tormin_transport tormin_transport_winsock;
     extern const tormin_clock     tormin_clock_windows;
     extern const tormin_store     tormin_store_fs;
     extern const tormin_crypto    tormin_crypto_openssl;
     extern const tormin_tls       tormin_tls_openssl;
+    /** @} */
 
 #ifdef __cplusplus
 }

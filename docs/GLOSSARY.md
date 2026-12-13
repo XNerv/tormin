@@ -1,4 +1,4 @@
-# Glossary of project abbreviations
+﻿# Glossary of project abbreviations
 
 One row per term; the Mark column gives SPEC TERM (the vocabulary comes
 from the torspec clone) or LOCAL (coined in this tree). The (nN) markers
@@ -40,6 +40,26 @@ reuse this table before coining anything (ADR-017).
 | srv | shared-random value | SPEC TERM (n19) |
 | eds | HSDir ed25519 ids cache | LOCAL (n20) |
 | e2e | end-to-end cell layer | SPEC TERM (n21) |
+
+## Public API parameter vocabulary (include/tormin/tormin.h)
+
+The public header spells handles out in full words instead of the
+internal abbreviations above. Single-letter names stay reserved for
+loop counters and `n` as byte/element count (CODING_STYLE rule 10);
+scripts/ci.ps1 gates this mechanically with clang-tidy
+readability-identifier-length over the header (IgnoredNames n/i/j/k).
+
+| Term | Meaning | Mark |
+|---|---|---|
+| client | client handle (tormin) | LOCAL (n22) |
+| stream | stream handle (tormin_stream) | reused from the 2026-12-11 table |
+| rend | rendezvous handle (tormin_onion) | LOCAL (n23) |
+| sock | transport handle (tormin_handle) | reused from the 2026-12-11 table |
+| tls | TLS session handle (void *) | reused from the 2026-12-11 table |
+| ctx | opaque context handle (md/aes/TLS contexts) | LOCAL (n24) |
+| msg | message bytes (crypto input) | reused from protocol/ convention |
+| scalar | ed25519 secret scalar (blinding input) | LOCAL (n25) |
+| millis | milliseconds (clock sleep budget) | LOCAL (n26) |
 
 ## Parameter vocabulary (introduced by the 2026-12-11 clarity pass)
 
@@ -102,4 +122,15 @@ n20 rend-spec/rend_client.c:133 g_eds: per-consensus-index cache of
     ed25519 identities (all-zero entry = unusable HSDir candidate).
 n21 The end-to-end relay-cell layer of the rendezvous protocol,
     rend-spec/rendezvous-protocol.md:94-117; rend-spec/rend_e2e.h.
+n22 Public client handle (tormin); full word by choice - the header is
+    the only surface external consumers see (CODING_STYLE rule 11).
+n23 Public rendezvous handle (tormin_onion); the internal oc/ioc pair
+    stays inside protocol/rend-spec/.
+n24 Opaque context handle shared by the md/aes/TLS structs of section 2;
+    each struct's @brief says which context it carries.
+n25 ed25519 secret scalar; the spec notation [h](s*B)
+    (rend-spec/keyblinding-scheme.md#blindedkeys) stays in the @brief
+    formula, the parameter says what it carries.
+n26 Clock sleep budget in milliseconds; replaces the 2-char ms so the
+    readability-identifier-length gate needs no exception.
 

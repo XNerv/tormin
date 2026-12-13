@@ -1,4 +1,4 @@
-
+﻿
 # ci.ps1 - full verification gate: build, unit+integ,
 # static gates: no gotos in library sources (see CODING_STYLE rule 8),
 # banned APIs, unnamed literals, clang-format drift; live scenario if network.
@@ -47,6 +47,23 @@ if (Test-Path $CF) {
   Pop-Location
   if ($un) { Write-Host 'FORMAT DRIFT (run clang-format -i):'; $un | Select-Object -First 8 | ForEach-Object { Write-Host ('  ' + "$_") }; $fail = 1 }
 }
+# identifier gate: public-header parameter names (CODING_STYLE rule 10;
+# GLOSSARY parameter vocabulary). include/tormin/.clang-tidy carries the
+# scoped check set (readability-identifier-length, IgnoredNames n/i/j/k).
+$CT = 'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\x64\bin\clang-tidy.exe'
+if (-not (Test-Path $CT)) {
+  $vsCT = Join-Path $vs 'VC\Tools\Llvm\x64\bin\clang-tidy.exe'
+  if (Test-Path $vsCT) { $CT = $vsCT }
+}
+if (Test-Path $CT) {
+  $tidy = & $CT (Join-Path $root 'include\tormin\tormin.h') -- -std=c99 2>&1 |
+          Where-Object { "$_" -match 'warning|error' }
+  if ($tidy) {
+    Write-Host 'HEADER NAMING (CODING_STYLE rule 10 - see GLOSSARY parameter vocabulary):'
+    $tidy | Select-Object -First 8 | ForEach-Object { Write-Host ('  ' + "$_") }
+    $fail = 1
+  }
+} else { Write-Host 'HEADER NAMING GATE: clang-tidy unavailable' }
 # portable security-skill gates: deterministic pre-pass of the audit skill
 # (POSIX sh; the only audit script - no PowerShell variant by design).
 $aud = Join-Path $root '.agents\skills\c-security-audit\scripts\audit.sh'
