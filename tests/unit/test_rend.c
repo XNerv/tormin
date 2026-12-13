@@ -427,8 +427,8 @@ t_url (void)
         }
         AND("it does not end in the legacy .z suffix")
         {
-            size_t l = strlen(url);
-            T_CHECK(l < 2 || strcmp(url + l - 2, ".z") != 0);
+            size_t len = strlen(url);
+            T_CHECK(len < 2 || strcmp(url + len - 2, ".z") != 0);
         }
         AND("the path element is exactly the base64 of the blinded key we "
             "indexed with")
@@ -439,15 +439,15 @@ t_url (void)
         }
         AND("decoding that element recovers the same 32 bytes, key for key")
         {
-            tm_buf d;
-            tm_buf_init(&d);
+            tm_buf dig;
+            tm_buf_init(&dig);
             T_EQINT(tm_b64_dec(url + sizeof TOR_DIR_HS3_PREFIX - 1,
                                strlen(url) - (sizeof TOR_DIR_HS3_PREFIX - 1),
-                               &d),
+                               &dig),
                     0);
-            T_EQINT(d.len, 32);
-            T_EQBIN(d.bytes, blinded, 32);
-            tm_buf_free(&d);
+            T_EQINT(dig.len, 32);
+            T_EQBIN(dig.bytes, blinded, 32);
+            tm_buf_free(&dig);
         }
     }
 }
@@ -455,9 +455,9 @@ t_url (void)
 /* --- HSDir selection --------------------------------------------------- */
 
 static void
-putstr (tm_buf * b, const char * s)
+putstr (tm_buf * buf, const char * text)
 {
-    tm_buf_put(b, s, strlen(s));
+    tm_buf_put(buf, text, strlen(text));
 }
 
 /* the consensus text the scenarios below parse; tm_consensus_free() does not
@@ -468,7 +468,7 @@ static tm_buf g_cons_doc;
  * each with an ed25519 identity and a directory port
  * (docs/torspec/spec/dir-spec/consensus-formats.md:530 item:r, :699 item:a) */
 static void
-build_consensus (tm_consensus * c, const uint8_t * sr_cur,
+build_consensus (tm_consensus * cons, const uint8_t * sr_cur,
                  const uint8_t * sr_prev)
 {
     static const char seed[] = "tormin-hsdir-consensus-seed-0001";
@@ -535,18 +535,18 @@ build_consensus (tm_consensus * c, const uint8_t * sr_cur,
     putstr(&g_cons_doc, "directory-footer\n");
     tm_buf_putc(&g_cons_doc, 0);
     g_cons_doc.len--; /* parse takes an exact length; the NUL is our sentinel */
-    T_EQINT(
-        tm_consensus_parse(c, (const char *) g_cons_doc.bytes, g_cons_doc.len),
-        0);
-    c->doc  = (const char *) g_cons_doc.bytes;
-    c->dlen = g_cons_doc.len;
+    T_EQINT(tm_consensus_parse(cons, (const char *) g_cons_doc.bytes,
+                               g_cons_doc.len),
+            0);
+    cons->doc  = (const char *) g_cons_doc.bytes;
+    cons->dlen = g_cons_doc.len;
 }
 
 static void
 t_hsdirs (void)
 {
     uint8_t      pub[32], blinded[32], sr_a[32], sr_b[32];
-    tm_consensus c;
+    tm_consensus cons;
     tm_hs_hsdirs set;
     int          i, k;
 
@@ -564,15 +564,15 @@ t_hsdirs (void)
         "the ranked fetch set covers both replicas without repeating a relay");
     GIVEN("a synthetic consensus of HSDir-flagged relays and a blinded key")
     {
-        memset(&c, 0, sizeof c);
-        build_consensus(&c, NULL, NULL);
+        memset(&cons, 0, sizeof cons);
+        build_consensus(&cons, NULL, NULL);
         hx(KAT_PUB_0, pub, 32);
         T_EQINT(tm_hs_blind(pub, KAT_PERIOD, blinded, NULL), TM_HS_OK);
     }
     WHEN("the ranked set for period 16903 is computed with no shared random "
          "value")
     {
-        T_EQINT(tm_hs_hsdirs_fetch(&c, KAT_PERIOD, blinded, NULL, &set),
+        T_EQINT(tm_hs_hsdirs_fetch(&cons, KAT_PERIOD, blinded, NULL, &set),
                 TM_HS_OK);
         THEN("it is non-empty and its ranked head is bounded by n_replicas * "
              "spread_fetch")
@@ -589,7 +589,7 @@ t_hsdirs (void)
             "relays only")
         {
             for (i = 0; i < set.n; i++)
-                T_CHECK(tm_cons_flag(&c, &c.relays[set.idx[i]], "HSDir"));
+                T_CHECK(tm_cons_flag(&cons, &cons.relays[set.idx[i]], "HSDir"));
         }
         AND("no candidate is the relay that advertises HSDir=1, because v3 "
             "needs 2")
@@ -597,7 +597,7 @@ t_hsdirs (void)
             for (i = 0; i < set.n; i++)
             {
                 T_CHECK(set.idx[i] != 7);
-                T_EQINT(c.relays[set.idx[i]].hsdir_proto, 2);
+                T_EQINT(cons.relays[set.idx[i]].hsdir_proto, 2);
             }
         }
         AND("no relay appears twice, which the replica skip rule guarantees")
@@ -620,8 +620,9 @@ t_hsdirs (void)
             "function")
         {
             tm_hs_hsdirs again;
-            T_EQINT(tm_hs_hsdirs_fetch(&c, KAT_PERIOD, blinded, NULL, &again),
-                    TM_HS_OK);
+            T_EQINT(
+                tm_hs_hsdirs_fetch(&cons, KAT_PERIOD, blinded, NULL, &again),
+                TM_HS_OK);
             T_EQINT(again.n, set.n);
             for (k = 0; k < set.n; k++)
                 T_EQINT(again.idx[k], set.idx[k]);
@@ -634,7 +635,7 @@ t_hsdirs (void)
         int          same;
         hx("7a7b7c7d7e7f808182838485868788898a8b8c8d8e8f90919293949596979899",
            sr, 32);
-        T_EQINT(tm_hs_hsdirs_fetch(&c, KAT_PERIOD, blinded, sr, &withsr),
+        T_EQINT(tm_hs_hsdirs_fetch(&cons, KAT_PERIOD, blinded, sr, &withsr),
                 TM_HS_OK);
         THEN("the chosen relays change: the SRV enters every relay index")
         {
@@ -647,12 +648,12 @@ t_hsdirs (void)
         AND("and the next period ranks from a different position too")
         {
             tm_hs_hsdirs nx;
-            T_EQINT(tm_hs_hsdirs_fetch(&c, KAT_PERIOD + 1, blinded, sr, &nx),
+            T_EQINT(tm_hs_hsdirs_fetch(&cons, KAT_PERIOD + 1, blinded, sr, &nx),
                     TM_HS_OK);
             T_CHECK(nx.n > 0);
         }
     }
-    tm_consensus_free(&c);
+    tm_consensus_free(&cons);
     tm_buf_free(&g_cons_doc);
 
     SCENARIO(
@@ -664,48 +665,48 @@ t_hsdirs (void)
          * format requires */
         /* NUM_REVEALS then the 256-bit value in base64
          * (docs/torspec/spec/dir-spec/consensus-formats.md:409-435) */
-        memset(&c, 0, sizeof c);
-        memset(&c, 0, sizeof c);
+        memset(&cons, 0, sizeof cons);
+        memset(&cons, 0, sizeof cons);
         sr_a[31] = 0xa1;
         sr_b[31] = 0xb2;
-        build_consensus(&c, sr_a, sr_b);
+        build_consensus(&cons, sr_a, sr_b);
         THEN("both values parsed, each 32 bytes")
         {
-            T_EQINT(c.has_sr_cur, 1);
-            T_EQINT(c.has_sr_prev, 1);
+            T_EQINT(cons.has_sr_cur, 1);
+            T_EQINT(cons.has_sr_prev, 1);
         }
     }
     WHEN(
         "the client picks the SRV that [CLIENTFETCH] pairs with this consensus")
     {
         const uint8_t *sr = NULL, *other = NULL;
-        T_EQINT(tm_hs_hsdir_srv(&c, &sr, &other), TM_HS_OK);
+        T_EQINT(tm_hs_hsdir_srv(&cons, &sr, &other), TM_HS_OK);
         THEN("a value is chosen") { T_CHECK(sr != NULL); }
         AND("and when a value was reported it is one of the two the consensus "
             "carries")
         {
             if (sr)
-                T_CHECK(!memcmp(sr, c.sr_cur, 32) ||
-                        !memcmp(sr, c.sr_prev, 32));
+                T_CHECK(!memcmp(sr, cons.sr_cur, 32) ||
+                        !memcmp(sr, cons.sr_prev, 32));
             else
-                T_CHECK(!c.has_sr_cur && !c.has_sr_prev);
+                T_CHECK(!cons.has_sr_cur && !cons.has_sr_prev);
         }
     }
-    tm_consensus_free(&c);
+    tm_consensus_free(&cons);
     tm_buf_free(&g_cons_doc);
 
     SCENARIO(
         "a consensus without shared random values still selects directories");
     GIVEN("a consensus with no shared-rand lines")
     {
-        memset(&c, 0, sizeof c);
-        build_consensus(&c, NULL, NULL);
-        T_EQINT(c.has_sr_cur, 0);
+        memset(&cons, 0, sizeof cons);
+        build_consensus(&cons, NULL, NULL);
+        T_EQINT(cons.has_sr_cur, 0);
     }
     WHEN("the SRV for the fetch is picked")
     {
         const uint8_t *sr = NULL, *other = NULL;
-        T_EQINT(tm_hs_hsdir_srv(&c, &sr, &other), TM_HS_OK);
+        T_EQINT(tm_hs_hsdir_srv(&cons, &sr, &other), TM_HS_OK);
         THEN("no value is reported, which routes the selection to "
              "[client-disaster]")
         {
@@ -716,12 +717,12 @@ t_hsdirs (void)
             tm_hs_hsdirs set2;
             hx(KAT_PUB_0, pub, 32);
             T_EQINT(tm_hs_blind(pub, KAT_PERIOD, blinded, NULL), TM_HS_OK);
-            T_EQINT(tm_hs_hsdirs_fetch(&c, KAT_PERIOD, blinded, NULL, &set2),
+            T_EQINT(tm_hs_hsdirs_fetch(&cons, KAT_PERIOD, blinded, NULL, &set2),
                     TM_HS_OK);
             T_CHECK(set2.n > 0);
         }
     }
-    tm_consensus_free(&c);
+    tm_consensus_free(&cons);
     tm_buf_free(&g_cons_doc);
 }
 
@@ -793,27 +794,28 @@ t_desc (void)
     }
     WHEN("the document is parsed")
     {
-        tm_hs_desc d;
-        memset(&d, 0, sizeof d);
-        T_EQINT(tm_hs_desc_parse_outer(doc.bytes, doc.len, &d), TM_HS_OK);
+        tm_hs_desc desc;
+        memset(&desc, 0, sizeof desc);
+        T_EQINT(tm_hs_desc_parse_outer(doc.bytes, doc.len, &desc), TM_HS_OK);
         THEN("version, lifetime and the 64-bit revision counter come out as "
              "written")
         {
-            T_EQINT(d.version, 3);
-            T_EQINT(d.lifetime_minutes, 180);
-            T_EQINT(d.revision_counter, 123456789012ULL);
+            T_EQINT(desc.version, 3);
+            T_EQINT(desc.lifetime_minutes, 180);
+            T_EQINT(desc.revision_counter, 123456789012ULL);
         }
         AND("the certificate is type [08] and verifies against the blinded key")
         {
-            T_EQINT(tm_hs_desc_check_cert(&d, blinded_pub), TM_HS_OK);
-            T_EQBIN(d.signing_pub, sign_pub, 32);
+            T_EQINT(tm_hs_desc_check_cert(&desc, blinded_pub), TM_HS_OK);
+            T_EQBIN(desc.signing_pub, sign_pub, 32);
         }
         AND("the superencrypted blob is carried through as the bytes that were "
             "served")
         {
             tm_buf got;
             tm_buf_init(&got);
-            T_EQINT(tm_b64_dec((const char *) d.superenc, d.superenc_len, &got),
+            T_EQINT(tm_b64_dec((const char *) desc.superenc, desc.superenc_len,
+                               &got),
                     0);
             T_EQINT(got.len, sizeof blob);
             T_EQBIN(got.bytes, blob, sizeof blob);
@@ -822,22 +824,22 @@ t_desc (void)
         AND("the trailing signature verifies over the prefix string plus all "
             "previous fields")
         {
-            T_EQINT(tm_hs_desc_verify_sig(&d), TM_HS_OK);
+            T_EQINT(tm_hs_desc_verify_sig(&desc), TM_HS_OK);
         }
         AND("a different blinded key breaks the certificate binding")
         {
             uint8_t oseed[32], opub[32];
             tm_ed25519_keygen(oseed, opub);
-            T_EQINT(tm_hs_desc_check_cert(&d, opub), TM_HS_ERR);
+            T_EQINT(tm_hs_desc_check_cert(&desc, opub), TM_HS_ERR);
         }
         AND("one tampered document byte breaks the signature")
         {
             doc.bytes[sizeof "hs-descriptor 3\ndescriptor-lifetime "] ^= 0x01;
-            T_EQINT(tm_hs_desc_verify_sig(&d), TM_HS_ERR);
+            T_EQINT(tm_hs_desc_verify_sig(&desc), TM_HS_ERR);
             doc.bytes[sizeof "hs-descriptor 3\ndescriptor-lifetime "] ^= 0x01;
-            T_EQINT(tm_hs_desc_verify_sig(&d), TM_HS_OK);
+            T_EQINT(tm_hs_desc_verify_sig(&desc), TM_HS_OK);
         }
-        tm_hs_desc_free(&d);
+        tm_hs_desc_free(&desc);
     }
     tm_buf_free(&der);
     tm_buf_free(&doc);
@@ -846,14 +848,14 @@ t_desc (void)
     GIVEN("a descriptor whose version is 2 instead of 3")
     {
         tm_buf     bad;
-        tm_hs_desc d;
+        tm_hs_desc desc;
         tm_buf_init(&bad);
         putstr(&bad, "hs-descriptor 2\ndescriptor-lifetime 180\n");
         WHEN("it is parsed")
         {
             THEN("the parse refuses it: only version 3 is specified")
             {
-                T_EQINT(tm_hs_desc_parse_outer(bad.bytes, bad.len, &d),
+                T_EQINT(tm_hs_desc_parse_outer(bad.bytes, bad.len, &desc),
                         TM_HS_ERR);
             }
         }
@@ -862,14 +864,14 @@ t_desc (void)
     GIVEN("a descriptor whose lifetime is below the 30-minute floor")
     {
         tm_buf     bad;
-        tm_hs_desc d;
+        tm_hs_desc desc;
         tm_buf_init(&bad);
         putstr(&bad, "hs-descriptor 3\ndescriptor-lifetime 15\n");
         WHEN("it is parsed")
         {
             THEN("the parse refuses it (hsdesc-outer.md:24-25)")
             {
-                T_EQINT(tm_hs_desc_parse_outer(bad.bytes, bad.len, &d),
+                T_EQINT(tm_hs_desc_parse_outer(bad.bytes, bad.len, &desc),
                         TM_HS_ERR);
             }
         }
@@ -878,7 +880,7 @@ t_desc (void)
     GIVEN("a descriptor missing its certificate, blob and signature")
     {
         tm_buf     bad;
-        tm_hs_desc d;
+        tm_hs_desc desc;
         tm_buf_init(&bad);
         putstr(
             &bad,
@@ -887,7 +889,7 @@ t_desc (void)
         {
             THEN("the parse refuses it: those three items are exactly-once")
             {
-                T_EQINT(tm_hs_desc_parse_outer(bad.bytes, bad.len, &d),
+                T_EQINT(tm_hs_desc_parse_outer(bad.bytes, bad.len, &desc),
                         TM_HS_ERR);
             }
         }
@@ -930,7 +932,7 @@ t_inner (void)
     uint8_t       der09[512];
     tm_buf        b, ls, plain, cert;
     tm_hs_service svc;
-    size_t        o = 0;
+    size_t        off = 0;
     char *        b64, *b64c;
 
     SCENARIO("the layer-2 parser recovers intro points, keys and the lenient "
@@ -942,20 +944,20 @@ t_inner (void)
         tm_rand(enckey, 32);
         tm_rand(ipt_sid, 32);
         tm_rand(ed, 32);
-        link[o++] =
+        link[off++] =
             2; /* NSPEC: IPv4 + ed25519 (rend-spec/overview.md:152-176) */
-        link[o++] = TOR_LS_IPV4;
-        link[o++] = 6;
-        link[o++] = 203;
-        link[o++] = 0;
-        link[o++] = 113;
-        link[o++] = 7;
-        link[o++] = (uint8_t) (9001 >> 8);
-        link[o++] = (uint8_t) (9001 & 0xff);
-        link[o++] = TOR_LS_ED25519;
-        link[o++] = 32;
-        memcpy(link + o, ed, 32);
-        o += 32;
+        link[off++] = TOR_LS_IPV4;
+        link[off++] = 6;
+        link[off++] = 203;
+        link[off++] = 0;
+        link[off++] = 113;
+        link[off++] = 7;
+        link[off++] = (uint8_t) (9001 >> 8);
+        link[off++] = (uint8_t) (9001 & 0xff);
+        link[off++] = TOR_LS_ED25519;
+        link[off++] = 32;
+        memcpy(link + off, ed, 32);
+        off += 32;
         /* the [09] auth-key certificate: subject = KP_hs_ipt_sid, signer =
          * descriptor signing key (docs/torspec/spec/cert-spec.md:187) */
         {
@@ -968,7 +970,7 @@ t_inner (void)
                     0);
         }
         tm_buf_init(&ls);
-        tm_buf_put(&ls, link, o);
+        tm_buf_put(&ls, link, off);
         b64  = tm_b64_enc(ls.bytes, ls.len);
         b64c = tm_b64_enc(cert.bytes, cert.len);
         tm_buf_free(&ls);
@@ -1007,8 +1009,8 @@ t_inner (void)
             T_EQINT(svc.n_intro, 1);
             T_CHECK(svc.has_ports);
             T_EQINT(svc.n_ports, 3);
-            T_EQINT(svc.intro[0].link_len, o);
-            T_EQBIN(svc.intro[0].link, link, o);
+            T_EQINT(svc.intro[0].link_len, off);
+            T_EQBIN(svc.intro[0].link, link, off);
             T_CHECK(svc.intro[0].has_ipv4);
             T_EQINT(svc.intro[0].ipv4_port, 9001);
             T_CHECK(svc.intro[0].has_ed);
@@ -1038,22 +1040,22 @@ static void
 t_ports_allows (void)
 {
     /* the ports list feeds tm_portlist_allows (util.h); ranges included */
-    tm_port_range * r = NULL;
-    size_t          n = 0;
+    tm_port_range * range = NULL;
+    size_t          n     = 0;
     SCENARIO("the parsed ports list answers the stream-admission question");
     GIVEN("the list 80,443,1024-1048")
     {
-        T_EQINT(tm_parse_portlist("80,443,1024-1048", &r, &n), 0);
+        T_EQINT(tm_parse_portlist("80,443,1024-1048", &range, &n), 0);
         T_EQINT(n, 3);
         THEN("80, 443 and 1030 are allowed while 22 and 1049 are not")
         {
-            T_CHECK(tm_portlist_allows(r, n, 80));
-            T_CHECK(tm_portlist_allows(r, n, 443));
-            T_CHECK(tm_portlist_allows(r, n, 1030));
-            T_CHECK(!tm_portlist_allows(r, n, 22));
-            T_CHECK(!tm_portlist_allows(r, n, 1049));
+            T_CHECK(tm_portlist_allows(range, n, 80));
+            T_CHECK(tm_portlist_allows(range, n, 443));
+            T_CHECK(tm_portlist_allows(range, n, 1030));
+            T_CHECK(!tm_portlist_allows(range, n, 22));
+            T_CHECK(!tm_portlist_allows(range, n, 1049));
         }
-        free(r);
+        free(range);
     }
 }
 

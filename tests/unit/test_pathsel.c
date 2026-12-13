@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static tm_consensus C;
+static tm_consensus g_cons;
 static char *       doc;
 static size_t       dlen;
 
@@ -30,10 +30,10 @@ tm_tests_run (void)
         return;
     WHEN("the document is parsed")
     {
-        T_CHECK(tm_consensus_parse(&C, doc, dlen) == 0);
+        T_CHECK(tm_consensus_parse(&g_cons, doc, dlen) == 0);
     }
 
-    THEN("it holds a usable number of relays") { T_CHECK(C.n > 1000); }
+    THEN("it holds a usable number of relays") { T_CHECK(g_cons.n > 1000); }
 
     /* A live consensus must carry a usable Guard pool (Guard+Stable+V2Dir+
      * Fast+Running+Valid) and Exit pool (Exit+Fast) - the raw input of path
@@ -53,24 +53,24 @@ tm_tests_run (void)
         /* NB: in the microdesc flavor there is no p-line in the consensus —
            the exit policy lives in the microdescriptor and is checked by the
            builder, not here */
-        for (size_t i = 0; i < C.n; i++)
+        for (size_t i = 0; i < g_cons.n; i++)
         {
-            if (tm_cons_flag(&C, &C.relays[i], "Guard") &&
-                tm_cons_flag(&C, &C.relays[i], "Stable") &&
-                tm_cons_flag(&C, &C.relays[i], "V2Dir") &&
-                tm_cons_flag(&C, &C.relays[i], "Fast") &&
-                tm_cons_flag(&C, &C.relays[i], "Running") &&
-                tm_cons_flag(&C, &C.relays[i], "Valid"))
+            if (tm_cons_flag(&g_cons, &g_cons.relays[i], "Guard") &&
+                tm_cons_flag(&g_cons, &g_cons.relays[i], "Stable") &&
+                tm_cons_flag(&g_cons, &g_cons.relays[i], "V2Dir") &&
+                tm_cons_flag(&g_cons, &g_cons.relays[i], "Fast") &&
+                tm_cons_flag(&g_cons, &g_cons.relays[i], "Running") &&
+                tm_cons_flag(&g_cons, &g_cons.relays[i], "Valid"))
                 guards++;
-            if (tm_cons_flag(&C, &C.relays[i], "Exit") &&
-                tm_cons_flag(&C, &C.relays[i], "Fast"))
+            if (tm_cons_flag(&g_cons, &g_cons.relays[i], "Exit") &&
+                tm_cons_flag(&g_cons, &g_cons.relays[i], "Fast"))
                 exits++;
         }
     }
 
     THEN("both pools are large enough to build paths from")
     {
-        printf("   guards=%d exits=%d of %zu\n", guards, exits, C.n);
+        printf("   guards=%d exits=%d of %zu\n", guards, exits, g_cons.n);
         T_CHECK(guards > 100 && exits > 50);
     }
 
@@ -97,28 +97,29 @@ tm_tests_run (void)
                 -1}; /* one slot per role (0..2) — role=2 used to overflow */
             for (int role = 0; role < 3; role++)
             {
-                int pick = tm_path_pick_one(&C, role, 80, already, role);
+                int pick = tm_path_pick_one(&g_cons, role, 80, already, role);
                 if (pick < 0)
                 {
                     T_CHECK(0);
                     break;
                 }
-                tm_cons_relay * r = &C.relays[pick];
-                T_CHECK(tm_cons_flag(&C, r, "Running") &&
-                        tm_cons_flag(&C, r, "Valid") &&
-                        tm_cons_flag(&C, r, "Fast"));
+                tm_cons_relay * relay = &g_cons.relays[pick];
+                T_CHECK(tm_cons_flag(&g_cons, relay, "Running") &&
+                        tm_cons_flag(&g_cons, relay, "Valid") &&
+                        tm_cons_flag(&g_cons, relay, "Fast"));
                 if (role == 0)
-                    T_CHECK(tm_cons_flag(&C, r, "Guard") &&
-                            tm_cons_flag(&C, r, "Stable") &&
-                            tm_cons_flag(&C, r, "V2Dir"));
+                    T_CHECK(tm_cons_flag(&g_cons, relay, "Guard") &&
+                            tm_cons_flag(&g_cons, relay, "Stable") &&
+                            tm_cons_flag(&g_cons, relay, "V2Dir"));
                 if (role == 1)
-                    T_CHECK(!tm_cons_flag(&C, r, "Guard") &&
-                            !tm_cons_flag(&C, r, "Exit"));
+                    T_CHECK(!tm_cons_flag(&g_cons, relay, "Guard") &&
+                            !tm_cons_flag(&g_cons, relay, "Exit"));
                 if (role == 2)
-                    T_CHECK(tm_cons_flag(&C, r, "Exit"));
+                    T_CHECK(tm_cons_flag(&g_cons, relay, "Exit"));
                 for (int k = 0; k < role; k++)
                     if (already[k] >= 0)
-                        T_CHECK(!tm_same_subnet16(r, &C.relays[already[k]]));
+                        T_CHECK(!tm_same_subnet16(relay,
+                                                  &g_cons.relays[already[k]]));
                 already[role] = pick;
             }
         }

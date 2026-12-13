@@ -36,45 +36,45 @@ main (void)
     hexdump("sha3_256(abc)", md, (int) mlen); /* esperado c17a...d0d1 */
 
     /* X25519 */
-    EVP_PKEY *     a = NULL, *b = NULL;
+    EVP_PKEY *     key_a = NULL, *key_b = NULL;
     EVP_PKEY_CTX * kctx = EVP_PKEY_CTX_new_id(EVP_PKEY_X25519, NULL);
     EVP_PKEY_keygen_init(kctx);
-    EVP_PKEY_keygen(kctx, &a);
+    EVP_PKEY_keygen(kctx, &key_a);
     EVP_PKEY_CTX_free(kctx);
     kctx = EVP_PKEY_CTX_new_id(EVP_PKEY_X25519, NULL);
     EVP_PKEY_keygen_init(kctx);
-    EVP_PKEY_keygen(kctx, &b);
+    EVP_PKEY_keygen(kctx, &key_b);
     EVP_PKEY_CTX_free(kctx);
     unsigned char  ss1[32], ss2[32];
     size_t         l1 = 32, l2 = 32;
-    EVP_PKEY_CTX * cc = EVP_PKEY_CTX_new(a, NULL);
+    EVP_PKEY_CTX * cc = EVP_PKEY_CTX_new(key_a, NULL);
     EVP_PKEY_derive_init(cc);
-    EVP_PKEY_derive_set_peer(cc, b);
+    EVP_PKEY_derive_set_peer(cc, key_b);
     EVP_PKEY_derive(cc, ss1, &l1);
     EVP_PKEY_CTX_free(cc);
-    cc = EVP_PKEY_CTX_new(b, NULL);
+    cc = EVP_PKEY_CTX_new(key_b, NULL);
     EVP_PKEY_derive_init(cc);
-    EVP_PKEY_derive_set_peer(cc, a);
+    EVP_PKEY_derive_set_peer(cc, key_a);
     EVP_PKEY_derive(cc, ss2, &l2);
     EVP_PKEY_CTX_free(cc);
     printf("x25519 derive: %s\n",
            (l1 == 32 && l2 == 32 && !memcmp(ss1, ss2, 32)) ? "OK" : "FAILED");
 
     /* Ed25519 sign/verify */
-    EVP_PKEY * e = NULL;
-    kctx         = EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, NULL);
+    EVP_PKEY * key = NULL;
+    kctx           = EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, NULL);
     EVP_PKEY_keygen_init(kctx);
-    EVP_PKEY_keygen(kctx, &e);
+    EVP_PKEY_keygen(kctx, &key);
     EVP_PKEY_CTX_free(kctx);
     unsigned char  sig[64];
     size_t         siglen = sizeof(sig);
-    EVP_PKEY_CTX * sc     = EVP_PKEY_CTX_new(e, NULL);
+    EVP_PKEY_CTX * sc     = EVP_PKEY_CTX_new(key, NULL);
     int            ok =
         EVP_DigestSignInit(sc, NULL, NULL, NULL, NULL) > 0
                        ? EVP_DigestSign(sc, sig, &siglen, (const unsigned char *) "oi", 2)
                        : -1;
     EVP_PKEY_CTX_free(sc);
-    EVP_PKEY_CTX * vc = EVP_PKEY_CTX_new(e, NULL);
+    EVP_PKEY_CTX * vc = EVP_PKEY_CTX_new(key, NULL);
     EVP_DigestVerifyInit(vc, NULL, NULL, NULL, NULL);
     int vok =
         EVP_DigestVerify(vc, sig, siglen, (const unsigned char *) "oi", 2);

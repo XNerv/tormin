@@ -29,7 +29,7 @@ t_channel_handshake (void)
     tm_tls *   ctls, *stls;
     tm_buf     c4, c5, certs;
     tm_cert_wire_item items[2];
-    tm_sock           l;
+    tm_sock           listener;
     tm_conn           cli, srv;
     tm_cell           got;
     tm_chan *         cc, *sc;
@@ -67,14 +67,14 @@ t_channel_handshake (void)
     WHEN("an initiator that expects that identity opens a TLS session and "
          "pumps the handshake")
     {
-        l = tm_listen("127.0.0.1", 0, &port); /* loopback pair */
-        T_CHECK(l != TM_SOCK_BAD && port);
+        listener = tm_listen("127.0.0.1", 0, &port); /* loopback pair */
+        T_CHECK(listener != TM_SOCK_BAD && port);
         memset(&cli, 0, sizeof cli);
         memset(&srv, 0, sizeof srv);
         cli.fd = TM_SOCK_BAD;
         srv.fd = TM_SOCK_BAD;
         T_CHECK(tm_conn_connect_nb(&cli, "127.0.0.1", port) >= 0);
-        for (int i = 0; i < 500 && tm_accept_nb(l, &srv) == 0; i++)
+        for (int i = 0; i < 500 && tm_accept_nb(listener, &srv) == 0; i++)
         {
 #ifdef _WIN32
             Sleep(2);
@@ -135,8 +135,8 @@ t_channel_handshake (void)
             tm_sock_pending_data(cli.fd, 2);
             tm_sock_pending_data(srv.fd, 0);
             tm_chan_pump(sc);
-            int r = tm_chan_next_cell(sc, &got);
-            if (r == 1)
+            int rc = tm_chan_next_cell(sc, &got);
+            if (rc == 1)
             {
                 parsed = 1;
                 break;
@@ -166,8 +166,8 @@ t_channel_handshake (void)
             tm_sock_pending_data(cli.fd, 0);
             tm_chan_pump(sc);
             tm_chan_pump(cc);
-            int r = tm_chan_next_cell(cc, &got);
-            if (r == 1)
+            int rc = tm_chan_next_cell(cc, &got);
+            if (rc == 1)
             {
                 parsed = 1;
                 break;
@@ -189,7 +189,7 @@ t_channel_handshake (void)
     OPENSSL_free(tls_der);
     tm_tlsctx_free(sctx);
     tm_tlsctx_free(cctx);
-    tm_sock_close(l);
+    tm_sock_close(listener);
     tm_sock_close(cli.fd);
     tm_sock_close(srv.fd);
 }
@@ -212,7 +212,7 @@ t_bad_identity (void)
     tm_tlsctx *       sctx, *cctx;
     tm_buf            c4, c5, certs;
     tm_cert_wire_item items[2];
-    tm_sock           l;
+    tm_sock           listener;
     tm_conn           cli, srv;
     tm_chan *         cc, *sc;
     uint16_t          port = 0;
@@ -244,15 +244,15 @@ t_bad_identity (void)
 
     WHEN("the handshake is pumped to completion")
     {
-        l = tm_listen("127.0.0.1", 0, &port);
+        listener = tm_listen("127.0.0.1", 0, &port);
         memset(&cli, 0, sizeof cli);
         memset(&srv, 0, sizeof srv);
         cli.fd = TM_SOCK_BAD;
         srv.fd = TM_SOCK_BAD;
         tm_conn_connect_nb(&cli, "127.0.0.1", port);
-        for (int i = 0; i < 5000 && tm_accept_nb(l, &srv) == 0; i++)
+        for (int i = 0; i < 5000 && tm_accept_nb(listener, &srv) == 0; i++)
         {
-            tm_sock_pending_data(l, 2);
+            tm_sock_pending_data(listener, 2);
         }
         T_CHECK(srv.fd != TM_SOCK_BAD);
         tm_conn_connect_poll(&cli);
@@ -290,7 +290,7 @@ t_bad_identity (void)
     OPENSSL_free(tls_der);
     tm_tlsctx_free(sctx);
     tm_tlsctx_free(cctx);
-    tm_sock_close(l);
+    tm_sock_close(listener);
 }
 
 static void
@@ -307,17 +307,17 @@ t_netinfo_body (void)
              "in wire order (ADR-001)");
     uint8_t  out[11];
     uint8_t  want[11];
-    uint32_t v = 0;
+    uint32_t addr = 0;
     int      n;
 
     GIVEN("the connect-target address 128.31.0.39 parsed as tm_ip4_parse does")
     {
-        T_CHECK(tm_ip4_parse("128.31.0.39", &v) == 0);
+        T_CHECK(tm_ip4_parse("128.31.0.39", &addr) == 0);
     }
 
     WHEN("the client-side builder runs")
     {
-        n = tm_netinfo_body(out, 0, 0x01020304u, v);
+        n = tm_netinfo_body(out, 0, 0x01020304u, addr);
         THEN("the body is TIME zeroed, then 04 04 128 31 0 39 00")
         {
             T_EQINT(n, 11);
@@ -335,7 +335,7 @@ t_netinfo_body (void)
 
     WHEN("the server-side builder runs with the same address")
     {
-        n = tm_netinfo_body(out, 1, 0x01020304u, v);
+        n = tm_netinfo_body(out, 1, 0x01020304u, addr);
         THEN("TIME is the epoch big-endian and the address keeps wire order")
         {
             T_EQINT(n, 11);

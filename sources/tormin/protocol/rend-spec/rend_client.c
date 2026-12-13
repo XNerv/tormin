@@ -2659,9 +2659,9 @@ tm_hsclient_open (tm_hsclient * cli, const char * onion_address, int timeout_ms)
                 uint32_t j;
                 tm_rand(&j, sizeof j);
                 j %= (uint32_t) (i + 1);
-                int t    = order[i];
+                int tmp  = order[i];
                 order[i] = order[j];
-                order[j] = t;
+                order[j] = tmp;
             }
             int tried = 0;
             for (int k = 0; k < cli->svc.n_intro && tried < 4; k++)

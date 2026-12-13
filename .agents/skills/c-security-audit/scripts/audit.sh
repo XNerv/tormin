@@ -34,7 +34,8 @@ emit() { # file line rule cwe severity text
 }
 
 FILES=$(find "$ROOT" -type f \( -name '*.c' -o -name '*.h' \) \
-    ! -path '*/third_party/*' ! -path '*/build/*' ! -path '*/.git/*' ! -path '*/.agents/*' | sort)
+    ! -path '*/third_party/*' ! -path '*/build/*' ! -path '*/build-audit/*' \
+! -path '*/.git/*' ! -path '*/.agents/*' | sort)
 
 for f in $FILES; do
     case "$f" in *util.c|*backends/*|*/tests/*|*/tools/*) wl=1 ;; *) wl=0 ;; esac

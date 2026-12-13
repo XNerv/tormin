@@ -100,16 +100,16 @@ env_mac (const uint8_t mac_key[32], const uint8_t salt[16], const uint8_t * enc,
      * htonll(32)|MAC_KEY prefix is the MAC framing itself
      * (rend-spec/overview.md:131-132); the message is
      * salt_len|SALT|ENCRYPTED with salt_len = htonll(16). */
-    tm_buf  m;
+    tm_buf  scratch;
     int     rc;
     uint8_t l16[8];
     be8(l16, 16);
-    tm_buf_init(&m);
-    tm_buf_put(&m, l16, 8);
-    tm_buf_put(&m, salt, 16);
-    tm_buf_put(&m, enc, enc_len);
-    rc = hs_h3(mac_key, 32, m.bytes, m.len, out);
-    tm_buf_free(&m);
+    tm_buf_init(&scratch);
+    tm_buf_put(&scratch, l16, 8);
+    tm_buf_put(&scratch, salt, 16);
+    tm_buf_put(&scratch, enc, enc_len);
+    rc = hs_h3(mac_key, 32, scratch.bytes, scratch.len, out);
+    tm_buf_free(&scratch);
     return rc;
 }
 

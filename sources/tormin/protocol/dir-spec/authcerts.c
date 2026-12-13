@@ -262,14 +262,14 @@ tm_authkeys_fetch (tm_authkeys * auth)
     /* authorities serve partial views of the key cache: UNION until quorum
      * docs/torspec/spec/dir-spec/general-use-http-urls.md */
     tm_authkeys_free(auth);
-    for (int t = 0; t < tm_n_authorities && auth->n < tm_n_authorities; t++)
+    for (int ai = 0; ai < tm_n_authorities && auth->n < tm_n_authorities; ai++)
     {
         tm_buf body;
         tm_buf_init(&body);
         int  status = 0;
         char nm[32];
-        snprintf(nm, sizeof nm, TOR_DOC_KEYSALL_FMT, t);
-        if (tm_http_get(tm_authorities[t].ip, tm_authorities[t].dirport,
+        snprintf(nm, sizeof nm, TOR_DOC_KEYSALL_FMT, ai);
+        if (tm_http_get(tm_authorities[ai].ip, tm_authorities[ai].dirport,
                         TOR_DIR_KEYS_ALL, &body, &status, KEYS_FETCH_MS) == 0 &&
             status == 200)
         {

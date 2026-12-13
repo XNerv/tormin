@@ -9,14 +9,14 @@
 #include "../../sources/tormin/protocol/rend-spec/rend_e2e.h"
 
 static const char *
-hx (const uint8_t * k)
+hx (const uint8_t * bytes)
 {
     static char buf[8][68];
     static int  slot;
-    char *      b = buf[slot++ & 7];
-    for (int y = 0; y < 32; y++)
-        snprintf(b + 2 * y, 3, "%02x", (unsigned) k[y]);
-    return b;
+    char *      line = buf[slot++ & 7];
+    for (int i = 0; i < 32; i++)
+        snprintf(line + 2 * i, 3, "%02x", (unsigned) bytes[i]);
+    return line;
 }
 int
 main (int argc, char ** argv)
@@ -49,48 +49,48 @@ main (int argc, char ** argv)
     uint64_t period = argc > 3 ? strtoull(argv[3], NULL, 10) : 20775;
     int      rcb    = tm_hs_blind(pk, period, blinded, subcred);
     printf("blind rc=%d\n", rcb);
-    tm_hs_desc d;
-    memset(&d, 0, sizeof d);
-    int rc = tm_hs_desc_parse_outer((const uint8_t *) doc, (size_t) n, &d);
+    tm_hs_desc desc;
+    memset(&desc, 0, sizeof desc);
+    int rc = tm_hs_desc_parse_outer((const uint8_t *) doc, (size_t) n, &desc);
     printf("parse_outer rc=%d version=%llu lifetime=%llu rev=%llu "
            "super_len=%zu has_bl=%d "
            "has_sign=%d\n",
-           rc, (unsigned long long) d.version,
-           (unsigned long long) d.lifetime_minutes,
-           (unsigned long long) d.revision_counter, d.superenc_len,
-           d.has_cert_blinded, d.has_signing_pub);
+           rc, (unsigned long long) desc.version,
+           (unsigned long long) desc.lifetime_minutes,
+           (unsigned long long) desc.revision_counter, desc.superenc_len,
+           desc.has_cert_blinded, desc.has_signing_pub);
     if (rc == 0)
     {
-        printf("check_cert rc=%d\n", tm_hs_desc_check_cert(&d, blinded));
-        printf("verify_sig rc=%d\n", tm_hs_desc_verify_sig(&d));
+        printf("check_cert rc=%d\n", tm_hs_desc_check_cert(&desc, blinded));
+        printf("verify_sig rc=%d\n", tm_hs_desc_verify_sig(&desc));
         {
             tm_hs_service svc;
             memset(&svc, 0, sizeof svc);
-            int rd = tm_hs_desc_decrypt(&d, blinded, subcred, &svc);
+            int rd = tm_hs_desc_decrypt(&desc, blinded, subcred, &svc);
             printf("decrypt rc=%d n_intro=%d n_ports=%d\n", rd, svc.n_intro,
                    svc.n_ports);
-            for (int q = 0; q < svc.n_intro && q < 4; q++)
+            for (int i = 0; i < svc.n_intro && i < 4; i++)
             {
                 char   hexb[140];
                 size_t o2 = 0;
-                for (int y = 0; y < 32 && svc.intro[q].has_ed; y++)
+                for (int j = 0; j < 32 && svc.intro[i].has_ed; j++)
                     o2 += (size_t) snprintf(hexb + o2, sizeof hexb - o2, "%02x",
-                                            svc.intro[q].ed[y]);
+                                            svc.intro[i].ed[j]);
                 printf("   keys enc=%s\n        auth=%s\n        onion=%s\n",
-                       hx(svc.intro[q].enc_key), hx(svc.intro[q].auth_key),
-                       hx(svc.intro[q].onion_key));
-                printf("intro[%d] ed=%s linklen=%zu ipv4=%d:%d\n", q,
-                       svc.intro[q].has_ed ? hexb : "-", svc.intro[q].link_len,
-                       (int) svc.intro[q].has_ipv4,
-                       (int) svc.intro[q].ipv4_port);
+                       hx(svc.intro[i].enc_key), hx(svc.intro[i].auth_key),
+                       hx(svc.intro[i].onion_key));
+                printf("intro[%d] ed=%s linklen=%zu ipv4=%d:%d\n", i,
+                       svc.intro[i].has_ed ? hexb : "-", svc.intro[i].link_len,
+                       (int) svc.intro[i].has_ipv4,
+                       (int) svc.intro[i].ipv4_port);
             }
-            for (size_t q = 0; q < svc.n_ports && q < 6; q++)
-                printf("port %u-%u\n", (unsigned) svc.ports[q].lo,
-                       (unsigned) svc.ports[q].hi);
+            for (size_t i = 0; i < svc.n_ports && i < 6; i++)
+                printf("port %u-%u\n", (unsigned) svc.ports[i].lo,
+                       (unsigned) svc.ports[i].hi);
             tm_hs_service_free(&svc);
         }
     }
-    tm_hs_desc_free(&d);
+    tm_hs_desc_free(&desc);
     free(doc);
     return 0;
 }

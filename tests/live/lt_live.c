@@ -20,9 +20,10 @@
 static void
 trim (char * s)
 {
-    size_t l = strlen(s);
-    while (l && (s[l - 1] == '\r' || s[l - 1] == '\n' || s[l - 1] == ' '))
-        s[--l] = 0;
+    size_t len = strlen(s);
+    while (len &&
+           (s[len - 1] == '\r' || s[len - 1] == '\n' || s[len - 1] == ' '))
+        s[--len] = 0;
     size_t i = 0;
     while (s[i] == ' ' || s[i] == '\r' || s[i] == '\n')
         i++;
@@ -34,16 +35,16 @@ trim (char * s)
 static void
 body_of (char * resp, size_t len, char * out, size_t cap)
 {
-    char * e = tm_memmem(resp, len, "\r\n\r\n", 4);
-    if (!e)
+    char * cut = tm_memmem(resp, len, "\r\n\r\n", 4);
+    if (!cut)
     {
         snprintf(out, cap, "%.60s", resp);
         return;
     }
-    size_t bl = len - (size_t) (e - resp) - 4;
+    size_t bl = len - (size_t) (cut - resp) - 4;
     if (bl >= cap)
         bl = cap - 1;
-    memcpy(out, e + 4, bl);
+    memcpy(out, cut + 4, bl);
     out[bl] = 0;
     trim(out);
 }
@@ -54,8 +55,8 @@ resolve_first (const char * host, char * ip, size_t cap)
     struct hostent * he = gethostbyname(host);
     if (!he || !he->h_addr)
         return -1;
-    uint8_t * a = (uint8_t *) he->h_addr;
-    snprintf(ip, cap, "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
+    uint8_t * addr = (uint8_t *) he->h_addr;
+    snprintf(ip, cap, "%u.%u.%u.%u", addr[0], addr[1], addr[2], addr[3]);
     return 0;
 }
 
@@ -85,7 +86,7 @@ tm_tests_run (void)
 
     WHEN("the client fetches directory key certificates from the authorities")
     {
-        for (int t = 0; t < 3 && rc; t++)
+        for (int i = 0; i < 3 && rc; i++)
             rc = tm_boot_init(&boot);
         if (rc)
             SKIPPED("no access to the directory authorities (network or ban)");
@@ -97,12 +98,12 @@ tm_tests_run (void)
     {
         int sigs = 0;
         rc       = -1;
-        for (int t = 0; t < 3 && rc; t++)
+        for (int i = 0; i < 3 && rc; i++)
         {
             rc = tm_boot_load_consensus(&boot, 0, &sigs);
             if (rc)
             {
-                printf("   consensus retry (%d)\n", t);
+                printf("   consensus retry (%d)\n", i);
                 Sleep(20000);
             }
         }
@@ -116,12 +117,12 @@ tm_tests_run (void)
     {
         cl = tm_client_new(&boot);
         rc = -1;
-        for (int t = 0; t < 4 && rc; t++)
+        for (int i = 0; i < 4 && rc; i++)
         {
             rc = tm_client_build(cl, 80, 240000);
             if (rc)
             {
-                printf("   circuit retry (%d)\n", t);
+                printf("   circuit retry (%d)\n", i);
                 Sleep(5000);
             }
         }
@@ -181,16 +182,16 @@ tm_tests_run (void)
         char ipn[64];
         if (!resolve_first("checkip.amazonaws.com", ipn, sizeof ipn))
         {
-            tm_buf b;
-            tm_buf_init(&b);
+            tm_buf buf;
+            tm_buf_init(&buf);
             int dst = 0;
-            if (tm_http_get(ipn, 80, "/", &b, &dst, 20000) == 0)
+            if (tm_http_get(ipn, 80, "/", &buf, &dst, 20000) == 0)
             {
                 char bd[128];
-                body_of((char *) b.bytes, b.len, bd, sizeof bd);
+                body_of((char *) buf.bytes, buf.len, bd, sizeof bd);
                 snprintf(direct, sizeof direct, "%s", bd);
             }
-            tm_buf_free(&b);
+            tm_buf_free(&buf);
         }
     }
 

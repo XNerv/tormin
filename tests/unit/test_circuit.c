@@ -28,7 +28,7 @@ t_onehop (void)
     uint8_t         plain[509], b2[509], plain2[509];
     uint8_t         cmd;
     uint16_t        sid;
-    const uint8_t * d;
+    const uint8_t * data;
     size_t          dl;
     int             rec = 0, r = 0, from = 0;
 
@@ -61,12 +61,12 @@ t_onehop (void)
     AND("the decrypted envelope carries the command, stream ID and data as "
         "sent")
     {
-        T_CHECK(tm_relay_decode(plain, 509, &cmd, &sid, &d, &dl, &r) == 0);
+        T_CHECK(tm_relay_decode(plain, 509, &cmd, &sid, &data, &dl, &r) == 0);
         T_EQINT(cmd, TM_RELAY_DATA);
         T_EQINT(sid, 7);
         T_EQINT(dl, 5);
         r = 0; /* 'recognized' is not asserted here */
-        T_EQBIN(d, "hello", 5);
+        T_EQBIN(data, "hello", 5);
     }
 
     WHEN("the relay originates a DATA reply, stamped with its backward digest")
@@ -86,10 +86,10 @@ t_onehop (void)
 
     AND("the payload survived the backward layer")
     {
-        T_CHECK(tm_relay_decode(plain2, 509, &cmd, &sid, &d, &dl, &r) == 0);
+        T_CHECK(tm_relay_decode(plain2, 509, &cmd, &sid, &data, &dl, &r) == 0);
         T_EQINT(cmd, TM_RELAY_DATA);
         T_EQINT(dl, 5);
-        T_EQBIN(d, "world", 5);
+        T_EQBIN(data, "world", 5);
     }
 
     WHEN("a cell is corrupted in transit before the relay decrypts it")
@@ -133,7 +133,7 @@ t_threehop (void)
     uint8_t         plain[509];
     uint8_t         cmd;
     uint16_t        sid;
-    const uint8_t * d;
+    const uint8_t * data;
     size_t          dl;
     int             rec = 0, r = 0, from = 0;
 
@@ -172,10 +172,10 @@ t_threehop (void)
         T_CHECK(tm_circuit_relay_recv_fwd(r3, body.bytes, 509, plain, &rec) ==
                 1);
         T_EQINT(rec, 1);
-        T_CHECK(tm_relay_decode(plain, 509, &cmd, &sid, &d, &dl, &r) == 0);
+        T_CHECK(tm_relay_decode(plain, 509, &cmd, &sid, &data, &dl, &r) == 0);
         T_EQINT(cmd, TM_RELAY_DATA);
         T_EQINT(sid, 9);
-        T_EQBIN(d, "xyz", 3);
+        T_EQBIN(data, "xyz", 3);
     }
 
     WHEN("hop 3 originates the answer and hops 2 and 1 relay it backward")
@@ -195,10 +195,11 @@ t_threehop (void)
 
     AND("the payload is the one hop 3 received")
     {
-        T_CHECK(tm_relay_decode(body.bytes, 509, &cmd, &sid, &d, &dl, &r) == 0);
+        T_CHECK(tm_relay_decode(body.bytes, 509, &cmd, &sid, &data, &dl, &r) ==
+                0);
         T_EQINT(cmd, TM_RELAY_DATA);
         T_EQINT(sid, 9);
-        T_EQBIN(d, "xyz", 3);
+        T_EQBIN(data, "xyz", 3);
     }
 
     WHEN("the client seals an EXTEND2 destined for hop 2")
@@ -236,7 +237,8 @@ t_threehop (void)
     AND("the mock relay echoes the envelope it received, so the command still "
         "reads EXTEND2")
     {
-        T_CHECK(tm_relay_decode(body.bytes, 509, &cmd, &sid, &d, &dl, &r) == 0);
+        T_CHECK(tm_relay_decode(body.bytes, 509, &cmd, &sid, &data, &dl, &r) ==
+                0);
         T_EQINT(cmd, TM_RELAY_EXTEND2);
     }
 
@@ -260,67 +262,69 @@ t_rolling (void)
 
     uint8_t         k[92];
     tm_circuit *    cl = NULL;
-    tm_buf          A, B;
+    tm_buf          cell_a, cell_b;
     tm_aes *        s0, *s1;
-    tm_md *         m;
+    tm_md *         h;
     uint8_t         pA[509], z[509], adv[509], pB[509], zb[509], dexp[20];
     uint8_t         cmd;
     uint16_t        sid;
-    const uint8_t * d;
+    const uint8_t * data;
     size_t          dl;
-    int             r = 0;
+    int             rc = 0;
 
     GIVEN("a client circuit with one hop")
     {
         rnd_keys(k);
         cl = tm_circuit_new_client();
         T_CHECK(tm_circuit_append_hop(cl, k, NULL) == 0);
-        tm_buf_init(&A);
-        tm_buf_init(&B);
+        tm_buf_init(&cell_a);
+        tm_buf_init(&cell_b);
     }
 
     WHEN("the client seals the first DATA cell for that hop")
     {
-        T_CHECK(tm_circuit_wrap(cl, 1, TM_RELAY_DATA, 7, "hello", 5, &A) == 0);
-        T_EQINT(A.len, 509);
+        T_CHECK(tm_circuit_wrap(cl, 1, TM_RELAY_DATA, 7, "hello", 5, &cell_a) ==
+                0);
+        T_EQINT(cell_a.len, 509);
     }
 
     THEN("one pass of the Kf keystream removes the onion layer")
     {
         s0 = tm_aes_ctr_new(k + 40);
-        T_CHECK(s0 && tm_aes_ctr_crypt(s0, A.bytes, 509, pA) == 0);
+        T_CHECK(s0 && tm_aes_ctr_crypt(s0, cell_a.bytes, 509, pA) == 0);
         tm_aes_ctr_free(s0);
-        T_CHECK(tm_relay_decode(pA, 509, &cmd, &sid, &d, &dl, &r) == 0);
+        T_CHECK(tm_relay_decode(pA, 509, &cmd, &sid, &data, &dl, &rc) == 0);
         T_EQINT(cmd, TM_RELAY_DATA);
-        T_EQBIN(d, "hello", 5);
+        T_EQBIN(data, "hello", 5);
     }
 
     AND("its digest is SHA1(Df | cellA with the digest field zeroed)")
     {
         memcpy(z, pA, 509);
         memset(z + TM_RELAY_DIGEST_OFF, 0, 4);
-        m = tm_md_new_sha1();
-        T_CHECK(m && tm_md_update(m, k, 20) == 0 &&
-                tm_md_update(m, z, 509) == 0);
+        h = tm_md_new_sha1();
+        T_CHECK(h && tm_md_update(h, k, 20) == 0 &&
+                tm_md_update(h, z, 509) == 0);
     }
 
     WHEN("the client seals a second cell carrying the same payload")
     {
-        T_CHECK(tm_circuit_wrap(cl, 1, TM_RELAY_DATA, 8, "hello", 5, &B) == 0);
+        T_CHECK(tm_circuit_wrap(cl, 1, TM_RELAY_DATA, 8, "hello", 5, &cell_b) ==
+                0);
     }
 
     THEN("the keystream is 509 bytes further along, so two passes are needed "
          "to read it")
     {
         s1 = tm_aes_ctr_new(k + 40);
-        T_CHECK(tm_aes_ctr_crypt(s1, B.bytes, 509, adv) ==
+        T_CHECK(tm_aes_ctr_crypt(s1, cell_b.bytes, 509, adv) ==
                 0); /* keystream discarded */
-        T_CHECK(tm_aes_ctr_crypt(s1, B.bytes, 509, pB) == 0);
+        T_CHECK(tm_aes_ctr_crypt(s1, cell_b.bytes, 509, pB) == 0);
         tm_aes_ctr_free(s1);
-        T_CHECK(tm_relay_decode(pB, 509, &cmd, &sid, &d, &dl, &r) == 0);
+        T_CHECK(tm_relay_decode(pB, 509, &cmd, &sid, &data, &dl, &rc) == 0);
         T_EQINT(cmd, TM_RELAY_DATA);
         T_EQINT(sid, 8);
-        T_EQBIN(d, "hello", 5);
+        T_EQBIN(data, "hello", 5);
     }
 
     AND("the digest chains: digest_B = SHA1(Df | zA | zB), zB being pB with "
@@ -330,14 +334,14 @@ t_rolling (void)
          */
         memcpy(zb, pB, 509);
         memset(zb + TM_RELAY_DIGEST_OFF, 0, 4);
-        T_CHECK(tm_md_update(m, zb, 509) == 0);
-        T_CHECK(tm_md_digest_now(m, dexp, 20) == 0);
-        tm_md_free(m);
+        T_CHECK(tm_md_update(h, zb, 509) == 0);
+        T_CHECK(tm_md_digest_now(h, dexp, 20) == 0);
+        tm_md_free(h);
         T_EQBIN(pB + TM_RELAY_DIGEST_OFF, dexp, 4);
     }
 
-    tm_buf_free(&A);
-    tm_buf_free(&B);
+    tm_buf_free(&cell_a);
+    tm_buf_free(&cell_b);
     tm_circuit_free(cl);
 }
 

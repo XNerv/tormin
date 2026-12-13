@@ -101,9 +101,9 @@ tm_tests_run (void)
     SCENARIO("a live client reaches the acceptance onion service over v3 "
              "rendezvous");
     WSADATA         wd;
-    tormin *        t        = NULL;
-    tormin_onion *  o        = NULL;
-    tormin_stream * s        = NULL;
+    tormin *        client   = NULL;
+    tormin_onion *  onion    = NULL;
+    tormin_stream * stream   = NULL;
     size_t          total    = 0;
     int             attempts = 0, ok = 0;
 
@@ -128,8 +128,8 @@ tm_tests_run (void)
     }
     WHEN("the client bootstraps a consensus")
     {
-        t = tormin_new();
-        T_CHECK(t != NULL);
+        client = tormin_new();
+        T_CHECK(client != NULL);
         int rc = -1;
         for (int k = 0; k < 3 && rc; k++)
         {
@@ -139,12 +139,13 @@ tm_tests_run (void)
                        (long long) lt_left_ms());
                 break;
             }
-            rc = tormin_bootstrap(t, lt_ms(LT_BOOTSTRAP_MS));
+            rc = tormin_bootstrap(client, lt_ms(LT_BOOTSTRAP_MS));
             if (rc)
             {
                 printf("   bootstrap retry (%d) after %lld ms left: %s\n", k,
                        (long long) lt_left_ms(),
-                       tormin_last_error(t) ? tormin_last_error(t) : "?");
+                       tormin_last_error(client) ? tormin_last_error(client)
+                                                 : "?");
                 Sleep(5000);
             }
         }
@@ -170,42 +171,44 @@ tm_tests_run (void)
          * + 20 s INTRODUCE_ACK wait + the RENDEZVOUS2 leg, and live17 showed
          * the 60 s cap expiring mid-intro (due_in went negative). The global
          * LT_BUDGET_MS stays 210 s; only the per-attempt ceiling moves. */
-        o = tormin_onion_open(
-            t, ONION_ADDR, lt_left_ms() > 90000 ? 90000 : (int) lt_left_ms());
-        if (!o)
+        onion = tormin_onion_open(client, ONION_ADDR,
+                                  lt_left_ms() > 90000 ? 90000
+                                                       : (int) lt_left_ms());
+        if (!onion)
         {
             printf("   OPEN FAILED after %lld ms: %s\n",
                    (long long) (GetTickCount64() - t0),
-                   tormin_last_error(t) ? tormin_last_error(t) : "?");
+                   tormin_last_error(client) ? tormin_last_error(client) : "?");
             if (attempts < 3 && lt_left_ms() > 20000)
                 Sleep(3000);
             continue;
         }
         printf("   rendezvous established with %s in %lld ms\n",
-               tormin_onion_service_id(o), (long long) (GetTickCount64() - t0));
-        s = tormin_onion_connect(o, 80, lt_ms(30000));
-        if (!s)
+               tormin_onion_service_id(onion),
+               (long long) (GetTickCount64() - t0));
+        stream = tormin_onion_connect(onion, 80, lt_ms(30000));
+        if (!stream)
         {
             printf("   CONNECT FAILED: %s\n",
-                   tormin_last_error(t) ? tormin_last_error(t) : "?");
-            tormin_onion_close(o);
-            o = NULL;
+                   tormin_last_error(client) ? tormin_last_error(client) : "?");
+            tormin_onion_close(onion);
+            onion = NULL;
             continue;
         }
         {
             const char * req = "GET / HTTP/1.0\r\nHost: " ONION_ADDR "\r\n\r\n";
-            int          w   = 0;
-            if (tormin_stream_write(s, req, (int) strlen(req), &w,
+            int          written = 0;
+            if (tormin_stream_write(stream, req, (int) strlen(req), &written,
                                     lt_ms(20000)) ||
-                w != (int) strlen(req))
+                written != (int) strlen(req))
             {
-                printf("   WRITE FAILED: %s\n", tormin_last_error(t)
-                                                    ? tormin_last_error(t)
+                printf("   WRITE FAILED: %s\n", tormin_last_error(client)
+                                                    ? tormin_last_error(client)
                                                     : "stream write");
-                tormin_stream_close(s);
-                s = NULL;
-                tormin_onion_close(o);
-                o = NULL;
+                tormin_stream_close(stream);
+                stream = NULL;
+                tormin_onion_close(onion);
+                onion = NULL;
                 continue;
             }
             total = 0;
@@ -224,7 +227,7 @@ tm_tests_run (void)
                     buf     = more;
                     buf_cap = want;
                 }
-                if (tormin_stream_read(s, buf + total,
+                if (tormin_stream_read(stream, buf + total,
                                        (int) (buf_cap - total - 1), &n,
                                        lt_ms(20000)))
                     break;
@@ -236,11 +239,11 @@ tm_tests_run (void)
                     break; /* page exceeds the 1 MiB cap: stop, say so */
             }
             buf[total] = 0;
-            tormin_stream_close(s);
-            s = NULL;
+            tormin_stream_close(stream);
+            stream = NULL;
         }
-        tormin_onion_close(o);
-        o = NULL;
+        tormin_onion_close(onion);
+        onion = NULL;
         if (total)
         {
             ok = 1;
@@ -261,9 +264,9 @@ tm_tests_run (void)
         }
         else
         {
-            printf("   LAST FAILURE STAGE: %s\n", tormin_last_error(t)
-                                                      ? tormin_last_error(t)
-                                                      : "(no error string)");
+            printf("   LAST FAILURE STAGE: %s\n",
+                   tormin_last_error(client) ? tormin_last_error(client)
+                                             : "(no error string)");
         }
     }
 
@@ -314,8 +317,8 @@ tm_tests_run (void)
             }
         }
     }
-    if (t)
-        tormin_free(t);
+    if (client)
+        tormin_free(client);
     tormin_cleanup();
     (void) 0;
 }

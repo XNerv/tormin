@@ -13,61 +13,62 @@ t_fixed (void)
     SCENARIO("a fixed-length cell carries a 509-byte body and a CircID as wide "
              "as its link version");
 
-    tm_buf  s;
-    tm_cell c;
+    tm_buf  buf;
+    tm_cell cell;
     uint8_t body[100];
 
     GIVEN("an empty stream buffer and a 100-byte body")
     {
-        tm_buf_init(&s);
+        tm_buf_init(&buf);
         memset(body, 0xAB, sizeof body);
     }
 
     WHEN("a RELAY cell for circuit 0x1234 is serialized on link protocol 3")
     {
-        T_CHECK(tm_cell_write(&s, 0, 0x1234, TM_CMD_RELAY, body, 100) == 0);
-        T_EQINT(s.len,
+        T_CHECK(tm_cell_write(&buf, 0, 0x1234, TM_CMD_RELAY, body, 100) == 0);
+        T_EQINT(buf.len,
                 2 + 1 + 509); /* CIRCID_LEN(v<4) + Command + CELL_BODY_LEN */
     }
 
     THEN("reading it consumes the whole cell and restores every field")
     {
-        T_EQINT(tm_cell_read(&s, 0, &c), 1);
-        T_EQINT(c.circid, 0x1234);
-        T_EQINT(c.cmd, TM_CMD_RELAY);
-        T_EQINT(c.body.len, 509);
-        T_EQBIN(c.body.bytes, body, 100);
+        T_EQINT(tm_cell_read(&buf, 0, &cell), 1);
+        T_EQINT(cell.circid, 0x1234);
+        T_EQINT(cell.cmd, TM_CMD_RELAY);
+        T_EQINT(cell.body.len, 509);
+        T_EQBIN(cell.body.bytes, body, 100);
     }
 
     AND("the rest of the body is zero padding")
     {
         for (int i = 100; i < 509; i++)
-            if (c.body.bytes[i])
+            if (cell.body.bytes[i])
             {
                 T_CHECK(0);
                 break;
             }
     }
 
-    tm_cell_free(&c);
+    tm_cell_free(&cell);
 
     WHEN("a CREATE2 cell with a 4-byte CircID is serialized on link protocol 4")
     {
-        tm_buf_free(&s);
-        tm_buf_init(&s);
-        T_CHECK(tm_cell_write(&s, 1, 0xdeadbeef, TM_CMD_CREATE2, "x", 1) == 0);
-        T_EQINT(s.len, 4 + 1 + 509); /* CIRCID_LEN(v>=4) = 4 */
+        tm_buf_free(&buf);
+        tm_buf_init(&buf);
+        T_CHECK(tm_cell_write(&buf, 1, 0xdeadbeef, TM_CMD_CREATE2, "x", 1) ==
+                0);
+        T_EQINT(buf.len, 4 + 1 + 509); /* CIRCID_LEN(v>=4) = 4 */
     }
 
     THEN("the reader takes the wide CircID form for that link version")
     {
-        T_EQINT(tm_cell_read(&s, 1, &c), 1);
-        T_EQINT(c.circid, 0xdeadbeef);
-        T_EQINT(c.cmd, TM_CMD_CREATE2);
+        T_EQINT(tm_cell_read(&buf, 1, &cell), 1);
+        T_EQINT(cell.circid, 0xdeadbeef);
+        T_EQINT(cell.cmd, TM_CMD_CREATE2);
     }
 
-    tm_cell_free(&c);
-    tm_buf_free(&s);
+    tm_cell_free(&cell);
+    tm_buf_free(&buf);
 }
 
 static void
@@ -85,13 +86,13 @@ t_varlen (void)
     const char * vs =
         "\x02\x00\x03\x00\x04\x00\x05"; /* opaque bytes: the cell layer does not
                                            parse the list */
-    tm_buf  s;
-    tm_cell c;
+    tm_buf  buf;
+    tm_cell cell;
     uint8_t body[300];
 
     GIVEN("an empty stream buffer and a 300-byte body with distinct bytes")
     {
-        tm_buf_init(&s);
+        tm_buf_init(&buf);
         for (int i = 0; i < 300; i++)
             body[i] = (uint8_t) i;
     }
@@ -99,40 +100,41 @@ t_varlen (void)
     WHEN("a CERTS cell is serialized: its command is >= 128, hence "
          "variable-length")
     {
-        T_CHECK(tm_cell_write(&s, 0, 0, TM_CMD_CERTS, body, 300) == 0);
-        T_EQINT(s.len, 2 + 1 + 2 + 300); /* CircID + Command + Length + Body */
+        T_CHECK(tm_cell_write(&buf, 0, 0, TM_CMD_CERTS, body, 300) == 0);
+        T_EQINT(buf.len,
+                2 + 1 + 2 + 300); /* CircID + Command + Length + Body */
     }
 
     THEN("the Length field reports the body size and nothing is padded")
     {
-        T_EQINT(tm_cell_read(&s, 0, &c), 1);
-        T_EQINT(c.cmd, TM_CMD_CERTS);
-        T_EQINT(c.body.len, 300);
-        T_EQBIN(c.body.bytes, body, 300);
+        T_EQINT(tm_cell_read(&buf, 0, &cell), 1);
+        T_EQINT(cell.cmd, TM_CMD_CERTS);
+        T_EQINT(cell.body.len, 300);
+        T_EQBIN(cell.body.bytes, body, 300);
     }
 
-    tm_cell_free(&c);
-    tm_buf_free(&s);
+    tm_cell_free(&cell);
+    tm_buf_free(&buf);
 
     WHEN("a VERSIONS cell is serialized on a link-4 channel")
     {
         /* spec: VERSIONS is always sent as if v = 0, so its CircID stays 2
          * bytes */
-        tm_buf_init(&s);
-        T_CHECK(tm_cell_write(&s, 1, 0x8000, TM_CMD_VERSIONS, vs, 7) == 0);
-        T_EQINT(s.bytes[0], 0x80); /* high byte of the truncated CircID */
-        T_EQINT(s.len, 2 + 1 + 2 + 7);
+        tm_buf_init(&buf);
+        T_CHECK(tm_cell_write(&buf, 1, 0x8000, TM_CMD_VERSIONS, vs, 7) == 0);
+        T_EQINT(buf.bytes[0], 0x80); /* high byte of the truncated CircID */
+        T_EQINT(buf.len, 2 + 1 + 2 + 7);
     }
 
     THEN("a link-4 reader still parses it as a variable-length cell")
     {
-        T_EQINT(tm_cell_read(&s, 1, &c), 1);
-        T_EQINT(c.cmd, TM_CMD_VERSIONS);
-        T_EQBIN(c.body.bytes, vs, 7);
+        T_EQINT(tm_cell_read(&buf, 1, &cell), 1);
+        T_EQINT(cell.cmd, TM_CMD_VERSIONS);
+        T_EQBIN(cell.body.bytes, vs, 7);
     }
 
-    tm_cell_free(&c);
-    tm_buf_free(&s);
+    tm_cell_free(&cell);
+    tm_buf_free(&buf);
 }
 
 static void
@@ -147,7 +149,7 @@ t_partial (void)
         "an incomplete cell is never consumed before its last byte arrives");
 
     tm_buf  full, part;
-    tm_cell c;
+    tm_cell cell;
 
     GIVEN("one serialized PADDING cell and an empty accumulation buffer")
     {
@@ -161,13 +163,13 @@ t_partial (void)
         for (size_t i = 0; i < full.len; i++)
         {
             tm_buf_putc(&part, full.bytes[i]);
-            int r = tm_cell_read(&part, 0, &c);
+            int rc = tm_cell_read(&part, 0, &cell);
             if (i + 1 < full.len)
-                T_EQINT(r, 0); /* incomplete: consume nothing */
+                T_EQINT(rc, 0); /* incomplete: consume nothing */
             else
-                T_EQINT(r, 1); /* final byte completes the cell */
-            if (r == 1)
-                tm_cell_free(&c);
+                T_EQINT(rc, 1); /* final byte completes the cell */
+            if (rc == 1)
+                tm_cell_free(&cell);
         }
     }
 

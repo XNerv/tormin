@@ -21,20 +21,20 @@ typedef struct
 {
     char         req[64];
     char         expect[64];
-    tm_socks *   s;
-    tm_sock      l;
+    tm_socks *   socks;
+    tm_sock      listener;
     volatile int done;
 } socks_arg;
 
 static DWORD WINAPI
 socks_thread (void * p)
 {
-    socks_arg * a = p;
-    for (int i = 0; i < 2000 && !a->done; i++)
+    socks_arg * args = p;
+    for (int i = 0; i < 2000 && !args->done; i++)
     {
-        int r = tm_socks_serve_once(a->s, a->l, 5);
-        if (r == 1)
-            a->done = 1;
+        int rc = tm_socks_serve_once(args->socks, args->listener, 5);
+        if (rc == 1)
+            args->done = 1;
     }
     return 0;
 }
@@ -42,11 +42,11 @@ socks_thread (void * p)
 static void
 tm_tests_run (void)
 {
-    tm_mocknet *  m;
+    tm_mocknet *  mock;
     static tm_dir ovr[1];
-    tm_bootstrap  b;
+    tm_bootstrap  boot;
     int           sigs = 0;
-    tm_client *   c;
+    tm_client *   client;
     tm_stream *   st;
     char          portstr[8];
     uint8_t       ip4[4] = {0};
@@ -79,16 +79,16 @@ tm_tests_run (void)
     GIVEN("a fresh mock network configuration naming three relays")
     {
         tm_mockcfg cfg = {NULL, 3};
-        m              = tm_mocknet_start(&cfg);
-        T_CHECK(m != NULL);
+        mock           = tm_mocknet_start(&cfg);
+        T_CHECK(mock != NULL);
     }
-    if (!m)
+    if (!mock)
         return;
 
     WHEN("that directory's address is installed as the client's only override")
     {
-        ovr[0].ip   = tm_mocknet_dir_ip(m);
-        ovr[0].port = tm_mocknet_dir_port(m);
+        ovr[0].ip   = tm_mocknet_dir_ip(mock);
+        ovr[0].port = tm_mocknet_dir_port(mock);
         tm_dir_set_overrides(ovr, 1);
     }
 
@@ -107,16 +107,16 @@ tm_tests_run (void)
 
     WHEN("the client fetches its key certificates and a consensus")
     {
-        T_CHECK(tm_boot_init(&b) == 0); /* keys via dir mock */
-        T_CHECK(tm_boot_load_consensus(&b, 0, &sigs) == 0);
+        T_CHECK(tm_boot_init(&boot) == 0); /* keys via dir mock */
+        T_CHECK(tm_boot_load_consensus(&boot, 0, &sigs) == 0);
     }
 
     THEN("the mock consensus arrives with at least one valid signature")
     {
         T_CHECK(sigs >= 1);
-        T_CHECK(b.cons.n == 3);
-        printf("   relays=%zu signatures=%d echo=%u\n", b.cons.n, sigs,
-               tm_mocknet_echo_port(m));
+        T_CHECK(boot.cons.n == 3);
+        printf("   relays=%zu signatures=%d echo=%u\n", boot.cons.n, sigs,
+               tm_mocknet_echo_port(mock));
     }
 
     /* The client extends guard -> middle -> exit: a CREATE2 on the first hop,
@@ -135,11 +135,11 @@ tm_tests_run (void)
 
     WHEN("the client extends through a guard, a middle and an exit")
     {
-        c = tm_client_new(&b);
-        T_CHECK(tm_client_build(c, 80, 90000) == 0);
+        client = tm_client_new(&boot);
+        T_CHECK(tm_client_build(client, 80, 90000) == 0);
     }
 
-    THEN("the circuit reports itself up") { T_CHECK(tm_client_up(c)); }
+    THEN("the circuit reports itself up") { T_CHECK(tm_client_up(client)); }
 
     /* A stream's payload must cross all three onion layers outward and
      * back: BEGIN opens it, DATA/echo returns carry the bytes verbatim.
@@ -156,8 +156,9 @@ tm_tests_run (void)
 
     WHEN("a stream is opened to the mock echo port")
     {
-        snprintf(portstr, sizeof portstr, "%u", tm_mocknet_echo_port(m));
-        st = tm_stream_open(c, "127.0.0.1", (uint16_t) atoi(portstr), 30000);
+        snprintf(portstr, sizeof portstr, "%u", tm_mocknet_echo_port(mock));
+        st = tm_stream_open(client, "127.0.0.1", (uint16_t) atoi(portstr),
+                            30000);
         T_CHECK(st != NULL);
     }
 
@@ -166,8 +167,9 @@ tm_tests_run (void)
         if (st)
         {
             const char * msg = "PING-VIA-TOR-MOCK\n";
-            size_t       n, w;
-            T_CHECK(tm_stream_write(st, msg, strlen(msg), &w, 10000) == 0);
+            size_t       n, written;
+            T_CHECK(tm_stream_write(st, msg, strlen(msg), &written, 10000) ==
+                    0);
             char buf[64] = {0};
             T_CHECK(tm_stream_read(st, buf, sizeof buf - 1, &n, 15000) == 0);
             T_EQINT(n, strlen(msg));
@@ -191,7 +193,7 @@ tm_tests_run (void)
 
     WHEN("the client asks the exit to resolve a hostname")
     {
-        rr = tm_client_resolve(c, "localhost", ip4, 20000);
+        rr = tm_client_resolve(client, "localhost", ip4, 20000);
     }
 
     THEN("the resolution succeeds and the answer is a usable IPv4 address")
@@ -216,13 +218,14 @@ tm_tests_run (void)
              "end-reason 4 (ADR-011)");
     WHEN("a stream opens toward 8.8.8.8:53 on the built circuit")
     {
-        st = tm_stream_open(c, "8.8.8.8", 53, 20000);
+        st = tm_stream_open(client, "8.8.8.8", 53, 20000);
     }
     THEN("no stream survives and the mock exit recorded the policy END")
     {
         T_CHECK(st == NULL);
-        T_CHECK(tm_mocknet_exit_denies(m) >= 1);
-        printf("   exit policy round trips: %d\n", tm_mocknet_exit_denies(m));
+        T_CHECK(tm_mocknet_exit_denies(mock) >= 1);
+        printf("   exit policy round trips: %d\n",
+               tm_mocknet_exit_denies(mock));
     }
 
     /* ADR-009's per-field byte promise: the shapes of BEGIN and END as
@@ -237,7 +240,7 @@ tm_tests_run (void)
     }
     WHEN("the mock reports the BEGIN body it parsed")
     {
-        wbn = tm_mocknet_last_begin(m, wb, sizeof wb);
+        wbn = tm_mocknet_last_begin(mock, wb, sizeof wb);
         snprintf(wwant, sizeof wwant, "8.8.8.8:53");
         THEN("it is \"addr:port\" + one NUL, no FLAGS tail")
         {
@@ -251,7 +254,7 @@ tm_tests_run (void)
     }
     WHEN("the mock reports the END body it received")
     {
-        wen = tm_mocknet_last_end(m, we, sizeof we);
+        wen = tm_mocknet_last_end(mock, we, sizeof we);
         THEN("it is exactly one reason byte")
         {
             T_EQINT(wen, 1);
@@ -271,10 +274,10 @@ tm_tests_run (void)
     {
         sl = tm_listen("127.0.0.1", 0, &sp);
         T_CHECK(sl != TM_SOCK_BAD);
-        sk   = tm_socks_new(c);
-        sa.s = sk;
-        sa.l = sl;
-        th   = CreateThread(NULL, 0, socks_thread, &sa, 0, NULL);
+        sk          = tm_socks_new(client);
+        sa.socks    = sk;
+        sa.listener = sl;
+        th          = CreateThread(NULL, 0, socks_thread, &sa, 0, NULL);
         Sleep(20);
     }
 
@@ -300,17 +303,17 @@ tm_tests_run (void)
 
     WHEN("a CONNECT to the echo port is requested")
     {
-        uint16_t ep  = tm_mocknet_echo_port(m);
+        uint16_t ep  = tm_mocknet_echo_port(mock);
         char req[10] = {5, 1, 0, 1, 127, 0, 0, 1, (char) (ep >> 8), (char) ep};
         send((SOCKET) cc.fd, req, 10, 0);
         got    = 0;
         int t0 = (int) tm_mono_ms();
         while (got < 10 && tm_mono_ms() - t0 < 30000)
         {
-            int r =
+            int rc =
                 recv((SOCKET) cc.fd, br + got, (int) (sizeof br - 1 - got), 0);
-            if (r > 0)
-                got += r;
+            if (rc > 0)
+                got += rc;
             else
                 Sleep(5);
         }
@@ -332,10 +335,10 @@ tm_tests_run (void)
             int64_t t1 = tm_mono_ms();
             while (rn < strlen(http_req) && tm_mono_ms() - t1 < 20000)
             {
-                int r = recv((SOCKET) cc.fd, rb + rn,
-                             (int) (sizeof rb - 1 - rn), 0);
-                if (r > 0)
-                    rn += (size_t) r;
+                int rc = recv((SOCKET) cc.fd, rb + rn,
+                              (int) (sizeof rb - 1 - rn), 0);
+                if (rc > 0)
+                    rn += (size_t) rc;
                 else
                     Sleep(5);
             }
@@ -357,9 +360,9 @@ tm_tests_run (void)
     tm_sock_close(sl);
     tm_socks_free(sk);
 
-    tm_client_free(c);
-    tm_boot_free(&b);
-    tm_mocknet_stop(m);
+    tm_client_free(client);
+    tm_boot_free(&boot);
+    tm_mocknet_stop(mock);
     tm_dir_set_overrides(NULL, 0);
 }
 T_MAIN()

@@ -1,0 +1,28 @@
+﻿sources/tormin-cli/backends/crypto/openssl.c: g->ctx x21
+sources/tormin/protocol/dir-spec/authcerts.c: t->ai x6
+sources/tormin/protocol/dir-spec/bootstrap.c: t->i x4
+sources/tormin/protocol/ext-spec/socks.c: d->meth x2
+sources/tormin/protocol/rend-spec/rend.c: s->i x4
+sources/tormin/protocol/rend-spec/rend_client.c: t->tmp x2
+sources/tormin/protocol/rend-spec/rend_intro.c: m->scratch x8
+sources/tormin/protocol/tor-spec/ntor.c: t->tag x21
+tests/integ/it_mocknet.c: m->mock x14, c->client x9, r->rc x8, b->boot x7, a->args x5, s->socks x3, l->listener x3, w->written x2
+tests/live/lt_live.c: t->i x11, l->len x6, b->buf x6, a->addr x5, e->cut x4
+tests/live/lt_onion.c: t->client x17, o->onion x11, s->stream x9, w->written x3
+tests/support/mocknet_backend.h: r->relays x1, r->relay x1
+tests/support/mocknet_build.c: b->buf x31, l->len x23, k->scratch x20, r->relay x16, s->b64 x13, h->hex x9, r->rc x7, d->b64 x5, g->cal x4, r->relays x2
+tests/support/mocknet_run.c: m->mock x189, R->relay x113, K->circ x84, m->chan x54, p->cur x25, d->data x19, r->rfds x16, s->hslot x12, s->slot x11, q->cur x9, w->written x9, G->gp_mock x9, h->hd x7, s->sock x7, b->buf x6, x->ctx x4, l->len x4, z->addr x3, a->addr x3, T->target x2, a->rc x2, r->rc x2, r->relays x2
+tests/test.h: d->dir x10
+tests/unit/test_cell.c: c->cell x25, s->buf x23, r->rc x4
+tests/unit/test_channel.c: l->listener x10, v->addr x4, r->rc x4
+tests/unit/test_circuit.c: d->data x16, m->h x8, B->cell_b x6, A->cell_a x6, r->rc x3
+tests/unit/test_consensus.c: a->auth x21, c->cons x18, c->consensus x10, q->pos x8, v->valid x8, d->dig x5
+tests/unit/test_crypto.c: h->hex x15, m->mode x2
+tests/unit/test_onion.c: d->desc x43, o->off x41, s->service x34, m->mock x32, s->svc x27, b->buf x19, b->boot x18, c->cli x6, s->b64 x4, r->relay x4, l->olen x3, s->text x3
+tests/unit/test_pathsel.c: C->g_cons x33, r->relay x11
+tests/unit/test_policy.c: p->pol x58
+tests/unit/test_rend.c: c->cons x36, d->desc x22, o->off x17, r->range x8, d->dig x6, s->text x3, l->len x3, b->buf x2
+tests/unit/test_util.c: v->value x24, x->buf x21, p->pos x15, v->cases x13, b->bytes x9, r->range x7, h->hex x4, e->b64 x3
+tools/diag/hsdump.c: q->i x20, d->desc x14, y->i x5, y->j x4, b->line x3, k->bytes x2
+tools/smoke/edprobe.c: r->rc x11, l->len x6
+tools/smoke/smoke.c: a->key_a x4, b->key_b x4, e->key x4

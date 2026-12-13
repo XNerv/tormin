@@ -24,10 +24,10 @@ tm_boot_init (tm_bootstrap * boot)
     if (!novr)
     {
         tm_authkeys_init(&boot->keys);
-        for (int t = 0; t < tm_n_authorities; t++)
+        for (int i = 0; i < tm_n_authorities; i++)
         {
             char nm[32];
-            snprintf(nm, sizeof nm, TOR_DOC_KEYSALL_FMT, t);
+            snprintf(nm, sizeof nm, TOR_DOC_KEYSALL_FMT, i);
             tm_buf doc;
             tm_buf_init(&doc);
             if (tm_cache_get(nm, &doc) == 0)

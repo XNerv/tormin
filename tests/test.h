@@ -147,17 +147,17 @@ static char ** tm_argv;
 static const char *
 tm_fixture_dir (void)
 {
-    static char d[1024];
-    if (d[0])
-        return d;
+    static char dir[1024];
+    if (dir[0])
+        return dir;
     if (tm_argc > 1)
     {
-        strncpy(d, tm_argv[1], sizeof d - 1);
-        d[sizeof d - 1] = 0;
+        strncpy(dir, tm_argv[1], sizeof dir - 1);
+        dir[sizeof dir - 1] = 0;
     }
     else
-        snprintf(d, sizeof d, "%s", "tests/fixtures");
-    return d;
+        snprintf(dir, sizeof dir, "%s", "tests/fixtures");
+    return dir;
 }
 #define T_MAIN()                                                               \
     int main(int argc, char ** argv)                                           \

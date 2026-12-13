@@ -100,19 +100,19 @@ cr_md_new (int algo)
 static int
 cr_md_update (void * h, const void * m, size_t n)
 {
-    struct md_h * g = h;
+    struct md_h * ctx = h;
     if (!n)
         return 0;
-    return EVP_DigestUpdate(g->ctx, m, n) == 1 ? 0 : -1;
+    return EVP_DigestUpdate(ctx->ctx, m, n) == 1 ? 0 : -1;
 }
 static int
 cr_md_final (void * h, uint8_t * out, size_t cap)
 {
-    struct md_h * g    = h;
+    struct md_h * ctx  = h;
     unsigned      olen = 0;
-    if (cap < (size_t) g->len)
+    if (cap < (size_t) ctx->len)
         return -1;
-    if (EVP_DigestFinal_ex(g->ctx, out, &olen) != 1 || (int) olen != g->len)
+    if (EVP_DigestFinal_ex(ctx->ctx, out, &olen) != 1 || (int) olen != ctx->len)
         return -1;
     return 0;
 }
@@ -132,13 +132,13 @@ cr_md_now (void * h, uint8_t * out, size_t cap)
 static void *
 cr_md_clone (const void * h)
 {
-    const struct md_h * g   = h;
+    const struct md_h * ctx = h;
     struct md_h *       dup = x_calloc(sizeof *dup);
     if (!dup)
         return NULL;
     dup->ctx = EVP_MD_CTX_new();
-    dup->len = g->len;
-    if (!dup->ctx || EVP_MD_CTX_copy_ex(dup->ctx, g->ctx) != 1)
+    dup->len = ctx->len;
+    if (!dup->ctx || EVP_MD_CTX_copy_ex(dup->ctx, ctx->ctx) != 1)
     {
         if (dup->ctx)
             EVP_MD_CTX_free(dup->ctx);
@@ -150,12 +150,12 @@ cr_md_clone (const void * h)
 static void
 cr_md_free (void * h)
 {
-    struct md_h * g = h;
-    if (!g)
+    struct md_h * ctx = h;
+    if (!ctx)
         return;
-    if (g->ctx)
-        EVP_MD_CTX_free(g->ctx);
-    free(g);
+    if (ctx->ctx)
+        EVP_MD_CTX_free(ctx->ctx);
+    free(ctx);
 }
 
 static int
@@ -224,9 +224,9 @@ cr_aes_new (const uint8_t * key, int keylen)
 static int
 cr_aes_crypt (void * aes, const uint8_t * in, size_t n, uint8_t * out)
 {
-    struct aes_h * g  = aes;
-    int            ol = 0;
-    if (EVP_EncryptUpdate(g->ctx, out, &ol, in, (int) n) != 1 ||
+    struct aes_h * ctx = aes;
+    int            ol  = 0;
+    if (EVP_EncryptUpdate(ctx->ctx, out, &ol, in, (int) n) != 1 ||
         (size_t) ol != n)
         return -1;
     return 0;
@@ -234,12 +234,12 @@ cr_aes_crypt (void * aes, const uint8_t * in, size_t n, uint8_t * out)
 static void
 cr_aes_free (void * aes)
 {
-    struct aes_h * g = aes;
-    if (!g)
+    struct aes_h * ctx = aes;
+    if (!ctx)
         return;
-    if (g->ctx)
-        EVP_CIPHER_CTX_free(g->ctx);
-    free(g);
+    if (ctx->ctx)
+        EVP_CIPHER_CTX_free(ctx->ctx);
+    free(ctx);
 }
 static int
 cr_aes256_ctr_iv (const uint8_t key[32], const uint8_t iv[16], uint8_t * out,

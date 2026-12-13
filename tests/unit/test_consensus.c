@@ -16,7 +16,7 @@ t_parse (void)
     SCENARIO("the captured live consensus parses with its preamble, relays and "
              "flags intact");
     size_t       len = 0;
-    tm_consensus c;
+    tm_consensus cons;
     char *       doc = NULL;
 
     GIVEN("the captured consensus fixture file on disk")
@@ -31,27 +31,27 @@ t_parse (void)
 
     WHEN("the document is parsed")
     {
-        T_CHECK(tm_consensus_parse(&c, doc, len) == 0);
+        T_CHECK(tm_consensus_parse(&cons, doc, len) == 0);
     }
 
     THEN("the preamble numbers and validity window come out as the document "
          "states")
     {
-        T_EQINT(c.method, 38);
-        T_EQINT(c.n, 9500);
-        T_CHECK(c.valid_after < c.valid_until);
-        T_CHECK(c.nsig == 8);
+        T_EQINT(cons.method, 38);
+        T_EQINT(cons.n, 9500);
+        T_CHECK(cons.valid_after < cons.valid_until);
+        T_CHECK(cons.nsig == 8);
     }
 
     AND("the first relay is BaumiMiddleRelays and its identity digest decodes "
         "to AARRU4FvZE54rWG9Lt78faKFh6Q")
     {
-        T_EQSTR(c.relays[0].nick, "BaumiMiddleRelays");
-        tm_buf d;
-        tm_buf_init(&d);
-        tm_b64_dec("AARRU4FvZE54rWG9Lt78faKFh6Q", 27, &d);
-        T_EQBIN(c.relays[0].digest, d.bytes, 20);
-        tm_buf_free(&d);
+        T_EQSTR(cons.relays[0].nick, "BaumiMiddleRelays");
+        tm_buf dig;
+        tm_buf_init(&dig);
+        tm_b64_dec("AARRU4FvZE54rWG9Lt78faKFh6Q", 27, &dig);
+        T_EQBIN(cons.relays[0].digest, dig.bytes, 20);
+        tm_buf_free(&dig);
     }
 
     AND("the s-lines populate Exit and Guard pools and most relays carry an "
@@ -59,26 +59,26 @@ t_parse (void)
     {
         /* flags: there must be some with Exit and some with Guard */
         int nexit = 0, nguard = 0, nm = 0;
-        for (size_t i = 0; i < c.n; i++)
+        for (size_t i = 0; i < cons.n; i++)
         {
-            if (tm_cons_flag(&c, &c.relays[i], "Exit"))
+            if (tm_cons_flag(&cons, &cons.relays[i], "Exit"))
                 nexit++;
-            if (tm_cons_flag(&c, &c.relays[i], "Guard"))
+            if (tm_cons_flag(&cons, &cons.relays[i], "Guard"))
                 nguard++;
-            if (c.relays[i].mdigest[0])
+            if (cons.relays[i].mdigest[0])
                 nm++;
         }
         T_CHECK(nexit > 100);
         T_CHECK(nguard > 500);
-        T_CHECK(nm > c.n / 2);
+        T_CHECK(nm > cons.n / 2);
     }
 
     AND("the first relay has a positive bandwidth")
     {
         /* bandwidth of one relay */
-        T_CHECK(c.relays[0].bw > 0);
+        T_CHECK(cons.relays[0].bw > 0);
     }
-    tm_consensus_free(&c);
+    tm_consensus_free(&cons);
     free(doc);
 }
 
@@ -93,12 +93,12 @@ t_authkeys (void)
     SCENARIO("the keys/all fixture yields one entry per authority and every "
              "hardcoded v3ident matches its fingerprint");
     size_t      len = 0;
-    tm_authkeys a;
+    tm_authkeys auth;
     char *      doc = NULL;
 
     GIVEN("an empty authority key set and the keys/all fixture on disk")
     {
-        tm_authkeys_init(&a);
+        tm_authkeys_init(&auth);
         doc = tm_load_file(tm_fixture_dir(), "keys_all.txt", &len);
         if (!doc)
         {
@@ -109,22 +109,22 @@ t_authkeys (void)
 
     WHEN("the concatenated certificates are parsed")
     {
-        T_CHECK(tm_authkeys_parse(&a, doc, len) == 0);
+        T_CHECK(tm_authkeys_parse(&auth, doc, len) == 0);
     }
 
     THEN("at least one entry per known authority is present")
     {
-        T_CHECK(a.n >= tm_n_authorities);
+        T_CHECK(auth.n >= tm_n_authorities);
     }
 
     AND("every hardcoded v3ident exists in the parsed set")
     {
         /* all hardcoded v3idents must exist and match their fingerprints */
         for (int i = 0; i < tm_n_authorities; i++)
-            T_CHECK(tm_authkeys_find(&a, tm_authorities[i].v3ident) >= 0);
+            T_CHECK(tm_authkeys_find(&auth, tm_authorities[i].v3ident) >= 0);
     }
     free(doc);
-    tm_authkeys_free(&a);
+    tm_authkeys_free(&auth);
 }
 
 static void
@@ -138,9 +138,9 @@ t_verify (void)
     SCENARIO("all eight directory signatures on the captured consensus "
              "validate against authority keys");
     size_t       clen = 0, klen = 0;
-    tm_consensus c;
-    tm_authkeys  a;
-    int          v    = 0;
+    tm_consensus consensus;
+    tm_authkeys  auth;
+    int          valid = 0;
     char *       cons = NULL, *keys = NULL;
 
     GIVEN("the parsed consensus and the parsed authority key set")
@@ -152,29 +152,29 @@ t_verify (void)
             printf("   (fixtures missing  - skipping)\n");
             return;
         }
-        T_CHECK(tm_consensus_parse(&c, cons, clen) == 0);
-        tm_authkeys_init(&a);
-        T_CHECK(tm_authkeys_parse(&a, keys, klen) == 0);
+        T_CHECK(tm_consensus_parse(&consensus, cons, clen) == 0);
+        tm_authkeys_init(&auth);
+        T_CHECK(tm_authkeys_parse(&auth, keys, klen) == 0);
     }
 
     WHEN("the quorum verifier counts signatures that match authority keys")
     {
-        v = tm_consensus_verify(&c, &a);
-        printf("   valid signatures: %d/%d\n", v, c.nsig);
+        valid = tm_consensus_verify(&consensus, &auth);
+        printf("   valid signatures: %d/%d\n", valid, consensus.nsig);
     }
 
     THEN("every signature embedded in the document counts as valid")
     {
-        T_EQINT(v, c.nsig);
+        T_EQINT(valid, consensus.nsig);
     }
 
     AND("that is a majority of the hardcoded authorities")
     {
-        T_CHECK(v >= tm_n_authorities / 2 + 1);
+        T_CHECK(valid >= tm_n_authorities / 2 + 1);
     }
 
-    tm_consensus_free(&c);
-    tm_authkeys_free(&a);
+    tm_consensus_free(&consensus);
+    tm_authkeys_free(&auth);
     free(cons);
     free(keys);
 }
@@ -192,11 +192,11 @@ t_verify_tamper (void)
     SCENARIO("a one-byte edit inside the signed prefix fails all directory "
              "signatures (ADR-004)");
     size_t       clen = 0, klen = 0;
-    tm_consensus c;
-    tm_authkeys  a;
-    int          v    = 0;
+    tm_consensus consensus;
+    tm_authkeys  auth;
+    int          valid = 0;
     char *       cons = NULL, *keys = NULL;
-    char *       q = NULL;
+    char *       pos = NULL;
 
     GIVEN("the captured consensus with one r-line nickname byte tampered")
     {
@@ -207,23 +207,23 @@ t_verify_tamper (void)
             printf("   (fixtures missing  - skipping)\n");
             return;
         }
-        q = strstr(cons, "\nr "); /* an r-line: inside the signed prefix */
-        T_CHECK(q != NULL);
-        q[4] ^= 0x01; /* stays a printable token: parse must still succeed */
-        T_CHECK(tm_consensus_parse(&c, cons, clen) == 0);
-        tm_authkeys_init(&a);
-        T_CHECK(tm_authkeys_parse(&a, keys, klen) == 0);
+        pos = strstr(cons, "\nr "); /* an r-line: inside the signed prefix */
+        T_CHECK(pos != NULL);
+        pos[4] ^= 0x01; /* stays a printable token: parse must still succeed */
+        T_CHECK(tm_consensus_parse(&consensus, cons, clen) == 0);
+        tm_authkeys_init(&auth);
+        T_CHECK(tm_authkeys_parse(&auth, keys, klen) == 0);
     }
 
     WHEN("the verifier counts signatures matching authority keys")
     {
-        v = tm_consensus_verify(&c, &a);
+        valid = tm_consensus_verify(&consensus, &auth);
     }
 
-    THEN("not one signature counts") { T_EQINT(v, 0); }
+    THEN("not one signature counts") { T_EQINT(valid, 0); }
 
-    tm_consensus_free(&c);
-    tm_authkeys_free(&a);
+    tm_consensus_free(&consensus);
+    tm_authkeys_free(&auth);
     free(cons);
     free(keys);
 }
@@ -237,7 +237,7 @@ t_authkeys_trunc (void)
      * family; regression guard for the 2026-12-11 authcerts fix). */
     SCENARIO("a key certificate truncated before its certification line is "
              "refused whole");
-    tm_authkeys a;
+    tm_authkeys auth;
     char *      keys = NULL;
     size_t      klen = 0;
     GIVEN("the authority keys document cut before dir-key-certification")
@@ -248,18 +248,18 @@ t_authkeys_trunc (void)
             printf("   (fixture missing  - skipping)`n");
             return;
         }
-        char * q = strstr(keys, "dir-key-certification");
-        T_CHECK(q != NULL);
-        *q   = 0; /* the document now ends mid-cert: uncertified */
-        klen = (size_t) (q - keys);
+        char * pos = strstr(keys, "dir-key-certification");
+        T_CHECK(pos != NULL);
+        *pos = 0; /* the document now ends mid-cert: uncertified */
+        klen = (size_t) (pos - keys);
     }
     WHEN("the truncated document is parsed")
     {
-        tm_authkeys_init(&a);
-        T_CHECK(tm_authkeys_parse(&a, keys, klen) != 0);
+        tm_authkeys_init(&auth);
+        T_CHECK(tm_authkeys_parse(&auth, keys, klen) != 0);
     }
-    THEN("no key is held") { T_EQINT(a.n, 0); }
-    tm_authkeys_free(&a);
+    THEN("no key is held") { T_EQINT(auth.n, 0); }
+    tm_authkeys_free(&auth);
     free(keys);
 }
 static void

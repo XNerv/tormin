@@ -39,7 +39,7 @@ typedef struct
 
 typedef struct
 {
-    mock_relay_keys r[MOCK_MAX_RELAYS];
+    mock_relay_keys relays[MOCK_MAX_RELAYS];
     int             n;
     RSA *           auth_id, *auth_sign;
     uint8_t         auth_id_fp[20], auth_sign_fp[20];
@@ -58,7 +58,7 @@ int mocknet_build_material (mocknet_material * mm, int n_relays);
 int mocknet_hs_material (mocknet_material * mm);
 /* build one microdescriptor document, its SHA256 digest included
  * (docs/torspec/spec/dir-spec/computing-microdescriptors.md) */
-size_t mocknet_microdesc (const mock_relay_keys * r, char * out, size_t cap,
+size_t mocknet_microdesc (const mock_relay_keys * relay, char * out, size_t cap,
                           uint8_t digest[32]);
 /* build a signed consensus netdoc over the mock relays
  * (docs/torspec/spec/dir-spec/consensus-formats.md). When mm->hsdir is set the

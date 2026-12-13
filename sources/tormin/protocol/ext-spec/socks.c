@@ -105,8 +105,8 @@ socks_greeting (tm_conn * cli, tm_buf * rxp, int timeout_ms)
         return -1;
     for (int i = scan; i < nm; i++)
     {
-        uint8_t d;
-        if (rdn(cli, rxp, &d, 1, timeout_ms))
+        uint8_t meth;
+        if (rdn(cli, rxp, &meth, 1, timeout_ms))
             return -1;
     } /* drain */
     int has_noauth = 0;

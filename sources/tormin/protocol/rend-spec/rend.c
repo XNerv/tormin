@@ -449,8 +449,8 @@ hs_node_known (const tm_consensus * cons, const uint8_t (*eds)[32], size_t i)
 static int
 hs_out_has (const tm_hs_hsdirs * out, int count, int idx)
 {
-    for (int s = 0; s < count; s++)
-        if (out->idx[s] == idx)
+    for (int i = 0; i < count; i++)
+        if (out->idx[i] == idx)
             return 1;
     return 0;
 }

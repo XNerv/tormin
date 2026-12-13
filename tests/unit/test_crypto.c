@@ -34,7 +34,7 @@ t_hashes (void)
     SCENARIO("the SHA-1, SHA-256 and SHA3-256 wrappers reproduce the published "
              "NIST vectors");
     uint8_t o[64], e[20];
-    char *  h;
+    char *  hex;
     GIVEN("the 3-byte message \"abc\" and the expected SHA-1 digest")
     {
         unhex("a9993e364706816aba3e25717850c26c9cd0d89d", e, 20);
@@ -48,22 +48,22 @@ t_hashes (void)
 
     THEN("the SHA-256 digest equals the NIST vector")
     {
-        h = tm_hex_enc(o, 32);
+        hex = tm_hex_enc(o, 32);
         T_EQSTR(
-            h,
+            hex,
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-        free(h);
+        free(hex);
     }
 
     WHEN("SHA3-256 is computed over the message") { tm_sha3_256("abc", 3, o); }
 
     THEN("the SHA3-256 digest equals the NIST vector")
     {
-        h = tm_hex_enc(o, 32);
+        hex = tm_hex_enc(o, 32);
         T_EQSTR(
-            h,
+            hex,
             "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532");
-        free(h);
+        free(hex);
     }
 }
 
@@ -78,7 +78,7 @@ t_hmac (void)
     SCENARIO("the HMAC-SHA256 primitive reproduces RFC 4231 test case 2, the "
              "vector KDF_TOR builds on");
     uint8_t o[32];
-    char *  h;
+    char *  hex;
 
     GIVEN("the RFC 4231 case-2 key \"Jefe\" and its 28-byte message")
     {
@@ -93,11 +93,11 @@ t_hmac (void)
 
     THEN("the tag equals the RFC 4231 value")
     {
-        h = tm_hex_enc(o, 32);
+        hex = tm_hex_enc(o, 32);
         T_EQSTR(
-            h,
+            hex,
             "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
-        free(h);
+        free(hex);
     }
 }
 
@@ -121,7 +121,7 @@ t_kdf (void)
     EVP_KDF *     kdf = NULL;
     EVP_KDF_CTX * kc  = NULL;
     OSSL_PARAM    p[6];
-    char *        h;
+    char *        hex;
 
     GIVEN("the RFC 5869 A.1 case-1 inputs, with OpenSSL having extracted the "
           "PRK in EXTRACT_ONLY mode")
@@ -133,9 +133,9 @@ t_kdf (void)
         kc               = EVP_KDF_CTX_new(kdf);
         EVP_PKEY * dummy = NULL;
         (void) dummy;
-        int    m    = EVP_KDF_HKDF_MODE_EXTRACT_ONLY;
+        int    mode = EVP_KDF_HKDF_MODE_EXTRACT_ONLY;
         size_t zero = 0;
-        p[0]        = OSSL_PARAM_construct_int(OSSL_KDF_PARAM_MODE, &m);
+        p[0]        = OSSL_PARAM_construct_int(OSSL_KDF_PARAM_MODE, &mode);
         p[1]        = OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST,
                                                        (char *) "SHA256", 0);
         p[2] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY, ikm, 22);
@@ -153,10 +153,11 @@ t_kdf (void)
 
     THEN("the derived bytes equal the RFC 5869 output keying material vector")
     {
-        h = tm_hex_enc(okm, 42);
-        T_EQSTR(h, "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc"
-                   "4c5bf34007208d5b887185865");
-        free(h);
+        hex = tm_hex_enc(okm, 42);
+        T_EQSTR(hex,
+                "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc"
+                "4c5bf34007208d5b887185865");
+        free(hex);
         EVP_KDF_CTX_free(kc);
         EVP_KDF_free(kdf);
     }
