@@ -54,11 +54,19 @@ files = subprocess.run(['git', 'diff', '--name-only', '--', 'sources', 'include'
                        capture_output=True, text=True).stdout.split()
 
 maps = {}
-for ln in open('.tmp/ia/apply3.txt', encoding='utf-8-sig').read().splitlines():
-    m = re.search(r'(?:SEG|MEMBER|GLOBAL)\s+(\S+) \[(\w)->(\w+)\]', ln)
-    if m:
-        maps.setdefault(m.group(1).replace('\\', '/'), {}) \
-            .setdefault(m.group(2), set()).add(m.group(3))
+for rep in ('.tmp/ia/apply3.txt', '.tmp/ia/apply_r2.txt'):
+    for ln in open(rep, encoding='utf-8-sig').read().splitlines():
+        m = re.search(r'(?:SEG|MEMBER|GLOBAL)\s+(\S+) \[(\w+)->(\w+)\]', ln)
+        if m:
+            maps.setdefault(m.group(1).replace('\\', '/'), {}) \
+                .setdefault(m.group(2), set()).add(m.group(3))
+# paired follow-along: r2 (2-char) travels with the r rename, same entity
+maps.setdefault('tests/unit/test_ntor.c', {}).setdefault('r2', set()).add(
+    'resp2')
+# rc (round-1 name of the recognized flag) -> final name, same entity
+maps.setdefault('tests/unit/test_circuit.c', {}).setdefault('rc',
+                                                           set()).add(
+    'recognized')
 
 problems = 0
 for f in files:
@@ -79,8 +87,8 @@ for f in files:
         for x, y in zip(xa, xb):
             if x == y:
                 continue
-            if re.fullmatch(r'[A-Za-z]', x) and \
-               y in maps.get(f, {}).get(x, ()):
+            if y in maps.get(f, {}).get(x, ()) and (
+                    re.fullmatch(r'[A-Za-z]', x) or x in ('r2', 'rc')):
                 continue
             bad = (x, y)
             break

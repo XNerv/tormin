@@ -23,15 +23,17 @@ main (void)
     EVP_KDF_CTX * kc   = EVP_KDF_CTX_new(kdf);
     int           mode = EVP_KDF_HKDF_MODE_EXTRACT_AND_EXPAND;
     char          dg[] = "SHA256";
-    OSSL_PARAM    p[6];
-    p[0] = OSSL_PARAM_construct_int(OSSL_KDF_PARAM_MODE, &mode);
-    p[1] = OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST, dg, 0);
-    p[2] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY, ikm, 22);
-    p[3] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_SALT, salt, 13);
-    p[4] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_INFO, info, 10);
-    p[5] = OSSL_PARAM_construct_end();
+    OSSL_PARAM    params[6];
+    params[0] = OSSL_PARAM_construct_int(OSSL_KDF_PARAM_MODE, &mode);
+    params[1] = OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST, dg, 0);
+    params[2] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY, ikm, 22);
+    params[3] =
+        OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_SALT, salt, 13);
+    params[4] =
+        OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_INFO, info, 10);
+    params[5] = OSSL_PARAM_construct_end();
     uint8_t okm[42];
-    if (EVP_KDF_derive(kc, okm, 42, p) <= 0)
+    if (EVP_KDF_derive(kc, okm, 42, params) <= 0)
     {
         ERR_print_errors_fp(stdout);
         return 1;
@@ -43,8 +45,8 @@ main (void)
     /* PRK for reference */
     mode = EVP_KDF_HKDF_MODE_EXTRACT_ONLY;
     uint8_t prk[32];
-    p[4] = OSSL_PARAM_construct_end();
-    if (EVP_KDF_derive(kc, prk, 32, p) <= 0)
+    params[4] = OSSL_PARAM_construct_end();
+    if (EVP_KDF_derive(kc, prk, 32, params) <= 0)
     {
         ERR_print_errors_fp(stdout);
         return 1;

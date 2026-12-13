@@ -277,7 +277,7 @@ tm_tests_run (void)
     }
     else
     {
-        const char *sep = NULL, *b;
+        const char *sep = NULL, *body;
         size_t      i, blen;
         GIVEN("the rendezvous attempt captured one full HTTP/1.0 response")
         {
@@ -298,22 +298,22 @@ tm_tests_run (void)
         WHEN("the header block is separated from the page")
         {
             T_CHECK(sep != NULL);
-            b    = sep ? sep : buf;
-            blen = sep ? total - (size_t) (b - buf) : 0;
+            body = sep ? sep : buf;
+            blen = sep ? total - (size_t) (body - buf) : 0;
             printf("\n   ---- headers (%zu bytes) ----\n",
-                   sep ? (size_t) (b - buf) : 0);
-            fwrite(buf, 1, sep ? (size_t) (b - buf) : total, stdout);
+                   sep ? (size_t) (body - buf) : 0);
+            fwrite(buf, 1, sep ? (size_t) (body - buf) : total, stdout);
             printf("\n   ---- HTML page begins (%zu bytes%s) ----\n", blen,
                    (int64_t) total + 2 >= (int64_t) buf_cap &&
                            buf_cap >= (size_t) LT_PAGE_MAX
                        ? ", capped at LT_PAGE_MAX"
                        : "");
-            fwrite(b, 1, blen, stdout);
+            fwrite(body, 1, blen, stdout);
             printf("\n   ---- HTML page ends ----\n\n");
             THEN("the page is markup, not an error or an empty block")
             {
                 T_CHECK(blen > 0);
-                T_CHECK(memchr(b, '<', blen) != NULL); /* markup present */
+                T_CHECK(memchr(body, '<', blen) != NULL); /* markup present */
             }
         }
     }

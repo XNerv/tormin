@@ -1,0 +1,502 @@
+== [A] sources/tormin-cli/backends/crypto/openssl.c (7)
+   594: BIGNUM *A = NULL, *B = NULL, *C = NULL, *D = NULL, *E = NULL, *F = NULL,
+   597: A = BN_CTX_get(cv->ctx);
+   609: if (!BN_mod_sub(A, p->y, p->x, cv->p, cv->ctx))
+   613: if (!BN_mod_mul(A, A, B, cv->p, cv->ctx))
+   613: if (!BN_mod_mul(A, A, B, cv->p, cv->ctx))
+== [B] sources/tormin-cli/backends/crypto/openssl.c (9)
+   594: BIGNUM *A = NULL, *B = NULL, *C = NULL, *D = NULL, *E = NULL, *F = NULL,
+   598: B = BN_CTX_get(cv->ctx);
+   611: if (!BN_mod_sub(B, q->y, q->x, cv->p, cv->ctx))
+   613: if (!BN_mod_mul(A, A, B, cv->p, cv->ctx))
+   615: if (!BN_mod_add(B, p->y, p->x, cv->p, cv->ctx))
+== [C] sources/tormin-cli/backends/crypto/openssl.c (9)
+   594: BIGNUM *A = NULL, *B = NULL, *C = NULL, *D = NULL, *E = NULL, *F = NULL,
+   599: C = BN_CTX_get(cv->ctx);
+   617: if (!BN_mod_add(C, q->y, q->x, cv->p, cv->ctx))
+   619: if (!BN_mod_mul(B, B, C, cv->p, cv->ctx))
+   621: if (!BN_mod_mul(C, p->t, cv->d2, cv->p, cv->ctx))
+== [D] sources/tormin-cli/backends/crypto/openssl.c (7)
+   594: BIGNUM *A = NULL, *B = NULL, *C = NULL, *D = NULL, *E = NULL, *F = NULL,
+   600: D = BN_CTX_get(cv->ctx);
+   625: if (!BN_mod_add(D, q->z, q->z, cv->p, cv->ctx))
+   627: if (!BN_mod_mul(D, p->z, D, cv->p, cv->ctx))
+   627: if (!BN_mod_mul(D, p->z, D, cv->p, cv->ctx))
+== [E] sources/tormin-cli/backends/crypto/openssl.c (5)
+   594: BIGNUM *A = NULL, *B = NULL, *C = NULL, *D = NULL, *E = NULL, *F = NULL,
+   601: E = BN_CTX_get(cv->ctx);
+   629: if (!BN_mod_sub(E, B, A, cv->p, cv->ctx))
+   637: if (!BN_mod_mul(r->x, E, F, cv->p, cv->ctx))
+   641: if (!BN_mod_mul(r->t, E, H, cv->p, cv->ctx))
+== [F] sources/tormin-cli/backends/crypto/openssl.c (5)
+   594: BIGNUM *A = NULL, *B = NULL, *C = NULL, *D = NULL, *E = NULL, *F = NULL,
+   602: F = BN_CTX_get(cv->ctx);
+   631: if (!BN_mod_sub(F, D, C, cv->p, cv->ctx))
+   637: if (!BN_mod_mul(r->x, E, F, cv->p, cv->ctx))
+   643: if (!BN_mod_mul(r->z, F, G, cv->p, cv->ctx))
+== [G] sources/tormin-cli/backends/crypto/openssl.c (5)
+   595: *G = NULL, *H = NULL;
+   603: G = BN_CTX_get(cv->ctx);
+   633: if (!BN_mod_add(G, D, C, cv->p, cv->ctx))
+   639: if (!BN_mod_mul(r->y, G, H, cv->p, cv->ctx))
+   643: if (!BN_mod_mul(r->z, F, G, cv->p, cv->ctx))
+== [H] sources/tormin-cli/backends/crypto/openssl.c (6)
+   595: *G = NULL, *H = NULL;
+   604: H = BN_CTX_get(cv->ctx);
+   607: if (!H)
+   635: if (!BN_mod_add(H, B, A, cv->p, cv->ctx))
+   639: if (!BN_mod_mul(r->y, G, H, cv->p, cv->ctx))
+== [a] sources/tormin-cli/backends/crypto/openssl.c (5)
+   495: BIGNUM *a = BN_new(), *b = BN_new(), *inv = BN_new(), *neg = BN_new();
+   496: ok = a && b && inv && neg;
+   498: ok = BN_set_word(a, 121665) && BN_set_word(b, 121666);
+   502: ok = BN_mod_mul(cv->d, a, inv, cv->p, cv->ctx);
+   506: BN_free(a);
+== [b] sources/tormin-cli/backends/crypto/openssl.c (5)
+   495: BIGNUM *a = BN_new(), *b = BN_new(), *inv = BN_new(), *neg = BN_new();
+   496: ok = a && b && inv && neg;
+   498: ok = BN_set_word(a, 121665) && BN_set_word(b, 121666);
+   500: ok = BN_mod_inverse(inv, b, cv->p, cv->ctx) != NULL;
+   507: BN_free(b);
+== [d] sources/tormin-cli/backends/crypto/openssl.c (10)
+   447: BIGNUM * p, *d, *d2, *one, *zero, *two, *sqm1, *l;
+   476: cv->d    = BN_new();
+   483: if (!cv->ctx || !cv->p || !cv->d || !cv->d2 || !cv->one || !cv->zero ||
+   502: ok = BN_mod_mul(cv->d, a, inv, cv->p, cv->ctx);
+   504: ok = BN_sub(neg, cv->zero, cv->d) &&
+== [e] sources/tormin-cli/backends/crypto/openssl.c (16)
+   516: BIGNUM * e = BN_new();
+   517: ok         = e != NULL;
+   519: ok = BN_copy(e, cv->p) && BN_sub_word(e, 1);
+   519: ok = BN_copy(e, cv->p) && BN_sub_word(e, 1);
+   521: BN_rshift(e, e, 2);
+== [g] sources/tormin-cli/backends/crypto/openssl.c (46)
+   455: static int  ge_alloc (struct ge_t * g);
+   456: static void ge_free (struct ge_t * g);
+   458: static void ge_identity (struct cv_t * cv, struct ge_t * g);
+   464: struct ge_t * g);
+   465: static int  ge_encode (struct cv_t * cv, const struct ge_t * g,
+== [h] sources/tormin-cli/backends/crypto/openssl.c (23)
+   84: struct md_h * h = x_calloc(sizeof *h);
+   84: struct md_h * h = x_calloc(sizeof *h);
+   85: if (!h)
+   87: h->ctx = EVP_MD_CTX_new();
+   88: h->len = algo == 0 ? 20 : 32;
+== [p] sources/tormin-cli/backends/crypto/openssl.c (77)
+   447: BIGNUM * p, *d, *d2, *one, *zero, *two, *sqm1, *l;
+   459: static int  ge_add (struct cv_t * cv, const struct ge_t * p,
+   461: static int  ge_scalarmult (struct cv_t * cv, const struct ge_t * p,
+   475: cv->p    = BN_new();
+   483: if (!cv->ctx || !cv->p || !cv->d || !cv->d2 || !cv->one || !cv->zero ||
+== [q] sources/tormin-cli/backends/crypto/openssl.c (23)
+   460: const struct ge_t * q, struct ge_t * r);
+   590: ge_add (struct cv_t * cv, const struct ge_t * p, const struct ge_t * q,
+   611: if (!BN_mod_sub(B, q->y, q->x, cv->p, cv->ctx))
+   611: if (!BN_mod_sub(B, q->y, q->x, cv->p, cv->ctx))
+   617: if (!BN_mod_add(C, q->y, q->x, cv->p, cv->ctx))
+== [r] sources/tormin-cli/backends/crypto/openssl.c (9)
+   460: const struct ge_t * q, struct ge_t * r);
+   462: const BIGNUM * k, struct ge_t * r);
+   591: struct ge_t * r)
+   637: if (!BN_mod_mul(r->x, E, F, cv->p, cv->ctx))
+   639: if (!BN_mod_mul(r->y, G, H, cv->p, cv->ctx))
+== [s] sources/tormin-cli/backends/crypto/openssl.c (2)
+   887: cr_ed_blind (const uint8_t pub[32], const uint8_t * s, size_t slen,
+   904: memcpy(le, s, 32);
+== [t] sources/tormin-cli/backends/crypto/openssl.c (11)
+   451: BIGNUM *x, *y, *z, *t;
+   557: g->t = BN_new();
+   558: return g->x && g->y && g->z && g->t;
+   567: BN_free(g->t);
+   577: BN_copy(dst->t, srcg->t);
+== [u] sources/tormin-cli/backends/crypto/openssl.c (10)
+   706: BIGNUM * y = BN_new(), *y2 = BN_new(), *u = BN_new(), *v = BN_new(),
+   711: if (!y || !y2 || !u || !v || !x || !chk || !iv || !e || !negu)
+   720: if (!BN_sub(u, y2, cv->one))
+   722: if (!BN_nnmod(u, u, cv->p, cv->ctx))
+   722: if (!BN_nnmod(u, u, cv->p, cv->ctx))
+== [v] sources/tormin-cli/backends/crypto/openssl.c (10)
+   706: BIGNUM * y = BN_new(), *y2 = BN_new(), *u = BN_new(), *v = BN_new(),
+   711: if (!y || !y2 || !u || !v || !x || !chk || !iv || !e || !negu)
+   724: if (!BN_mod_mul(v, cv->d, y2, cv->p, cv->ctx))
+   726: if (!BN_mod_add(v, v, cv->one, cv->p, cv->ctx))
+   726: if (!BN_mod_add(v, v, cv->one, cv->p, cv->ctx))
+== [x] sources/tormin-cli/backends/crypto/openssl.c (43)
+   451: BIGNUM *x, *y, *z, *t;
+   554: g->x = BN_new();
+   558: return g->x && g->y && g->z && g->t;
+   564: BN_free(g->x);
+   574: BN_copy(dst->x, srcg->x);
+== [y] sources/tormin-cli/backends/crypto/openssl.c (36)
+   451: BIGNUM *x, *y, *z, *t;
+   555: g->y = BN_new();
+   558: return g->x && g->y && g->z && g->t;
+   565: BN_free(g->y);
+   575: BN_copy(dst->y, srcg->y);
+== [z] sources/tormin-cli/backends/crypto/openssl.c (16)
+   451: BIGNUM *x, *y, *z, *t;
+   556: g->z = BN_new();
+   558: return g->x && g->y && g->z && g->t;
+   566: BN_free(g->z);
+   576: BN_copy(dst->z, srcg->z);
+== [d] sources/tormin/protocol/common/util.c (2)
+   584: days_from_civil (int64_t y, int m, int d)
+   591: doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1; /* [0, 365]     */
+== [y] sources/tormin/protocol/common/util.c (6)
+   584: days_from_civil (int64_t y, int m, int d)
+   588: y -= (m <= 2);
+   589: era = (y >= 0 ? y : y - 399) / 400;
+   589: era = (y >= 0 ? y : y - 399) / 400;
+   589: era = (y >= 0 ? y : y - 399) / 400;
+== [c] sources/tormin/protocol/dir-spec/policy.c (5)
+   58: char c = text[k];
+   59: if (c == '.')
+   68: if (c < '0' || c > '9')
+   68: if (c < '0' || c > '9')
+   70: octet[i] = octet[i] * 10u + (unsigned) (c - '0');
+== [f] sources/tormin/protocol/ext-spec/socks.c (2)
+   85: uint8_t f[2] = {5, rep};
+   86: return wr(cli, f, 2);
+== [a] sources/tormin/protocol/rend-spec/rend.c (2)
+   337: node_cmp (const void * a, const void * b)
+   339: const hs_node * left  = a;
+== [b] sources/tormin/protocol/rend-spec/rend.c (2)
+   337: node_cmp (const void * a, const void * b)
+   340: const hs_node * right = b;
+== [c] sources/tormin/protocol/rend-spec/rend.c (10)
+   62: b32_val (char c)
+   64: if (c >= 'a' && c <= 'z')
+   64: if (c >= 'a' && c <= 'z')
+   65: return c - 'a';
+   66: if (c >= 'A' && c <= 'Z')
+== [q] sources/tormin/protocol/rend-spec/rend.c (4)
+   316: int64_t q       = shifted / pm;
+   318: q--; /* floor, not truncation */
+   319: return q < 0 ? 0 : (uint64_t) q;
+   319: return q < 0 ? 0 : (uint64_t) q;
+== [B] sources/tormin/protocol/rend-spec/rend_e2e.h (3)
+   130: uint8_t B[32]; /* KP_hss_ntor (:692) */
+   144: int tm_hs_ntor_client_create (tm_hs_ntor_client * st, const uint8_t B[32],
+   151: const uint8_t B[32], const uint8_t auth_key[32],
+== [X] sources/tormin/protocol/rend-spec/rend_e2e.h (1)
+   129: X[32];     /* client ephemeral (introduction-protocol.md:685-688) */
+== [x] sources/tormin/protocol/rend-spec/rend_e2e.h (1)
+   128: uint8_t x[32],
+== [B] sources/tormin/protocol/rend-spec/rend_intro.c (10)
+   637: const uint8_t B[32], const uint8_t auth_key[32],
+   663: memcpy(st->B, B, 32);
+   663: memcpy(st->B, B, 32);
+   670: if (tm_x25519_scalarmult(ss_bx, st->x, B))
+   685: tm_buf_put(&isi, st->B, 32);
+== [X] sources/tormin/protocol/rend-spec/rend_intro.c (6)
+   655: if (tm_x25519_scalarmult(st->X, st->x, basep))
+   660: if (tm_x25519_keygen(st->x, st->X))
+   684: tm_buf_put(&isi, st->X, 32);
+   726: if (tm_buf_put(body_out, st->X, 32))
+   807: tm_buf_put(&rsi, st->X, 32);
+== [Y] sources/tormin/protocol/rend-spec/rend_intro.c (5)
+   777: const uint8_t *Y, *AUTH;
+   781: Y    = hs_info;
+   783: if (tm_x25519_scalarmult(ss_yx, st->x, Y))
+   808: tm_buf_put(&rsi, Y, 32);
+   847: tm_buf_put(&ai, Y, 32);
+== [x] sources/tormin/protocol/rend-spec/rend_intro.c (6)
+   654: memcpy(st->x, xpriv, 32);
+   655: if (tm_x25519_scalarmult(st->X, st->x, basep))
+   660: if (tm_x25519_keygen(st->x, st->X))
+   670: if (tm_x25519_scalarmult(ss_bx, st->x, B))
+   783: if (tm_x25519_scalarmult(ss_yx, st->x, Y))
+== [p] sources/tormin/protocol/tor-spec/cert.c (8)
+   16: #define GET16(p) ((uint16_t) (((uint16_t) (p)[0] << 8) | (p)[1]))
+   16: #define GET16(p) ((uint16_t) (((uint16_t) (p)[0] << 8) | (p)[1]))
+   16: #define GET16(p) ((uint16_t) (((uint16_t) (p)[0] << 8) | (p)[1]))
+   17: #define GET32(p)                                                               \
+   18: (((uint32_t) (p)[0] << 24) | ((uint32_t) (p)[1] << 16) |                   \
+== [h] sources/tormin/protocol/tor-spec/crypto.c (7)
+   121: tm_md * h = tm_md_new_sha3_256();
+   122: if (!h)
+   129: int rc = tm_md_update(h, lb, 8) || tm_md_update(h, key, klen) ||
+   129: int rc = tm_md_update(h, lb, 8) || tm_md_update(h, key, klen) ||
+   130: tm_md_update(h, msg, n) || tm_md_final(h, out, TM_SHA256_LEN);
+== [B] sources/tormin/protocol/tor-spec/ntor.c (28)
+   50: const uint8_t B[32], tm_buf * hdata_out)
+   55: memcpy(st->B, B, 32);
+   55: memcpy(st->B, B, 32);
+   57: tm_buf_put(hdata_out, B, 32);
+   104: if (tm_x25519_scalarmult(Bx, st->x, st->B) || is_all_zero(Bx, 32))
+== [X] sources/tormin/protocol/tor-spec/ntor.c (27)
+   52: if (tm_x25519_keygen(st->x, st->X))
+   58: tm_buf_put(hdata_out, st->X, 32);
+   114: tm_buf_put(&si, st->X, 32);
+   132: tm_buf_put(&ai, st->X, 32);
+   155: const uint8_t *ID = hdata, *B = hdata + 20, *X = hdata + 52;
+== [Y] sources/tormin/protocol/tor-spec/ntor.c (20)
+   98: const uint8_t *Y = hdata, *AUTH = hdata + 32;
+   99: if (is_all_zero(Y, 32))
+   102: if (tm_x25519_scalarmult(Yx, st->x, Y) || is_all_zero(Yx, 32))
+   115: tm_buf_put(&si, Y, 32);
+   131: tm_buf_put(&ai, Y, 32);
+== [x] sources/tormin/protocol/tor-spec/ntor.c (11)
+   52: if (tm_x25519_keygen(st->x, st->X))
+   102: if (tm_x25519_scalarmult(Yx, st->x, Y) || is_all_zero(Yx, 32))
+   104: if (tm_x25519_scalarmult(Bx, st->x, st->B) || is_all_zero(Bx, 32))
+   308: uint8_t x[32], X[32];
+   309: if (tm_x25519_keygen(x, X))
+== [y] sources/tormin/protocol/tor-spec/ntor.c (6)
+   160: uint8_t y[32], Y[32];
+   161: if (tm_x25519_keygen(y, Y))
+   164: if (tm_x25519_scalarmult(Xy, y, X) || is_all_zero(Xy, 32))
+   583: uint8_t y[32], Y[32];
+   584: if (tm_x25519_keygen(y, Y))
+== [B] sources/tormin/protocol/tor-spec/ntor.h (5)
+   27: uint8_t x[32], X[32], B[32], id_digest[20];
+   34: const uint8_t B[32], tm_buf * hdata_out);
+   57: uint8_t x[32], X[32], B[32], ID[32], Bx[32], msg_mac[32];
+   62: int tm_ntor3_client_create (tm_ntor3_cstate * st, const uint8_t B[32],
+   68: const uint8_t X[32], const uint8_t B[32],
+== [X] sources/tormin/protocol/tor-spec/ntor.h (3)
+   27: uint8_t x[32], X[32], B[32], id_digest[20];
+   57: uint8_t x[32], X[32], B[32], ID[32], Bx[32], msg_mac[32];
+   68: const uint8_t X[32], const uint8_t B[32],
+== [x] sources/tormin/protocol/tor-spec/ntor.h (3)
+   27: uint8_t x[32], X[32], B[32], id_digest[20];
+   57: uint8_t x[32], X[32], B[32], ID[32], Bx[32], msg_mac[32];
+   67: int tm_ntor3_client_create_x (tm_ntor3_cstate * st, const uint8_t x[32],
+== [p] tests/integ/it_mocknet.c (2)
+   30: socks_thread (void * p)
+   32: socks_arg * args = p;
+== [s] tests/live/lt_live.c (12)
+   21: trim (char * s)
+   23: size_t len = strlen(s);
+   25: (s[len - 1] == '\r' || s[len - 1] == '\n' || s[len - 1] == ' '))
+   25: (s[len - 1] == '\r' || s[len - 1] == '\n' || s[len - 1] == ' '))
+   25: (s[len - 1] == '\r' || s[len - 1] == '\n' || s[len - 1] == ' '))
+== [b] tests/live/lt_onion.c (7)
+   280: const char *sep = NULL, *b;
+   301: b    = sep ? sep : buf;
+   302: blen = sep ? total - (size_t) (b - buf) : 0;
+   304: sep ? (size_t) (b - buf) : 0);
+   305: fwrite(buf, 1, sep ? (size_t) (b - buf) : total, stdout);
+== [b] tests/support/mocknet_build.c (2)
+   96: #define PUT(b, s) tm_buf_put(b, s, strlen(s))
+   96: #define PUT(b, s) tm_buf_put(b, s, strlen(s))
+== [c] tests/support/mocknet_build.c (38)
+   181: tm_buf c;
+   182: tm_buf_init(&c);
+   183: PUT(&c, "network-status-version 3 microdesc\n"
+   189: PUT(&c, line);
+   190: PUT(&c, "voting-delay 300 300\n"
+== [e] tests/support/mocknet_build.c (4)
+   81: BIGNUM * e   = BN_new();
+   82: BN_set_word(e, RSA_F4);
+   83: RSA_generate_key_ex(rsa, bits, e, NULL);
+   84: BN_free(e);
+== [p] tests/support/mocknet_build.c (4)
+   16: b64_nopad (tm_buf * buf, const uint8_t * p, size_t n)
+   18: char * b64 = tm_b64_enc(p, n);
+   26: pem_obj (tm_buf * buf, const char * label, const uint8_t * p, size_t n)
+   28: char * b64 = tm_b64_enc(p, n);
+== [s] tests/support/mocknet_build.c (3)
+   96: #define PUT(b, s) tm_buf_put(b, s, strlen(s))
+   96: #define PUT(b, s) tm_buf_put(b, s, strlen(s))
+   96: #define PUT(b, s) tm_buf_put(b, s, strlen(s))
+== [t] tests/support/mocknet_build.c (3)
+   67: time_t    t = time(NULL) + (time_t) off;
+   70: gmtime_s(&cal, &t);
+   72: gmtime_r(&t, &cal);
+== [a] tests/test.h (13)
+   44: #define TM_CAT2(a, b) a##b
+   44: #define TM_CAT2(a, b) a##b
+   45: #define TM_CAT(a, b) TM_CAT2(a, b)
+   45: #define TM_CAT(a, b) TM_CAT2(a, b)
+   66: #define T_EQBIN(a, b, n)                                                       \
+== [b] tests/test.h (13)
+   44: #define TM_CAT2(a, b) a##b
+   44: #define TM_CAT2(a, b) a##b
+   45: #define TM_CAT(a, b) TM_CAT2(a, b)
+   45: #define TM_CAT(a, b) TM_CAT2(a, b)
+   66: #define T_EQBIN(a, b, n)                                                       \
+== [f] tests/test.h (8)
+   177: FILE * f = fopen(path, "rb");
+   178: if (!f)
+   183: fseek(f, 0, SEEK_END);
+   184: long sz = ftell(f);
+   185: fseek(f, 0, SEEK_SET);
+== [h] tests/unit/test_circuit.c (8)
+   267: tm_md *         h;
+   305: h = tm_md_new_sha1();
+   306: T_CHECK(h && tm_md_update(h, k, 20) == 0 &&
+   306: T_CHECK(h && tm_md_update(h, k, 20) == 0 &&
+   307: tm_md_update(h, z, 509) == 0);
+== [r] tests/unit/test_circuit.c (8)
+   33: int             rec = 0, r = 0, from = 0;
+   64: T_CHECK(tm_relay_decode(plain, 509, &cmd, &sid, &data, &dl, &r) == 0);
+   68: r = 0; /* 'recognized' is not asserted here */
+   89: T_CHECK(tm_relay_decode(plain2, 509, &cmd, &sid, &data, &dl, &r) == 0);
+   138: int             rec = 0, r = 0, from = 0;
+== [z] tests/unit/test_circuit.c (4)
+   268: uint8_t         pA[509], z[509], adv[509], pB[509], zb[509], dexp[20];
+   303: memcpy(z, pA, 509);
+   304: memset(z + TM_RELAY_DIGEST_OFF, 0, 4);
+   307: tm_md_update(h, z, 509) == 0);
+== [a] tests/unit/test_crypto.c (15)
+   19: int a, b;
+   20: sscanf(h + 2 * i, "%1x%1x", &a, &b);
+   21: out[i] = (uint8_t) ((a << 4) | b);
+   218: tm_aes * a;
+   228: a = tm_aes_ctr_new(key);
+== [b] tests/unit/test_crypto.c (3)
+   19: int a, b;
+   20: sscanf(h + 2 * i, "%1x%1x", &a, &b);
+   21: out[i] = (uint8_t) ((a << 4) | b);
+== [e] tests/unit/test_crypto.c (3)
+   36: uint8_t o[64], e[20];
+   40: unhex("a9993e364706816aba3e25717850c26c9cd0d89d", e, 20);
+   45: THEN("the SHA-1 digest equals the NIST vector") { T_EQBIN(o, e, 20); }
+== [h] tests/unit/test_crypto.c (3)
+   12: unhex (const char * h, uint8_t * out, size_t cap)
+   14: size_t n = strlen(h) / 2;
+   20: sscanf(h + 2 * i, "%1x%1x", &a, &b);
+== [o] tests/unit/test_crypto.c (10)
+   36: uint8_t o[64], e[20];
+   43: WHEN("SHA-1 is computed over the message") { tm_sha1("abc", 3, o); }
+   45: THEN("the SHA-1 digest equals the NIST vector") { T_EQBIN(o, e, 20); }
+   47: WHEN("SHA-256 is computed over the message") { tm_sha256("abc", 3, o); }
+   51: hex = tm_hex_enc(o, 32);
+== [p] tests/unit/test_crypto.c (8)
+   123: OSSL_PARAM    p[6];
+   138: p[0]        = OSSL_PARAM_construct_int(OSSL_KDF_PARAM_MODE, &mode);
+   139: p[1]        = OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST,
+   141: p[2] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY, ikm, 22);
+   142: p[3] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_SALT, salt, 13);
+== [B] tests/unit/test_ntor.c (1)
+   197: memcpy(cs.B, onion.pub, 32);
+== [X] tests/unit/test_ntor.c (3)
+   143: tm_buf_put(&h2, cs.X, 32);
+   195: T_CHECK(tm_x25519_scalarmult(cs.X, cs.x, base) == 0);
+   200: tm_buf_put(&h1, cs.X, 32);
+== [r] tests/unit/test_ntor.c (34)
+   19: tm_buf         h1, r;
+   40: tm_buf_init(&r);
+   42: h1.len - h1.off, &r, ks) == 0);
+   47: T_EQINT(r.len - r.off, TM_NTOR_HDATA_SERVER_LEN);
+   47: T_EQINT(r.len - r.off, TM_NTOR_HDATA_SERVER_LEN);
+== [x] tests/unit/test_ntor.c (5)
+   190: cs.x[i] = (uint8_t) (200 - i);
+   192: cs.x[0] &= 248;
+   193: cs.x[31] &= 127;
+   194: cs.x[31] |= 64;
+   195: T_CHECK(tm_x25519_scalarmult(cs.X, cs.x, base) == 0);
+== [B] tests/unit/test_ntor3_vec.c (3)
+   20: uint8_t         b_priv[32], B[32], ID[32], x[32], X[32], y_pub[32];
+   39: B, 32);
+   55: T_CHECK(tm_ntor3_client_create_x(&st, x, X, B, ID, ver, 5, cm, 11,
+== [X] tests/unit/test_ntor3_vec.c (3)
+   20: uint8_t         b_priv[32], B[32], ID[32], x[32], X[32], y_pub[32];
+   45: X, 32);
+   55: T_CHECK(tm_ntor3_client_create_x(&st, x, X, B, ID, ver, 5, cm, 11,
+== [x] tests/unit/test_ntor3_vec.c (3)
+   20: uint8_t         b_priv[32], B[32], ID[32], x[32], X[32], y_pub[32];
+   43: x, 32);
+   55: T_CHECK(tm_ntor3_client_create_x(&st, x, X, B, ID, ver, 5, cm, 11,
+== [B] tests/unit/test_onion.c (3)
+   97: uint8_t           x[32], B[32], auth[32], sub[32], pt[190], want[310];
+   106: hx(G1_KPNTOR, B, 32);
+   115: T_EQINT(tm_hs_ntor_client_create_x(&st, x, B, auth, sub, pt,
+== [S] tests/unit/test_onion.c (7)
+   646: BIGNUM *rho = BN_new(), *S = BN_new();
+   651: if (!ctx || !l || !a || !h || !kk || !e || !rho || !S)
+   693: if (!BN_mod_mul(S, e, kk, l, ctx) || !BN_mod_add(S, S, rho, l, ctx))
+   693: if (!BN_mod_mul(S, e, kk, l, ctx) || !BN_mod_add(S, S, rho, l, ctx))
+   693: if (!BN_mod_mul(S, e, kk, l, ctx) || !BN_mod_add(S, S, rho, l, ctx))
+== [a] tests/unit/test_onion.c (12)
+   158: tm_hs_e2e a, b;
+   165: T_EQINT(tm_hs_e2e_new(&a, k128), TM_HS_OK);
+   186: T_EQINT(tm_hs_e2e_seal(&a, body), 0);
+   205: T_EQINT(tm_hs_e2e_seal(&a, body), 0);
+   209: tm_hs_e2e_free(&a);
+== [b] tests/unit/test_onion.c (5)
+   158: tm_hs_e2e a, b;
+   173: T_EQINT(tm_hs_e2e_new(&b, kb_swap), TM_HS_OK);
+   194: T_EQINT(tm_hs_e2e_open(&b, body), 1);
+   207: T_EQINT(tm_hs_e2e_open(&b, body), 0);
+   210: tm_hs_e2e_free(&b);
+== [e] tests/unit/test_onion.c (7)
+   645: *e   = BN_new();
+   651: if (!ctx || !l || !a || !h || !kk || !e || !rho || !S)
+   691: if (!BN_lebin2bn(hash, 64, e) || !BN_nnmod(e, e, l, ctx))
+   691: if (!BN_lebin2bn(hash, 64, e) || !BN_nnmod(e, e, l, ctx))
+   691: if (!BN_lebin2bn(hash, 64, e) || !BN_nnmod(e, e, l, ctx))
+== [h] tests/unit/test_onion.c (9)
+   605: hs_blinding_factor (const hs_service * svc, BIGNUM * h)
+   626: return BN_lebin2bn(dig, 32, h) ? 0 : -1;
+   644: BIGNUM * l = BN_new(), *a = BN_new(), *h = BN_new(), *kk = BN_new(),
+   651: if (!ctx || !l || !a || !h || !kk || !e || !rho || !S)
+   664: if (hs_blinding_factor(svc, h))
+== [o] tests/unit/test_onion.c (2)
+   587: hs_be8 (uint8_t o[8], uint64_t v)
+   590: o[i] = (uint8_t) (v >> (8 * (7 - i)));
+== [p] tests/unit/test_onion.c (2)
+   818: hs_object (tm_buf * buf, const char * label, const uint8_t * p, size_t n)
+   820: char * b64 = tm_b64_enc(p, n);
+== [v] tests/unit/test_onion.c (2)
+   587: hs_be8 (uint8_t o[8], uint64_t v)
+   590: o[i] = (uint8_t) (v >> (8 * (7 - i)));
+== [x] tests/unit/test_onion.c (3)
+   97: uint8_t           x[32], B[32], auth[32], sub[32], pt[190], want[310];
+   105: hx(G1_X, x, 32);
+   115: T_EQINT(tm_hs_ntor_client_create_x(&st, x, B, auth, sub, pt,
+== [a] tests/unit/test_policy.c (2)
+   11: ip (const char * a, const char * b, const char * c, const char * d)
+   13: return ((uint32_t) atoi(a) << 24) | ((uint32_t) atoi(b) << 16) |
+== [b] tests/unit/test_policy.c (2)
+   11: ip (const char * a, const char * b, const char * c, const char * d)
+   13: return ((uint32_t) atoi(a) << 24) | ((uint32_t) atoi(b) << 16) |
+== [c] tests/unit/test_policy.c (2)
+   11: ip (const char * a, const char * b, const char * c, const char * d)
+   14: ((uint32_t) atoi(c) << 8) | (uint32_t) atoi(d);
+== [d] tests/unit/test_policy.c (2)
+   11: ip (const char * a, const char * b, const char * c, const char * d)
+   14: ((uint32_t) atoi(c) << 8) | (uint32_t) atoi(d);
+== [A] tests/unit/test_rend.c (3)
+   65: static const char A[] = "abcdefghijklmnopqrstuvwxyz234567";
+   74: out[o++] = A[(acc >> (bits - 5)) & 31u];
+   79: out[o++] = A[(acc << (5 - bits)) & 31u];
+== [b] tests/unit/test_rend.c (15)
+   421: char url[128], *b;
+   436: b = tm_b64_enc(blinded, 32);
+   437: T_EQSTR(url + sizeof TOR_DIR_HS3_PREFIX - 1, b);
+   438: free(b);
+   933: tm_buf        b, ls, plain, cert;
+== [e] tests/unit/test_rend.c (6)
+   492: char line[128], *e = tm_b64_enc(sr_prev, 32);
+   493: snprintf(line, sizeof line, "shared-rand-previous-value 8 %s\n", e);
+   495: free(e);
+   499: char line[128], *e = tm_b64_enc(sr_cur, 32);
+   500: snprintf(line, sizeof line, "shared-rand-current-value 8 %s\n", e);
+== [h] tests/unit/test_rend.c (18)
+   89: tm_md * h = tm_md_new_sha3_256();
+   91: tm_md_update(h, ".onion checksum", 15);
+   92: tm_md_update(h, pubkey32, 32);
+   93: tm_md_update(h, &version, 1);
+   94: tm_md_final(h, dig, 32);
+== [o] tests/unit/test_rend.c (4)
+   66: size_t            i, bits = 0, o = 0;
+   74: out[o++] = A[(acc >> (bits - 5)) & 31u];
+   79: out[o++] = A[(acc << (5 - bits)) & 31u];
+   80: out[o] = 0;
+== [f] tools/diag/hsdump.c (7)
+   29: FILE * f = fopen(argv[1], "rb");
+   30: if (!f)
+   35: fseek(f, 0, SEEK_END);
+   36: long n = ftell(f);
+   37: fseek(f, 0, SEEK_SET);
+== [p] tools/smoke/hkdfprobe.c (10)
+   26: OSSL_PARAM    p[6];
+   27: p[0] = OSSL_PARAM_construct_int(OSSL_KDF_PARAM_MODE, &mode);
+   28: p[1] = OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST, dg, 0);
+   29: p[2] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY, ikm, 22);
+   30: p[3] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_SALT, salt, 13);
+== [p] tools/smoke/smoke.c (2)
+   17: hexdump (const char * tag, const unsigned char * p, int n)
+   21: printf("%02x", p[i]);

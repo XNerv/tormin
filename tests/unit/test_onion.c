@@ -155,14 +155,14 @@ t_e2e_roundtrip (void)
      * authenticate. */
     uint8_t k128[128], kb_swap[128], body[TM_RELAY_BODY_LEN],
         orig[TM_RELAY_BODY_LEN];
-    tm_hs_e2e a, b;
+    tm_hs_e2e sealer, opener;
 
     SCENARIO("the end-to-end rendezvous cipher round-trips a relay cell and "
              "rejects tampering");
     GIVEN("two key-expansion halves, one sealing and one opening")
     {
         tm_rand(k128, sizeof k128);
-        T_EQINT(tm_hs_e2e_new(&a, k128), TM_HS_OK);
+        T_EQINT(tm_hs_e2e_new(&sealer, k128), TM_HS_OK);
         /* the service half uses the expansion with Kf/Kb and Df/Db swapped
          * (docs/torspec/spec/rend-spec/rendezvous-protocol.md:117: "with Kf
          * and Kb interchanged") */
@@ -170,7 +170,7 @@ t_e2e_roundtrip (void)
         memcpy(kb_swap + 32, k128, 32);
         memcpy(kb_swap + 96, k128 + 64, 32);
         memcpy(kb_swap + 64, k128 + 96, 32);
-        T_EQINT(tm_hs_e2e_new(&b, kb_swap), TM_HS_OK);
+        T_EQINT(tm_hs_e2e_new(&opener, kb_swap), TM_HS_OK);
         {
             tm_buf ob;
             tm_buf_init(&ob);
@@ -183,7 +183,7 @@ t_e2e_roundtrip (void)
         THEN("the digest is stamped and the ciphertext differs from the "
              "plaintext")
         {
-            T_EQINT(tm_hs_e2e_seal(&a, body), 0);
+            T_EQINT(tm_hs_e2e_seal(&sealer, body), 0);
             T_CHECK(memcmp(body, orig, TM_RELAY_BODY_LEN) != 0);
             T_CHECK(memcmp(body + TOR_RELAY_DIG_OFF, orig + TOR_RELAY_DIG_OFF,
                            4) != 0);
@@ -191,7 +191,7 @@ t_e2e_roundtrip (void)
         AND("opening with the peer state restores the exact bytes (Digest "
             "aside)")
         {
-            T_EQINT(tm_hs_e2e_open(&b, body), 1);
+            T_EQINT(tm_hs_e2e_open(&opener, body), 1);
             /* the stamp survives in the Digest field on the wire; the receiver
              * ignores it after verification
              * (tor-spec/relay-cells.md#digest-field) */
@@ -202,12 +202,12 @@ t_e2e_roundtrip (void)
         }
         AND("a flipped ciphertext byte fails authentication")
         {
-            T_EQINT(tm_hs_e2e_seal(&a, body), 0);
+            T_EQINT(tm_hs_e2e_seal(&sealer, body), 0);
             body[300] ^= 0x80;
-            T_EQINT(tm_hs_e2e_open(&b, body), 0);
+            T_EQINT(tm_hs_e2e_open(&opener, body), 0);
         }
-        tm_hs_e2e_free(&a);
-        tm_hs_e2e_free(&b);
+        tm_hs_e2e_free(&sealer);
+        tm_hs_e2e_free(&opener);
     }
 }
 
@@ -584,10 +584,10 @@ typedef struct
 } hs_intro;
 
 static void
-hs_be8 (uint8_t o[8], uint64_t v)
+hs_be8 (uint8_t out[8], uint64_t value)
 {
     for (int i = 0; i < 8; i++)
-        o[i] = (uint8_t) (v >> (8 * (7 - i)));
+        out[i] = (uint8_t) (value >> (8 * (7 - i)));
 }
 
 static int
@@ -815,9 +815,9 @@ hs_env_open (const uint8_t * blob, size_t blen, const uint8_t * sd, size_t sdl,
 
 /* one base64 Object as netdoc wraps them (dir-spec/netdoc.md:105-124) */
 static void
-hs_object (tm_buf * buf, const char * label, const uint8_t * p, size_t n)
+hs_object (tm_buf * buf, const char * label, const uint8_t * src, size_t n)
 {
-    char * b64 = tm_b64_enc(p, n);
+    char * b64 = tm_b64_enc(src, n);
     size_t i = 0, sl = strlen(b64);
     char   line[80];
     snprintf(line, sizeof line, "-----BEGIN %s-----\n", label);

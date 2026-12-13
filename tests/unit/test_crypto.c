@@ -9,15 +9,15 @@
 #include <openssl/core_names.h>
 
 static void
-unhex (const char * h, uint8_t * out, size_t cap)
+unhex (const char * hex, uint8_t * out, size_t cap)
 {
-    size_t n = strlen(h) / 2;
+    size_t n = strlen(hex) / 2;
     if (n > cap)
         n = cap;
     for (size_t i = 0; i < n; i++)
     {
         int a, b;
-        sscanf(h + 2 * i, "%1x%1x", &a, &b);
+        sscanf(hex + 2 * i, "%1x%1x", &a, &b);
         out[i] = (uint8_t) ((a << 4) | b);
     }
 }
@@ -33,33 +33,36 @@ t_hashes (void)
      * ever verify again. */
     SCENARIO("the SHA-1, SHA-256 and SHA3-256 wrappers reproduce the published "
              "NIST vectors");
-    uint8_t o[64], e[20];
+    uint8_t got[64], want[20];
     char *  hex;
     GIVEN("the 3-byte message \"abc\" and the expected SHA-1 digest")
     {
-        unhex("a9993e364706816aba3e25717850c26c9cd0d89d", e, 20);
+        unhex("a9993e364706816aba3e25717850c26c9cd0d89d", want, 20);
     }
 
-    WHEN("SHA-1 is computed over the message") { tm_sha1("abc", 3, o); }
+    WHEN("SHA-1 is computed over the message") { tm_sha1("abc", 3, got); }
 
-    THEN("the SHA-1 digest equals the NIST vector") { T_EQBIN(o, e, 20); }
+    THEN("the SHA-1 digest equals the NIST vector") { T_EQBIN(got, want, 20); }
 
-    WHEN("SHA-256 is computed over the message") { tm_sha256("abc", 3, o); }
+    WHEN("SHA-256 is computed over the message") { tm_sha256("abc", 3, got); }
 
     THEN("the SHA-256 digest equals the NIST vector")
     {
-        hex = tm_hex_enc(o, 32);
+        hex = tm_hex_enc(got, 32);
         T_EQSTR(
             hex,
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
         free(hex);
     }
 
-    WHEN("SHA3-256 is computed over the message") { tm_sha3_256("abc", 3, o); }
+    WHEN("SHA3-256 is computed over the message")
+    {
+        tm_sha3_256("abc", 3, got);
+    }
 
     THEN("the SHA3-256 digest equals the NIST vector")
     {
-        hex = tm_hex_enc(o, 32);
+        hex = tm_hex_enc(got, 32);
         T_EQSTR(
             hex,
             "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532");
@@ -77,7 +80,7 @@ t_hmac (void)
      * circuit on its very first cell. */
     SCENARIO("the HMAC-SHA256 primitive reproduces RFC 4231 test case 2, the "
              "vector KDF_TOR builds on");
-    uint8_t o[32];
+    uint8_t got[32];
     char *  hex;
 
     GIVEN("the RFC 4231 case-2 key \"Jefe\" and its 28-byte message")
@@ -88,12 +91,12 @@ t_hmac (void)
     WHEN("HMAC-SHA256 is computed over them")
     {
         tm_hmac_sha256((const uint8_t *) "Jefe", 4,
-                       "what do ya want for nothing?", 28, o);
+                       "what do ya want for nothing?", 28, got);
     }
 
     THEN("the tag equals the RFC 4231 value")
     {
-        hex = tm_hex_enc(o, 32);
+        hex = tm_hex_enc(got, 32);
         T_EQSTR(
             hex,
             "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
@@ -120,7 +123,7 @@ t_kdf (void)
     uint8_t       okm[42];
     EVP_KDF *     kdf = NULL;
     EVP_KDF_CTX * kc  = NULL;
-    OSSL_PARAM    p[6];
+    OSSL_PARAM    params[6];
     char *        hex;
 
     GIVEN("the RFC 5869 A.1 case-1 inputs, with OpenSSL having extracted the "
@@ -135,15 +138,17 @@ t_kdf (void)
         (void) dummy;
         int    mode = EVP_KDF_HKDF_MODE_EXTRACT_ONLY;
         size_t zero = 0;
-        p[0]        = OSSL_PARAM_construct_int(OSSL_KDF_PARAM_MODE, &mode);
-        p[1]        = OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST,
+        params[0]   = OSSL_PARAM_construct_int(OSSL_KDF_PARAM_MODE, &mode);
+        params[1]   = OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST,
                                                        (char *) "SHA256", 0);
-        p[2] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY, ikm, 22);
-        p[3] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_SALT, salt, 13);
-        p[4] =
+        params[2] =
+            OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY, ikm, 22);
+        params[3] =
+            OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_SALT, salt, 13);
+        params[4] =
             OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_INFO, NULL, zero);
-        p[5] = OSSL_PARAM_construct_end();
-        T_CHECK(EVP_KDF_derive(kc, prk, prkl, p) > 0);
+        params[5] = OSSL_PARAM_construct_end();
+        T_CHECK(EVP_KDF_derive(kc, prk, prkl, params) > 0);
     }
 
     WHEN("our Expand derives 42 output bytes from that PRK and the fixed INFO")
@@ -215,7 +220,7 @@ t_aesctr (void)
              "chunked and one-shot output agree");
     uint8_t  key[16], blk[32];
     uint8_t  c1[16], c2[16], all[32], j[32], back[32];
-    tm_aes * a;
+    tm_aes * aes;
     GIVEN("the NIST SP 800-38A key and a 32-byte plaintext")
     {
         unhex("2b7e151628aed2a6abf7158809cf4f3c", key, 16);
@@ -225,18 +230,18 @@ t_aesctr (void)
 
     WHEN("two 16-byte chunks are encrypted on one counter")
     {
-        a = tm_aes_ctr_new(key);
-        T_CHECK(a && tm_aes_ctr_crypt(a, blk, 16, c1) == 0 &&
-                tm_aes_ctr_crypt(a, blk + 16, 16, c2) == 0);
-        tm_aes_ctr_free(a);
+        aes = tm_aes_ctr_new(key);
+        T_CHECK(aes && tm_aes_ctr_crypt(aes, blk, 16, c1) == 0 &&
+                tm_aes_ctr_crypt(aes, blk + 16, 16, c2) == 0);
+        tm_aes_ctr_free(aes);
     }
 
     WHEN("the whole block is encrypted in a single call")
     {
         /* one shot */
-        a = tm_aes_ctr_new(key);
-        T_CHECK(tm_aes_ctr_crypt(a, blk, 32, all) == 0);
-        tm_aes_ctr_free(a);
+        aes = tm_aes_ctr_new(key);
+        T_CHECK(tm_aes_ctr_crypt(aes, blk, 32, all) == 0);
+        tm_aes_ctr_free(aes);
     }
 
     THEN("both ciphertexts agree, so the counter continued seamlessly")
@@ -249,9 +254,9 @@ t_aesctr (void)
     WHEN("the ciphertext is decrypted from a fresh context")
     {
         /* round trip */
-        a = tm_aes_ctr_new(key);
-        tm_aes_ctr_crypt(a, all, 32, back);
-        tm_aes_ctr_free(a);
+        aes = tm_aes_ctr_new(key);
+        tm_aes_ctr_crypt(aes, all, 32, back);
+        tm_aes_ctr_free(aes);
     }
 
     THEN("the round trip returns the original plaintext")

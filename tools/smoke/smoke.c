@@ -14,11 +14,11 @@
 #endif
 
 static int
-hexdump (const char * tag, const unsigned char * p, int n)
+hexdump (const char * tag, const unsigned char * bytes, int n)
 {
     printf("%s: ", tag);
     for (int i = 0; i < n; i++)
-        printf("%02x", p[i]);
+        printf("%02x", bytes[i]);
     printf("\n");
     return 0;
 }

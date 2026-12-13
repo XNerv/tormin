@@ -30,7 +30,7 @@ t_onehop (void)
     uint16_t        sid;
     const uint8_t * data;
     size_t          dl;
-    int             rec = 0, r = 0, from = 0;
+    int             rec = 0, recognized = 0, from = 0;
 
     GIVEN("a client circuit whose single hop is the relay under test")
     {
@@ -61,11 +61,12 @@ t_onehop (void)
     AND("the decrypted envelope carries the command, stream ID and data as "
         "sent")
     {
-        T_CHECK(tm_relay_decode(plain, 509, &cmd, &sid, &data, &dl, &r) == 0);
+        T_CHECK(tm_relay_decode(plain, 509, &cmd, &sid, &data, &dl,
+                                &recognized) == 0);
         T_EQINT(cmd, TM_RELAY_DATA);
         T_EQINT(sid, 7);
         T_EQINT(dl, 5);
-        r = 0; /* 'recognized' is not asserted here */
+        recognized = 0; /* 'recognized' is not asserted here */
         T_EQBIN(data, "hello", 5);
     }
 
@@ -86,7 +87,8 @@ t_onehop (void)
 
     AND("the payload survived the backward layer")
     {
-        T_CHECK(tm_relay_decode(plain2, 509, &cmd, &sid, &data, &dl, &r) == 0);
+        T_CHECK(tm_relay_decode(plain2, 509, &cmd, &sid, &data, &dl,
+                                &recognized) == 0);
         T_EQINT(cmd, TM_RELAY_DATA);
         T_EQINT(dl, 5);
         T_EQBIN(data, "world", 5);
@@ -135,7 +137,7 @@ t_threehop (void)
     uint16_t        sid;
     const uint8_t * data;
     size_t          dl;
-    int             rec = 0, r = 0, from = 0;
+    int             rec = 0, recognized = 0, from = 0;
 
     GIVEN("a client circuit of three hops and a relay-side instance per hop")
     {
@@ -172,7 +174,8 @@ t_threehop (void)
         T_CHECK(tm_circuit_relay_recv_fwd(r3, body.bytes, 509, plain, &rec) ==
                 1);
         T_EQINT(rec, 1);
-        T_CHECK(tm_relay_decode(plain, 509, &cmd, &sid, &data, &dl, &r) == 0);
+        T_CHECK(tm_relay_decode(plain, 509, &cmd, &sid, &data, &dl,
+                                &recognized) == 0);
         T_EQINT(cmd, TM_RELAY_DATA);
         T_EQINT(sid, 9);
         T_EQBIN(data, "xyz", 3);
@@ -195,8 +198,8 @@ t_threehop (void)
 
     AND("the payload is the one hop 3 received")
     {
-        T_CHECK(tm_relay_decode(body.bytes, 509, &cmd, &sid, &data, &dl, &r) ==
-                0);
+        T_CHECK(tm_relay_decode(body.bytes, 509, &cmd, &sid, &data, &dl,
+                                &recognized) == 0);
         T_EQINT(cmd, TM_RELAY_DATA);
         T_EQINT(sid, 9);
         T_EQBIN(data, "xyz", 3);
@@ -237,8 +240,8 @@ t_threehop (void)
     AND("the mock relay echoes the envelope it received, so the command still "
         "reads EXTEND2")
     {
-        T_CHECK(tm_relay_decode(body.bytes, 509, &cmd, &sid, &data, &dl, &r) ==
-                0);
+        T_CHECK(tm_relay_decode(body.bytes, 509, &cmd, &sid, &data, &dl,
+                                &recognized) == 0);
         T_EQINT(cmd, TM_RELAY_EXTEND2);
     }
 
@@ -265,12 +268,12 @@ t_rolling (void)
     tm_buf          cell_a, cell_b;
     tm_aes *        s0, *s1;
     tm_md *         h;
-    uint8_t         pA[509], z[509], adv[509], pB[509], zb[509], dexp[20];
+    uint8_t         pA[509], za[509], adv[509], pB[509], zb[509], dexp[20];
     uint8_t         cmd;
     uint16_t        sid;
     const uint8_t * data;
     size_t          dl;
-    int             rc = 0;
+    int             recognized = 0;
 
     GIVEN("a client circuit with one hop")
     {
@@ -293,18 +296,19 @@ t_rolling (void)
         s0 = tm_aes_ctr_new(k + 40);
         T_CHECK(s0 && tm_aes_ctr_crypt(s0, cell_a.bytes, 509, pA) == 0);
         tm_aes_ctr_free(s0);
-        T_CHECK(tm_relay_decode(pA, 509, &cmd, &sid, &data, &dl, &rc) == 0);
+        T_CHECK(tm_relay_decode(pA, 509, &cmd, &sid, &data, &dl, &recognized) ==
+                0);
         T_EQINT(cmd, TM_RELAY_DATA);
         T_EQBIN(data, "hello", 5);
     }
 
     AND("its digest is SHA1(Df | cellA with the digest field zeroed)")
     {
-        memcpy(z, pA, 509);
-        memset(z + TM_RELAY_DIGEST_OFF, 0, 4);
+        memcpy(za, pA, 509);
+        memset(za + TM_RELAY_DIGEST_OFF, 0, 4);
         h = tm_md_new_sha1();
         T_CHECK(h && tm_md_update(h, k, 20) == 0 &&
-                tm_md_update(h, z, 509) == 0);
+                tm_md_update(h, za, 509) == 0);
     }
 
     WHEN("the client seals a second cell carrying the same payload")
@@ -321,7 +325,8 @@ t_rolling (void)
                 0); /* keystream discarded */
         T_CHECK(tm_aes_ctr_crypt(s1, cell_b.bytes, 509, pB) == 0);
         tm_aes_ctr_free(s1);
-        T_CHECK(tm_relay_decode(pB, 509, &cmd, &sid, &data, &dl, &rc) == 0);
+        T_CHECK(tm_relay_decode(pB, 509, &cmd, &sid, &data, &dl, &recognized) ==
+                0);
         T_EQINT(cmd, TM_RELAY_DATA);
         T_EQINT(sid, 8);
         T_EQBIN(data, "hello", 5);

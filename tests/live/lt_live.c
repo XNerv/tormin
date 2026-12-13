@@ -18,17 +18,17 @@
 #include "../../sources/tormin/protocol/common/util.h"
 
 static void
-trim (char * s)
+trim (char * text)
 {
-    size_t len = strlen(s);
-    while (len &&
-           (s[len - 1] == '\r' || s[len - 1] == '\n' || s[len - 1] == ' '))
-        s[--len] = 0;
+    size_t len = strlen(text);
+    while (len && (text[len - 1] == '\r' || text[len - 1] == '\n' ||
+                   text[len - 1] == ' '))
+        text[--len] = 0;
     size_t i = 0;
-    while (s[i] == ' ' || s[i] == '\r' || s[i] == '\n')
+    while (text[i] == ' ' || text[i] == '\r' || text[i] == '\n')
         i++;
     if (i)
-        memmove(s, s + i, strlen(s + i) + 1);
+        memmove(text, text + i, strlen(text + i) + 1);
 }
 
 /* HTTP body after \r\n\r\n */

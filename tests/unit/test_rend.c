@@ -62,8 +62,8 @@ hx (const char * hex, uint8_t * out, size_t n)
 static void
 b32_of (const uint8_t * raw, size_t n, char * out)
 {
-    static const char A[] = "abcdefghijklmnopqrstuvwxyz234567";
-    size_t            i, bits = 0, o = 0;
+    static const char alpha[] = "abcdefghijklmnopqrstuvwxyz234567";
+    size_t            i, bits = 0, off = 0;
     unsigned          acc = 0;
     for (i = 0; i < n; i++)
     {
@@ -71,13 +71,13 @@ b32_of (const uint8_t * raw, size_t n, char * out)
         bits += 8;
         while (bits >= 5)
         {
-            out[o++] = A[(acc >> (bits - 5)) & 31u];
+            out[off++] = alpha[(acc >> (bits - 5)) & 31u];
             bits -= 5;
         }
     }
     if (bits)
-        out[o++] = A[(acc << (5 - bits)) & 31u];
-    out[o] = 0;
+        out[off++] = alpha[(acc << (5 - bits)) & 31u];
+    out[off] = 0;
 }
 
 /* an address for a given identity key and version byte, checksum per
@@ -418,7 +418,7 @@ t_url (void)
     }
     WHEN("the URL is built for that blinded key")
     {
-        char url[128], *b;
+        char url[128], *b64;
         T_EQINT(tm_hs_url(blinded, url, sizeof url), TM_HS_OK);
         THEN("it starts with the v3 onion-service prefix")
         {
@@ -433,9 +433,9 @@ t_url (void)
         AND("the path element is exactly the base64 of the blinded key we "
             "indexed with")
         {
-            b = tm_b64_enc(blinded, 32);
-            T_EQSTR(url + sizeof TOR_DIR_HS3_PREFIX - 1, b);
-            free(b);
+            b64 = tm_b64_enc(blinded, 32);
+            T_EQSTR(url + sizeof TOR_DIR_HS3_PREFIX - 1, b64);
+            free(b64);
         }
         AND("decoding that element recovers the same 32 bytes, key for key")
         {
@@ -489,17 +489,17 @@ build_consensus (tm_consensus * cons, const uint8_t * sr_cur,
      * (docs/torspec/spec/dir-spec/consensus-formats.md:411-417) */
     if (sr_prev)
     {
-        char line[128], *e = tm_b64_enc(sr_prev, 32);
-        snprintf(line, sizeof line, "shared-rand-previous-value 8 %s\n", e);
+        char line[128], *b64 = tm_b64_enc(sr_prev, 32);
+        snprintf(line, sizeof line, "shared-rand-previous-value 8 %s\n", b64);
         putstr(&g_cons_doc, line);
-        free(e);
+        free(b64);
     }
     if (sr_cur)
     {
-        char line[128], *e = tm_b64_enc(sr_cur, 32);
-        snprintf(line, sizeof line, "shared-rand-current-value 8 %s\n", e);
+        char line[128], *b64 = tm_b64_enc(sr_cur, 32);
+        snprintf(line, sizeof line, "shared-rand-current-value 8 %s\n", b64);
         putstr(&g_cons_doc, line);
-        free(e);
+        free(b64);
     }
     putstr(&g_cons_doc,
            "known-flags Exit Fast Guard HSDir Running Stable V2Dir Valid\n");
@@ -930,7 +930,7 @@ t_inner (void)
     uint8_t onionkey[32], enckey[32], ipt_sid[32], ed[32],
         link[1 + 2 + 6 + 2 + 32];
     uint8_t       der09[512];
-    tm_buf        b, ls, plain, cert;
+    tm_buf        scratch, ls, plain, cert;
     tm_hs_service svc;
     size_t        off = 0;
     char *        b64, *b64c;
@@ -974,14 +974,14 @@ t_inner (void)
         b64  = tm_b64_enc(ls.bytes, ls.len);
         b64c = tm_b64_enc(cert.bytes, cert.len);
         tm_buf_free(&ls);
-        tm_buf_init(&b);
-        tm_buf_put(&b, onionkey, 32);
-        char * b64o = tm_b64_enc(b.bytes, b.len);
-        tm_buf_free(&b);
-        tm_buf_init(&b);
-        tm_buf_put(&b, enckey, 32);
-        char * b64e = tm_b64_enc(b.bytes, b.len);
-        tm_buf_free(&b);
+        tm_buf_init(&scratch);
+        tm_buf_put(&scratch, onionkey, 32);
+        char * b64o = tm_b64_enc(scratch.bytes, scratch.len);
+        tm_buf_free(&scratch);
+        tm_buf_init(&scratch);
+        tm_buf_put(&scratch, enckey, 32);
+        char * b64e = tm_b64_enc(scratch.bytes, scratch.len);
+        tm_buf_free(&scratch);
         tm_buf_init(&plain);
         putstr(&plain, "create2-formats 2\n"); /* ignored item (:268-286) */
         putstr(&plain, "ports 80,443,1024-1048\n");

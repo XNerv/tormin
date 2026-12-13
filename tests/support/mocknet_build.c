@@ -13,9 +13,9 @@
 #include "mocknet_backend.h"
 
 static void
-b64_nopad (tm_buf * buf, const uint8_t * p, size_t n)
+b64_nopad (tm_buf * buf, const uint8_t * src, size_t n)
 {
-    char * b64 = tm_b64_enc(p, n);
+    char * b64 = tm_b64_enc(src, n);
     size_t len = strlen(b64);
     while (len && b64[len - 1] == '=')
         len--;
@@ -23,9 +23,9 @@ b64_nopad (tm_buf * buf, const uint8_t * p, size_t n)
     free(b64);
 }
 static void
-pem_obj (tm_buf * buf, const char * label, const uint8_t * p, size_t n)
+pem_obj (tm_buf * buf, const char * label, const uint8_t * src, size_t n)
 {
-    char * b64 = tm_b64_enc(p, n);
+    char * b64 = tm_b64_enc(src, n);
     char   hdr[80];
     snprintf(hdr, sizeof hdr, "%s\n-----BEGIN %s-----\n", label,
              "RSA PUBLIC KEY");
@@ -178,35 +178,36 @@ mocknet_consensus (const mocknet_material * mm, const size_t *      md_len,
     iso_time(t_after, -TOR_SECONDS_PER_HOUR);
     iso_time(t_fresh, TOR_SECONDS_PER_HOUR);
     iso_time(t_until, 2 * TOR_SECONDS_PER_HOUR);
-    tm_buf c;
-    tm_buf_init(&c);
-    PUT(&c, "network-status-version 3 microdesc\n"
-            "vote-status consensus\nconsensus-method 38\n");
+    tm_buf cons;
+    tm_buf_init(&cons);
+    PUT(&cons, "network-status-version 3 microdesc\n"
+               "vote-status consensus\nconsensus-method 38\n");
     char line[256];
     snprintf(line, sizeof line,
              "valid-after %s\nfresh-until %s\nvalid-until %s\n", t_after,
              t_fresh, t_until);
-    PUT(&c, line);
-    PUT(&c, "voting-delay 300 300\n"
-            "known-flags Authority Exit Fast Guard HSDir Running Stable V2Dir "
-            "Valid\n"
-            "bandwidth-weights "
-            "Wmd=1.0,Wme=1.0,Wmg=1.0,Wsd=1.0,Wse=1.0,Wsg=1.0,Wcb=1.0,Wb=1.0,"
-            "Wkg=1.0,Wkb=1.0,Wkl=1."
-            "0,Wik=1.0\n"
-            "dir-source mockauth dead0000000000000000000000000000000000 "
-            "mockauth 127.0.0.1 1 1\n"
-            "contact mock@localhost\nvote-digest "
-            "0000000000000000000000000000000000000000\n");
+    PUT(&cons, line);
+    PUT(&cons,
+        "voting-delay 300 300\n"
+        "known-flags Authority Exit Fast Guard HSDir Running Stable V2Dir "
+        "Valid\n"
+        "bandwidth-weights "
+        "Wmd=1.0,Wme=1.0,Wmg=1.0,Wsd=1.0,Wse=1.0,Wsg=1.0,Wcb=1.0,Wb=1.0,"
+        "Wkg=1.0,Wkb=1.0,Wkl=1."
+        "0,Wik=1.0\n"
+        "dir-source mockauth dead0000000000000000000000000000000000 "
+        "mockauth 127.0.0.1 1 1\n"
+        "contact mock@localhost\nvote-digest "
+        "0000000000000000000000000000000000000000\n");
 #ifdef MKCONS_TRACE
-    printf("[tr] after header len=%zu tail=[%.40s]\n", c.len,
-           c.bytes + c.len - 20);
+    printf("[tr] after header len=%zu tail=[%.40s]\n", cons.len,
+           cons.bytes + cons.len - 20);
 #endif
     for (int i = 0; i < mm->n; i++)
     {
 #ifdef MKCONS_TRACE
-        printf("[tr] loop i=%d len=%zu tail=[%.30s]\n", i, c.len,
-               c.bytes + (c.len > 30 ? c.len - 30 : 0));
+        printf("[tr] loop i=%d len=%zu tail=[%.30s]\n", i, cons.len,
+               cons.bytes + (cons.len > 30 ? cons.len - 30 : 0));
 #endif
         const mock_relay_keys * relay = &mm->relays[i];
         tm_buf                  b64;
@@ -219,7 +220,7 @@ mocknet_consensus (const mocknet_material * mm, const size_t *      md_len,
         snprintf(line, sizeof line,
                  "r M%02d %s 2026-01-01 00:00:00 127.0.0.1 %u %u\n", i + 1,
                  (char *) b64.bytes, ports[i], mm->dirports[i]);
-        tm_buf_put(&c, line, strlen(line));
+        tm_buf_put(&cons, line, strlen(line));
 #ifdef MKCONS_TRACE
         printf("[tr] rline i=%d slen=%zu out=[%s]\n", i, strlen(line), line);
 #endif
@@ -231,9 +232,9 @@ mocknet_consensus (const mocknet_material * mm, const size_t *      md_len,
              * method-38 consensus carries that key only inside the
              * microdescriptor; the mock publishes the vote-side id line so the
              * ring can be built from the consensus document alone. */
-            PUT(&c, "id ed25519 ");
-            b64_nopad(&c, relay->id_pub, 32);
-            tm_buf_putc(&c, '\n');
+            PUT(&cons, "id ed25519 ");
+            b64_nopad(&cons, relay->id_pub, 32);
+            tm_buf_putc(&cons, '\n');
         }
         {
             const char * base =
@@ -242,54 +243,54 @@ mocknet_consensus (const mocknet_material * mm, const size_t *      md_len,
                                          : "s Fast Running Valid");
             snprintf(line, sizeof line, "%s%s\n", base,
                      mm->hsdir == i + 1 ? " HSDir" : "");
-            tm_buf_put(&c, line, strlen(line));
+            tm_buf_put(&cons, line, strlen(line));
         }
         if (mm->hsdir == i + 1)
             /* v3 descriptors live only on relays advertising HSDir=2
              * (docs/torspec/spec/rend-spec/hsdesc.md:5-8,
              * tor-spec/subprotocol-versioning.md:47) */
-            PUT(&c, "pr HSDir=2\n");
-        PUT(&c, "p accept 80,443,1024-65535\nw Bandwidth=1000000\n");
-        tm_buf_put(&c, "m ", 2);
-        b64_nopad(&c, md_digest[i], 32);
-        tm_buf_put(&c, "\n", 1);
+            PUT(&cons, "pr HSDir=2\n");
+        PUT(&cons, "p accept 80,443,1024-65535\nw Bandwidth=1000000\n");
+        tm_buf_put(&cons, "m ", 2);
+        b64_nopad(&cons, md_digest[i], 32);
+        tm_buf_put(&cons, "\n", 1);
     }
     /* signed part = everything up to "directory-signature " (keyword + space;
        the literal token "sha256" stays OUT of the hash)
        docs/torspec/spec/dir-spec/consensus-formats.md#item:directory-signature
      */
-    PUT(&c, TOR_ND_SIGNATURE " ");
+    PUT(&cons, TOR_ND_SIGNATURE " ");
     {
         uint8_t sig[1024];
         uint8_t dig[32];
-        size_t  signed_len = c.len;
-        PUT(&c, TOR_ND_ALG_SHA256 " ");
-        tm_sha256(c.bytes, signed_len, dig);
+        size_t  signed_len = cons.len;
+        PUT(&cons, TOR_ND_ALG_SHA256 " ");
+        tm_sha256(cons.bytes, signed_len, dig);
         int rc =
             RSA_private_encrypt(32, dig, sig, mm->auth_sign, RSA_PKCS1_PADDING);
         if (rc <= 0)
         {
-            tm_buf_free(&c);
+            tm_buf_free(&cons);
             return NULL;
         }
         char   hx[64];
         char * hex = tm_hex_enc(mm->auth_id_fp, 20);
         memcpy(hx, hex, 41);
         free(hex);
-        tm_buf_put(&c, hx, 40);
-        tm_buf_putc(&c, ' ');
+        tm_buf_put(&cons, hx, 40);
+        tm_buf_putc(&cons, ' ');
         hex = tm_hex_enc(mm->auth_sign_fp, 20);
         memcpy(hx, hex, 41);
         free(hex);
-        tm_buf_put(&c, hx, 40);
-        tm_buf_putc(&c, '\n');
-        sig_obj(&c, sig, (size_t) rc, "SIGNATURE");
+        tm_buf_put(&cons, hx, 40);
+        tm_buf_putc(&cons, '\n');
+        sig_obj(&cons, sig, (size_t) rc, "SIGNATURE");
     }
-    char * doc = tm_malloc(c.len + 1);
-    memcpy(doc, c.bytes, c.len);
-    doc[c.len] = 0;
-    *out_len   = c.len;
-    tm_buf_free(&c);
+    char * doc = tm_malloc(cons.len + 1);
+    memcpy(doc, cons.bytes, cons.len);
+    doc[cons.len] = 0;
+    *out_len      = cons.len;
+    tm_buf_free(&cons);
     return doc;
 }
 

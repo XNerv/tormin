@@ -27,9 +27,9 @@ typedef struct
 } socks_arg;
 
 static DWORD WINAPI
-socks_thread (void * p)
+socks_thread (void * arg)
 {
-    socks_arg * args = p;
+    socks_arg * args = arg;
     for (int i = 0; i < 2000 && !args->done; i++)
     {
         int rc = tm_socks_serve_once(args->socks, args->listener, 5);

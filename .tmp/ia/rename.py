@@ -319,7 +319,9 @@ def run():
                             for cl in block_clean.split('\n'))
                 if not found:
                     continue
-            if IDENT(re.escape(new)).search(block_clean):
+            if IDENT(re.escape(new)).search('\n'.join(
+                    cl for cl in block_clean.split('\n')
+                    if not cl.lstrip().startswith('#'))):
                 report.append(f"COLLIDE {f} [{tok}->{new}] lines {lo+1}-{hi+1} "
                               f"SKIPPED (decl present)")
                 continue
@@ -334,7 +336,8 @@ def run():
         if kind != 'glob':
             continue
         ff = F(f)
-        whole = '\n'.join(ff.cleanlines)
+        whole = '\n'.join(cl for cl in ff.cleanlines
+                          if not cl.lstrip().startswith('#'))
         if IDENT(re.escape(new)).search(whole):
             report.append(f"COLLIDE {f} [{tok}->{new}] GLOBAL — SKIPPED")
             continue

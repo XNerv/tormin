@@ -16,7 +16,7 @@ t_handshake (void)
     tm_ntor_keys   onion;
     uint8_t        id20[20];
     tm_ntor_cstate cs;
-    tm_buf         h1, r;
+    tm_buf         h1, resp;
     uint8_t        ks[92], kc[92];
     GIVEN("an onion router with a fresh ntor key pair and a random router id")
     {
@@ -37,20 +37,20 @@ t_handshake (void)
 
     WHEN("the router handles the request and produces its reply")
     {
-        tm_buf_init(&r);
+        tm_buf_init(&resp);
         T_CHECK(tm_ntor_server_handle(&onion, id20, h1.bytes + h1.off,
-                                      h1.len - h1.off, &r, ks) == 0);
+                                      h1.len - h1.off, &resp, ks) == 0);
     }
 
     THEN("the router reply has the ntor-v2 wire length")
     {
-        T_EQINT(r.len - r.off, TM_NTOR_HDATA_SERVER_LEN);
+        T_EQINT(resp.len - resp.off, TM_NTOR_HDATA_SERVER_LEN);
     }
 
     WHEN("the client finishes the handshake")
     {
-        T_CHECK(tm_ntor_client_finish(&cs, r.bytes + r.off, r.len - r.off,
-                                      kc) == 0);
+        T_CHECK(tm_ntor_client_finish(&cs, resp.bytes + resp.off,
+                                      resp.len - resp.off, kc) == 0);
     }
 
     THEN("both sides derive the same 92 bytes of key material")
@@ -65,7 +65,7 @@ t_handshake (void)
         T_CHECK(memcmp(kc + 40, kc + 56, 16) != 0);
     }
     tm_buf_free(&h1);
-    tm_buf_free(&r);
+    tm_buf_free(&resp);
 }
 
 static void
@@ -81,7 +81,7 @@ t_reject (void)
     tm_ntor_keys   onion;
     uint8_t        id20[20], id20b[20];
     tm_ntor_cstate cs;
-    tm_buf         h1, h2, r;
+    tm_buf         h1, h2, resp;
     uint8_t        ks[92], kc[92];
     GIVEN("a client handshake DATA addressed to the router's real id")
     {
@@ -95,42 +95,42 @@ t_reject (void)
     WHEN("a router whose id is id20b, not the id20 the client believes, "
          "handles the request")
     {
-        tm_buf_init(&r);
+        tm_buf_init(&resp);
     }
 
     THEN("the handshake is refused before any key material is derived")
     {
         /* server with an ID different from what the client thinks -> failure */
-        T_CHECK(tm_ntor_server_handle(&onion, id20b, h1.bytes, h1.len, &r,
+        T_CHECK(tm_ntor_server_handle(&onion, id20b, h1.bytes, h1.len, &resp,
                                       ks) == -1);
-        tm_buf_free(&r);
+        tm_buf_free(&resp);
     }
 
     WHEN("the real router answers, but one bit of its AUTH is then flipped")
     {
-        tm_buf_init(&r);
-        T_CHECK(tm_ntor_server_handle(&onion, id20, h1.bytes, h1.len, &r, ks) ==
-                0);
-        r.bytes[40] ^= 1;
+        tm_buf_init(&resp);
+        T_CHECK(tm_ntor_server_handle(&onion, id20, h1.bytes, h1.len, &resp,
+                                      ks) == 0);
+        resp.bytes[40] ^= 1;
     }
 
     THEN("the client refuses the response")
     {
-        T_CHECK(tm_ntor_client_finish(&cs, r.bytes, r.len, kc) == -1);
+        T_CHECK(tm_ntor_client_finish(&cs, resp.bytes, resp.len, kc) == -1);
     }
 
     WHEN("the tampered AUTH byte is restored and instead the ephemeral Y is "
          "flipped")
     {
-        r.bytes[40] ^= 1;
+        resp.bytes[40] ^= 1;
         /* tamper the reply's Y: must fail AUTH, not just derivation */
-        r.bytes[0] ^= 4;
+        resp.bytes[0] ^= 4;
     }
 
     THEN("the client fails on the AUTH check, not only on the derivation")
     {
-        T_CHECK(tm_ntor_client_finish(&cs, r.bytes, r.len, kc) == -1);
-        r.bytes[0] ^= 4; /* restore Y for the step below */
+        T_CHECK(tm_ntor_client_finish(&cs, resp.bytes, resp.len, kc) == -1);
+        resp.bytes[0] ^= 4; /* restore Y for the step below */
     }
 
     WHEN("a request names an onion key B the router never published")
@@ -141,18 +141,18 @@ t_reject (void)
         tm_rand(Bbad, 32);
         tm_buf_put(&h2, Bbad, 32);
         tm_buf_put(&h2, cs.X, 32);
-        tm_buf_free(&r);
-        tm_buf_init(&r);
+        tm_buf_free(&resp);
+        tm_buf_init(&resp);
     }
 
     THEN("the router cannot find its key for that id and fails the request")
     {
-        T_CHECK(tm_ntor_server_handle(&onion, id20, h2.bytes, h2.len, &r, ks) ==
-                -1);
+        T_CHECK(tm_ntor_server_handle(&onion, id20, h2.bytes, h2.len, &resp,
+                                      ks) == -1);
     }
     tm_buf_free(&h1);
     tm_buf_free(&h2);
-    tm_buf_free(&r);
+    tm_buf_free(&resp);
 }
 
 static void
@@ -168,7 +168,7 @@ t_keys_partition (void)
     tm_ntor_keys   onion;
     uint8_t        base[32] = {9}, id20[20];
     tm_ntor_cstate cs;
-    tm_buf         h1, r, r2;
+    tm_buf         h1, resp, resp2;
     uint8_t        ks[92], kc[92];
     char *         hex;
     GIVEN("fixed engineering keys for the router and the client (clamped x and "
@@ -202,10 +202,10 @@ t_keys_partition (void)
 
     WHEN("router and client run the handshake over exactly these fixed values")
     {
-        tm_buf_init(&r);
-        T_CHECK(tm_ntor_server_handle(&onion, id20, h1.bytes, h1.len, &r, ks) ==
-                0);
-        T_CHECK(tm_ntor_client_finish(&cs, r.bytes, r.len, kc) == 0);
+        tm_buf_init(&resp);
+        T_CHECK(tm_ntor_server_handle(&onion, id20, h1.bytes, h1.len, &resp,
+                                      ks) == 0);
+        T_CHECK(tm_ntor_client_finish(&cs, resp.bytes, resp.len, kc) == 0);
     }
 
     THEN("both sides derive identical 92-byte keys")
@@ -224,13 +224,13 @@ t_keys_partition (void)
            AUTH (and a second run's ks2) differ each time even though KEY_SEED
            depends only on the fixed values. Check the format only: */
         uint8_t ks2[92];
-        tm_buf_init(&r2);
+        tm_buf_init(&resp2);
         T_EQINT(strlen(hex), 184);
         free(hex);
-        tm_buf_free(&r2);
+        tm_buf_free(&resp2);
     }
     tm_buf_free(&h1);
-    tm_buf_free(&r);
+    tm_buf_free(&resp);
 }
 
 static void
