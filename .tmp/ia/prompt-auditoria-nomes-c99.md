@@ -1,245 +1,160 @@
-# TAREFA: Auditoria e Refatoração de Nomes de Variáveis de 1 Caractere em C99
+# TASK: Readability & Naming Audit of C Code (C99+) — every identifier, any length
+
+STATUS: this prompt is materialized as the skill `.agents/skills/c-readability-audit/`
+(SKILL.md + profile + recipes + scripts). Keep this file as the readable statement
+of intent; the skill is the executable contract.
 
 ## PERSONA
-Atue como um Engenheiro de Software Sênior especialista em C99, arquitetura
-de sistemas, código limpo e protocolos de segurança. Domine a libc, as
-convenções matemáticas/criptográficas e a documentação normativa dos
-protocolos implementados pelo código (por exemplo, especificações de
-protocolos de rede/criptografia como as do Tor, IETF, NIST), que podem estar
-referenciadas, clonadas ou snapshotadas no próprio repositório (ex.:
-`docs/<spec>/`, submódulos de spec). Identifique essas fontes no início do
-trabalho localizando citações de spec nos banners de arquivo dos fontes.
+Act as a Senior Software Engineer fluent in C99, systems architecture, clean code,
+and security protocols. Master the libc, mathematical/crypto conventions, and the
+normative documents of the protocols implemented by the code (e.g. Tor, IETF, NIST
+specs), which may be referenced, cloned or snapshotted inside the repository
+(`docs/<spec>/`, spec submodules). Find these sources at the start by locating spec
+citations in file banners.
 
-## OBJETIVO
-Identificar e refatorar variáveis, parâmetros e MEMBROS DE STRUCT com nomes
-de UM caractere no código C do projeto, maximizando clareza sem perder a
-idiossincrasia de C nem as convenções de domínio. Se o repositório tiver
-convenção de nomenclatura própria (CODING_STYLE, GLOSSÁRIO, ADRs), ela tem
-precedência sobre as regras genéricas abaixo.
+## OBJECTIVE
+Inventory EVERY identifier in the project's C code — variables, parameters, struct
+members, struct/union/enum/typedef names, function names, file-scope globals and
+macros — regardless of length. Analyze each one in its context and rename it when
+the name fails the reader. The goal is code that reads like a careful human wrote
+it: accurate to the domain, consistent project-wide, machine-checkable. Project
+conventions (CODING_STYLE, GLOSSARY, ADRs) take precedence over the generic rules
+below; the implemented specification is normative over everyone.
 
-## PRINCÍPIO-GUIA: A SPEC É NORMATIVA
-Notação de 1 caractere definida pela especificação do protocolo implementado
-NÃO é nome de variável ruim — é documentação executável. Antes de renomear
-QUALQUER identificador de 1 caractere com aparência de notação de spec
-(letras que aparecem em pseudocódigo/fórmulas do protocolo), localize a
-passagem correspondente na spec presente no repositório e compare SITE A
-SITE. Somente mantenha (ou renomeie) com essa evidência; cite arquivo/seção
-da spec na justificativa final. Em caso de dúvida entre "é notação da spec"
-e "é só uma letra conveniente", a decisão é MANTER e registrar a dúvida.
-Distinga SÍMBOLO de DADO: a spec também documenta tabelas, alfabetos e
-constantes em sua forma expandida (um array `static const` com o alfabeto
-base32 é DADO do protocolo, não notação dele). A proteção vale apenas para
-o caractere que aparece no pseudocódigo/fórmula da spec no papel que ele
-exerce naquele trecho do código.
+## ACCEPTANCE CRITERION (definition of done)
+The round ends when and only when:
+1. Every identifier carries a recorded verdict: KEEP (class + citation) or RENAME
+   (new name + source of the name). An identifier without a verdict is a round
+   FAILURE, not a backlog item.
+2. The machine-readable decisions table (CSV) and the human report agree, and the
+   inventory accounting closes (before/after hits == applied renames ± follow-alongs).
+3. Build, tests, formatter and CI gates are green (or remaining failures are proven
+   pre-existing against the untouched baseline).
 
-## ESCOPO
-- Inclua o código do projeto (fontes + cabeçalhos públicos).
-- EXCLUA código de terceiros (third_party/, vendor/, submódulos), snapshots
-  de especificação e artefatos gerados (diretórios de build, caches).
-- Renomeações de membros de struct exigem sincronizar TODOS os arquivos que
-  consomem o cabeçalho (inclusive testes e ferramentas), não só a definição
-  — e também os protótipos de função nos cabeçalhos.
+## GUIDING PRINCIPLE: THE SPEC IS NORMATIVE
+A 1-character notation defined by the implemented protocol's specification is not a
+bad name — it is executable documentation. Before renaming ANY identifier that
+looks like spec notation (letters appearing in pseudocode/formulas), locate the
+corresponding passage in the spec present in the repository and compare SITE BY
+SITE. Keep or rename only with that evidence; cite file/section (and line when the
+repo's spec is a snapshot) in the verdict. When torn between "this is spec
+notation" and "this is just a handy letter", KEEP and record the doubt.
+Distinguish SYMBOL from DATA: a spec also documents tables and alphabets in
+expanded form (a `static const` array holding the base32 alphabet is protocol DATA,
+not protocol notation). Protection applies only to the character playing a role in
+the pseudocode/formula at that site.
+Anti-bias rule for the notation catalog: the catalog only tells you WHERE to look —
+it is never evidence. An occurrence qualifies for spec-keep only when the file
+itself (or code it consumes) cites the passage.
 
-## CONTEXTO DE DOMÍNIO (levantamento de protocolos e notações de referência)
-Antes de classificar qualquer letra, levante os PROTOCOLOS E PADRÕES em uso
-no código analisado, com evidência arquivo:linha:
-- banners de cabeçalho de arquivo e comentários que citam spec ("per
-  X-spec/y.md", "RFC NNNN", URLs spec.torproject.org/datatracker);
-- diretórios de spec no repositório (docs/<spec>/, submódulos) e as versões
-  que declaram (o nome de protocolo às vezes embute a primitiva — ex.:
-  strings de protocolo tipo `"ntor-curve25519-sha256-1"`: ntor + curve25519
-  + SHA-256);
-- bibliotecas criptográficas linkadas (includes de openssl/libsodium/mbedTLS
-  etc. nos sources e nos arquivos de build) — elas importam notação própria;
-- vetores de teste no repo (vetores NIST/RFC em testes unitários são spec de
-  facto: as letras que os manipulam pertencem à fórmula do padrão).
-Liste o inventário obtido no topo do relatório. Use o catálogo abaixo como
-PISTA de onde olhar; a autoridade continua sendo a passagem da spec presente
-no repositório, na VERSÃO que o código implementa (notações divergem entre
-versões e famílias — nunca mantenha "por semelhança" sem ver o trecho).
+## DECISION TABLE (closed; no gray zones)
+An identifier is KEPT only if it matches one of the KEEP rows below WITH its
+required citation; anything else is RENAMED. There is no "probably fine" bucket.
 
-Catálogo de referência (não exaustivo) de notação de 1 caractere por família:
+| # | KEEP class | Exact rule (no judgment margin) |
+| :-- | :--- | :--- |
+| K1 | Protocol notation | Letter (and case) matches a cited spec passage playing the same role at this site. Cite spec file:section/line. |
+| K2 | Crypto/math notation | Letter matches the formula in the code's own comment/doc reference: `k` key, `m` msg, `c` ciphertext, `p`/`q`/`g` group params, `e` exponent/challenge, `d` private/curve constant, `x`/`y`/`z`/`t` coordinates (incl. extended-coordinate struct members), `r`/`s` signature parts, `l`/ℓ subgroup order, `u`/`v` twisted coords, A–H addition intermediates, `a`/`b`/`inv` Euclid operands, `n` modulus. Qualifies ONLY where the symbol appears in the mirrored formula. |
+| K3 | Loop controls | `i`, `j`, `k` as the controlling variable of a `for` statement and nothing else. Counter declared outside a for, or reused across phases of one function, gets a role name (`idx`, `pos`, `pass`). |
+| K4 | Language idioms | `a`/`b` ONLY as the two formal parameters of a `qsort`-style comparator; `f` ONLY as a `FILE *` local whose entire life is one open/close pair ≤ 10 lines (else `fp`); formal parameter names INSIDE macro definitions (site arguments are judged on their own). |
 
-| Família/padrão | Notação típica protegida | Papel usual |
-| :--- | :--- | :--- |
-| Tor ntor handshake (torspec create-created-cells) | `x`,`X`, `y`,`Y` (KEYGEN), `b`,`B` (chave onion do relay), `K`, `M`, `CM`, `VER`, `G`, `h`/`H` (hash de etiqueta), `ID`/`NODEID` | escalars/públicos do par efêmero, chave onion, chave derivada, mensagem, campos do handshake, base point |
-| Tor hidden services (rendezvous/intro) | `D0`,`Df`,`Db` (encadeamento de digests), `Ko`,`Kf`,`Kb`,`Ka` (streams de chave), `H` (hash da intro), `B` = KP_hss_ntor | estado de cifra/digest das camadas do circuito |
-| Tor key-blinding / v3 addresses (ed25519) | `A'` (público cegado), `R`=`rB`, `S`=`r+hash(R,A',M)ah mod l`, `l`/ℓ (ordem do grupo), `h` (fator de blind), `rho` | equação de assinatura/verificação do scheme |
-| X25519/Curve25519 (RFC 7748) | `x1`,`x2`,`z2`,`u`,`k` no pseudocódigo Montgomery; constante de curva `d`/`a24` | algoritmo de escalar-multiplicação |
-| EdDSA/Ed25519 (RFC 8032) | `A` (público), `B` (base point), `k` (secreto de H), `r` (nonce), `R`,`S` (assinatura), `h` (desafio hash), `l` (ordem), `s`/`a` (escalar privado), `x`,`y` (coordenadas) | fórmula de sign/verify |
-| DH clássico (RFC 2631/DHKE) | `x`,`y` (privados), `X`,`Y` (públicos g^x), `K` (compartilhada), `g` (gerador), `p`,`q` | handshake Diffie-Hellman |
-| HMAC/HKDF (RFC 2104/5869) | `K` (chave), `m`/`M` (mensagem), `T` (bloco de iteração) | `MAC(K,m)`, expandir chave |
-| Codificações (RFC 4648) | nenhum símbolo — a spec define a TABELA-ALFABETO (dado): nomeie `alpha`/`alphabet`, não letra solta | base32/base64 |
-| TLS 1.3 (RFC 8446) e afins | notação majoritariamente MULTI-caractere (`H`, `Hash` à parte) | NÃO renomeie por analogia com as famílias acima; cheque o texto |
+Everything else is RENAME territory. For identifiers of length ≥ 2 the question is
+binary: "does the name state the entity's role to a reader who has not seen the
+function?" — `tmp`, `buf2`, `val`, `e`, `rc` standing in for a specific entity,
+mislabels (a recognized-flag named result-code), and per-file synonyms of the same
+concept all fail and are renamed.
 
-Os demais símbolos matemáticos gerais (ℓ, p, q, g, H(), Σ) valem pela regra
-MANTER-2. Este catálogo serve para DIRIGIR a busca na spec; decisão final
-sempre com cite arquivo:linha do trecho confirmado.
+## NAMING SOURCES (priority order)
+1. The implemented spec's own token, for entities the spec names (see MEMBERS
+  below for fidelity rules).
+2. The project glossary (GLOSSARY/ADRs) — see GLOSSARY DISCIPLINE below.
+3. Common C convention (snake_case role nouns: `written`, `cursor`, `slot`,
+  `params`, `addr`, `off`, `len`, `rc` only for real return codes).
+4. The name already alive in the neighborhood of the file that best matches the
+  entity (consistency beats invention; never force a glossary word over a live
+  identifier — record the alternative chosen).
 
-## REGRAS DE NOMENCLATURA
+## GLOSSARY DISCIPLINE
+- When a rename takes a glossary word, the verdict must cite the ENTRY and state
+  the concept it denotes; the choice must be an exact concept match, not a
+  letter/word resemblance. A match by prefix or vague synonym is a WRONG match.
+- Audit the glossary itself: two entries for one concept are a defect — collapse to
+  one canonical term, unless the distinction demonstrably improves readability
+  (e.g. spec-English vs implementation-English); say so in the entry.
+- If the spec explicitly names a concept with a word the codebase rarely uses,
+  PREFER THE SPEC WORD in code that touches that spec passage, and annotate the
+  glossary entry ("spec name for X; common alias Y") so the divergence is visible
+  in one place, not re-litigated per file.
+- Review existing entries' names for human- and machine-readability: lowercase
+  snake_case, C-idiomatic role nouns, no camel/kebab/style drift.
 
-### ✅ MANTER (exceções consagradas)
-1. **Protocolo/especificação:** notação de 1 caractere que espelhe o
-   pseudocódigo oficial da spec implementada NO LOCAL DE USO (ex.: variáveis
-   de KEYGEN/DH/verificação de handshake como `x`/`X`, `y`/`Y`, `b`/`B`, `K`,
-   `CM`, `VER`, `h`, `M`, `R`, `S`). A correspondência vale letra a letra e
-   maiúsculas importam (ponto/chave pública em MAIÚSCULA, escalar/privado em
-   minúscula). Verifique na spec disponível no repositório; cite o
-   arquivo/seção na justificativa. Atenção: uma letra de spec também pode
-   aparecer minúscula no código onde a spec a usa maiúscula (e vice-versa) —
-   o que decide é o papel na expressão, não a caixa.
-2. **Cripto/matemática:** `k` (chave), `m` (mensagem), `c` (ciphertext),
-   `p`/`q`/`g` (primos, geradores, parâmetros de curva), `n` (módulo/contagem/
-   tamanho), `e` (expoente/desafio), `d` (privado/constante de curva),
-   `x`/`y`/`z`/`t` (coordenadas/escalares, inclusive em struct que espelha a
-   fórmula — ex.: coordenadas estendidas `x,y,z,t`), `r`/`s` (componentes de
-   assinatura; nonce `r`/`k`), `l`/`ℓ` (ordem de subgrupo), `q` (quotiente),
-   `u`/`v` (coordenadas de ponto torcido/decompressão), e intermediárias
-   A–H de fórmulas de adição/montagem em curva. Inclui BIGNUMs/operandos de
-   algoritmos clássicos (ex.: `a`,`b`,`inv` em inversão modular; `y`,`m`,`d`
-   em fórmulas canônicas de calendário).
-3. **libc/laços:** `i`/`j`/`k` como contadores de loops curtos (~≤15 linhas);
-   `c`/`ch` para caractere em parsing (`getchar`); `f` para `FILE *` de ciclo
-   de vida curto; `t` para `time_t` de escopo curto; parâmetros formais de
-   comparadores (`qsort`: `a`, `b`) e de macros (`#define PUT(b, s) ...`).
-4. **Escopo ultra-curto:** 1 caractere é tolerável em blocos de 2–3 linhas de
-   contexto algébrico/memória óbvio.
+## STRUCT/TYPE AND MEMBER FIDELITY
+- Struct/union/enum/typedef/function names: analyze like any identifier — role of
+  the type or routine, project prefix/namespace convention honored, spec terms kept
+  where the entity IS the spec's.
+- Struct members mirroring spec fields: follow the spec token as faithfully as C
+  allows. Preserve the spec's word JOINING exactly: if the spec writes the compound
+  with underscores (`secret_input`), keep the underscores; if the spec glues words
+  (`onionkey`), keep it glued — do NOT normalize toward the project's habit;
+  do not insert or remove separators. Map the spec's CASE onto the project's
+  member-case rule (a spec CONSTANT `KEY_SED`-style name becomes lowercase while
+  keeping its tokens). Validity first: the result must be a legal C identifier.
+- Member renames propagate to EVERY consumer (headers, prototypes, sources, tests,
+  tools) — decide once, sync tree-wide, record as a single decision.
 
-### ❌ MUDAR (armadilhas de legibilidade)
-1. **Handles de domínio genérico:** `t`, `s`, `o`, `c` etc. apontando para
-   objetos do projeto (cliente, stream, conexão, circuito, sessão) → nome
-   descritivo pelo TIPO do objeto (`client`, `stream`, `conn`, `circ`,
-   `sock`). **Inclui o caso espelho**: MAIÚSCULAS que fingem notação de spec
-   sem sê-lo (ex.: `R` para relay local, `K` para circuito do teste) — se o
-   papel declarado não corresponde a nenhuma passagem da spec, é handle
-   genérico e deve ser renomeado.
-2. **Contextos/handles:** `c`/`h`/`x`/`g` genéricos para contextos opacos →
-   `ctx` (exceto `h` que denote o hash da própria fórmula cripto, ou `c` =
-   ciphertext).
-3. **Letras ambíguas:** `l`, `O`, `I` → `len`, `obj`, `idx` (confusão com
-   1/0), salvo o `l`/`ℓ` criptográfico da regra MANTER-2.
-4. **Dados genéricos:** `m` (membro), `v` (vetor/valor/tabela), `a` (array/
-   argumento), `b` (buffer), `p`/`q` (ponteiro/walker), `w`/`r`/`e`/`rc`
-   (bytes escritos/resultado/erro de syscall), `d` (dados de fio), `s`
-   (string temporária), `z`/`o` (offset/cursor) → `value`, `buf`/`bytes`,
-   `addr`, `pos`/`cur`/`off`, `written`, `rc`, `err`, `data`, `desc` etc.
-   Em parsing de documento, cursores viram andadores nomeados (`pos`, `cur`,
-   `off`).
-5. **Escopo longo:** 1 caractere fora das exceções, em função >20 linhas ou
-   usado fora de ~10 linhas de vida → renomear.
+## EXECUTION (performance-aware)
+1. Recon once, cached: extract per-file spec banners/citations, build system facts,
+   linked crypto libraries and vendored spec dirs ONCE into the run workspace
+   (`build/c-readability/roundN/`); every later phase reads the cache, not the tree.
+2. Programmatic inventory ONCE via script (stateful comment/string stripper; never
+   eyeball-grep): every identifier, every kind, with file:line:decl-context, into
+   `inventory.csv`. Read only AGGREGATED views (per file × name × kind) — never raw
+   dumps into the analysis context.
+3. Classify in parallel by disjoint file groups: the LLM reads the aggregated group
+   + the cached banner/spec hit and records a verdict into `decisions.csv`. Apply the
+   DECISION TABLE mechanically; borderline is decided by the table, not by taste.
+4. Collision-check against EVERY identifier in the file (locals, statics, globals,
+   typedefs, enums, macros, visible members; `#include` paths are not identifiers),
+   preferring names already alive in the file (GLOSSARY DISCIPLINE sources).
+5. Apply transactionally PER FILE: validate all of a file's rules (declarations
+   found, expected vs matched occurrence counts, collisions) BEFORE writing a byte;
+   on any mismatch the file stays intact and the error goes to the report. No
+   half-renamed files, ever. Renames touch CODE REGIONS only (comments/strings
+   byte-identical by default); word boundaries on both ends and in both modes
+   (use/decl/member) so `.r` rules cannot bite `xxdir`.
+   Follow-along ceiling: tokens of 2+ chars change ONLY when they are the same
+   entity as the renamed one (`r2` with `r`, a prior-round mislabel like `rc`);
+   never "while you're in there".
+6. Re-audit prior rounds' output as input: names produced by earlier passes are
+   ordinary identifiers subject to the same table (join the previous
+   `decisions.csv` with the new inventory mechanically).
+7. Verify ONCE after all applies (not per rule): token-stream diff vs baseline
+   (allowlist = decisions.csv; comments blanked, literals hash-sentinels, reflow
+   proof) FIRST (cheap, mechanical) → then build → tests → formatter drift gate →
+   project CI. Reuse an incremental build between rounds; run the full clean build
+   once at the end. A failing gate is reproduced on the untouched baseline
+   (stash/re-run) before being attributed to this change.
 
-## INSTRUÇÕES DE EXECUÇÃO
-1. Faça INVENTÁRIO programático (script), não leitura olho a olho: remova
-   comentários e strings com scanner ESTADO-A-ESTADO (inclusive comentários
-   de bloco multilinha), capture TODOS os tokens de 1 caractere — variáveis,
-   parâmetros, MEMBROS (acessos `.`/`->` e declarações em struct) — com
-   arquivo:linha:contexto. Descarte falsos positivos óbvios (sufixo `.h`/
-   extensões de caminho em `#include`, letras dentro de strings/macros de
-   formatação).
-   ANTES deste passo, execute o LEVANTAMENTO DE PROTOCOLOS da seção
-   CONTEXTO DE DOMÍNIO e tenha o catálogo de família por arquivo em mãos: a
-   letra só pode ser julgada contra a spec do protocolo QUELIQUE arquivo
-   implementa.
-2. Classifique cada ocorrência por FUNÇÃO, não por letra: a MESMA letra pode
-   denotar entidades diferentes no mesmo arquivo (ex.: `b` = buffer local num
-   sítio e array de fio noutro; `q` = ponteiro aqui e quociente ali; `l` =
-   comprimento de string aqui e ordem ℓ ali). Leia a LINHA DE DECLARAÇÃO do
-   escopo (tipo declarado) e a passagem de spec citada no arquivo antes de
-   decidir.
-3. Quando o 1-caractere for passado como parâmetro/saída de uma função do
-   próprio projeto, o nome verdadeiro da entidade está no PROTÓTIPO do
-   cabeçalho chamado (ex.: a 7ª saída de um decode declarada
-   `int *recognized` — a variável que recebe `&x` é `recognized`, não
-   "resultado de syscall"). Consulte a assinatura antes de escolher a
-   classe MUDAR; o tipo na declaração engana, o nome no protótipo não.
-4. Audite também os NOMES NASCIDOS DE ROUNDS ANTERIORES do próprio refactor:
-   um rename prévio pode ter rotulado a entidade errada (ex.: um flag de
-   reconhecimento virou `rc` por pattern-match de "resultado"). A rodada não
-   termina quando as letras originais somem — reclassifique as saídas de
-   passes anteriores com as mesmas regras.
-5. Antes de aplicar cada rename: cheque colisão (o novo nome já existe no
-   escopo?) e prefira o vocabulário já usado pelo projeto (glossário/ADRs);
-   em colisão real, escolha um nome alternativo documentando a escolha —
-   nunca force o nome do glossário por cima de um identificador vivo.
-   No cheque de colisão, considere apenas IDENTIFICADORES de código —
-   caminhos de `#include`/`#include_next` não colidem com o novo nome.
-6. Aplique os renomes com critério por ocorrência (nunca find-replace cego
-   global por letra). Em ferramenta própria, garanta FRONTEIRA DE PALAVRA
-   nas duas pontas e em ambos os modos (uso e declaração de membro): regra
-   sobre `.r` NÃO pode tocar campos terminados em `r` como `xxdir`, nem a
-   declaração `r[16]` pode casar o fim de outro campo. Substitua apenas em
-   REGIÕES DE CÓDIGO; deixe comentários e strings byte-idênticos por padrão
-   (inclusive os que citam a fórmula da spec — `R = rB`, `S = r + ke`, etc.).
-   Atualize manualmente apenas comentários que nomeiam a variável renomeada,
-   e NÃO reformate nada além do renomeado.
-   Tokens de 2+ caracteres presos à MESMA entidade acompanham o rename
-   (par `r`/`r2` → `resp`/`resp2`; `rc` que a rodada anterior fabricou para a
-   mesma flag de `r`) — registre cada um como decisão pareada na tabela.
-7. Membros de struct: decida o nome UMA vez e propague por todo o tree
-   (cabeçalhos, protótipos, fontes, testes, ferramentas).
-8. Em projeto grande, divida a execução por arquivos desjuntos e consolide
-   as decisões de membros compartilhados num brief único.
-9. Ao renomear dentro de função com múltiplos escopos aninhados (dois `int r`
-   em blocos sequenciais, p. ex.), renomeie por ESCOPO LÉXICO do declarante
-   (função ou bloco), e nunca "a função inteira" a partir de uma única
-   declaração que vive num bloco interno diferente.
+## VERIFICATION (mandatory; evidence pasted, not narrated)
+1. Residue + accounting: re-inventory; every remaining 1-char hit matches a KEEP
+   row with citation; delta(before−after) == renames applied; grep old names → zero
+   real hits. Mismatch = a rule that did not fire or fired on the wrong entity.
+2. Machine semantic check: token-stream diff proves every token difference is a
+   mapped decision. Human review of guards/free paths/loop indices on the diff.
+3. Build clean + full suite; CI script and style gates (max columns, public-header
+   naming gate); formatter official and drift 0. Paste command outputs + exit codes
+   into the report; manual descriptions are not evidence.
 
-## VERIFICAÇÃO (obrigatória)
-1. Varredura de resíduos: re-inventarie a árvore e confirme que cada ocorrência
-   restante de 1 caractere pertence a uma classe MANTER explicitamente
-   registrada; grep por `\.b\b`/`->b\b` etc. dos nomes antigos → zero
-   ocorrências reais fora de terceiros/gerados.
-   CONTABILIDADE: o delta do inventário (hits de 1 caractere antes − depois)
-   deve bater com o nº de renomes aplicados menos os follow-alongs de 2+
-   caracteres; um desencontro significa regra que não disparou ou disparo em
-   entidade errada — investigue antes de prosseguir.
-2. Revisão semântica do diff contra a baseline do VCS (`git diff -w`) em todos
-   os arquivos tocados: confirmar que cada substituição manteve a ENTIDADE
-   correta (guards checam o objeto alocado na linha acima; caminhos de free e
-   índices de loop intactos). Bugs de rename errado podem compilar e passar
-   despercebidos — revisar é mais confiável que só compilar. Fortalecimento
-   mecânico: verificador de FLUXO DE TOKENS (comentários removidos, literais
-   com hash-sentinel) que prove que toda diferença token-a-token é um rename
-   da tabela de decisões — imune a reflow de formatação.
-3. Reconstruir (build limpo) + rodar a suíte de testes; se houver lane de
-   integração/rede opcional (flag de build), executá-la também. Se um gate
-   FAILAR, reproduza a falha na baseline intocada (ex.: `git stash` + re-run)
-   antes de atribuí-la ao renome — falha pré-existente é registrada, não
-   corrigida nesta tarefa.
-4. Passar o formatador oficial do projeto nos arquivos tocados e os portões
-   de estilo/CI (colunas máximas, naming gate do header público); não
-   introduzir linhas acima do limite nem drift de formatação. Renomeio pode
-   quebrar alinhamentos que o formatador reconstitui; confirme que a
-   formatação pós-rename não altera tokens (item 2).
-
-## FORMATO DE SAÍDA (texto puro na tela e salvo em .tmp/ia/)
-1. **Inventário de Protocolos** — lista dos protocolos/padrões/versões e
-   bibliotecas criptográficas detectados no código analisado, cada um com a
-   evidência (arquivo:linha do banner/citação/include/vetor) e onde está a
-   spec no repositório (ou referência externa). Se nada com notação de spec
-   for encontrado, declare isso explicitamente.
-2. **Tabela de Auditoria** — uma linha por identificador distinto (ou grupo
-   idêntico de mesmo nome+entidade+ação, citando ocorrências arquivo:linha).
-   Linhas da classe MANTER citam a spec com ARQUIVO:LINHA/SEÇÃO verificável
-   (não apenas o nome do documento) ou a regra invocada; linhas renomeadas
-   citam o vocabulário/origem do novo nome; follow-alongs de 2+ caracteres
-   aparecem como linhas pareadas à do seu 1-caractere; o domínio da spec
-   citada deve bater com o inventário do item 1:
-
-   | Nome Original | Tipo | Domínio/Contexto | Ação | Novo Nome | Justificativa |
-   | :--- | :--- | :--- | :--- | :--- | :--- |
-   | `t` | Parâmetro | Handle genérico | Mudar | `client` | Evita ambiguidade. |
-   | `k` | Parâmetro | Chave criptográfica | Manter | `k` | Convenção universal. |
-   | `X` | Variável | Chave pública (KEYGEN) | Manter | `X` | Notação da spec (§ KEYGEN do handshake do protocolo implementado). |
-   | `R` | Variável | Handle de relay LOCAL (não é a R da assinatura) | Mudar | `relay` | Papel declarado não corresponde a nenhuma passagem da spec. |
-   | `i` | Variável | Loop for (5 linhas) | Manter | `i` | Contador idiomático. |
-   | `r` | Parâmetro | Saída de decode declarada `int *recognized` | Mudar | `recognized` | Nome vem do protótipo da API chamada (header do projeto). |
-   | `A` | Static local | Tabela-alfabeto do protocolo | Mudar | `alpha` | A spec define a TABELA (dado), não um símbolo; não é notação. |
-
-3. **Resumo de renames aplicados** por arquivo (`de → para`, nº de ocorrências).
-4. **Divergências e decisões de fronteira** (o que o brief mandava fazer de um
-   jeito e o contexto pediu outro, e por quê — inclusive toda dúvida
-   "letra de spec ou letra qualquer" resolvida por preservar).
-5. **Evidência de verificação**: resultado do build, dos testes e da revisão
-   do diff (nº de arquivos, resíduos encontrados/corrigidos, falhas
-   pré-existentes comprovadas na baseline).
+## OUTPUT CONTRACT (plain text on screen; files under build/c-readability/roundN/)
+- `report.txt` — sections: 0 metadata (HEAD, git status at start, totals by verdict
+  class, inventory delta); 1 protocol inventory (evidence file:line per protocol,
+  vendored spec locations; state explicitly when nothing carries spec notation);
+  2 audit table (one row per name+entity+action group, ≤3 representative
+  file:line per row, KEEP rows citing spec file:line/section or the K-rule invoked;
+  follow-alongs as paired rows); 3 per-file rename summary; 4 divergences and
+  boundary calls (incl. any glossary/spec-name conflicts resolved); 5 verification
+  evidence with pasted command output.
+- `decisions.csv` — machine truth, one line per identifier occurrence
+  (`file;name;kind;verdict;new_or_keep_class;citation`). Reports and the next round
+  derive from it, not from memory.
+- `inventory.csv` + recon cache — raw materials, kept for re-audit.

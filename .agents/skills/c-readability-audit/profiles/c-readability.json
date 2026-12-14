@@ -1,0 +1,53 @@
+{
+  "name": "c-readability-audit",
+  "profile_version": 1,
+  "generated_from": "repo conventions (CODING_STYLE/GLOSSARY/ADRs) + implemented protocol specs + common C naming idiom; the spec is normative",
+  "workspace": {
+    "tempdir": "build/c-readability",
+    "rounds": "roundN auto-incremented; NEVER commit anything under tempdir",
+    "artifacts": ["recon/", "inventory.csv", "decisions.csv", "apply.log", "report.txt", "token_check.txt"]
+  },
+  "scope": {
+    "include": ["sources", "include", "tests", "tools"],
+    "exclude": ["third_party", "vendor", "build*", ".git", ".tmp", "docs"],
+    "note": "spec snapshots under docs/ are evidence, never edit targets; adapt include/exclude to the repo, record the diff next to the report"
+  },
+  "keep_table": {
+    "note": "closed allow-list: an identifier is kept only with the citation the row demands; everything else renames. Length-agnostic.",
+    "K1": {"class": "protocol notation", "citation": "spec file:section/line, same role at this site, case-aware", "bias_guard": "catalog only says WHERE to look; the file must cite the passage"},
+    "K2": {"class": "crypto/math symbol", "symbols": ["k","m","c","p","q","g","e","d","x","y","z","t","r","s","l","u","v","A-H","a","b","inv","n"], "citation": "the mirrored formula (code comment/spec); qualifies only where the symbol plays the formula role"},
+    "K3": {"class": "loop control", "names": ["i","j","k"], "exact_rule": "controlling variable of a for statement, nothing else; a counter declared outside a for or reused across phases gets a role name"},
+    "K4": {"class": "language idiom", "exact_rule": "a/b only as qsort-comparator formals; f only as a FILE* local whose whole life is one open/close pair <=10 lines (else fp); formal parameter names inside macro definitions (site arguments judged separately)"}
+  },
+  "rename_test_length_ge_2": "does the name state the entity's role to a reader who has not seen the function? placeholders (tmp/buf2/val), mislabels, per-file synonyms fail",
+  "naming_sources_priority": [
+    "spec token for spec-named entities (member-fidelity rules below)",
+    "project glossary entry (EXACT concept match; cite the entry)",
+    "common C role noun (snake_case: written/cursor/slot/params/addr/off/len; rc only for real return codes)",
+    "name already alive in the file (consistency beats invention; document alternatives chosen on collision)"
+  ],
+  "glossary_discipline": {
+    "duplicates": "two entries for one concept = defect; collapse to a canonical term unless the split demonstrably improves readability (say so in the entry)",
+    "spec_alias": "when the spec names a concept with a rarely-used word, code touching that passage uses the SPEC word; annotate the entry: 'spec name for X; common alias Y'",
+    "entry_style": "lowercase snake_case, C-idiomatic role nouns, no camel/kebab drift"
+  },
+  "member_fidelity": {
+    "joining": "preserve the spec's word joining EXACTLY: spec `secret_input` keeps underscores; spec `onionkey` stays glued; never insert/remove separators to match project habit",
+    "case": "map spec case onto the project's member-case rule (spec CONSTANT -> lowercase member), keeping token order",
+    "validity": "result must be a legal C identifier; conflicts with validity resolve to the closest spec-faithful legal name, recorded as a divergence"
+  },
+  "application": {
+    "mode": "transactional per file: validate decls/counts/collisions on all rules BEFORE writing; any error keeps the file byte-intact",
+    "regions": "code only; comments and strings byte-identical by default",
+    "boundaries": "word boundaries both ends, all modes (use/decl/member); `.r` rules must not touch `xxdir`",
+    "follow_along_ceiling": "tokens >=2 chars change only when they are the SAME entity (r2 with r; prior-round mislabels); no opportunistic cleanup",
+    "collision_check": "against every identifier in the file; #include paths are not identifiers",
+    "members_and_public": "decide once, propagate tree-wide incl. prototypes; ABI-visible renames are recorded as intentional interface changes"
+  },
+  "verification": {
+    "order": ["token_check.py (mechanical, fastest)", "re-inventory + accounting + residue grep", "clean build", "full test suite", "project CI + formatter drift gate"],
+    "baseline_rule": "a failing gate is reproduced on the untouched baseline (stash/re-run) before being attributed to this change; pre-existing failures are recorded, not fixed",
+    "evidence": "paste command output + exit codes into report.txt section 5; prose claims are not evidence"
+  },
+  "accounting": "inventory_hits_before - inventory_hits_after == renames_applied (+/- documented follow-alongs); any mismatch = rule that did not fire or fired on the wrong entity; investigate before closing"
+}
