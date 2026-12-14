@@ -299,12 +299,12 @@ pump_once (tm_client * cli, int wait_ms)
 }
 
 int
-wait_pred (tm_client * cli, int * flag, int timeout_ms)
+wait_pred (tm_client * cli, int * pred, int timeout_ms)
 {
     int64_t t0 = tm_mono_ms();
     for (;;)
     {
-        if (*flag)
+        if (*pred)
             return 0;
         if (pump_once(cli, POLL_STEP_MS) < 0)
             return -2;

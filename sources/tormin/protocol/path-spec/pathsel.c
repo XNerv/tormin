@@ -129,11 +129,11 @@ pick_weighted (tm_consensus * cons, int role, uint16_t port, const tm_mdx * mds,
         }
         cum[i] = tot;
     }
-    int res = -1;
+    int chosen = -1;
     if (tot)
     {
         /* weighted sampling with retries on /16 collisions */
-        for (int attempt = 0; attempt < 32 && res < 0; attempt++)
+        for (int attempt = 0; attempt < 32 && chosen < 0; attempt++)
         {
             uint8_t rb[4];
             tm_rand(rb, 4);
@@ -143,13 +143,13 @@ pick_weighted (tm_consensus * cons, int role, uint16_t port, const tm_mdx * mds,
             for (size_t i = 0; i < cons->n; i++)
                 if (cum[i] > pick)
                 {
-                    res = (int) i;
+                    chosen = (int) i;
                     break;
                 }
         }
     }
     free(cum);
-    return res;
+    return chosen;
 }
 
 /* 1 if the relay answers on 127.0.0.0/8 (the mock-network case).

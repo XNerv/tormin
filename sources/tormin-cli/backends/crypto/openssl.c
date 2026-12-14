@@ -412,9 +412,9 @@ rsa_p1_verify (const uint8_t * pub_der, size_t dlen, const void * m, size_t n,
     unsigned dl = 0;
     if (EVP_Digest(m, n, dig, &dl, md, NULL) == 1 && dl <= sizeof dig)
     {
-        int result =
+        int written =
             RSA_public_decrypt((int) slen, sig, rec, rsa, RSA_PKCS1_PADDING);
-        if (result == (int) dl && !memcmp(rec, dig, dl))
+        if (written == (int) dl && !memcmp(rec, dig, dl))
             rc = 0;
     }
     RSA_free(rsa);
@@ -855,7 +855,7 @@ ge_is_identity (struct cv_t * cv, const struct ge_t * g, int * out)
 static int
 cr_ed_no_torsion (const uint8_t pubkey[32])
 {
-    int         res = -1, idn = 0;
+    int         torsion_free = -1, idn = 0;
     struct cv_t cv;
     struct ge_t p, q;
     memset(&p, 0, sizeof p);
@@ -875,12 +875,12 @@ cr_ed_no_torsion (const uint8_t pubkey[32])
             break;
         if (ge_is_identity(&cv, &q, &idn))
             break;
-        res = idn ? 1 : 0;
+        torsion_free = idn ? 1 : 0;
     } while (0);
     ge_free(&p);
     ge_free(&q);
     cv_free(&cv);
-    return res;
+    return torsion_free;
 }
 
 static int

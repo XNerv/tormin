@@ -265,7 +265,7 @@ static tm_hsstream * g_all_streams; /* process-wide, for public-API dispatch */
 /* --- forward declarations ------------------------------------------------ */
 static void oc_destroy (tm_oc * oc);
 static int  pump_once_all (tm_hsclient * cli, int wait_ms);
-static int  hs_wait (tm_hsclient * cli, tm_oc * oc, int * flag, int timeout_ms);
+static int  hs_wait (tm_hsclient * cli, tm_oc * oc, int * pred, int timeout_ms);
 static int  open_channel_to (tm_hsclient * cli, tm_oc * oc, const char * ip,
                              uint16_t port, const uint8_t ed[32]);
 static int  oc_first_hop (tm_hsclient * cli, tm_oc * oc, tm_microdesc * md);
@@ -745,7 +745,7 @@ oc_destroy (tm_oc * oc)
  * body with the end-to-end layer first, then apply every circuit layer
  * (docs/torspec/spec/rend-spec/rendezvous-protocol.md:111-113). */
 static int
-oc_send (tm_oc * oc, uint8_t cmd, int dest, uint16_t sid, const void * data,
+oc_send (tm_oc * oc, uint8_t cmd, int dest, uint16_t sid, const void * payload,
          size_t dl, int early)
 {
     tm_buf buf;
@@ -771,7 +771,7 @@ oc_send (tm_oc * oc, uint8_t cmd, int dest, uint16_t sid, const void * data,
             tm_buf_free(&buf);
             return -1;
         }
-        if (tm_relay_encode(&buf, cmd, sid, data, dl))
+        if (tm_relay_encode(&buf, cmd, sid, payload, dl))
         {
             tm_buf_free(&buf);
             return -1;
@@ -795,7 +795,7 @@ oc_send (tm_oc * oc, uint8_t cmd, int dest, uint16_t sid, const void * data,
         }
         return rc;
     }
-    if (tm_circuit_wrap(oc->circ, dest, cmd, sid, data, dl, &buf))
+    if (tm_circuit_wrap(oc->circ, dest, cmd, sid, payload, dl, &buf))
     {
         tm_buf_free(&buf);
         return -1;
@@ -857,11 +857,12 @@ relay_dispatch (tm_oc * oc, const uint8_t * plain, int from_hop)
 {
     uint8_t              cmd;
     uint16_t             sid;
-    const uint8_t *      data;
+    const uint8_t *      payload;
     size_t               dl;
     int                  rec;
     struct tm_hsstream * stream;
-    if (tm_relay_decode(plain, TM_RELAY_BODY_LEN, &cmd, &sid, &data, &dl, &rec))
+    if (tm_relay_decode(plain, TM_RELAY_BODY_LEN, &cmd, &sid, &payload, &dl,
+                        &rec))
     {
         if (hs_probe_want_cell(oc))
         {
@@ -881,7 +882,7 @@ relay_dispatch (tm_oc * oc, const uint8_t * plain, int from_hop)
         case TM_RELAY_EXTENDED2:
             if (!oc->ev_ext && dl <= sizeof oc->ext2)
             {
-                memcpy(oc->ext2, data, dl);
+                memcpy(oc->ext2, payload, dl);
                 oc->ext2_len = dl;
                 oc->ev_ext   = 1;
             }
@@ -912,12 +913,12 @@ relay_dispatch (tm_oc * oc, const uint8_t * plain, int from_hop)
             if (oc->is_dir && sid == oc->dir_sid && !oc->ev_end)
             {
                 if (dl)
-                    tm_buf_put(&oc->dir_rx, data, dl);
+                    tm_buf_put(&oc->dir_rx, payload, dl);
                 if (oc->probing && !oc->probe_first_data && dl)
                 {
                     char head[HS_HEAD_LOG * 4 + 1];
                     oc->probe_first_data = 1;
-                    hs_head_text(data, dl, HS_HEAD_LOG, head, sizeof head);
+                    hs_head_text(payload, dl, HS_HEAD_LOG, head, sizeof head);
                     if (oc->probe_mark)
                     {
                         hs_row_add(HS_ST_FIRSTDATA,
@@ -940,7 +941,7 @@ relay_dispatch (tm_oc * oc, const uint8_t * plain, int from_hop)
                 if (stream->sid != sid)
                     continue;
                 if (dl && stream->state < 2)
-                    tm_buf_put(&stream->rx, data, dl);
+                    tm_buf_put(&stream->rx, payload, dl);
                 stream_note_recv(oc, stream);
                 return;
             }
@@ -950,7 +951,7 @@ relay_dispatch (tm_oc * oc, const uint8_t * plain, int from_hop)
             /* docs/torspec/spec/tor-spec/closing-streams.md: 1-byte reason;
              * REASON_NOTDIRECTORY (14) answers BEGIN_DIR to a non-directory
              * relay (closing-streams.md:33-34) */
-            int reason = dl >= 1 ? (int) data[0] : TM_END_REASON_MISC;
+            int reason = dl >= 1 ? (int) payload[0] : TM_END_REASON_MISC;
             for (stream = oc->streams; stream; stream = stream->next)
             {
                 if (stream->sid == sid)
@@ -978,14 +979,14 @@ relay_dispatch (tm_oc * oc, const uint8_t * plain, int from_hop)
         case TM_RELAY_SENDME:
             if (sid != 0)
                 return;
-            if (dl >= 3 && data[0] == TM_SENDME_VER1)
+            if (dl >= 3 && payload[0] == TM_SENDME_VER1)
             {
                 /* on a joined circuit the RP's trigger mirrors the
                  * last-hop d_recv state the client tracks too; a mismatch is
                  * logged, not fatal (engineering tolerance; the strict rule
                  * for plain circuits is client.c's) */
                 if (dl >= 3 + TM_SHA1_LEN && !oc->e2e_ready &&
-                    !tm_memeq(data + 3, oc->trig_fwd, TM_SHA1_LEN))
+                    !tm_memeq(payload + 3, oc->trig_fwd, TM_SHA1_LEN))
                 {
                     tm_log(TM_LOG_W, "SENDME v1 trigger mismatch (hop %d)",
                            from_hop);
@@ -1001,7 +1002,7 @@ relay_dispatch (tm_oc * oc, const uint8_t * plain, int from_hop)
              * (docs/torspec/spec/rend-spec/introduction-protocol.md:361-379) */
             if (dl >= 2)
             {
-                oc->ack_status = (data[0] << 8) | data[1];
+                oc->ack_status = (payload[0] << 8) | payload[1];
                 oc->ev_ack     = 1;
             }
             return;
@@ -1020,14 +1021,14 @@ relay_dispatch (tm_oc * oc, const uint8_t * plain, int from_hop)
                  * test-vectors.md G.1 (rendezvous-protocol.md:73-88) */
                 for (i = 0; i < 32; i++)
                 {
-                    snprintf(hxa + 3 * i, 4, "%02x ", data[i]);
-                    snprintf(hxb + 3 * i, 4, "%02x ", data[32 + i]);
+                    snprintf(hxa + 3 * i, 4, "%02x ", payload[i]);
+                    snprintf(hxb + 3 * i, 4, "%02x ", payload[32 + i]);
                 }
                 tm_log(TM_LOG_D,
                        "onion: RENDEZVOUS2 %zu B SERVER_PK=[%s] AUTH=[%s] "
                        "tail=%zu",
                        dl, hxa, hxb, dl - 64);
-                memcpy(oc->rend2, data, dl);
+                memcpy(oc->rend2, payload, dl);
                 oc->rend2_len = dl;
                 oc->ev_rend2  = 1;
             }
@@ -1067,11 +1068,12 @@ e2e_dispatch (tm_oc * oc, const uint8_t * plain)
 {
     uint8_t              cmd;
     uint16_t             sid;
-    const uint8_t *      data;
+    const uint8_t *      payload;
     size_t               dl;
     int                  rec;
     struct tm_hsstream * stream;
-    if (tm_relay_decode(plain, TM_RELAY_BODY_LEN, &cmd, &sid, &data, &dl, &rec))
+    if (tm_relay_decode(plain, TM_RELAY_BODY_LEN, &cmd, &sid, &payload, &dl,
+                        &rec))
         return;
     for (stream = oc->streams; stream; stream = stream->next)
     {
@@ -1080,7 +1082,7 @@ e2e_dispatch (tm_oc * oc, const uint8_t * plain)
         if (cmd == TM_RELAY_DATA)
         {
             if (dl && stream->state < 2)
-                tm_buf_put(&stream->rx, data, dl);
+                tm_buf_put(&stream->rx, payload, dl);
             stream_note_recv(oc, stream);
         }
         else if (cmd == TM_RELAY_CONNECTED)
@@ -1089,8 +1091,9 @@ e2e_dispatch (tm_oc * oc, const uint8_t * plain)
         }
         else if (cmd == TM_RELAY_END)
         {
-            stream->state      = 2;
-            stream->end_reason = dl >= 1 ? (int) data[0] : TM_END_REASON_MISC;
+            stream->state = 2;
+            stream->end_reason =
+                dl >= 1 ? (int) payload[0] : TM_END_REASON_MISC;
         }
         return;
     }
@@ -1234,7 +1237,7 @@ pump_once_all (tm_hsclient * cli, int wait_ms)
  * the attempt destroys its circuit and the sweep moves on. -1 expired,
  * -2 the circuit died. */
 static int
-hs_wait (tm_hsclient * cli, tm_oc * oc, int * flag, int timeout_ms)
+hs_wait (tm_hsclient * cli, tm_oc * oc, int * pred, int timeout_ms)
 {
     int64_t t0   = tm_mono_ms();
     int64_t hard = t0 + timeout_ms;
@@ -1242,11 +1245,11 @@ hs_wait (tm_hsclient * cli, tm_oc * oc, int * flag, int timeout_ms)
     {
         hard = oc->probe_deadline;
     }
-    while (!*flag)
+    while (!*pred)
     {
         if (pump_once_all(cli, POLL_STEP_MS) < 0)
             return -2;
-        if (*flag)
+        if (*pred)
             break;
         if (oc && oc->dead)
             return -2;

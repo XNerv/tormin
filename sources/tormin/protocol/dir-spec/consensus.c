@@ -333,10 +333,10 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
                 line, ll, TOR_ND_BANDWIDTH, sizeof(TOR_ND_BANDWIDTH) - 1);
             if (relay && bw)
             {
-                const char * val =
+                const char * text =
                     bw + sizeof(TOR_ND_BANDWIDTH) - 1; /* after "Bandwidth=" */
-                unsigned long long value = strtoull(val, NULL, 10);
-                const char *       unit  = val;
+                unsigned long long value = strtoull(text, NULL, 10);
+                const char *       unit  = text;
                 while (*unit && *unit >= '0' && *unit <= '9')
                     unit++;
                 if (*unit == 'G')

@@ -274,11 +274,11 @@ tm_authkeys_fetch (tm_authkeys * auth)
             status == 200)
         {
             tm_cache_put(nm, body.bytes, body.len);
-            tm_authkeys tmp;
-            tm_authkeys_init(&tmp);
-            if (tm_authkeys_parse(&tmp, (char *) body.bytes, body.len) == 0)
-                tm_authkeys_merge(auth, &tmp);
-            tm_authkeys_free(&tmp);
+            tm_authkeys fresh;
+            tm_authkeys_init(&fresh);
+            if (tm_authkeys_parse(&fresh, (char *) body.bytes, body.len) == 0)
+                tm_authkeys_merge(auth, &fresh);
+            tm_authkeys_free(&fresh);
         }
         tm_buf_free(&body);
     }

@@ -56,7 +56,7 @@ struct tm_client
 int pump_once (tm_client * cli, int wait_ms);
 /* pump cli (inout) until *flag (in: polled predicate) is set or
  * timeout_ms (in) elapses. 0 set, -1 timeout, -2 pump error. */
-int wait_pred (tm_client * cli, int * flag, int timeout_ms);
+int wait_pred (tm_client * cli, int * pred, int timeout_ms);
 /* wrap and send one relay cell on cli (inout): cmd/dest_hop/sid (in),
  * data (in: dl bytes), early (in: 1 -> RELAY_EARLY). 0, -1. */
 int send_relay (tm_client * cli, int cmd, int dest_hop, uint16_t sid,

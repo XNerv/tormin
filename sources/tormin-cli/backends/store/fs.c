@@ -53,7 +53,7 @@ cache_file (char * out, size_t cap, const char * name)
 }
 
 static int
-st_put (const char * name, const void * data, size_t len)
+st_put (const char * name, const void * bytes, size_t len)
 {
     char   path[MAX_PATH * 2];
     size_t written;
@@ -62,13 +62,13 @@ st_put (const char * name, const void * data, size_t len)
     file = fopen(path, "wb");
     if (!file)
         return -1;
-    written = fwrite(data, 1, len, file);
+    written = fwrite(bytes, 1, len, file);
     fclose(file);
     return written == len ? 0 : -1;
 }
 
 static int
-st_get (const char * name, void ** data, size_t * len)
+st_get (const char * name, void ** bytes, size_t * len)
 {
     char      path[MAX_PATH * 2];
     FILE *    file;
@@ -108,8 +108,8 @@ st_get (const char * name, void ** data, size_t * len)
         }
     }
     fclose(file);
-    *data = buf;
-    *len  = (size_t) sz;
+    *bytes = buf;
+    *len   = (size_t) sz;
     return 0;
 }
 
