@@ -22,6 +22,8 @@ import os
 import re
 import sys
 
+sys.dont_write_bytecode = True   # keep the tree git-clean while running
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rba_common as R
 
@@ -79,27 +81,54 @@ def main():
         src = R.load(path)
         masked, mcode = R.mask(src)
         spans = func_spans(masked)
+        depth, dmap = 0, []
+        for ch in masked:
+            dmap.append(depth)
+            depth += 1 if ch == '{' else (-1 if ch == '}' else 0)
+        # file-scope identifiers: everything outside function bodies
+        file_scope = {mm.group(0) for mm in R.IDENT.finditer(masked)
+                      if dmap[mm.start()] == 0}
+        lstart = [0] + [i + 1 for i, ch in enumerate(masked) if ch == '\n']
+
+        def lineno(p):
+            import bisect
+            return bisect.bisect_right(lstart, p)
         plan, ok = [], True
-        ident_all = set(R.IDENT.findall('\n'.join(
-            ln for ln in masked.splitlines()
-            if not ln.lstrip().startswith('#'))))
         for r in rules:
             old, new = r['name'], r['new']
-            if re.search(B % re.escape(new), masked):
-                ok = False
-                log.append(f'ERROR {rel} [{old}->{new}]: collision with live '
-                           f'identifier')
-                continue
             mem = r.get('kind') == 'member'
             pat = (MEM if mem else B) % re.escape(old)
-            hits = [mm.end() - len(old) if mem else mm.start()
-                    for mm in re.finditer(pat, masked)
+            hits = [mm.end() - len(old) if mem else mm.start() for mm in
+                    re.finditer(pat, masked)
                     if mcode[mm.end() - len(old) if mem else mm.start()]]
+            if r.get('range'):
+                lo, hi = (int(x) for x in r['range'].split('-'))
+                hits = [h for h in hits if lo <= lineno(h) <= hi]
+                clash = (set(file_scope) |
+                         {mm.group(0) for mm in R.IDENT.finditer(
+                             masked[lstart[lo - 1]:lstart[min(hi,
+                                                              len(lstart) - 1)
+                                                           ]])})
+            elif r.get('scope', 'func') == 'func':
+                clash = set(file_scope)
+                for h in hits:
+                    s, e = span_of(spans, masked, h)
+                    clash |= {mm.group(0)
+                              for mm in R.IDENT.finditer(masked[s:e])}
+            else:
+                clash = set(R.IDENT.findall(masked))
+            if new in clash:
+                ok = False
+                log.append(f'ERROR {rel} [{old}->{new}]: collision with live '
+                           f'identifier in scope')
+                continue
             if not hits:
                 ok = False
                 log.append(f'ERROR {rel} [{old}->{new}]: no occurrence')
                 continue
-            if r.get('scope', 'func') == 'func':
+            if r.get('range'):
+                pass  # hits already narrowed to the explicit range
+            elif r.get('scope', 'func') == 'func':
                 keep = []
                 for h in hits:
                     hs, he = span_of(spans, masked, h)

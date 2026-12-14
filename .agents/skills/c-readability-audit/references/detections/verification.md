@@ -37,6 +37,10 @@ paraphrased — a "CI green" claim without output counts as unverified.
   and loop indices (read those diff hunks line by line) covers it.
 - Formatter noise in the diff: run the token check BEFORE and AFTER the formatter;
   before proves the rename, after proves the format pass changed whitespace only.
+- Silent JSON key overrides: a profile patched by hand can carry the same key
+  twice (e.g. two `"K3"` rows) and `json.load` keeps only the last, so the
+  stale text is invisible. Lint every profile at Phase 1 with
+  `json.load(f, object_pairs_hook=...)` that raises on duplicate keys.
 - Accounting off-by-small: case-insensitive grep double-counts (`len` hits
   `Lens`); use word-boundary, case-sensitive patterns, or your ledger will chase
   ghosts.

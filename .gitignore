@@ -5,6 +5,8 @@ build-audit/
 *.pdb
 *.ilk
 *.log
+*.pyc
+__pycache__/
 reldump.txt
 celldump.txt
 docs/api/

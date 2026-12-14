@@ -10,9 +10,15 @@ context decides.
   sort by occurrence count — judgment time follows the power law, but DO NOT skip
   singletons silently; they get one-line verdicts (rarity rule from the profile).
 - For 1-char names: check the KEEP table K1/K2 first (citation required —
-  the file's own spec anchor or the mirrored formula), then K3 (is it literally
-  the `for` control?), then K4 (comparator/macro/FILE formals only).
-  Anything left goes to RENAME.
+  the file's own spec anchor or the mirrored formula), then K3 (controlling
+  variable of a single for/while — hoisted C90 declarations included —
+  whose body uses it only to walk that loop; a counter shared by loop phases
+  or a SEMANTIC cursor walking fields/indexing a second array is renamed to a
+  role name from the project vocabulary — `pos`/`cur` (walkers), `offset`
+  (byte distance; NEVER the truncated `off`, which reads as the boolean off;
+  struct-qualified members like `.off` are exempt), `end`, `oct`...), then K4 (comparator/macro/FILE
+  formals; `tmp` as the swap/scratch of a classic in-place algorithm), then
+  K5 (project convention: `n` for byte counts). Anything left goes to RENAME.
 - For ≥2-char names, run the binary role test ("states the entity to an
   outsider?"). The classic failures to hunt, in order of damage:
   1. MISLABELS — name contradicts the entity (`rc` holding a recognized-flag;

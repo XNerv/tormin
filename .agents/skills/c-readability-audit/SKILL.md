@@ -29,10 +29,11 @@ KEEP row WITH its citation, or it gets a role name from the naming-sources
 priority list.
 
 The machine flow: `inventory.py` aggregates every identifier per file/kind
-(with `decl_lines`); classification FILLS the verdict columns of that CSV —
-`decisions.csv` schema: `file;name;kind;verdict;new;citation[;scope]`, where
-`verdict` is `keep` (class `K1..K4` in `new` + citation) or `rename`
-(`new` = chosen name; companion changes use `verdict=follow`).
+(with `decl_lines`); classification writes a separate `decisions.csv` —
+schema `file;name;kind;verdict;new;citation[;scope][;range]`, where
+`verdict` is `keep` (class `K1..K5` in `new` + citation) or `rename`
+(`new` = chosen name; companion changes use `verdict=follow`; `range` pins
+the rule to explicit lines when the brace-based function scope is unsafe).
 
 ## Temp files — always in the build dir, skill-owned
 
@@ -43,12 +44,15 @@ nothing from this skill may ever be committed (the build dir is git-ignored).
 
 ## Phase 1 — Recon (read-only, cached once)
 
-Run `scripts/inventory.py ROOT --recon-only` to build `recon/`:
-per-file spec banners/citations, vendored spec dirs + their versions, linked
-crypto libraries, test vectors (NIST/RFC vectors are de-facto spec: letters around
-them belong to the standard's formula). Read the summary, not the files: later
+Run `scripts/inventory.py ROOT --recon-only > build/c-readability/roundN/recon/banners.txt`
+to cache per-file spec banners/citations (schema `file;line;text`; raw comment
+text — masks would erase the banners), plus: vendored spec dirs + their
+versions, linked crypto libraries, test vectors (NIST/RFC vectors are de-facto
+spec: letters around them belong to the standard's formula). Read the summary, not the files: later
 phases consume the cache, never re-walk the tree. Record `git rev-parse --short
-HEAD` and a clean `git status` in `report.txt` §0; if a previous round's
+HEAD` and a clean `git status` in `report.txt` §0; lint the profile itself
+with the duplicate-key hook (verification.md — a hand-patched JSON can carry
+a stale row the scripts silently ignore); if a previous round's
 `decisions.csv` exists under an earlier roundN, it is INPUT (prior renames can be
 mislabels — re-audit them mechanically by joining inventories).
 

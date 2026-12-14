@@ -16,6 +16,8 @@ import os
 import re
 import sys
 
+sys.dont_write_bytecode = True   # keep the tree git-clean while running
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rba_common as R
 
@@ -51,19 +53,38 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('root')
     ap.add_argument('--out')
-    ap.add_argument('--include', default='sources,include,tests,tools')
+    ap.add_argument('--include', default=None)
+    ap.add_argument('--profile',
+                    default=os.path.join(os.path.dirname(os.path.abspath(
+                        __file__)), '..', 'profiles', 'c-readability.json'))
     ap.add_argument('--recon-only', action='store_true')
     a = ap.parse_args()
-    inc = [x.strip() for x in a.include.split(',') if x.strip()]
+    inc = ([x.strip() for x in a.include.split(',') if x.strip()]
+           if a.include else ['sources', 'include', 'tests', 'tools'])
+    excl_re = None
+    if os.path.isfile(a.profile):
+        prof = R.load_profile(a.profile)      # duplicate-key lint fires here
+        sc = prof.get('scope', {})
+        if not a.include:                       # CLI flag wins over profile
+            inc = sc.get('include', inc)
+        ex = sc.get('exclude')
+        if ex:
+            excl_re = re.compile('|'.join(
+                r'(^|[/\\])' + e.replace('.', r'\.').replace(
+                    '*', r'[^/\\]*') for e in ex))
+            print(f'# profile scope: include={inc} exclude={ex}',
+                  file=sys.stderr)
     rows = collections.defaultdict(lambda: [0, []])
-    banner = re.compile(r'(spec|RFC|MUST|docs/|torspec|NIST|\b\d+\.md\b)', re.I)
+    banner = re.compile(r'(docs?/[^\s]+\.md|\b[\w.-]+\.md\b|torspec|RFC\s?\d'
+                        r'|NIST|\bspec\b|\bMUST\b)')
     nfiles = 0
-    for path, rel in R.walk(a.root, inc):
+    for path, rel in R.walk(a.root, inc, excl_re):
         src = R.load(path)
         src_m, _ = R.mask(src)
         nfiles += 1
         if a.recon_only:
-            for i, ln in enumerate(R.lines_of(src_m), 1):
+            for i, ln in enumerate(R.lines_of(src), 1):   # RAW text: banners
+                # live in comments, which mask() erases
                 if banner.search(ln):
                     print(f'{rel};{i};{ln.strip()[:100]}')
             continue
@@ -135,15 +156,21 @@ def main():
             if len(rows[(rel, m.group(1), 'member')][1]) < 4:
                 rows[(rel, m.group(1), 'member')][1].append(
                     src_m.count('\n', 0, m.start()) + 1)
-    out = sys.stdout if not a.out else open(a.out, 'w', encoding='utf-8')
-    out.write('file;name;kind;count;decl_lines\n')
-    for (f, nm, k), (c, dl) in sorted(rows.items()):
-        out.write(f'{f};{nm};{k};{c};{":".join(map(str, dl))}\n')
-    if a.out:
-        out.close()
-    one = sum(c for (f, n, k), (c, dl) in rows.items() if len(n) == 1)
-    print(f'# files: {nfiles}, identifiers: {len(rows)}, '
-          f'1-char occurrences: {one}', file=sys.stderr)
+    if not a.recon_only:
+        if a.out:
+            os.makedirs(os.path.dirname(a.out) or '.', exist_ok=True)
+        out = sys.stdout if not a.out else open(a.out, 'w', encoding='utf-8')
+        out.write('file;name;kind;count;decl_lines\n')
+        for (f, nm, k), (c, dl) in sorted(rows.items()):
+            out.write(f'{f};{nm};{k};{c};{":".join(map(str, dl))}\n')
+        if a.out:
+            out.close()
+    if not a.recon_only:
+        one = sum(c for (f, n, k), (c, dl) in rows.items() if len(n) == 1)
+        print(f'# files: {nfiles}, identifiers: {len(rows)}, '
+              f'1-char occurrences: {one}', file=sys.stderr)
+    else:
+        print(f'# files: {nfiles}', file=sys.stderr)
 
 
 if __name__ == '__main__':

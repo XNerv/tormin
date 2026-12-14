@@ -19,20 +19,32 @@ import os
 import subprocess
 import sys
 
+sys.dont_write_bytecode = True   # keep the tree git-clean while running
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rba_common as R
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('decisions')
+    ap.add_argument('decisions', nargs='+')
     ap.add_argument('root')
     ap.add_argument('--base', default='HEAD')
     a = ap.parse_args()
     maps = collections.defaultdict(lambda: collections.defaultdict(set))
-    for r in R.read_decisions(a.decisions):
+    for dfile in a.decisions:
+        for r in R.read_decisions(dfile):
+            if r.get('verdict') in ('rename', 'follow'):
+                maps[r['file']][r['name']].add(r['new'])
         if r.get('verdict') in ('rename', 'follow'):
             maps[r['file']][r['name']].add(r['new'])
+    # transitive closure: names touched by sub-round chains (j->off->offset)
+    for f, per in maps.items():
+        for x, ys in list(per.items()):
+            for y in list(ys):
+                for z in per.get(y, ()):
+                    if z != y:
+                        per[x].add(z)
     changed = subprocess.run(
         ['git', 'diff', '--name-only', a.base, '--'],
         capture_output=True, text=True, cwd=a.root).stdout.split()

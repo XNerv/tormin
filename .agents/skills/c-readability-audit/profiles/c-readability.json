@@ -16,14 +16,17 @@
     "note": "closed allow-list: an identifier is kept only with the citation the row demands; everything else renames. Length-agnostic.",
     "K1": {"class": "protocol notation", "citation": "spec file:section/line, same role at this site, case-aware", "bias_guard": "catalog only says WHERE to look; the file must cite the passage"},
     "K2": {"class": "crypto/math symbol", "symbols": ["k","m","c","p","q","g","e","d","x","y","z","t","r","s","l","u","v","A-H","a","b","inv","n"], "citation": "the mirrored formula (code comment/spec); qualifies only where the symbol plays the formula role"},
-    "K3": {"class": "loop control", "names": ["i","j","k"], "exact_rule": "controlling variable of a for statement, nothing else; a counter declared outside a for or reused across phases gets a role name"},
-    "K4": {"class": "language idiom", "exact_rule": "a/b only as qsort-comparator formals; f only as a FILE* local whose whole life is one open/close pair <=10 lines (else fp); formal parameter names inside macro definitions (site arguments judged separately)"}
+    "K3": {"class": "loop control", "names": ["i","j","k"], "exact_rule": "controlling variable of a single for/while loop whose body uses it only to walk that loop (hoisted declarations included, e.g. the C90 `int i; for (i=0;...)`); a counter reused across loop phases or a SEMANTIC cursor (walks fields of a document, indexes a second array) gets a role name from the project vocabulary (pos, cur, offset, end, oct...) — NEVER the truncated off (boolean ambiguity; struct-qualified .off members exempt)"},
+    "K4": {"class": "language idiom", "exact_rule": "a/b only as qsort-comparator formals; f only as a FILE* local whose whole life is one open/close pair <=10 lines (else fp); formal parameter names inside macro definitions (site arguments judged separately); tmp as the swap/scratch local of a classic in-place algorithm (Fisher-Yates, temp-path buffer)"},
+    "K5": {"class": "project convention", "citation": "CODING_STYLE/GLOSSARY/ADR entry quoted", "example": "n reserved for byte/element counts (CODING_STYLE rule 10)"}
   },
+  "decision_csv_schema": "file;name;kind;verdict;new;citation[;scope][;range]  (range = lo-hi explicit lines, use when the function boundary is not brace-clean; scope=func|file; default func)",
+  "recon_command": "python scripts/inventory.py ROOT --recon-only > build/c-readability/roundN/recon/banners.txt",
   "rename_test_length_ge_2": "does the name state the entity's role to a reader who has not seen the function? placeholders (tmp/buf2/val), mislabels, per-file synonyms fail",
   "naming_sources_priority": [
     "spec token for spec-named entities (member-fidelity rules below)",
     "project glossary entry (EXACT concept match; cite the entry)",
-    "common C role noun (snake_case: written/cursor/slot/params/addr/off/len; rc only for real return codes)",
+    "common C role noun (snake_case: written/cursor/slot/params/addr/offset/len; rc only for real return codes)",
     "name already alive in the file (consistency beats invention; document alternatives chosen on collision)"
   ],
   "glossary_discipline": {

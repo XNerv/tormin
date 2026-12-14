@@ -70,6 +70,23 @@ def tokens(src):
     return re.findall(r'\w+|[^\w\s]', ''.join(out))
 
 
+def load_profile(path):
+    """Machine contract for the run: raises on duplicate JSON keys (a
+    hand-patched profile can carry a stale row json.load would silently
+    drop — see verification.md)."""
+    import json
+
+    def _no_dup(pairs):
+        keys = [k for k, _ in pairs]
+        dups = {k for k in keys if keys.count(k) > 1}
+        if dups:
+            raise SystemExit(f'PROFILE ERROR: duplicate keys '
+                             f'{sorted(dups)} in {path}')
+        return dict(pairs)
+    with open(path, encoding='utf-8-sig') as fh:
+        return json.load(fh, object_pairs_hook=_no_dup)
+
+
 def walk(root, include, exclude_re=None, exts=('.c', '.h')):
     for d, dirs, files in os.walk(root):
         dirs[:] = [x for x in dirs if not SKIP_DIR.search(d + os.sep + x)

@@ -1,4 +1,4 @@
-﻿# Glossary of project abbreviations
+# Glossary of project abbreviations
 
 One row per term; the Mark column gives SPEC TERM (the vocabulary comes
 from the torspec clone) or LOCAL (coined in this tree). The (nN) markers
@@ -10,7 +10,10 @@ point to the numbered notes below, which carry the exact spec paths
 Single-letter parameters are reserved for loop counters and for `n` as
 byte/element count (CODING_STYLE rule 10); everything else says what it
 carries: `buf` (tm_buf storage), `src`/`dst` (byte movers), `text`
-(input text), `line`/`pos`/`cur` (walkers), `disp` (vtable dispatch
+(input text), `line`/`pos`/`cur` (walkers), `offset` (byte distance from
+a buffer's start — never abbreviated to `off` for a variable, where it
+reads as the boolean "off"; the `tm_buf` member `.off` stays, the struct
+qualifier resolves it), `disp` (vtable dispatch
 local), `cons`/`boot`/`auth`/`relay`/`intro`/`desc`/`doc`/`scratch`
 (the SHA3/KDF preimage accumulator), `ch`/`cli`/`circ`/`stream`/`tls`/
 `conn`/`sock` (handles by type), `value` (integer operand), `ranges`
@@ -60,18 +63,12 @@ readability-identifier-length over the header (IgnoredNames n/i/j/k).
 | msg | message bytes (crypto input) | reused from protocol/ convention |
 | scalar | ed25519 secret scalar (blinding input) | LOCAL (n25) |
 | millis | milliseconds (clock sleep budget) | LOCAL (n26) |
+| offset | byte distance from a buffer's start (write/read cursor where a `pos` walker is already taken in scope); the bare `off` is not a variable name (n27) | LOCAL (n27) |
 
-## Parameter vocabulary (introduced by the 2026-12-11 clarity pass)
+## Parameter vocabulary
 
-Single-letter parameters are reserved for loop counters and for
-`n` as byte/element count (CODING_STYLE rule 10); everything else says
-what it carries: `buf` (tm_buf storage), `src`/`dst` (byte movers), `text`
-(input text), `line`/`pos`/`cur` (walkers), `disp` (vtable dispatch local),
-`cons`/`boot`/`auth`/`relay`/`intro`/`desc`/`doc`/`scratch` (SHA3/KDF
-preimage accumulator), `ch`/`cli`/`circ`/`stream`/`tls`/`conn`/`sock`
-(handles by type), `value` (integer operand), `ranges` (port-range
-array), `left`/`right` (comparison pair). New parameters must reuse
-this table before coining anything (docs/decisions/ADR-017).
+Duplicated by the 2026-12-11 pass; merged into the section of the same
+name above (2026-12-13 readability audit) — one concept, one entry.
 
 
 ## Notes
@@ -133,4 +130,8 @@ n25 ed25519 secret scalar; the spec notation [h](s*B)
     formula, the parameter says what it carries.
 n26 Clock sleep budget in milliseconds; replaces the 2-char ms so the
     readability-identifier-length gate needs no exception.
-
+n27 offset: the byte-distance cursor (2026-12-13 ruling). The truncated
+    `off` is banned as a variable name (it reads as the boolean off);
+    tree-wide `off` variables became `offset`. tm_buf's member `.off`
+    (util.h) stays: the struct qualifier disambiguates it, and renaming a
+    core-type member is a separate interface change (COMPLIANCE phase-5).
