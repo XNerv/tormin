@@ -273,22 +273,22 @@ t_envelope (void)
                 0);
         { /* layer-2 plaintext: one intro point, ntor keys, ports */
             uint8_t link[1 + 2 + 6 + 2 + 32];
-            size_t  off = 0;
-            link[off++] = 2;
-            link[off++] = TOR_LS_IPV4;
-            link[off++] = 6;
-            link[off++] = 198;
-            link[off++] = 51;
-            link[off++] = 100;
-            link[off++] = 7;
-            link[off++] = (uint8_t) (443 >> 8);
-            link[off++] = (uint8_t) (443 & 0xff);
-            link[off++] = TOR_LS_ED25519;
-            link[off++] = 32;
-            memcpy(link + off, ed, 32);
-            off += 32;
+            size_t  offset = 0;
+            link[offset++] = 2;
+            link[offset++] = TOR_LS_IPV4;
+            link[offset++] = 6;
+            link[offset++] = 198;
+            link[offset++] = 51;
+            link[offset++] = 100;
+            link[offset++] = 7;
+            link[offset++] = (uint8_t) (443 >> 8);
+            link[offset++] = (uint8_t) (443 & 0xff);
+            link[offset++] = TOR_LS_ED25519;
+            link[offset++] = 32;
+            memcpy(link + offset, ed, 32);
+            offset += 32;
             putstr(&l2, "create2-formats 2\nports 80,443\nintroduction-point ");
-            tm_buf_put(&tmp, link, off);
+            tm_buf_put(&tmp, link, offset);
             b64 = tm_b64_enc(tmp.bytes, tmp.len);
             putstr(&l2, b64);
             free(b64);
@@ -1035,19 +1035,19 @@ hs_intros_from_mock (tm_mocknet * m, hs_intro * ips, int n)
         ips[i].port     = tm_mocknet_relay_port(m, i);
         { /* NSPEC then [00] then [03], the [BUILDING-BLOCKS] order
            * (docs/torspec/spec/rend-spec/overview.md:152-176) */
-            size_t off         = 0;
-            ips[i].link[off++] = 2;
-            ips[i].link[off++] = TOR_LS_IPV4;
-            ips[i].link[off++] = 6;
-            memcpy(ips[i].link + off, ips[i].ip_be, 4);
-            off += 4;
-            ips[i].link[off++] = (uint8_t) (ips[i].port >> 8);
-            ips[i].link[off++] = (uint8_t) (ips[i].port & 0xff);
-            ips[i].link[off++] = TOR_LS_ED25519;
-            ips[i].link[off++] = 32;
-            memcpy(ips[i].link + off, ips[i].ed, 32);
-            off += 32;
-            ips[i].link_len = off;
+            size_t offset         = 0;
+            ips[i].link[offset++] = 2;
+            ips[i].link[offset++] = TOR_LS_IPV4;
+            ips[i].link[offset++] = 6;
+            memcpy(ips[i].link + offset, ips[i].ip_be, 4);
+            offset += 4;
+            ips[i].link[offset++] = (uint8_t) (ips[i].port >> 8);
+            ips[i].link[offset++] = (uint8_t) (ips[i].port & 0xff);
+            ips[i].link[offset++] = TOR_LS_ED25519;
+            ips[i].link[offset++] = 32;
+            memcpy(ips[i].link + offset, ips[i].ed, 32);
+            offset += 32;
+            ips[i].link_len = offset;
         }
         ips[i].enc[0] = (uint8_t) (0x90 + i);
         for (size_t k = 1; k < sizeof ips[i].enc; k++)
@@ -1596,29 +1596,29 @@ t_desc_chain_direct (void)
         for (int i = 0; i < 2; i++)
         {
             uint8_t priv[32];
-            size_t  off = 0;
+            size_t  offset = 0;
             tm_x25519_keygen(priv, ips[i].onion);
             tm_ed25519_keygen(ips[i].sid_seed, ips[i].ed);
             memcpy(ips[i].sid, ips[i].ed,
                    32); /* KP_hs_ipt_sid := the relay id */
             tm_rand(ips[i].enc, 32);
-            ips[i].ip_be[0]    = 203;
-            ips[i].ip_be[1]    = 0;
-            ips[i].ip_be[2]    = 113;
-            ips[i].ip_be[3]    = 23;
-            ips[i].port        = (uint16_t) (9001 + i);
-            ips[i].link[off++] = 2;
-            ips[i].link[off++] = TOR_LS_IPV4;
-            ips[i].link[off++] = 6;
-            memcpy(ips[i].link + off, ips[i].ip_be, 4);
-            off += 4;
-            ips[i].link[off++] = (uint8_t) (ips[i].port >> 8);
-            ips[i].link[off++] = (uint8_t) (ips[i].port & 0xff);
-            ips[i].link[off++] = TOR_LS_ED25519;
-            ips[i].link[off++] = 32;
-            memcpy(ips[i].link + off, ips[i].ed, 32);
-            off += 32;
-            ips[i].link_len = off;
+            ips[i].ip_be[0]       = 203;
+            ips[i].ip_be[1]       = 0;
+            ips[i].ip_be[2]       = 113;
+            ips[i].ip_be[3]       = 23;
+            ips[i].port           = (uint16_t) (9001 + i);
+            ips[i].link[offset++] = 2;
+            ips[i].link[offset++] = TOR_LS_IPV4;
+            ips[i].link[offset++] = 6;
+            memcpy(ips[i].link + offset, ips[i].ip_be, 4);
+            offset += 4;
+            ips[i].link[offset++] = (uint8_t) (ips[i].port >> 8);
+            ips[i].link[offset++] = (uint8_t) (ips[i].port & 0xff);
+            ips[i].link[offset++] = TOR_LS_ED25519;
+            ips[i].link[offset++] = 32;
+            memcpy(ips[i].link + offset, ips[i].ed, 32);
+            offset += 32;
+            ips[i].link_len = offset;
         }
         T_EQINT(hs_build_doc(&service, ips, 2, &doc), 0);
     }

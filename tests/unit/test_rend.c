@@ -63,7 +63,7 @@ static void
 b32_of (const uint8_t * raw, size_t n, char * out)
 {
     static const char alpha[] = "abcdefghijklmnopqrstuvwxyz234567";
-    size_t            i, bits = 0, off = 0;
+    size_t            i, bits = 0, offset = 0;
     unsigned          acc = 0;
     for (i = 0; i < n; i++)
     {
@@ -71,13 +71,13 @@ b32_of (const uint8_t * raw, size_t n, char * out)
         bits += 8;
         while (bits >= 5)
         {
-            out[off++] = alpha[(acc >> (bits - 5)) & 31u];
+            out[offset++] = alpha[(acc >> (bits - 5)) & 31u];
             bits -= 5;
         }
     }
     if (bits)
-        out[off++] = alpha[(acc << (5 - bits)) & 31u];
-    out[off] = 0;
+        out[offset++] = alpha[(acc << (5 - bits)) & 31u];
+    out[offset] = 0;
 }
 
 /* an address for a given identity key and version byte, checksum per
@@ -932,7 +932,7 @@ t_inner (void)
     uint8_t       der09[512];
     tm_buf        scratch, ls, plain, cert;
     tm_hs_service svc;
-    size_t        off = 0;
+    size_t        offset = 0;
     char *        b64, *b64c;
 
     SCENARIO("the layer-2 parser recovers intro points, keys and the lenient "
@@ -944,20 +944,20 @@ t_inner (void)
         tm_rand(enckey, 32);
         tm_rand(ipt_sid, 32);
         tm_rand(ed, 32);
-        link[off++] =
+        link[offset++] =
             2; /* NSPEC: IPv4 + ed25519 (rend-spec/overview.md:152-176) */
-        link[off++] = TOR_LS_IPV4;
-        link[off++] = 6;
-        link[off++] = 203;
-        link[off++] = 0;
-        link[off++] = 113;
-        link[off++] = 7;
-        link[off++] = (uint8_t) (9001 >> 8);
-        link[off++] = (uint8_t) (9001 & 0xff);
-        link[off++] = TOR_LS_ED25519;
-        link[off++] = 32;
-        memcpy(link + off, ed, 32);
-        off += 32;
+        link[offset++] = TOR_LS_IPV4;
+        link[offset++] = 6;
+        link[offset++] = 203;
+        link[offset++] = 0;
+        link[offset++] = 113;
+        link[offset++] = 7;
+        link[offset++] = (uint8_t) (9001 >> 8);
+        link[offset++] = (uint8_t) (9001 & 0xff);
+        link[offset++] = TOR_LS_ED25519;
+        link[offset++] = 32;
+        memcpy(link + offset, ed, 32);
+        offset += 32;
         /* the [09] auth-key certificate: subject = KP_hs_ipt_sid, signer =
          * descriptor signing key (docs/torspec/spec/cert-spec.md:187) */
         {
@@ -970,7 +970,7 @@ t_inner (void)
                     0);
         }
         tm_buf_init(&ls);
-        tm_buf_put(&ls, link, off);
+        tm_buf_put(&ls, link, offset);
         b64  = tm_b64_enc(ls.bytes, ls.len);
         b64c = tm_b64_enc(cert.bytes, cert.len);
         tm_buf_free(&ls);
@@ -1009,8 +1009,8 @@ t_inner (void)
             T_EQINT(svc.n_intro, 1);
             T_CHECK(svc.has_ports);
             T_EQINT(svc.n_ports, 3);
-            T_EQINT(svc.intro[0].link_len, off);
-            T_EQBIN(svc.intro[0].link, link, off);
+            T_EQINT(svc.intro[0].link_len, offset);
+            T_EQBIN(svc.intro[0].link, link, offset);
             T_CHECK(svc.intro[0].has_ipv4);
             T_EQINT(svc.intro[0].ipv4_port, 9001);
             T_CHECK(svc.intro[0].has_ed);

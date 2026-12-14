@@ -201,7 +201,7 @@ tm_b64_enc (const uint8_t * src, size_t n)
     char * text = tm_malloc(olen + 1);
     if (!text)
         return NULL;
-    size_t j = 0;
+    size_t offset = 0;
     for (size_t i = 0; i < n; i += 3)
     {
         uint32_t bits = (uint32_t) src[i] << 16;
@@ -210,12 +210,12 @@ tm_b64_enc (const uint8_t * src, size_t n)
             bits |= (uint32_t) src[i + 1] << 8;
         if (rem > 2)
             bits |= src[i + 2];
-        text[j++] = b64c[(bits >> 18) & 63];
-        text[j++] = b64c[(bits >> 12) & 63];
-        text[j++] = rem > 1 ? b64c[(bits >> 6) & 63] : '=';
-        text[j++] = rem > 2 ? b64c[bits & 63] : '=';
+        text[offset++] = b64c[(bits >> 18) & 63];
+        text[offset++] = b64c[(bits >> 12) & 63];
+        text[offset++] = rem > 1 ? b64c[(bits >> 6) & 63] : '=';
+        text[offset++] = rem > 2 ? b64c[bits & 63] : '=';
     }
-    text[j] = 0;
+    text[offset] = 0;
     return text;
 }
 int

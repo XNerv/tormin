@@ -52,27 +52,27 @@ static int
 parse_ip4 (const char * text, size_t len, uint32_t * out)
 {
     unsigned octet[4] = {0, 0, 0, 0};
-    int      i = 0, dots = 0, digits = 0;
+    int      oct = 0, dots = 0, digits = 0;
     for (size_t k = 0; k < len; k++)
     {
         char c = text[k];
         if (c == '.')
         {
-            if (i >= 3 || digits == 0 || dots != i)
+            if (oct >= 3 || digits == 0 || dots != oct)
                 return -1;
-            i++;
+            oct++;
             dots++;
             digits = 0;
             continue;
         }
         if (c < '0' || c > '9')
             return -1;
-        octet[i] = octet[i] * 10u + (unsigned) (c - '0');
-        if (octet[i] > 255u)
+        octet[oct] = octet[oct] * 10u + (unsigned) (c - '0');
+        if (octet[oct] > 255u)
             return -1;
         digits++;
     }
-    if (i != 3 || digits == 0)
+    if (oct != 3 || digits == 0)
         return -1;
     *out = (octet[0] << 24) | (octet[1] << 16) | (octet[2] << 8) | octet[3];
     return 0;

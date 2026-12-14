@@ -213,20 +213,20 @@ static const uint8_t *
 find_line (const uint8_t * doc, size_t len, const char * kw,
            const uint8_t ** lineend)
 {
-    size_t kl = strlen(kw), off = 0;
-    while (off < len)
+    size_t kl = strlen(kw), offset = 0;
+    while (offset < len)
     {
         const uint8_t * nl =
-            (const uint8_t *) memchr(doc + off, '\n', len - off);
-        size_t llen = nl ? (size_t) (nl - (doc + off)) : (len - off);
-        if (llen >= kl && !memcmp(doc + off, kw, kl) &&
-            (llen == kl || doc[off + kl] == ' ' || doc[off + kl] == '\r' ||
-             doc[off + kl] == '\t'))
+            (const uint8_t *) memchr(doc + offset, '\n', len - offset);
+        size_t llen = nl ? (size_t) (nl - (doc + offset)) : (len - offset);
+        if (llen >= kl && !memcmp(doc + offset, kw, kl) &&
+            (llen == kl || doc[offset + kl] == ' ' ||
+             doc[offset + kl] == '\r' || doc[offset + kl] == '\t'))
         {
-            *lineend = doc + off + llen;
-            return doc + off;
+            *lineend = doc + offset + llen;
+            return doc + offset;
         }
-        off += llen + (nl ? 1 : 0);
+        offset += llen + (nl ? 1 : 0);
     }
     return NULL;
 }
@@ -266,29 +266,30 @@ static void link_scan (tm_hs_intro * intro);
 int
 tm_hs_desc_parse_inner (const uint8_t * plain, size_t len, tm_hs_service * out)
 {
-    int    cur = -1;
-    size_t off = 0;
+    int    cur    = -1;
+    size_t offset = 0;
     if (!plain || !out)
         return TM_HS_ERR;
-    while (off < len)
+    while (offset < len)
     {
         const uint8_t * nl =
-            (const uint8_t *) memchr(plain + off, '\n', len - off);
-        size_t          llen = nl ? (size_t) (nl - (plain + off)) : (len - off);
-        const uint8_t * line = plain + off;
-        off += llen + (nl ? 1 : 0);
+            (const uint8_t *) memchr(plain + offset, '\n', len - offset);
+        size_t llen = nl ? (size_t) (nl - (plain + offset)) : (len - offset);
+        const uint8_t * line = plain + offset;
+        offset += llen + (nl ? 1 : 0);
         while (llen && (line[llen - 1] == '\r' || line[llen - 1] == '\n'))
             llen--;
         if (llen >= 10 && !memcmp(line, "-----BEGIN", 10))
         {
             /* an Object nobody consumes here: step over it */
-            while (off < len)
+            while (offset < len)
             {
-                const uint8_t * nl2 =
-                    (const uint8_t *) memchr(plain + off, '\n', len - off);
-                size_t l2 = nl2 ? (size_t) (nl2 - (plain + off)) : (len - off);
-                int    at_end = l2 >= 8 && !memcmp(plain + off, "-----END", 8);
-                off += l2 + (nl2 ? 1 : 0);
+                const uint8_t * nl2 = (const uint8_t *) memchr(
+                    plain + offset, '\n', len - offset);
+                size_t l2 =
+                    nl2 ? (size_t) (nl2 - (plain + offset)) : (len - offset);
+                int at_end = l2 >= 8 && !memcmp(plain + offset, "-----END", 8);
+                offset += l2 + (nl2 ? 1 : 0);
                 if (at_end)
                     break;
             }
@@ -360,7 +361,7 @@ tm_hs_desc_parse_inner (const uint8_t * plain, size_t len, tm_hs_service * out)
             tm_torcert      tc;
             if (cur < 0)
                 return TM_HS_ERR;
-            if (pem_block(plain, len, "ED25519 CERT", plain + off, &raw,
+            if (pem_block(plain, len, "ED25519 CERT", plain + offset, &raw,
                           &rawlen))
                 return TM_HS_ERR;
             tm_buf_init(&der);
@@ -374,7 +375,7 @@ tm_hs_desc_parse_inner (const uint8_t * plain, size_t len, tm_hs_service * out)
             memcpy(out->intro[cur].auth_key, tc.certified, 32);
             out->intro[cur].has_auth_key = 1;
             tm_buf_free(&der);
-            off = skip_object(plain, len, raw, rawlen, off);
+            offset = skip_object(plain, len, raw, rawlen, offset);
             continue;
         }
         if (llen >= 8 && !memcmp(line, "enc-key ", 8))
@@ -410,9 +411,9 @@ tm_hs_desc_parse_inner (const uint8_t * plain, size_t len, tm_hs_service * out)
             size_t          rawlen = 0;
             if (cur < 0)
                 return TM_HS_ERR;
-            if (pem_block(plain, len, "ED25519 CERT", plain + off, &raw,
+            if (pem_block(plain, len, "ED25519 CERT", plain + offset, &raw,
                           &rawlen) == TM_HS_OK)
-                off = skip_object(plain, len, raw, rawlen, off);
+                offset = skip_object(plain, len, raw, rawlen, offset);
             continue;
         }
         if (llen >= 5 && !memcmp(line, "ports", 5) &&

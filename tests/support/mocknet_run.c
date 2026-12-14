@@ -383,10 +383,10 @@ do_extend (mcirc * circ, const uint8_t * data, size_t dl)
     /* CREATE2 with the ORIGINAL HTYPE|HLEN|HDATA (pure transport):
        docs/torspec/spec/tor-spec/creating-circuits.md */
     uint8_t cb[600]; /* HTYPE|HLEN + up to one full cell of hdata */
-    size_t  off = (size_t) (hdata - data) - 4;
+    size_t  offset = (size_t) (hdata - data) - 4;
     if (hlen + 4 > sizeof cb)
         return -1;
-    memcpy(cb, data + off, hlen + 4);
+    memcpy(cb, data + offset, hlen + 4);
     tm_chan_send_cell(circ->down->ch, circ->down_cid, TM_CMD_CREATE2, cb,
                       hlen + 4);
     return 0;
@@ -560,14 +560,14 @@ handle_relay_recognized (mcirc * circ, const uint8_t * body)
             mstream * st = stream_find(relay, circ, sid);
             if (st && st->sock != INVALID_SOCKET)
             {
-                size_t off = 0;
-                while (off < dl)
+                size_t offset = 0;
+                while (offset < dl)
                 {
-                    int written = send(st->sock, (const char *) data + off,
-                                       (int) (dl - off), 0);
+                    int written = send(st->sock, (const char *) data + offset,
+                                       (int) (dl - offset), 0);
                     if (written <= 0)
                         break;
-                    off += (size_t) written;
+                    offset += (size_t) written;
                 }
             }
             return 0;
@@ -937,14 +937,14 @@ hsdir_thread (void * arg)
         send((SOCKET) cn.fd, hdr, hl, 0);
         /* a descriptor is far bigger than the loopback send buffer: ship it all
          */
-        size_t off = 0;
-        while (body && off < blen)
+        size_t offset = 0;
+        while (body && offset < blen)
         {
-            int written = send((SOCKET) cn.fd, (const char *) body + off,
-                               (int) (blen - off), 0);
+            int written = send((SOCKET) cn.fd, (const char *) body + offset,
+                               (int) (blen - offset), 0);
             if (written <= 0)
                 break;
-            off += (size_t) written;
+            offset += (size_t) written;
         }
         tm_sock_close(cn.fd);
     }
@@ -1215,16 +1215,16 @@ echo_thread (void * arg)
             int n = recv(sock, buf, sizeof buf, 0);
             if (n <= 0)
                 break;
-            int off = 0;
-            while (off < n)
+            int offset = 0;
+            while (offset < n)
             {
-                int written = send(sock, buf + off, n - off, 0);
+                int written = send(sock, buf + offset, n - offset, 0);
                 if (written <= 0)
                 {
                     n = -1;
                     break;
                 }
-                off += written;
+                offset += written;
             }
             if (n < 0)
                 break;

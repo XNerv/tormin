@@ -62,9 +62,9 @@ sig_obj (tm_buf * buf, const uint8_t * sig, size_t n, const char * marker)
     free(b64);
 }
 static void
-iso_time (char out[20], int64_t off)
+iso_time (char out[20], int64_t offset)
 {
-    time_t    t = time(NULL) + (time_t) off;
+    time_t    t = time(NULL) + (time_t) offset;
     struct tm cal;
 #ifdef _WIN32
     gmtime_s(&cal, &t);

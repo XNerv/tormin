@@ -791,15 +791,15 @@ pem_object (const uint8_t * doc, size_t len, const uint8_t * from,
 static const uint8_t *
 line_arg (const uint8_t * line, size_t llen, size_t skip, size_t * alen)
 {
-    size_t i = skip, j;
-    while (i < llen && (line[i] == ' ' || line[i] == '\t'))
-        i++;
-    j = i;
-    while (j < llen && line[j] != ' ' && line[j] != '\t' && line[j] != '\r' &&
-           line[j] != '\n')
-        j++;
-    *alen = j - i;
-    return j > i ? line + i : NULL;
+    size_t cur = skip, end;
+    while (cur < llen && (line[cur] == ' ' || line[cur] == '\t'))
+        cur++;
+    end = cur;
+    while (end < llen && line[end] != ' ' && line[end] != '\t' &&
+           line[end] != '\r' && line[end] != '\n')
+        end++;
+    *alen = end - cur;
+    return end > cur ? line + cur : NULL;
 }
 
 /* the line after the Object that begins at *from */

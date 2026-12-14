@@ -147,12 +147,12 @@ t_b64 (void)
             tm_buf_free(&out);
             /* without padding (Tor style: '=' removed) */
             char nopad[16];
-            int  j = 0;
+            int  offset = 0;
             for (const char * pos = cases[i].enc; *pos; pos++)
                 if (*pos != '=')
-                    nopad[j++] = *pos;
+                    nopad[offset++] = *pos;
             tm_buf_init(&out);
-            T_CHECK(tm_b64_dec(nopad, (size_t) j, &out) == 0);
+            T_CHECK(tm_b64_dec(nopad, (size_t) offset, &out) == 0);
             T_EQINT(out.len, strlen(cases[i].raw));
             if (out.len == strlen(cases[i].raw))
                 T_EQBIN(out.bytes, cases[i].raw, out.len);

@@ -67,13 +67,14 @@ rdn (tm_conn * cli, tm_buf * rx, void * buf, size_t n, int timeout_ms)
 static int
 wr (tm_conn * cli, const void * buf, size_t n)
 {
-    size_t off = 0;
-    while (off < n)
+    size_t offset = 0;
+    while (offset < n)
     {
-        int rc = tm_send_nb(cli->fd, (const char *) buf + off, (int) (n - off));
+        int rc = tm_send_nb(cli->fd, (const char *) buf + offset,
+                            (int) (n - offset));
         if (rc <= 0)
             return -1;
-        off += (size_t) rc;
+        offset += (size_t) rc;
     }
     return 0;
 }

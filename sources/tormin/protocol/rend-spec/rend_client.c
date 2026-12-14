@@ -2806,16 +2806,16 @@ int
 tm_hsstream_write (tm_hsstream * st, const void * buf, size_t len, size_t * n,
                    int timeout_ms)
 {
-    size_t  off = 0;
-    int64_t t0  = tm_mono_ms();
-    *n          = 0;
+    size_t  offset = 0;
+    int64_t t0     = tm_mono_ms();
+    *n             = 0;
     if (!st || st->state >= 2 || !st->oc)
         return -1;
-    while (off < len)
+    while (offset < len)
     {
-        size_t chunk = (size_t) (len - off) > TOR_STREAM_DATA_CHUNK
+        size_t chunk = (size_t) (len - offset) > TOR_STREAM_DATA_CHUNK
                            ? TOR_STREAM_DATA_CHUNK
-                           : len - off;
+                           : len - offset;
         while (st->oc && st->oc->pack_w == 0)
         {
             if (pump_once_all(st->cli, 50) < 0)
@@ -2824,10 +2824,10 @@ tm_hsstream_write (tm_hsstream * st, const void * buf, size_t len, size_t * n,
                 return -1;
         }
         if (oc_send(st->oc, TM_RELAY_DATA, oc_last_hop(st->oc) + 1, st->sid,
-                    (const uint8_t *) buf + off, chunk, 0))
+                    (const uint8_t *) buf + offset, chunk, 0))
             return -1;
-        off += chunk;
-        *n = off;
+        offset += chunk;
+        *n = offset;
     }
     return 0;
 }

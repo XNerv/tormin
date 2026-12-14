@@ -527,16 +527,16 @@ int
 tm_stream_write (tm_stream * stream, const void * buf, size_t len, size_t * n,
                  int timeout_ms)
 {
-    size_t off = 0;
-    *n         = 0;
-    int64_t t0 = tm_mono_ms();
-    while (off < len)
+    size_t offset = 0;
+    *n            = 0;
+    int64_t t0    = tm_mono_ms();
+    while (offset < len)
     {
         /* 11 hdr + 1 reason + 495 data stays under the 509 relay body;
            docs/torspec/spec/tor-spec/relay-cells.md#relay-cells */
-        size_t chunk = (size_t) (len - off) > TOR_STREAM_DATA_CHUNK
+        size_t chunk = (size_t) (len - offset) > TOR_STREAM_DATA_CHUNK
                            ? TOR_STREAM_DATA_CHUNK
-                           : len - off;
+                           : len - offset;
         if (stream->state >= 2)
             return -1;
         /* docs/torspec/spec/tor-spec/flow-control.md: with a zero package
@@ -553,10 +553,10 @@ tm_stream_write (tm_stream * stream, const void * buf, size_t len, size_t * n,
             return -1;
         if (send_relay(stream->cl, TM_RELAY_DATA,
                        tm_circuit_nops(stream->cl->circ), stream->sid,
-                       (const uint8_t *) buf + off, chunk, 0))
+                       (const uint8_t *) buf + offset, chunk, 0))
             return -1;
-        off += chunk;
-        *n = off;
+        offset += chunk;
+        *n = offset;
         if (tm_mono_ms() - t0 > timeout_ms)
             break;
     }
