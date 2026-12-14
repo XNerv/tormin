@@ -3,10 +3,15 @@
 Usage:
   python apply_renames.py DECISIONS.csv ROOT [--dry] [--round-dir build/c-readability/roundN]
 
-DECISIONS.csv columns: file;name;kind;verdict;new;citation[;scope]
+DECISIONS.csv columns: file;name;kind;verdict;new;citation[;scope][;range][;expect]
   verdict rename  -> all code occurrences of `name` in `scope` become `new`
   verdict keep    -> untouched (inventory/report use)
   scope: "func" (default; every function that declares name) or "file".
+  file="*" fans the rule out to every in-scope file (tree-wide propagation
+  for functions/members/public names: one decision, all consumers); files
+  where the name does not occur are skipped silently.
+  expect: integer; per rule it is the final hit count for that file, and for
+  file="*" rules the sum over ALL files (validated before any write).
 
 Transactionality: per file, ALL rules are validated (declaration found,
 collision absent, at least one occurrence) on in-memory text before anything
@@ -66,14 +71,62 @@ def main():
     ap.add_argument('decisions')
     ap.add_argument('root')
     ap.add_argument('--dry', action='store_true')
+    ap.add_argument('--profile', default=R.default_profile())
     a = ap.parse_args()
     rows = R.read_decisions(a.decisions)
+    inc, excl_re = R.scope_cfg(a.profile, None)
+    tree = None
+    expanded = []
+    saw_wild = False
+    for r in rows:
+        if r.get('verdict') == 'rename' and r.get('file') == '*':
+            if tree is None:
+                tree = [rel for _p, rel in R.walk(a.root, inc, excl_re)]
+            saw_wild = True
+            for rel in tree:
+                rr = dict(r)
+                rr['file'] = rel
+                rr['wild'] = '1'
+                expanded.append(rr)
+        else:
+            expanded.append(r)
+    if saw_wild and not any(x.get('wild') for x in expanded):
+        raise SystemExit('ERROR: file=* rules matched no files in scope '
+                         f'(include={inc}); refusing a silent no-op')
+    rows = expanded
+    # wildcard expect = tree-wide sum; validated in a pre-pass so a mismatch
+    # drops the rule everywhere BEFORE any file is written (transactional)
+    wild_expect = {}
+    for idx, r in enumerate(rows):
+        if r.get('wild') and r.get('expect', '').strip().isdigit():
+            tot = 0
+            for rel in {x['file'] for x in rows
+                        if x.get('wild') and x['name'] == r['name']}:
+                p = os.path.join(a.root, *rel.split('/'))
+                if os.path.isfile(p):
+                    masked, mcode = R.mask(R.load(p))
+                    tot += sum(1 for mm in re.finditer(
+                        B % re.escape(r['name']), masked)
+                        if mcode[mm.start()])
+            wild_expect[(r['name'], r['new'])] = (int(r['expect']), tot)
+            if int(r['expect']) != tot:
+                for x in rows:
+                    if x.get('wild') and x['name'] == r['name']:
+                        x['wild_fail'] = f'count mismatch tree-wide matched=' \
+                            f'{tot} expect={r["expect"]}'
     byfile = collections.defaultdict(list)
     for r in rows:
         if r.get('verdict') == 'rename':
             byfile[r['file']].append(r)
     log, total = [], 0
+    for (old, new), (exp, tot) in sorted(wild_expect.items()):
+        if exp != tot:
+            log.append(f'ERROR [* {old}->{new}]: count mismatch tree-wide '
+                       f'matched={tot} expect={exp} (rule dropped)')
     for rel, rules in sorted(byfile.items()):
+        rules = [r for r in rules if not r.get('wild_fail')]
+        if not rules:
+            continue
         path = os.path.join(a.root, *rel.split('/'))
         if not os.path.isfile(path):
             log.append(f'ERROR {rel}: not found')
@@ -123,6 +176,8 @@ def main():
                            f'identifier in scope')
                 continue
             if not hits:
+                if r.get('wild'):
+                    continue  # tree-wide rule: file simply does not use it
                 ok = False
                 log.append(f'ERROR {rel} [{old}->{new}]: no occurrence')
                 continue
@@ -137,10 +192,20 @@ def main():
                 decl = [h for h, _, _ in keep if re.search(
                     (MEM % re.escape(old)) if mem
                     else DECL % re.escape(old), masked[h - 60:h + 1])]
-                if not decl:
-                    decl = keep
-                hits = [h for h, hs, he in keep
-                        if any(hs <= dh < he for dh in decl)]
+                if decl:
+                    hits = [h for h, hs, he in keep
+                            if any(hs <= dh < he for dh in decl)]
+                else:
+                    hits = [h for h, _, _ in keep]  # no decl site anywhere
+                    # in this file: act as file-scope (rename all hits); the
+                    # collision set above already covered every touched span
+            if not r.get('wild') and r.get('expect', '').strip().isdigit() \
+                    and \
+                    int(r['expect']) != len(hits):
+                ok = False
+                log.append(f'ERROR {rel} [{old}->{new}]: count mismatch '
+                           f'matched={len(hits)} expect={r["expect"]}')
+                continue
             plan.append((r, hits))
         if not ok:
             log.append(f'SKIPPED-FILE {rel}: all rules rolled back')

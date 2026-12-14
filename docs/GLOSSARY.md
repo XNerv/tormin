@@ -64,6 +64,8 @@ readability-identifier-length over the header (IgnoredNames n/i/j/k).
 | scalar | ed25519 secret scalar (blinding input) | LOCAL (n25) |
 | millis | milliseconds (clock sleep budget) | LOCAL (n26) |
 | offset | byte distance from a buffer's start (write/read cursor where a `pos` walker is already taken in scope); the bare `off` is not a variable name (n27) | LOCAL (n27) |
+| payload | wire-cell body bytes passed to the oc/ioc send side (n28) | LOCAL (n28) |
+| scenario | fixture-script bytes driving mocknet_run (n29) | LOCAL (n29) |
 
 ## Parameter vocabulary
 
@@ -135,3 +137,8 @@ n27 offset: the byte-distance cursor (2026-12-13 ruling). The truncated
     tree-wide `off` variables became `offset`. tm_buf's member `.off`
     (util.h) stays: the struct qualifier disambiguates it, and renaming a
     core-type member is a separate interface change (COMPLIANCE phase-5).
+n28 payload: the DATA-cell body bytes on the client send side; replaces the
+    generic `data` parameter in protocol/rend-spec/rend_client.c (readability
+    audit round 4). The tm_cell member `data` is public interface (phase-5).
+n29 scenario: the scripted byte stream that mocknet_run interprets (its
+    first byte is the spec count); replaces the fixture's generic `data`.

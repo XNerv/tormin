@@ -2,6 +2,7 @@
 
 Usage:
   python token_check.py DECISIONS.csv ROOT [--base HEAD]
+  python token_check.py DECISIONS.csv ROOT --residue   # old names must be gone
 
 For every file changed vs BASE, compares the token streams (comments blanked,
 string literals collapsed to crc32 sentinels — see rba_common.tokens). Each
@@ -16,6 +17,7 @@ import argparse
 import collections
 import difflib
 import os
+import re
 import subprocess
 import sys
 
@@ -30,14 +32,20 @@ def main():
     ap.add_argument('decisions', nargs='+')
     ap.add_argument('root')
     ap.add_argument('--base', default='HEAD')
+    ap.add_argument('--residue', action='store_true')
+    ap.add_argument('--profile', default=R.default_profile())
     a = ap.parse_args()
     maps = collections.defaultdict(lambda: collections.defaultdict(set))
+    renames = []           # (file, old, new) for --residue
+    keeps = collections.defaultdict(set)
     for dfile in a.decisions:
         for r in R.read_decisions(dfile):
             if r.get('verdict') in ('rename', 'follow'):
                 maps[r['file']][r['name']].add(r['new'])
-        if r.get('verdict') in ('rename', 'follow'):
-            maps[r['file']][r['name']].add(r['new'])
+                if r.get('verdict') == 'rename':
+                    renames.append((r['file'], r['name'], r['new']))
+            if r.get('verdict') == 'keep':
+                keeps[r['file']].add(r['name'])
     # transitive closure: names touched by sub-round chains (j->off->offset)
     for f, per in maps.items():
         for x, ys in list(per.items()):
@@ -45,10 +53,31 @@ def main():
                 for z in per.get(y, ()):
                     if z != y:
                         per[x].add(z)
+    problems = 0
+    if a.residue:
+        # pure tree check: no git needed, safe for scratch dirs
+        inc, excl_re = R.scope_cfg(a.profile, None)
+        tree = [rel for _p, rel in R.walk(a.root, inc, excl_re)]
+        res = 0
+        for f, old, _new in renames:
+            if old in keeps.get(f, ()) or old in keeps.get('*', ()):
+                continue
+            for rel in (tree if f == '*' else [f]):
+                p = os.path.join(a.root, *rel.split('/'))
+                if not os.path.isfile(p):
+                    continue
+                masked, mcode = R.mask(R.load(p))
+                n = sum(1 for mm in re.finditer(
+                    r'(?<![A-Za-z0-9_$.>])%s(?![A-Za-z0-9_$])'
+                    % re.escape(old), masked) if mcode[mm.start()])
+                if n and (f == '*' or rel == f):
+                    res += 1
+                    print(f'RESIDUE {rel}: {old} x{n}')
+        print(f'residue problems: {res}')
+        sys.exit(1 if res else 0)
     changed = subprocess.run(
         ['git', 'diff', '--name-only', a.base, '--'],
         capture_output=True, text=True, cwd=a.root).stdout.split()
-    problems = 0
     for f in changed:
         p = os.path.join(a.root, *f.split('/'))
         if not p.lower().endswith(('.c', '.h')):
@@ -68,7 +97,8 @@ def main():
                 problems += 1
                 continue
             for x, y in zip(xa, xb):
-                if x == y or y in maps.get(f, {}).get(x, ()):
+                if x == y or y in maps.get(f, {}).get(x, ()) or \
+                        y in maps.get('*', {}).get(x, ()):
                     continue
                 print(f'ILLEGAL TOKEN CHANGE {f}: {x} -> {y}')
                 problems += 1

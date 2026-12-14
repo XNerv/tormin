@@ -1,35 +1,65 @@
 {
   "name": "c-readability-audit",
-  "profile_version": 1,
+  "profile_version": 2,
   "generated_from": "repo conventions (CODING_STYLE/GLOSSARY/ADRs) + implemented protocol specs + common C naming idiom; the spec is normative",
-  "workspace": {
-    "tempdir": "build/c-readability",
-    "rounds": "roundN auto-incremented; NEVER commit anything under tempdir",
-    "artifacts": ["recon/", "inventory.csv", "decisions.csv", "apply.log", "report.txt", "token_check.txt"]
-  },
+  "standards_notes": [
+    "clangd/LSP rename is symbol-exact but needs a compile_commands database in the target repo; this skill's engine stays text-first so it works without tooling. If a CDB exists, a clangd cross-check of func/member renames is a bonus, never a dependency.",
+    "clang-tidy readability-identifier-naming covers fixed conventions only (prefix/case), not role semantics; it cannot replace the K-table judgment and is not gated on.",
+    "grep-based census double-counts without word boundaries and counts #include path tokens as identifiers; mask() blanks both (v2 corpus correction, 2026-12-13)."
+  ],
   "scope": {
     "include": ["sources", "include", "tests", "tools"],
     "exclude": ["third_party", "vendor", "build*", ".git", ".tmp", "docs"],
-    "note": "spec snapshots under docs/ are evidence, never edit targets; adapt include/exclude to the repo, record the diff next to the report"
+    "note": "spec snapshots under docs/ are evidence, never edit targets; adapt include/exclude to the repo, record the diff next to the report; machine-consumed by inventory.py/apply_renames.py/token_check.py via rba_common.scope_cfg"
   },
-  "keep_table": {
-    "note": "closed allow-list: an identifier is kept only with the citation the row demands; everything else renames. Length-agnostic.",
-    "K1": {"class": "protocol notation", "citation": "spec file:section/line, same role at this site, case-aware", "bias_guard": "catalog only says WHERE to look; the file must cite the passage"},
-    "K2": {"class": "crypto/math symbol", "symbols": ["k","m","c","p","q","g","e","d","x","y","z","t","r","s","l","u","v","A-H","a","b","inv","n"], "citation": "the mirrored formula (code comment/spec); qualifies only where the symbol plays the formula role"},
-    "K3": {"class": "loop control", "names": ["i","j","k"], "exact_rule": "controlling variable of a single for/while loop whose body uses it only to walk that loop (hoisted declarations included, e.g. the C90 `int i; for (i=0;...)`); a counter reused across loop phases or a SEMANTIC cursor (walks fields of a document, indexes a second array) gets a role name from the project vocabulary (pos, cur, offset, end, oct...) — NEVER the truncated off (boolean ambiguity; struct-qualified .off members exempt)"},
-    "K4": {"class": "language idiom", "exact_rule": "a/b only as qsort-comparator formals; f only as a FILE* local whose whole life is one open/close pair <=10 lines (else fp); formal parameter names inside macro definitions (site arguments judged separately); tmp as the swap/scratch local of a classic in-place algorithm (Fisher-Yates, temp-path buffer)"},
-    "K5": {"class": "project convention", "citation": "CODING_STYLE/GLOSSARY/ADR entry quoted", "example": "n reserved for byte/element counts (CODING_STYLE rule 10)"}
+  "workspace": {
+    "tempdir": "build/c-readability",
+    "rounds": "roundN auto-incremented by inventory.py --new-round; NEVER commit anything under tempdir"
   },
-  "decision_csv_schema": "file;name;kind;verdict;new;citation[;scope][;range]  (range = lo-hi explicit lines, use when the function boundary is not brace-clean; scope=func|file; default func)",
-  "recon_command": "python scripts/inventory.py ROOT --recon-only > build/c-readability/roundN/recon/banners.txt",
-  "rename_test_length_ge_2": "does the name state the entity's role to a reader who has not seen the function? placeholders (tmp/buf2/val), mislabels, per-file synonyms fail",
-  "naming_sources_priority": [
-    "spec token for spec-named entities (member-fidelity rules below)",
-    "project glossary entry (EXACT concept match; cite the entry)",
-    "common C role noun (snake_case: written/cursor/slot/params/addr/offset/len; rc only for real return codes)",
-    "name already alive in the file (consistency beats invention; document alternatives chosen on collision)"
+  "run": {
+    "selftest_command": "python scripts/selftest.py   # Phase 1 gate: the skill proves its own mechanics before touching the repo",
+    "new_round_command": "python scripts/inventory.py ROOT --new-round",
+    "recon_command": "python scripts/inventory.py ROOT --recon-only --recon-dir build/c-readability/roundN/recon",
+    "inventory_command": "python scripts/inventory.py ROOT --out build/c-readability/roundN/inventory.csv",
+    "decisions_schema": "file;name;kind;verdict;new;citation[;scope][;range][;expect]",
+    "verdicts": ["keep", "rename", "follow"],
+    "artifacts": ["recon/banners.txt", "recon/libs.txt", "recon/vectors.txt", "inventory.csv", "decisions.csv", "apply.log", "report-skeleton.txt", "report.txt"]
+  },
+  "keep_rules": [
+    {"id": "K1", "class": "protocol notation",
+     "detect": {"manual": true, "citation": "spec file:section/line, same role at this site, case-aware"},
+     "bias_guard": "catalog only says WHERE to look; the file must cite the passage"},
+    {"id": "K2", "class": "crypto/math symbol",
+     "symbols": ["k","m","c","p","q","g","e","d","x","y","z","t","r","s","l","u","v","A-H","a","b","inv"],
+     "detect": {"manual": true, "citation": "the mirrored formula (code comment/spec); qualifies only where the symbol plays the formula role"}},
+    {"id": "K3", "class": "loop control", "names": ["i","j","k"],
+     "detect": {"manual": true},
+     "exact_rule": "controlling variable of a single for/while loop whose body uses it only to walk that loop (hoisted declarations included, e.g. the C90 `int i; for (i=0;...)`); a counter reused across loop phases or a SEMANTIC cursor (walks fields of a document, indexes a second array) gets a role name from the project vocabulary (pos, cur, offset, end, oct...) — NEVER the truncated off (boolean ambiguity; struct-qualified .off members exempt)"},
+    {"id": "K4", "class": "language idiom",
+     "detect": {"manual": true},
+     "exact_rule": "a/b only as qsort-comparator formals; f only as a FILE* local whose whole life is one open/close pair <=10 lines (else fp); formal parameter names inside macro definitions (site arguments judged separately); tmp as the swap/scratch local of a classic in-place algorithm (Fisher-Yates, temp-path buffer)"},
+    {"id": "K5", "class": "project convention",
+     "detect": {"manual": true, "citation": "CODING_STYLE/GLOSSARY/ADR entry quoted"},
+     "example": "n reserved for byte/element counts (CODING_STYLE rule 10)"}
   ],
-  "glossary_discipline": {
+  "rename_test": {
+    "applies_to": "length >= 2",
+    "test": "does the name state the entity's role to a reader who has not seen the function?",
+    "fails": ["placeholder", "mislabel", "per-file synonym"]
+  },
+  "placeholder_flags": {
+    "regex": "^(tmp\\d?|val\\w?|obj|item|elem|aux|dummy|ret\\w?|buf\\d?|data\\d?|temp|res|result|flag|foo|bar|xyz)$",
+    "use": "inventory.csv flags column: a POINTER for Phase 3 review, never a verdict"
+  },
+  "naming_sources": {
+    "priority": [
+      "spec token for spec-named entities (member_fidelity below)",
+      "project glossary entry (EXACT concept match; cite the entry)",
+      "common C role noun (snake_case: written/cursor/slot/params/addr/offset/len; rc only for real return codes)",
+      "name already alive in the file (consistency beats invention; document alternatives chosen on collision)"
+    ]
+  },
+  "glossary": {
     "duplicates": "two entries for one concept = defect; collapse to a canonical term unless the split demonstrably improves readability (say so in the entry)",
     "spec_alias": "when the spec names a concept with a rarely-used word, code touching that passage uses the SPEC word; annotate the entry: 'spec name for X; common alias Y'",
     "entry_style": "lowercase snake_case, C-idiomatic role nouns, no camel/kebab drift"
@@ -41,16 +71,21 @@
   },
   "application": {
     "mode": "transactional per file: validate decls/counts/collisions on all rules BEFORE writing; any error keeps the file byte-intact",
-    "regions": "code only; comments and strings byte-identical by default",
+    "regions": "code only; comments, strings and #include paths byte-identical by default (mask blanking)",
     "boundaries": "word boundaries both ends, all modes (use/decl/member); `.r` rules must not touch `xxdir`",
+    "collision_scope": "lexical: file-scope identifiers plus the identifiers of every function the rule touches (whole-file was over-conservative and blocked good renames)",
+    "tree_wide": "file=* fans the rule out to every in-scope file; empty fan-out aborts loudly (no silent no-op)",
+    "expected_count": "expect column: per-rule for normal rows (matched==expect), tree-wide sum for file=* rows; validated before any write",
     "follow_along_ceiling": "tokens >=2 chars change only when they are the SAME entity (r2 with r; prior-round mislabels); no opportunistic cleanup",
-    "collision_check": "against every identifier in the file; #include paths are not identifiers",
-    "members_and_public": "decide once, propagate tree-wide incl. prototypes; ABI-visible renames are recorded as intentional interface changes"
+    "members_and_public": "decide once, propagate tree-wide incl. prototypes (file=* rows); ABI-visible renames are recorded as intentional interface changes"
   },
   "verification": {
-    "order": ["token_check.py (mechanical, fastest)", "re-inventory + accounting + residue grep", "clean build", "full test suite", "project CI + formatter drift gate"],
+    "check_order": ["selftest.py (Phase 1, skill's own mechanics)", "token_check.py (mechanical diff proof, fastest)", "token_check.py --residue (old names gone)", "re-inventory + accounting + report_skeleton.py", "clean build", "full test suite", "project CI + formatter drift gate"],
     "baseline_rule": "a failing gate is reproduced on the untouched baseline (stash/re-run) before being attributed to this change; pre-existing failures are recorded, not fixed",
-    "evidence": "paste command output + exit codes into report.txt section 5; prose claims are not evidence"
+    "evidence": "paste command output + exit codes into report.txt section 5; report_skeleton.py generates sections 0-3 from artifacts, prose is not evidence"
   },
-  "accounting": "inventory_hits_before - inventory_hits_after == renames_applied (+/- documented follow-alongs); any mismatch = rule that did not fire or fired on the wrong entity; investigate before closing"
+  "accounting": {
+    "formula": "inventory_hits_before - inventory_hits_after == renames_applied (+/- documented follow-alongs); any mismatch = rule that did not fire or fired on the wrong entity; investigate before closing",
+    "note": "hits are mask() counts including #include-path tokens only for profiles before v2; v2 blanks them (corpus correction recorded in the first post-v2 report)"
+  }
 }
