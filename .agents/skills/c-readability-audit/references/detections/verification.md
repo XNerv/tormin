@@ -1,46 +1,73 @@
-# Detection family: verification (mechanical trust, cheap-first)
+# Detection family: verification — ORDER, ACCOUNTING, EVIDENCE (owner)
 
-## Purpose
-Prove the pass changed NAMES only, never ENTITIES — with the cheapest reliable
-check first, so a wrong rule dies before it costs a build cycle.
+Prove the pass changed NAMES only, never ENTITIES — with the cheapest
+reliable check first, so a wrong rule dies before it costs a build cycle.
 
-## Patterns to look for
-Order and what each step can catch:
-1. `scripts/token_check.py decisions.csv ROOT` — token-stream diff (comments
-   blanked, string literals hash-sentinel, whitespace-insensitive): every token
-   difference must appear as a mapped old→new pair in decisions.csv. Catches:
-   renames that leaked into literals/comments, string-adjacent token damage,
-   undeclared side effects. Runs in seconds; do it after EVERY apply.
-2. Re-inventory + ACCOUNTING — `hits_before - hits_after == renames_applied`
-   (follow-alongs of ≥2 chars excluded from the 1-char histogram, counted
-   separately). A mismatch is either a rule that never fired or one that fired on
-   the wrong entity; both are round failures per the acceptance criterion.
-3. Residue grep of every old name (word-boundary + member forms `.name`,
-   `->name`) → zero real occurrences outside excludes.
-4. Clean build → full test suite → project CI script → formatter drift gate
-   (official formatter `--dry-run -Werror`). One cycle, at the end — not per rule.
-5. Baseline comparison for any red gate: reproduce on the untouched tree
-   (`git stash` / fresh worktree) and re-run. Identical failure = pre-existing,
-   record it with evidence and move on; do not "fix" it inside this skill's run.
+## Check order (canonical)
+1. `selftest.py` — the skill proves its own mechanics (Phase 1 gate;
+   red = do not touch the repo).
+2. `token_check.py DECISIONS.csv ROOT` — token-stream diff vs baseline
+   (comments blanked, literals hash-sentinel, reflow-proof): every token
+   difference must be a mapped rename/follow pair in the decisions
+   (chains like `j->off->offset` close transitively over CSVs). Run after
+   EVERY apply; fastest trust builder.
+3. `token_check.py DECISIONS.csv ROOT --residue` — no old name survives
+   in code regions anywhere in scope (word boundary + member forms).
+4. Re-inventory + ACCOUNTING + `report_skeleton.py` (§0/§2-3 generated
+   from artifacts — numbers come from files, never from memory).
+5. Clean build. 6. Full test suite. 7. Project CI + formatter drift gate.
+   One cycle of 4-7 at the END, never per rule; mechanical checks before
+   the compiler, compiler before CI.
 
-## Confirming evidence required
-report.txt §5 embeds, verbatim: the token-check summary line (files/problem
-count), build + test final lines with exit codes, CI verdict line, formatter
-drift count, and the residue-grep command output. Exit codes are pasted, not
-paraphrased — a "CI green" claim without output counts as unverified.
+## Accounting (acceptance criterion)
+`inventory_hits_before - inventory_hits_after == renames_applied`, plus or
+minus documented follow-alongs (2+ char companions are excluded from the
+1-char histogram and counted separately). Any mismatch is a rule that did
+not fire or fired on the wrong entity: investigate before closing. The
+1-char count the inventory script prints is the §0 baseline (mask() counts
+blanks include-path tokens — the v2 corpus correction, 2026-12-13; note
+the correction once in the first post-v2 report).
+
+## Red-gate protocol
+A failing gate is reproduced on the untouched baseline (git stash / fresh
+worktree) and re-run. Identical failure = pre-existing: record it with
+evidence and move on — do not fix it inside this skill run.
+
+## Evidence (report.txt §5)
+Embed verbatim: token-check summary line, build + test final lines WITH
+exit codes, CI verdict, formatter drift count, residue-grep output.
+A "green" claim without output counts as unverified. Renaming then
+building is not done: compilers never flag an entity mislabel; only the
+decisions-mapped token proof plus a human pass over guards, free paths
+and loop indices (those diff hunks read line by line) covers it.
 
 ## Common false positives
-- Token-check "diffs in comments": comments are blanked BEFORE tokenization — if a
-  comment difference appears, a rule really did touch a comment: treat as red.
-- "Tests pass ⇒ semantics preserved": entity mislabels compile and pass. Only
-  the decisions-mapped token proof plus the human pass over guards, free paths
-  and loop indices (read those diff hunks line by line) covers it.
-- Formatter noise in the diff: run the token check BEFORE and AFTER the formatter;
-  before proves the rename, after proves the format pass changed whitespace only.
-- Silent JSON key overrides: a profile patched by hand can carry the same key
-  twice (e.g. two `"K3"` rows) and `json.load` keeps only the last, so the
-  stale text is invisible. Lint every profile at Phase 1 with
-  `json.load(f, object_pairs_hook=...)` that raises on duplicate keys.
-- Accounting off-by-small: case-insensitive grep double-counts (`len` hits
-  `Lens`); use word-boundary, case-sensitive patterns, or your ledger will chase
-  ghosts.
+- Token diffs "in comments": comments are blanked BEFORE tokenization —
+  if a comment difference appears, a rule really touched it: red.
+- Tests pass implies semantics preserved: mislabels compile and pass.
+- Formatter noise: run the token check BEFORE and AFTER the formatter —
+  before proves the rename, after proves the format pass touched
+  whitespace only.
+- Silent JSON drift: a hand-patched profile can carry a duplicate key
+  (json.load keeps the last, silently) or LOSE a key a script needs.
+  Both now abort at load (audit_common.config: duplicate + required keys).
+- A `git diff --name-only | clang-format -i` loop without a path filter
+  feeds the skill own .py tools to the C formatter, which mangles them
+  while keeping them parseable. Scope format commands to the repo code
+  dirs. (True story — the same review found member rules renaming
+  accesses only, never struct declarations; the engine now does both,
+  selftest t10 guards it.)
+- Case-insensitive residue grep double-counts (`len` hits `Lens`): use
+  the mask/word-boundary tooling, not raw grep.
+- Clean-up rounds skipping the spec: rounds 2+ are exactly where prior
+  rounds guesses surface — Phase 1 joins the old decisions.csv and the
+  re-audit is mechanical, by inventory join, not by memory.
+
+## Why not the obvious tools
+- clangd/LSP rename is symbol-exact but needs a compile_commands database
+  in the target repo; this engine stays text-first so it works anywhere.
+  With a CDB, a clangd cross-check of func/member renames is a bonus,
+  never a dependency.
+- clang-tidy readability-identifier-naming enforces fixed prefix/case
+  conventions, not role semantics — it cannot replace the K-table and is
+  not gated on.

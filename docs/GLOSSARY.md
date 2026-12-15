@@ -65,7 +65,7 @@ readability-identifier-length over the header (IgnoredNames n/i/j/k).
 | millis | milliseconds (clock sleep budget) | LOCAL (n26) |
 | offset | byte distance from a buffer's start (write/read cursor where a `pos` walker is already taken in scope); the bare `off` is not a variable name (n27) | LOCAL (n27) |
 | payload | wire-cell body bytes passed to the oc/ioc send side (n28) | LOCAL (n28) |
-| scenario | fixture-script bytes driving mocknet_run (n29) | LOCAL (n29) |
+| body | the decoded payload bytes of a relay cell; in do_extend, the EXTEND2 cell body (LINK_SPEC list + handshake data) | SPEC TERM (n29) |
 
 ## Parameter vocabulary
 
@@ -140,5 +140,10 @@ n27 offset: the byte-distance cursor (2026-12-13 ruling). The truncated
 n28 payload: the DATA-cell body bytes on the client send side; replaces the
     generic `data` parameter in protocol/rend-spec/rend_client.c (readability
     audit round 4). The tm_cell member `data` is public interface (phase-5).
-n29 scenario: the scripted byte stream that mocknet_run interprets (its
-    first byte is the spec count); replaces the fixture's generic `data`.
+n29 body: tor-spec/create-created-cells.md#EXTEND names the EXTEND2 cell
+    contents "body". Round 4 had replaced mocknet_run's generic `data` with
+    `scenario` in one file-wide rule, but the same identifier carried THREE
+    entities there; round 4b split them: do_extend's parameter is the
+    EXTEND2 body (spec word), the encode/decode sites are cell `payload`
+    (n28). The blanket file-scope rename of one name over several entities
+    is now a named failure mode in the skill (SKILL.md Phase 3).

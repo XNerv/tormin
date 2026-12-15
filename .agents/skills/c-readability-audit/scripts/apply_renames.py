@@ -1,25 +1,38 @@
 """apply_renames.py — transactional, decisions-driven rename engine.
 
 Usage:
-  python apply_renames.py DECISIONS.csv ROOT [--dry] [--round-dir build/c-readability/roundN]
+  python apply_renames.py DECISIONS.csv ROOT [--dry]
+                          [--profile profiles/c-readability.json]
 
-DECISIONS.csv columns: file;name;kind;verdict;new;citation[;scope][;range][;expect]
-  verdict rename  -> all code occurrences of `name` in `scope` become `new`
-  verdict keep    -> untouched (inventory/report use)
-  scope: "func" (default; every function that declares name) or "file".
+DECISIONS.csv columns: file;name;kind;verdict;new;citation[;scope]
+                         [;range][;expect]
+  verdict rename -> all code occurrences of `name` in `scope` become `new`
+  verdict keep   -> untouched (inventory/report use)
+  verdict follow -> diff-verification companion (token_check), no action here
   file="*" fans the rule out to every in-scope file (tree-wide propagation
-  for functions/members/public names: one decision, all consumers); files
-  where the name does not occur are skipped silently.
+    for functions/members/public names: one decision, all consumers); files
+    where the name does not occur are skipped silently; an empty fan-out is
+    an error, never a silent no-op.
+  scope: "func" (default; every function that declares name) or "file".
+  range: "lo-hi" explicit lines — REQUIRED when one identifier carries
+    several entities in a file (one rule per ENTITY; overlapping ranges of
+    the same name are applied as given, disjointness is the writer's duty).
   expect: integer; per rule it is the final hit count for that file, and for
-  file="*" rules the sum over ALL files (validated before any write).
+    file="*" rules the sum over ALL files; validated before any write.
 
-Transactionality: per file, ALL rules are validated (declaration found,
-collision absent, at least one occurrence) on in-memory text before anything
-is written. One invalid rule keeps the whole file byte-intact and logs ERROR.
-Renames touch code regions only (comments/strings byte-identical) with word
-boundaries both ends; a plain name never matches a `.name`/`->name` member
-access — members are renamed via kind==member rows, which target the accesses
-AND struct declarations (true word ends, so `.r` cannot bite `xxdir`).
+Transactionality: per file, ALL rules are validated (occurrence found,
+collision absent, expect matched) on in-memory text before anything is
+written. One invalid rule keeps the whole file byte-intact and logs ERROR.
+A declaration site NARROWS scope=func rules to the declaring functions but
+is not a gate: an extern-referenced global has no decl in the consumer file
+and `expect` carries the count promise. Renames touch code regions only
+(comments, strings and #include paths are blanked by the mask and byte-
+identical) with word boundaries both ends; a plain name never matches a
+`.name`/`->name` member access. kind==member rows rename the member
+accesses AND the member declarations inside struct bodies; their collision
+domain is the set of members of the same struct (locals are a different
+namespace and never block a member). A source's utf-8 BOM (if any) is
+preserved on write.
 """
 import argparse
 import collections
@@ -30,12 +43,12 @@ import sys
 sys.dont_write_bytecode = True   # keep the tree git-clean while running
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import rba_common as R
+import audit_common as common
 
-B = r'(?<![A-Za-z0-9_$.>])%s(?![A-Za-z0-9_$])'      # plain identifier
+B = common.WORD          # the shared plain-identifier boundary pattern
 MEM = r'(?:[.>])\s*%s\b'                              # member access
-# declaration-ish: type token directly before the name on the line
-DECL = r'[\w_]\s*\*?\s*\b%s\b\s*(?:=|;|\[|,|\))'
+DECL = r'[\w_]\s*\*?\s*\b%s\b\s*(?:=|;|\[|,|\))'      # declaration-ish site
+STRUCT = re.compile(r'struct\s+\w*\s*\{([^}]*)\}')
 
 
 def func_spans(masked):
@@ -55,7 +68,7 @@ def func_spans(masked):
 
 def span_of(spans, masked, h):
     """Function range containing position h; a signature position belongs to
-    the body whose { follows the next ) (no brace in between)."""
+    the body whose '{' follows the next ')' (no brace in between)."""
     for s, e in spans:
         if s <= h < e:
             return s, e
@@ -66,23 +79,66 @@ def span_of(spans, masked, h):
     return 0, len(masked)
 
 
+def member_sites(masked, mcode, name):
+    """Member rename targets: `.name`/`->name` accesses plus bare `name`
+    occurrences inside struct bodies (the declarations)."""
+    pos = [mm.end() - len(name) for mm in
+           re.finditer(MEM % re.escape(name), masked)
+           if mcode[mm.end() - len(name)]]
+    for m in STRUCT.finditer(masked):
+        for d in re.finditer(B % re.escape(name), m.group(1)):
+            p = m.start(1) + d.start()
+            if mcode[p]:
+                pos.append(p)
+    return pos
+
+
+def final_hits(masked, mcode, lm, spans, r):
+    """Positions the rule ACTUALLY renames: member sites; plain hits cut by
+    an explicit range; func-scope hits narrowed to the declaring functions
+    (all of them when the file holds no decl site). THE single counting
+    truth — both expect gates (per-file and tree-wide sum) and the writer
+    read it, so a validated count can never differ from the bytes written
+    (audit finding P3.10: the tree-wide sum used to be a raw count)."""
+    old = r['name']
+    if r.get('kind') == 'member':
+        return member_sites(masked, mcode, old)
+    hits = common.plain_hits(masked, mcode, old)
+    if r.get('range'):
+        lo, hi = (int(x) for x in r['range'].split('-'))
+        return [h for h in hits if lo <= lm.lineno(h) <= hi]
+    if r.get('scope', 'func') == 'func':
+        keep = [(h,) + span_of(spans, masked, h) for h in hits]
+        decl = [h for h, _hs, _he in keep if re.search(
+            DECL % re.escape(old), masked[max(0, h - 60):h + 1])]
+        return ([h for h, hs, he in keep
+                 if any(hs <= dh < he for dh in decl)] if decl
+                else [h for h, _, _ in keep])
+    return hits
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('decisions')
     ap.add_argument('root')
     ap.add_argument('--dry', action='store_true')
-    ap.add_argument('--profile', default=R.default_profile())
+    ap.add_argument('--profile', default=common.default_profile())
     a = ap.parse_args()
-    rows = R.read_decisions(a.decisions)
-    inc, excl_re = R.scope_cfg(a.profile, None)
+    prof = common.config(a.profile)         # contract gate: bad profile, no run
+    rows = common.read_decisions(a.decisions)[0]
+    inc, excl_re = common.scope_cfg(prof)
+
+    # fan out file=* rules; keep the instances grouped for the sum-expect
     tree = None
     expanded = []
-    saw_wild = False
+    wild_total = collections.defaultdict(lambda: [0, None])
     for r in rows:
         if r.get('verdict') == 'rename' and r.get('file') == '*':
             if tree is None:
-                tree = [rel for _p, rel in R.walk(a.root, inc, excl_re)]
-            saw_wild = True
+                tree = [rel for _p, rel in common.walk(a.root, inc, excl_re)]
+            if not tree:
+                raise SystemExit(f'ERROR: file=* rules matched no files in '
+                                 f'scope (include={inc}); no silent no-op')
             for rel in tree:
                 rr = dict(r)
                 rr['file'] = rel
@@ -90,39 +146,35 @@ def main():
                 expanded.append(rr)
         else:
             expanded.append(r)
-    if saw_wild and not any(x.get('wild') for x in expanded):
-        raise SystemExit('ERROR: file=* rules matched no files in scope '
-                         f'(include={inc}); refusing a silent no-op')
     rows = expanded
-    # wildcard expect = tree-wide sum; validated in a pre-pass so a mismatch
-    # drops the rule everywhere BEFORE any file is written (transactional)
-    wild_expect = {}
-    for idx, r in enumerate(rows):
-        if r.get('wild') and r.get('expect', '').strip().isdigit():
-            tot = 0
-            for rel in {x['file'] for x in rows
-                        if x.get('wild') and x['name'] == r['name']}:
-                p = os.path.join(a.root, *rel.split('/'))
-                if os.path.isfile(p):
-                    masked, mcode = R.mask(R.load(p))
-                    tot += sum(1 for mm in re.finditer(
-                        B % re.escape(r['name']), masked)
-                        if mcode[mm.start()])
-            wild_expect[(r['name'], r['new'])] = (int(r['expect']), tot)
-            if int(r['expect']) != tot:
-                for x in rows:
-                    if x.get('wild') and x['name'] == r['name']:
-                        x['wild_fail'] = f'count mismatch tree-wide matched=' \
-                            f'{tot} expect={r["expect"]}'
+
+    log = []
+    # wildcard expect = tree-wide sum over final_hits — the SAME positions
+    # the writer renames (was a raw count: P3.10); masked files cached,
+    # so the per-file pass below re-uses this walk. Checked BEFORE any write.
+    _cc = {}
+
+    def _ctx(rel):
+        if rel not in _cc:
+            masked, mcode = _mask(a.root, rel)
+            _cc[rel] = (masked, mcode, common.line_starts(masked),
+                        func_spans(masked))
+        return _cc[rel]
+    for key, grp in _wild_groups(rows):
+        exp = grp[0].get('expect', '').strip()
+        if exp.isdigit():
+            tot = sum(len(final_hits(*_ctx(r['file']), r)) for r in grp)
+            if tot != int(exp):
+                msg = (f'count mismatch tree-wide matched={tot} expect={exp}')
+                for r in grp:
+                    r['wild_fail'] = msg
+                log.append(f'ERROR [* {grp[0]["name"]}->'
+                           f'{grp[0]["new"]}]: {msg} (rule dropped)')
     byfile = collections.defaultdict(list)
     for r in rows:
         if r.get('verdict') == 'rename':
             byfile[r['file']].append(r)
-    log, total = [], 0
-    for (old, new), (exp, tot) in sorted(wild_expect.items()):
-        if exp != tot:
-            log.append(f'ERROR [* {old}->{new}]: count mismatch tree-wide '
-                       f'matched={tot} expect={exp} (rule dropped)')
+    total = 0
     for rel, rules in sorted(byfile.items()):
         rules = [r for r in rules if not r.get('wild_fail')]
         if not rules:
@@ -131,45 +183,53 @@ def main():
         if not os.path.isfile(path):
             log.append(f'ERROR {rel}: not found')
             continue
-        src = R.load(path)
-        masked, mcode = R.mask(src)
-        spans = func_spans(masked)
+        src = common.load(path)
+        bom = common.has_bom(path)
+        if rel in _cc:
+            masked, mcode, lm, spans = _cc[rel]
+        else:
+            masked, mcode = common.mask(src)
+            spans = func_spans(masked)
+            lm = common.line_starts(masked)
+            _cc[rel] = (masked, mcode, lm, spans)
+        # brace depth per char, to find file-scope identifiers
         depth, dmap = 0, []
         for ch in masked:
             dmap.append(depth)
             depth += 1 if ch == '{' else (-1 if ch == '}' else 0)
-        # file-scope identifiers: everything outside function bodies
-        file_scope = {mm.group(0) for mm in R.IDENT.finditer(masked)
-                      if dmap[mm.start()] == 0}
-        lstart = [0] + [i + 1 for i, ch in enumerate(masked) if ch == '\n']
+        # Allman signature parameters sit at brace-depth 0 but are
+        # function-scoped: they must not block renames in other functions
+        sig_names = set()
+        for s, _e in spans:
+            prev_end = max([x for _p, x in spans if x <= s] + [0])
+            msig = re.search(r'\((.*)\)\s*(?:\n\s*)?$', masked[prev_end:s])
+            if msig:
+                sig_names.update(common.IDENT.findall(msig.group(1)))
+        file_scope = {mm.group(0) for mm in common.IDENT.finditer(masked)
+                      if dmap[mm.start()] == 0 and mm.group(0)
+                      not in sig_names}
+        struct_ids = set()
+        for m in STRUCT.finditer(masked):
+            struct_ids.update(common.IDENT.findall(m.group(1)))
 
-        def lineno(p):
-            import bisect
-            return bisect.bisect_right(lstart, p)
         plan, ok = [], True
         for r in rules:
             old, new = r['name'], r['new']
             mem = r.get('kind') == 'member'
-            pat = (MEM if mem else B) % re.escape(old)
-            hits = [mm.end() - len(old) if mem else mm.start() for mm in
-                    re.finditer(pat, masked)
-                    if mcode[mm.end() - len(old) if mem else mm.start()]]
-            if r.get('range'):
+            hits = final_hits(masked, mcode, lm, spans, r)
+            if mem:
+                clash = struct_ids
+            elif r.get('range'):
                 lo, hi = (int(x) for x in r['range'].split('-'))
-                hits = [h for h in hits if lo <= lineno(h) <= hi]
-                clash = (set(file_scope) |
-                         {mm.group(0) for mm in R.IDENT.finditer(
-                             masked[lstart[lo - 1]:lstart[min(hi,
-                                                              len(lstart) - 1)
-                                                           ]])})
+                clash = (set(file_scope) | set(common.IDENT.findall(
+                    masked[lm.ls[lo - 1]:lm.ls[min(hi, len(lm.ls) - 1)]])))
             elif r.get('scope', 'func') == 'func':
                 clash = set(file_scope)
-                for h in hits:
+                for h in common.plain_hits(masked, mcode, old):
                     s, e = span_of(spans, masked, h)
-                    clash |= {mm.group(0)
-                              for mm in R.IDENT.finditer(masked[s:e])}
+                    clash.update(common.IDENT.findall(masked[s:e]))
             else:
-                clash = set(R.IDENT.findall(masked))
+                clash = set(common.IDENT.findall(masked))
             if new in clash:
                 ok = False
                 log.append(f'ERROR {rel} [{old}->{new}]: collision with live '
@@ -177,56 +237,46 @@ def main():
                 continue
             if not hits:
                 if r.get('wild'):
-                    continue  # tree-wide rule: file simply does not use it
+                    continue  # tree-wide rule: this file simply does not use it
                 ok = False
                 log.append(f'ERROR {rel} [{old}->{new}]: no occurrence')
                 continue
-            if r.get('range'):
-                pass  # hits already narrowed to the explicit range
-            elif r.get('scope', 'func') == 'func':
-                keep = []
-                for h in hits:
-                    hs, he = span_of(spans, masked, h)
-                    keep.append((h, hs, he))
-                # extend within declaring functions only when decl present
-                decl = [h for h, _, _ in keep if re.search(
-                    (MEM % re.escape(old)) if mem
-                    else DECL % re.escape(old), masked[h - 60:h + 1])]
-                if decl:
-                    hits = [h for h, hs, he in keep
-                            if any(hs <= dh < he for dh in decl)]
-                else:
-                    hits = [h for h, _, _ in keep]  # no decl site anywhere
-                    # in this file: act as file-scope (rename all hits); the
-                    # collision set above already covered every touched span
-            if not r.get('wild') and r.get('expect', '').strip().isdigit() \
-                    and \
-                    int(r['expect']) != len(hits):
+            exp = r.get('expect', '').strip()
+            if not r.get('wild') and exp.isdigit() and int(exp) != len(hits):
                 ok = False
                 log.append(f'ERROR {rel} [{old}->{new}]: count mismatch '
-                           f'matched={len(hits)} expect={r["expect"]}')
+                           f'matched={len(hits)} expect={exp}')
                 continue
             plan.append((r, hits))
         if not ok:
             log.append(f'SKIPPED-FILE {rel}: all rules rolled back')
             continue
-        edits = [(h, len(r['name']), r['new']) for r, hits in plan
-                 for h in hits]
+        edits = sorted([(h, len(r['name']), r['new']) for r, hits in plan
+                        for h in hits], reverse=True)
         out = src
-        for h, ln, new in sorted(edits, reverse=True):
+        for h, ln, new in edits:
             out = out[:h] + new + out[h + ln:]
         for r, hits in plan:
-            log.append(f'APPLIED {rel} [{r["name"]}->{r["new"]}] '
-                       f'x{len(hits)}')
+            log.append(f'APPLIED {rel} [{r["name"]}->{r["new"]}] x{len(hits)}')
             total += len(hits)
         if not a.dry:
-            with open(path, 'w', encoding='utf-8', newline='') as fh:
-                fh.write(out)
-    rep = sys.stdout
-    rep.write('\n'.join(log) + f'\nTOTAL renamed occurrences: {total}'
-                       f'{" (dry-run)" if a.dry else ""}\n')
-    sys.exit(1 if any(l.startswith('ERROR') or l.startswith('SKIPPED')
-                      for l in log) else 0)
+            common.save(path, out, bom)
+    print('\n'.join(log) + f'\nTOTAL renamed occurrences: {total}'
+          f'{" (dry-run)" if a.dry else ""}')
+    sys.exit(1 if any(l.startswith(('ERROR', 'SKIPPED')) for l in log) else 0)
+
+
+def _mask(root, rel):
+    return common.mask(common.load(os.path.join(root, *rel.split('/'))))
+
+
+def _wild_groups(rows):
+    """[(sort-safe key, [instances])] for wildcard rules, by (name,new)."""
+    g = collections.OrderedDict()
+    for r in rows:
+        if r.get('wild'):
+            g.setdefault((r['name'], r['new']), []).append(r)
+    return [(k, v) for k, v in g.items()]
 
 
 if __name__ == '__main__':

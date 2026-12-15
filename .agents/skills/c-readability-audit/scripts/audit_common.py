@@ -1,16 +1,30 @@
-"""Shared helpers for c-readability-audit scripts.
+"""audit_common.py — shared helpers for the c-readability-audit scripts.
 
-Stateful C source stripper that produces a CODE MASK: True for characters in
-code, False inside comments/strings (whitespace kept). All renames and token
-comparisons run on the mask so comments and literals stay byte-identical.
+Used by: inventory.py, apply_renames.py, token_check.py, report_skeleton.py,
+selftest.py (import audit_common as common). Core contract: a stateful C
+source stripper producing a CODE MASK — True for characters in code, False
+inside comments/strings (whitespace kept). All renames and token comparisons
+run on the mask so comments and literals stay byte-identical.
 """
 import os
 import re
 
 IDENT = re.compile(r'[A-Za-z_]\w*')
 INCLUDE_DIR = re.compile(r'^#\s*(?:include|include_next|import)\b')
-SKIP_DIR = re.compile(r'(^|[/\\])(third_party|vendor|build[^/\\]*|\.git|\.tmp|'
-                      r'docs|node-cache)([/\\]|$)')
+# Safety FLOOR only — never in scope whatever the profile says (git internals,
+# scratch, the skill's own tempdir family). Every other skip (third_party,
+# vendor, docs, ...) comes from profile scope.exclude: the PROFILE is the one
+# scope authority (selftest t16 proves docs is profile-governed, not baked).
+FLOOR = re.compile(r'(^|[/\\])(\.git|\.tmp|build[^/\\]*)([/\\]|$)')
+# The ONE word-boundary pattern shared by every script: a plain name never
+# matches a .name/->name member access, and 'r' never bites 'xxdir'.
+WORD = r'(?<![A-Za-z0-9_$.>])%s(?![A-Za-z0-9_$])'
+
+
+def plain_hits(masked, mcode, name):
+    """Code-region positions of the plain identifier `name`."""
+    return [mm.start() for mm in re.finditer(WORD % re.escape(name), masked)
+            if mcode[mm.start()]]
 
 
 def _mask_include(line, base, out):
@@ -111,24 +125,68 @@ def load_profile(path):
         return json.load(fh, object_pairs_hook=_no_dup)
 
 
-def scope_cfg(profile_path, include_flag=None,
+# Keys the profile MUST carry when it exists: there is no dual default — the
+# profile is the machine authority for the run (selftest t15: missing = abort).
+REQUIRED = (('scope', 'include'), ('scope', 'exclude'),
+            ('workspace', 'tempdir'), ('placeholder_flags', 'regex'))
+
+
+def config(path):
+    """Load the profile file enforcing the duplicate- and required-key
+    contracts; aborts BEFORE any analysis touches the repo."""
+    if not (path and os.path.isfile(path)):
+        raise SystemExit(f'PROFILE ERROR: profile not found: {path}')
+    prof = load_profile(path)
+    for trail in REQUIRED:
+        d = prof
+        for k in trail:
+            if not isinstance(d, dict) or k not in d:
+                raise SystemExit('PROFILE ERROR: missing key ' +
+                                 '.'.join(trail) + f' in {path}')
+            d = d[k]
+    return prof
+
+
+def scope_source(source):
+    """Config dict passthrough; a path goes through config() when the file
+    exists (strict contract), {} when it does not (documented fallbacks)."""
+    if isinstance(source, dict):
+        return source
+    return config(source) if source and os.path.isfile(source) else {}
+
+
+def scope_cfg(source, include_flag=None,
               fallback=('sources', 'include', 'tests', 'tools')):
-    """(include_prefixes, exclude_re) — the profile's scope section drives
-    it; an explicit --include flag wins over the profile. A malformed
-    profile aborts here (duplicate-key lint), before any analysis."""
+    """(include_prefixes, exclude_re) from a config() dict or profile path;
+    an explicit --include flag wins over the profile (one-off CI runs).
+    A malformed or short profile aborts here, before any analysis."""
+    prof = scope_source(source)
+    sc = prof.get('scope', {}) if prof else {}
     inc = ([x.strip() for x in include_flag.split(',') if x.strip()]
-           if include_flag else list(fallback))
+           if include_flag else list(sc.get('include', fallback)))
     excl_re = None
-    if profile_path and os.path.isfile(profile_path):
-        sc = load_profile(profile_path).get('scope', {})
-        if not include_flag:
-            inc = sc.get('include', inc)
-        ex = sc.get('exclude')
-        if ex:
-            excl_re = re.compile('|'.join(
-                r'(^|[/\\])' + e.replace('.', r'\.').replace('*', r'[^/\\]*')
-                for e in ex))
+    ex = sc.get('exclude')
+    if ex:
+        excl_re = re.compile('|'.join(
+            r'(^|[/\\])' + e.replace('.', r'\.').replace('*', r'[^/\\]*')
+            + r'([/\\]|$)' for e in ex))
     return inc, excl_re
+
+
+def tempdir_of(source, fallback='build/c-readability'):
+    prof = scope_source(source)
+    return prof.get('workspace', {}).get('tempdir', fallback) if prof \
+        else fallback
+
+
+def placeholder_re(source, fallback='^x$'):
+    """Phase-3 pre-flag regex — owned by the profile. The fallback matches
+    NOTHING (a duplicated copy of the pattern is exactly the drift bug this
+    reorg kills); a run without a profile simply has no pre-flags."""
+    prof = scope_source(source)
+    return re.compile(prof.get('placeholder_flags', {}).get('regex',
+                                                            fallback)) \
+        if prof else re.compile(fallback)
 
 
 def default_profile():
@@ -142,7 +200,7 @@ def walk(root, include, exclude_re=None, exts=('.c', '.h')):
     not empty the walk (selftest t5)."""
     def bad(rel):
         t = rel + '/'
-        return SKIP_DIR.search(t) or (exclude_re and exclude_re.search(t))
+        return FLOOR.search(t) or (exclude_re and exclude_re.search(t))
     for d, dirs, files in os.walk(root):
         rel_d = os.path.relpath(d, root).replace(os.sep, '/')
         if rel_d != '.':
@@ -164,6 +222,19 @@ def load(path):
         return fh.read()
 
 
+def has_bom(path):
+    """utf-8-sig read is lossy the other way: the BOM survives only if
+    the writer puts it back (selftest t17)."""
+    with open(path, 'rb') as fh:
+        return fh.read(3) == b'\xef\xbb\xbf'
+
+
+def save(path, text, bom):
+    with open(path, 'w', encoding='utf-8-sig' if bom else 'utf-8',
+              newline='') as fh:
+        fh.write(text)
+
+
 def lines_of(src):
     return src.splitlines(keepends=True)
 
@@ -182,7 +253,9 @@ def line_starts(masked):
 
 
 def read_decisions(path):
-    """decisions.csv -> list of dict rows (semicolon or comma separated)."""
+    """decisions.csv -> (rows, delimiter); delimiter needed by re-writers.
+    Schema authority: SKILL.md output contract; column semantics: the
+    apply_renames.py docstring. Rows: dict keyed by the header columns."""
     rows = []
     with open(path, encoding='utf-8-sig') as fh:
         head = fh.readline().strip()
@@ -192,4 +265,4 @@ def read_decisions(path):
             if not ln.strip():
                 continue
             rows.append(dict(zip(cols, ln.rstrip('\r\n').split(delim))))
-    return rows
+    return rows, delim

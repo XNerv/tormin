@@ -5,166 +5,141 @@ description: Audit and fix identifier naming/readability across ALL C identifier
   length; keep spec/crypto notation site-verified; emit report + machine decisions
   CSV; verify mechanically.
 whenToUse: When C code must be reviewed or brought closer to careful-human quality
-  naming and readability — including post-generation cleanup passes — without
+  naming and readability - including post-generation cleanup passes - without
   changing behavior or ABI policy beyond deliberate, documented renames.
 ---
 
 # C readability & naming audit
 
-Counterpart to `c-security-audit`: that skill asks whether the code is SAFE; this
-one asks whether the code READS — and then fixes it. Source of truth for scope and
-thresholds: `profiles/c-readability.json`. The rulebook is split for on-demand
-loading: `references/detections/identifier-classes.md` (the decision table),
-`references/detections/protocol-notation.md` (spec survey + notation catalog),
-`references/detections/glossary-members.md` (glossary discipline + member
-fidelity), `references/detections/verification.md` (mechanical verification and
-evidence). A readable prose statement of the same rules may live alongside the
-project docs; this file is the executable contract.
+You are the senior C developer of this repo: AI-generated or human code must
+read like careful human work before it ships. This is a FIXING audit (the
+engine renames), so every judgment is mechanical-verified and reversible only
+by git. Counterpart of `c-security-audit` (SAFE vs READS); same five-phase
+shape, same evidence bar, different object.
 
-Guiding principle (never negotiable): **the implemented specification is
-normative.** Spec notation kept in code is documentation; renaming it is
-vandalism. Everything NOT covered by a cited KEEP rule is fair game for a rename,
-regardless of identifier length. There are no gray zones: a name either matches a
-KEEP row WITH its citation, or it gets a role name from the naming-sources
-priority list.
+Doctrine (never negotiable): **the implemented specification is normative.**
+Spec notation kept in code is documentation; renaming it is vandalism.
+Everything not covered by a cited KEEP rule is fair game for a rename,
+REGARDLESS of identifier length. A name either matches a KEEP row WITH its
+citation, or it gets a role name from the naming-sources priority list. No
+gray zones, no exceptions by taste.
 
-The machine flow: `inventory.py` aggregates every identifier per file/kind
-(with `decl_lines` and a `flags` pre-signal column); classification writes a
-separate `decisions.csv` —
-schema `file;name;kind;verdict;new;citation[;scope][;range][;expect]`, where
-`verdict` is `keep` (class `K1..K5` in `new` + citation) or `rename`
-(`new` = chosen name; companion changes use `verdict=follow`; `range` pins
-the rule to explicit lines when the brace-based function scope is unsafe;
-`file=*` fans a rule tree-wide; `expect` is the count the engine must match
-before writing — per-file, or tree-wide sum for `*` rows).
+## Where each rule lives (owners; do not restate them elsewhere)
 
-## Temp files — always in the build dir, skill-owned
+| Concern | Owner |
+| :--- | :--- |
+| Machine parameters (scope, tempdir, placeholder regex) | `profiles/c-readability.json` (scripts enforce presence at load; partial profile = abort) |
+| KEEP table K1..K5, rename test, naming sources, identifier patterns | `references/detections/identifier-classes.md` |
+| Spec survey + notation catalog | `references/detections/protocol-notation.md` |
+| Glossary discipline + member/type fidelity | `references/detections/glossary-members.md` |
+| Check order, accounting formula, evidence bar, red-gate protocol | `references/detections/verification.md` |
+| decisions.csv column semantics + engine guarantees | `scripts/apply_renames.py` docstring |
 
-All run artifacts live under `build/c-readability/roundN/` (auto-incremented):
-`recon/` (spec-banner cache), `inventory.csv`, `decisions.csv`, `apply.log`,
-`report.txt`. Never scatter temp files through the source tree or `.tmp/`;
-nothing from this skill may ever be committed (the build dir is git-ignored).
+This file owns only the PROCEDURE and the OUTPUT CONTRACT. A rule found in
+two places is a bug: point to the owner instead.
 
-## Phase 1 — Recon (read-only, cached once)
+## Terminology (house vocabulary; the owners above define the rules)
 
-Run `scripts/selftest.py` FIRST: it proves the skill's own mechanics (mask,
-transactionality, scope collisions, fan-out, residue) in <5s; a red selftest
-means stop before touching the repo. Then `scripts/inventory.py ROOT
---new-round` bootstraps the round: creates `roundN/`, fills
-`recon/banners.txt` (spec citations, schema `file;line;text` — raw comment
-text, masks would erase the banners), `recon/libs.txt` (#include graph:
-linked crypto libraries), `recon/vectors.txt` (NIST/RFC vectors — de-facto
-spec: letters around them belong to the standard's formula), the inventory,
-and `decisions-previous.csv` from the last round. Read the summary, not the
-files: later
-phases consume the cache, never re-walk the tree. Record `git rev-parse --short
-HEAD` and a clean `git status` in `report.txt` §0 (the profile duplicate-key
-lint runs automatically inside every script load — a hand-patched JSON can
-otherwise carry a stale row that `json.load` silently drops); if a previous round's
-`decisions.csv` exists under an earlier roundN, it is INPUT (prior renames can be
-mislabels — re-audit them mechanically by joining inventories).
+- **KEEP / RENAME / FOLLOW** - the three verdicts (`verdict` column).
+- **gate** - a check that must pass before the next step runs (the selftest
+  and its blocks are gates, not reports).
+- **evidence** - verbatim command output + exit codes pasted into §5; any
+  other claim about a green pipeline is prose, not proof.
+- **residue** - an old name that survived the apply somewhere in scope.
+- **accounting** - the hits-before minus hits-after ledger (verification.md).
+- **final_hits** - the engine's single count of positions a rule renames
+  (`audit_common`/`apply_renames`); the only legitimate expect number.
+- **tN** - selftest block ids (t1..t18): one numbered group per guarded
+  contract, house numbering by convention - not a test framework.
 
-## Phase 2 — Inventory (every identifier, one script pass)
+## Quick start
 
-`scripts/inventory.py ROOT --out build/c-readability/roundN/inventory.csv` —
-stateful comment/string/include-path stripping (multi-line blocks included),
-then ONE aggregated
-row per (file, identifier, kind): occurrences count + declaration lines +
-pre-flag column. Kind
-covers: local, param, member (uses AND struct declarations), global/static,
-function, struct/union/enum/typedef tag, macro. Scope filters from the profile
-(include/exclude). Analysis reads only the CSV aggregates — raw dumps must never
-enter the reasoning context (performance + hallucination guard). The 1-char
-count the script prints is the accounting baseline for report §0 (it matches a
-direct token census of masked code — do not re-derive counts by hand).
+    python scripts/selftest.py                              # green gate or stop
+    python scripts/inventory.py <ROOT> --new-round          # ROUND dir + caches
+    # classify ROUND/inventory.csv -> ROUND/decisions.csv   (Phase 3, this skill)
+    python scripts/apply_renames.py ROUND/decisions.csv <ROOT> --dry
+    python scripts/apply_renames.py ROUND/decisions.csv <ROOT>
+    python scripts/token_check.py ROUND/decisions.csv <ROOT> --residue
+    python scripts/report_skeleton.py ROUND --before <prev>/inventory.csv
 
-## Phase 3 — Classify (parallel fan-out over disjoint files)
+Artifacts live ONLY under `build/c-readability/roundN/` (profile workspace
+tempdir; git-ignored): `recon/` caches, `inventory.csv`, `decisions.csv`,
+`apply.log`, `report.txt`. Never scatter temp files into the source tree;
+nothing from this skill may ever be committed.
 
-If a delegation tool is available, fan out one worker per disjoint file group
-(each given: its inventory rows, its recon banners, and
-`references/detections/identifier-classes.md` + `protocol-notation.md` +
-`glossary-members.md`), returning `decisions.csv` rows:
-`file;name;kind;verdict;new;citation`. Sequential otherwise. Every worker
-must apply the DECISION TABLE mechanically — keep_rules K1..K5 require the exact
-citation (spec file:line/section for K1/K2; the K-rule id otherwise). For length
-≥ 2 identifiers the binary test: *does the name state the entity's role to a
-reader who has not seen the function?* Mislabels, per-file synonyms, generic
-placeholders all fail — the inventory's `flags` column pre-points every
-placeholder-shaped name (`placeholder-flagged: N` in the header), confirm or
-clear each flagged row. Renamed names follow
-NAMING SOURCES priority: spec token (fidelity rules in glossary-members.md) →
-glossary entry (exact concept match, cite the entry) → C-conventional role noun →
-name already alive in the file. Collisions are checked LEXICALLY: file-scope
-identifiers plus the names of the functions the rule touches (`#include` paths
-are blanked, never counted).
+## Phase 1 - Recon (read-only, cached once)
 
-## Phase 4 — Apply (transactional, per file)
+`selftest.py` FIRST: it proves the skill own mechanics in <5s (mask,
+transactionality, scope collisions, fan-out, residue, profile contract and
+the tooling own house style, t18); red
+means stop before touching the repo. Then `inventory.py <ROOT> --new-round`
+bootstraps the round: `roundN/`, `recon/banners.txt` (spec citations, RAW
+comment text), `recon/libs.txt` (include graph), `recon/vectors.txt`
+(NIST/RFC vectors: letters around them belong to the standard formula), the
+inventory, and `decisions-previous.csv` from the last round. A previous
+round IS input: its renames may be mislabels - re-audit them mechanically by
+joining inventories. Record `git rev-parse --short HEAD` and a clean
+`git status` in report section 0. Read the printed summary, not the files;
+later phases consume the cache, never re-walk the tree.
 
-`scripts/apply_renames.py DECISIONS.csv ROOT [--dry]` — engine enforces:
-word-boundary substitution in code regions only (comments/strings byte-identical;
-they cite spec formulas — never "fix" them); member rules match `.name`/`->name`
-and struct declarations with true word ends (a `.r` rule cannot bite `xxdir`);
-scope = function closure (or explicit `range`/`file`) chosen from the CSV;
-`file=*` fans the rule tree-wide (empty fan-out aborts loudly);
-per-file ALL rules validated (decls found, `expect`-vs-matched counts,
-collisions)
-BEFORE a byte is written — one mismatch keeps the file intact and the error goes
-to `apply.log` + report §4. Follow-along ceiling: ≥2-char tokens move only as the
-SAME entity (`r2` with `r`; a prior round's mislabel) — never opportunistic
-cleanup. Struct members and public names propagate tree-wide (`file=*`: one decision, all
-consumers + prototypes; record API-visible renames as intentional interface
-changes in report §4).
+## Phase 2 - Inventory (one script pass, zero manual counting)
 
-## Phase 5 — Verify (once, cheap-first; evidence pasted)
+`inventory.py <ROOT> --out ROUND/inventory.csv`: stateful comment/string/
+include-path masking, then ONE aggregated row per (file, identifier, kind)
+with occurrence count, declaration lines and a pre-flag column (placeholder
+shapes; the regex lives in the profile). Kind is a review hint, not a
+verdict. Analysis reads ONLY the CSV aggregates - raw dumps must never
+enter the reasoning context (performance + hallucination guard). The
+printed 1-char count is the section-0 accounting baseline.
 
-Order is a performance decision: mechanical checks before the compiler, compiler
-before CI.
-1. `scripts/token_check.py DECISIONS.csv ROOT --residue` — token-stream diff
-   vs baseline (accepts several CSVs; rename chains like `j->off->offset` close
-   transitively) proving every difference is a mapped decision (comments
-   blanked, literals hash-sentinel, reflow-proof); `--residue` mode then
-   proves NO old name survives in code regions anywhere in scope. Fastest
-   trust builder; run first.
-   `scripts/report_skeleton.py ROUND_DIR [--before prev-inventory.csv]`
-   generates report §0 (totals + accounting) and §2–§3 from the artifacts —
-   numbers come from files, never from memory.
-2. Re-inventory → accounting: hits delta == applied renames (± follow-alongs);
-   residue grep of old names → zero real occurrences; every survivor carries a
-   KEEP row with citation.
-3. Clean build + full suite + project CI script + formatter drift gate. A failing
-   gate is reproduced on the untouched baseline (stash/re-run) before this change
-   is blamed; pre-existing failures are recorded, not fixed here.
-Paste real command output + exit codes into `report.txt` §5. Manual "it's green"
-prose is not evidence.
+## Phase 3 - Classify (parallel fan-out over disjoint files)
+
+If a delegation tool exists, fan out one worker per disjoint file group;
+each worker gets: its inventory rows, its recon banners, and the three
+judgment references (owners above); it returns decisions rows. Sequential
+otherwise. Workers apply the decision TABLE mechanically: KEEP needs the
+exact citation; the binary rename test needs a role-stated name; confirm or
+clear every placeholder-flagged row. New names follow the naming-sources
+priority. ONE RULE PER ENTITY: a name carrying several entities in one file
+splits into per-entity rows with `range`. Collisions are LEXICAL: file-scope
+identifiers plus the identifiers of the functions the rule touches.
+
+## Phase 4 - Apply (transactional, per file)
+
+`apply_renames.py ROUND/decisions.csv <ROOT> --dry` first, then without
+`--dry`. The engine contract is in its docstring; the load-bearing promise:
+code regions only (comments/strings byte-identical - they cite spec
+formulas), word boundaries both ends, per-file validation (occurrence,
+collision, `expect`) before any byte is written, tree-wide fan-out for
+members/public names (`file=*`, empty fan-out = loud error), follow-along
+ceiling (2+-char tokens move only as the SAME entity). One mismatch keeps
+the file intact; the error goes to `apply.log` + section 4. API-visible
+renames are intentional interface changes: one row in section 4, with the
+consumer list.
+
+## Phase 5 - Verify (once, cheap-first; evidence pasted)
+
+Order, accounting and the red-gate protocol: `verification.md` (owner).
+Short version: token_check, residue, re-inventory accounting, then ONE
+build/suite/CI/formatter cycle. Numbers are generated by
+`report_skeleton.py` from artifacts, never from memory. Manual "it is
+green" prose is not evidence: paste real command output + exit codes into
+section 5.
 
 ## Output contract (every run ends with both)
 
-1. `report.txt` (§0 metadata/totals · §1 protocol inventory · §2 audit table:
-   one row per name+entity+verdict group, ≤3 representative file:line per row,
-   follow-alongs paired · §3 per-file rename summary · §4 divergences/boundary
-   calls/glossary conflicts · §5 pasted verification evidence).
-2. `decisions.csv` — machine truth; the report and the NEXT round derive from it.
-   Ship a report without a CSV: silence reads as coverage.
-
-## Myths to avoid
-
-- "Short names are the problem." Mislabels and synonyms of ANY length hurt more
-  than a cited `x` does. The table is name-length agnostic.
-- "Uppercase means spec notation." Handles and fixtures wear many costumes;
-  only the site-by-site spec passage decides (see anti-bias rule).
-- "Glossary word available → use it." Only if the entry DEFINES this entity;
-  a prefix match is a wrong match. If the glossary itself has double entries or
-  unreadable names, fix the glossary (glossary-members.md) in the same pass.
-- "Rename, build passes, done." Compilers never flag an entity mislabel (the
-  `rc`-for-`recognized` story); the token check + diff review are the proof.
-- "Clean-up rounds don't need the spec." Rounds 2+ are exactly where prior
-  rounds' guesses surface; Phase 1 says join the old decisions.csv.
+1. `report.txt` - section 0 metadata/totals, 1 protocol inventory, 2 audit
+   table (one row per name+entity+verdict group, <=3 cites each), 3
+   per-file rename summary, 4 divergences/boundary calls/glossary
+   conflicts, 5 pasted verification evidence.
+2. `decisions.csv` - machine truth; the report and the NEXT round derive
+   from it. Ship a report without the CSV: silence reads as coverage.
 
 ## Harness adapters
 
-- Parallel classify fan-out — DSH: `subagent`/`workflow`; Claude Code: Task tool;
-  AGENTS.md-only harnesses: sequential loop over file groups.
-- Deterministic pre/post passes — any harness or bare CI: the five scripts
-  (POSIX-independent; run with the project's Python; selftest.py needs no repo).
-- Loading this skill — DSH scans `.agents/skills` roots; Claude Code uses the same
-  SKILL.md format under `.claude/skills`; elsewhere point `AGENTS.md` here.
+- Fan-out: DSH `subagent`/workflow; Claude Code Task tool; sequential loop
+  otherwise.
+- Deterministic pre/post passes: the five scripts, any harness or bare CI
+  (POSIX-independent; run with the project Python; selftest needs no repo).
+- Loading: DSH scans `.agents/skills` roots; Claude Code the same SKILL.md
+  format under `.claude/skills`; elsewhere point `AGENTS.md` here.

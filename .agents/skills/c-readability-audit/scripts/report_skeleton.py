@@ -19,9 +19,10 @@ import re
 import subprocess
 import sys
 
-sys.dont_write_bytecode = True
+sys.dont_write_bytecode = True   # keep the tree git-clean while running
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import rba_common as R
+import audit_common as common
 
 
 def read_text(p):
@@ -90,7 +91,7 @@ def main():
                '<=3 file:line per row)')
     if os.path.isfile(dec):
         groups = collections.defaultdict(list)
-        for r in R.read_decisions(dec):
+        for r in common.read_decisions(dec)[0]:
             groups[(r['name'], r['verdict'], r.get('new', ''),
                     r.get('citation', ''))].append(r)
         for (nm, v, new, cit), rs in sorted(groups.items()):

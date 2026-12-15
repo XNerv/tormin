@@ -3,15 +3,18 @@
 Usage:
   python inventory.py ROOT --out build/c-readability/roundN/inventory.csv
   python inventory.py ROOT --recon-only [--recon-dir DIR]
-  python inventory.py ROOT --new-round            # W11 bootstrap
+  python inventory.py ROOT --new-round           # bootstrap the next round
 
 Emits ONE aggregated row per (file, name, kind):
   file;name;kind;count;decl_lines;flags
 Kinds (lexical heuristics — the audit re-checks per occurrence): macro,
-typedef, type (struct/enum/union tag), func (definition), call, param,
-global, local, member (.x/->x uses and in-struct declarations).
-flags: pre-flagged suspects for the >=2-char role test (placeholder|synonym);
-a flag is a POINTER for Phase 3, never a verdict.
+typedef, type (struct/enum/union tag), func (definition OR prototype at
+file scope), call, param, global, local, member (.x/->x uses AND in-struct
+declarations), use (read of unknown role — a use is not an entity kind;
+decisions.rows address the ENTITY via its decl site, kind is a review hint).
+flags: 'placeholder' for the role-test pre-pointer — the regex lives ONLY
+in the profile (placeholder_flags.regex); a flag is a POINTER for Phase 3,
+never a verdict.
 """
 import argparse
 import collections
@@ -23,28 +26,25 @@ import sys
 sys.dont_write_bytecode = True   # keep the tree git-clean while running
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import rba_common as R
+import audit_common as common
 
 KW = set('''if else for while do switch return sizeof typedef struct union enum
 const static extern volatile void int char short long unsigned signed float
 double size_t uint8_t uint16_t uint32_t uint64_t bool _Bool _Atomic _Complex
 goto break continue case default inline restrict NULL define include ifdef
 ifndef endif pragma'''.split())
-DECL = re.compile(
-    r'(?<![\w.])([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*(?:=|;|,)')
-FUNCDEF = re.compile(r'^([A-Za-z_][\w \t\*]*?)?([A-Za-z_]\w*)\s*\(')
 MEMBER = re.compile(r'(?:\.|->)\s*([A-Za-z_]\w*)')
-# profile-declarable pre-flags (keep_rules.detect.regex of the placeholder
-# test; see profiles/c-readability.json run/placeholders)
-PLACEHOLDER = re.compile(r'^(tmp\d?|val\w?|obj|item|elem|aux|dummy|ret\d?|'
-                         r'buf\d+|data\d+|temp|res|result|flag|foo|bar|xyz)$')
+# placeholder pre-flag regex: the PROFILE owns it (placeholder_flags.regex,
+# loaded in main into PH_RE) — no copy here; a diverging duplicate silently
+# under-flagged the bare buf/data shapes the audit doctrine depends on.
+PH_RE = None        # compiled in main(); None = no profile = no pre-flags
 
 
 def sig_params(src_m):
     """(start,end,[(name,span)]) of Allman/K&R function signatures."""
     out = []
-    for m in re.finditer(r'([A-Za-z_]\w*)\s*\(([^{;()]*(?:\([^()]*\)[^{;()]*)*?)'
-                         r'\s*\)\s*(?:\n\s*)?\{', src_m):
+    for m in re.finditer(r'([A-Za-z_]\w*)\s*\(([^{;()]*(?:\([^()]*\)'
+                         r'[^{;()]*)*?)\s*\)\s*(?:\n\s*)?\{', src_m):
         if m.group(1) in KW:
             continue  # for/while/if are not signatures
         names = []
@@ -58,6 +58,23 @@ def sig_params(src_m):
     return out
 
 
+def csv_lines(rows):
+    head = ['file;name;kind;count;decl_lines;flags']
+    for (f, nm, k), (c, dl, _fl) in sorted(rows.items()):
+        fl = ('placeholder' if PH_RE is not None and len(nm) >= 2 and
+              PH_RE.match(nm) else '')
+        head.append(f'{f};{nm};{k};{c};{":".join(map(str, dl))};{fl}')
+    return head
+
+
+def totals(rows):
+    one = sum(c for (_f, n, _k), (c, _dl, _fl) in rows.items()
+              if len(n) == 1)
+    flagged = len({(f, n) for (f, n, _k) in rows
+                   if PH_RE is not None and len(n) >= 2 and PH_RE.match(n)})
+    return one, flagged
+
+
 def collect(root, inc, excl_re, want_rows=True, want_recon=False):
     rows = collections.defaultdict(lambda: [0, [], ''])
     banners, libs, vectors = [], [], []
@@ -65,18 +82,19 @@ def collect(root, inc, excl_re, want_rows=True, want_recon=False):
                            r'RFC\s?\d|NIST|\bspec\b|\bMUST\b)')
     hexvec = re.compile(r'(0x[0-9a-fA-F]{2},\s*){6,}|"[0-9a-fA-F]{24,}"')
     nfiles = 0
-    for path, rel in R.walk(root, inc, excl_re):
-        src = R.load(path)
-        src_m, _ = R.mask(src)
-        LM = R.line_starts(src_m)
+    for path, rel in common.walk(root, inc, excl_re):
+        src = common.load(path)
+        src_m, _ = common.mask(src)
+        LM = common.line_starts(src_m)
         nfiles += 1
         if want_recon:
-            for i, ln in enumerate(R.lines_of(src), 1):   # RAW: banners live
+            # RAW lines: banners live in comments, which mask() erases
+            for i, ln in enumerate(common.lines_of(src), 1):
                 # in comments, which mask() erases
                 st = ln.strip()
                 if banner_re.search(st):
                     banners.append(f'{rel};{i};{st[:100]}')
-                if R.INCLUDE_DIR.match(st):
+                if common.INCLUDE_DIR.match(st):
                     libs.append(f'{rel};{i};{st[:90]}')
             for i, ln in enumerate(src_m.splitlines(), 1):
                 if hexvec.search(ln):
@@ -100,7 +118,7 @@ def collect(root, inc, excl_re, want_rows=True, want_recon=False):
         for ch in src_m:
             dmap.append(depth)
             depth += 1 if ch == '{' else (-1 if ch == '}' else 0)
-        for m in R.IDENT.finditer(src_m):
+        for m in common.IDENT.finditer(src_m):
             nm = m.group(0)
             if nm in KW:
                 continue
@@ -126,14 +144,15 @@ def collect(root, inc, excl_re, want_rows=True, want_recon=False):
             elif re.match(r'^\s*(struct|union|enum)\s+$', before):
                 kind = 'type'
             elif re.match(r'^[A-Za-z_][\w \t\*]*?\b' + re.escape(nm) +
-                          r'\s*\(', line) and not before.strip()[:1].isspace(
-                          ) and dmap[pos] == 0 and line.strip().startswith(nm):
-                kind = 'func'          # definition: name at line start
+                          r'\s*\(', line) and dmap[pos] == 0:
+                # file-scope identifier followed by '(' = definition or
+                # prototype (Allman two-line or single-line with type)
+                kind = 'func'
             elif line[pos - line_head + len(nm):].lstrip().startswith('('):
                 kind = 'call'
             elif dmap[pos] == 0 and (
-                    re.match(r'^[\w \t\*]*(?:const\s+|static\s+)*[\w_]+\s*\*?\s*$',
-                             before) or
+                    re.match(r'^[\w \t\*]*(?:const\s+|static\s+)*'
+                             r'[\w_]+\s*\*?\s*$', before) or
                     re.search(r'[*\s,]' + re.escape(nm) + r'\s*(?:=|;|\[|,)',
                               line)):
                 kind = 'global'
@@ -159,20 +178,20 @@ def main():
     ap.add_argument('root')
     ap.add_argument('--out')
     ap.add_argument('--include', default=None)
-    ap.add_argument('--profile', default=R.default_profile())
+    ap.add_argument('--profile', default=common.default_profile())
     ap.add_argument('--recon-only', action='store_true')
     ap.add_argument('--recon-dir')
     ap.add_argument('--new-round', action='store_true')
     a = ap.parse_args()
-    inc, excl_re = R.scope_cfg(a.profile, a.include)
+    global PH_RE
+    prof = common.config(a.profile)      # bad profile, no run
+    PH_RE = common.placeholder_re(prof)
+    inc, excl_re = common.scope_cfg(prof, a.include)
     if inc != [x.strip() for x in (a.include or '').split(',') if x.strip()]:
         print(f'# profile scope: include={inc}', file=sys.stderr)
 
     if a.new_round:
-        prof = (R.load_profile(a.profile)
-                if os.path.isfile(a.profile) else {})
-        temp = prof.get('workspace', {}).get('tempdir',
-                                             'build/c-readability')
+        temp = prof['workspace']['tempdir']
         base = os.path.join(a.root, *temp.split('/'))
         prior = 0
         if os.path.isdir(base):
@@ -182,24 +201,15 @@ def main():
                     prior = max(prior, int(mm.group(1)))
         rdir = os.path.join(base, f'round{prior + 1}')
         os.makedirs(os.path.join(rdir, 'recon'), exist_ok=True)
-        for kind in ('banners', 'libs', 'vectors'):
-            open(os.path.join(rdir, 'recon', kind + '.txt'),
-                 'w', encoding='utf-8').close()
-        rows, recon, nf = collect(a.root, inc, excl_re, want_rows=False,
-                                 want_recon=True)
+        rows, recon, nf = collect(a.root, inc, excl_re, want_recon=True)
         for kind, lines in zip(('banners', 'libs', 'vectors'), recon):
             with open(os.path.join(rdir, 'recon', kind + '.txt'), 'w',
                       encoding='utf-8') as fh:
                 fh.write('\n'.join(lines) + '\n')
-        rows, _, nf = collect(a.root, inc, excl_re)
         with open(os.path.join(rdir, 'inventory.csv'), 'w',
                   encoding='utf-8') as fh:
-            fh.write('file;name;kind;count;decl_lines;flags\n')
-            for (f, nm, k), (c, dl, _fl) in sorted(rows.items()):
-                fl = ('placeholder' if len(nm) >= 2 and
-                      PLACEHOLDER.match(nm) else '')
-                fh.write(f'{f};{nm};{k};{c};{":".join(map(str, dl))};{fl}\n')
-        one = sum(c for (f, n, k), (c, dl, _f) in rows.items() if len(n) == 1)
+            fh.write('\n'.join(csv_lines(rows)) + '\n')
+        one, _flagged = totals(rows)
         if prior and os.path.isfile(os.path.join(base, f'round{prior}',
                                                  'decisions.csv')):
             shutil.copy(os.path.join(base, f'round{prior}', 'decisions.csv'),
@@ -228,16 +238,11 @@ def main():
     rows, _, nf = collect(a.root, inc, excl_re)
     if a.out:
         os.makedirs(os.path.dirname(a.out) or '.', exist_ok=True)
-    out = sys.stdout if not a.out else open(a.out, 'w', encoding='utf-8')
-    out.write('file;name;kind;count;decl_lines;flags\n')
-    for (f, nm, k), (c, dl, _fl) in sorted(rows.items()):
-        fl = 'placeholder' if len(nm) >= 2 and PLACEHOLDER.match(nm) else ''
-        out.write(f'{f};{nm};{k};{c};{":".join(map(str, dl))};{fl}\n')
-    if a.out:
-        out.close()
-    one = sum(c for (f, n, k), (c, dl, _f) in rows.items() if len(n) == 1)
-    flagged = len({(f, n) for (f, n, k), _v in rows.items()
-                   if len(n) >= 2 and PLACEHOLDER.match(n)})
+        with open(a.out, 'w', encoding='utf-8') as out:
+            out.write('\n'.join(csv_lines(rows)) + '\n')
+    else:
+        print('\n'.join(csv_lines(rows)))
+    one, flagged = totals(rows)
     print(f'# files: {nf}, identifiers: {len(rows)}, 1-char occurrences: '
           f'{one}, placeholder-flagged: {flagged}', file=sys.stderr)
 
