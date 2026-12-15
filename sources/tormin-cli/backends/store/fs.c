@@ -22,7 +22,7 @@
 static char g_dir[MAX_PATH * 2];
 
 static void
-st_set_dir (const char * dir)
+fs_set_dir (const char * dir)
 {
     if (dir && *dir)
         snprintf(g_dir, sizeof g_dir, "%s", dir);
@@ -53,7 +53,7 @@ cache_file (char * out, size_t cap, const char * name)
 }
 
 static int
-st_put (const char * name, const void * bytes, size_t len)
+fs_put (const char * name, const void * bytes, size_t len)
 {
     char   path[MAX_PATH * 2];
     size_t written;
@@ -68,7 +68,7 @@ st_put (const char * name, const void * bytes, size_t len)
 }
 
 static int
-st_get (const char * name, void ** bytes, size_t * len)
+fs_get (const char * name, void ** bytes, size_t * len)
 {
     char      path[MAX_PATH * 2];
     FILE *    file;
@@ -113,4 +113,4 @@ st_get (const char * name, void ** bytes, size_t * len)
     return 0;
 }
 
-const tormin_store tormin_store_fs = {st_put, st_get, st_set_dir};
+const tormin_store tormin_store_fs = {fs_put, fs_get, fs_set_dir};

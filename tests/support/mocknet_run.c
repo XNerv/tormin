@@ -225,13 +225,13 @@ relay_by_ed (const uint8_t ed[32])
 /* ---------- send up / send down ---------- */
 
 static int
-send_back_up (mcirc * circ, uint8_t cmd, uint16_t sid, const void * scenario,
+send_back_up (mcirc * circ, uint8_t cmd, uint16_t sid, const void * payload,
               size_t dl, int originated)
 {
     uint8_t body[TM_RELAY_BODY_LEN];
     tm_buf  buf;
     tm_buf_init(&buf);
-    if (tm_relay_encode(&buf, cmd, sid, scenario, dl))
+    if (tm_relay_encode(&buf, cmd, sid, payload, dl))
     {
         tm_buf_free(&buf);
         return -1;
@@ -309,25 +309,25 @@ chan_to (m_relay * relay, const char * ip, uint16_t port, const uint8_t ed[32])
 /* EXTEND2 body -> parse LS + hdata; open channel to target; send CREATE2
    docs/torspec/spec/tor-spec/create-created-cells.md#EXTEND */
 static int
-do_extend (mcirc * circ, const uint8_t * scenario, size_t dl)
+do_extend (mcirc * circ, const uint8_t * body, size_t dl)
 {
     m_relay * relay = circ->home;
     if (dl < 1)
         return -1;
-    int             nspec       = scenario[0];
-    const uint8_t * cur         = scenario + 1;
+    int             nspec       = body[0];
+    const uint8_t * cur         = body + 1;
     uint16_t        port        = 0;
     uint8_t         ed[32]      = {0};
     uint8_t         rsa_dig[20] = {0};
     char            ip[64]      = "127.0.0.1";
     for (int i = 0; i < nspec; i++)
     {
-        if (cur + 2 > scenario + dl)
+        if (cur + 2 > body + dl)
             return -1; /* LS header bound */
         uint8_t lt = cur[0];
         size_t  ll = cur[1];
         cur += 2;
-        if (cur + ll > scenario + dl)
+        if (cur + ll > body + dl)
             return -1; /* LS payload bound */
         if (lt == TOR_LS_IPV4 && ll == 6)
         {
@@ -344,13 +344,13 @@ do_extend (mcirc * circ, const uint8_t * scenario, size_t dl)
             memcpy(ed, cur, TM_ED_PUB_LEN);
         cur += ll;
     }
-    if (cur + 4 > scenario + dl)
+    if (cur + 4 > body + dl)
         return -1;
     uint16_t htype = (uint16_t) ((cur[0] << 8) | cur[1]);
     cur += 2;
     size_t hlen = (size_t) ((cur[0] << 8) | cur[1]);
     cur += 2;
-    if ((size_t) (cur - scenario) + hlen > dl)
+    if ((size_t) (cur - body) + hlen > dl)
         return -1;
     const uint8_t * hdata = cur;
 
@@ -383,10 +383,10 @@ do_extend (mcirc * circ, const uint8_t * scenario, size_t dl)
     /* CREATE2 with the ORIGINAL HTYPE|HLEN|HDATA (pure transport):
        docs/torspec/spec/tor-spec/creating-circuits.md */
     uint8_t cb[600]; /* HTYPE|HLEN + up to one full cell of hdata */
-    size_t  offset = (size_t) (hdata - scenario) - 4;
+    size_t  offset = (size_t) (hdata - body) - 4;
     if (hlen + 4 > sizeof cb)
         return -1;
-    memcpy(cb, scenario + offset, hlen + 4);
+    memcpy(cb, body + offset, hlen + 4);
     tm_chan_send_cell(circ->down->ch, circ->down_cid, TM_CMD_CREATE2, cb,
                       hlen + 4);
     return 0;
@@ -424,16 +424,16 @@ handle_relay_recognized (mcirc * circ, const uint8_t * body)
     m_relay *       relay = circ->home;
     uint8_t         cmd;
     uint16_t        sid;
-    const uint8_t * scenario;
+    const uint8_t * payload;
     size_t          dl;
     int             rec;
-    if (tm_relay_decode(body, TM_RELAY_BODY_LEN, &cmd, &sid, &scenario, &dl,
+    if (tm_relay_decode(body, TM_RELAY_BODY_LEN, &cmd, &sid, &payload, &dl,
                         &rec))
         return -1;
     switch (cmd)
     {
         case TM_RELAY_EXTEND2:
-            return do_extend(circ, scenario, dl);
+            return do_extend(circ, payload, dl);
         case TM_RELAY_BEGIN_DIR:
         {
             /* A directory stream is answered by the FINAL hop out of its own
@@ -492,15 +492,15 @@ handle_relay_recognized (mcirc * circ, const uint8_t * body)
                docs/torspec/spec/tor-spec/opening-streams.md#opening */
             char   host[256] = {0};
             size_t n         = 0;
-            memcpy(relay->last_begin, scenario,
+            memcpy(relay->last_begin, payload,
                    dl < sizeof relay->last_begin ? dl
                                                  : sizeof relay->last_begin);
             relay->last_begin_len =
                 dl; /* byte-exact copy for the ADR-009 asserts
                      */
-            while (n < dl && scenario[n] && n < 250)
+            while (n < dl && payload[n] && n < 250)
             {
-                host[n] = (char) scenario[n];
+                host[n] = (char) payload[n];
                 n++;
             }
             if (!n || n >= dl)
@@ -565,7 +565,7 @@ handle_relay_recognized (mcirc * circ, const uint8_t * body)
                 while (offset < dl)
                 {
                     int written =
-                        send(st->sock, (const char *) scenario + offset,
+                        send(st->sock, (const char *) payload + offset,
                              (int) (dl - offset), 0);
                     if (written <= 0)
                         break;
@@ -577,7 +577,7 @@ handle_relay_recognized (mcirc * circ, const uint8_t * body)
         case TM_RELAY_END:
         {
             mstream * st = stream_find(relay, circ, sid);
-            memcpy(relay->last_end, scenario,
+            memcpy(relay->last_end, payload,
                    dl < sizeof relay->last_end ? dl : sizeof relay->last_end);
             relay->last_end_len = dl; /* closing-streams.md: single reason byte
                                        * (ADR-009 assert) */
@@ -595,9 +595,9 @@ handle_relay_recognized (mcirc * circ, const uint8_t * body)
                docs/torspec/spec/tor-spec/remote-hostname-lookup.md */
             char   host[256] = {0};
             size_t n         = 0;
-            while (n < dl && scenario[n] && n < 250)
+            while (n < dl && payload[n] && n < 250)
             {
-                host[n] = (char) scenario[n];
+                host[n] = (char) payload[n];
                 n++;
             }
             if (!n || n >= dl)
