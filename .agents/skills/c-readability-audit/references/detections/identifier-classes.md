@@ -20,8 +20,8 @@ uncited long one. A verdict is binary: KEEP row + citation, or RENAME.
   declarations included). A counter reused across loop phases, or a
   SEMANTIC cursor (walks document fields; indexes a second array), gets a
   role name from the project vocabulary (`pos`, `cur`, `offset`, `end`,
-  `oct`...) — NEVER the truncated `off` (boolean ambiguity; struct-
-  qualified `.off` members are exempt).
+  `oct`...) — NEVER the truncated `off`; struct-qualified `.off`
+  members are exempt (the ambiguity is in the bare name).
 - **K4 language idiom** — `a`/`b` only as qsort-comparator formals; `f`
   only as a FILE* local whose whole life is one open/close pair within
   <=10 lines (else `fp`); formal parameter names inside macro definitions

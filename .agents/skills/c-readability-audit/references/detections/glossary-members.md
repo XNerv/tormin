@@ -1,9 +1,9 @@
 # Detection family: glossary-members (project vocabulary + struct/type fidelity)
 
 ## Purpose
-The two layers where renames silently rot: the project glossary (where names come
-from) and composite data types (where names must mirror the spec). Both get
-audited as first-class targets, not as reference material assumed correct.
+Glossary (where names come from) and composite types (which mirror the
+spec) are first-class audit targets, not assumed-correct reference
+material.
 
 ## Patterns to look for
 GLOSSARY:

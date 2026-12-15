@@ -7,7 +7,7 @@ Usage:
 The numbers and tables are GENERATED from inventory.csv / decisions.csv /
 apply.log, never from memory (anti-hallucination contract, verification.md):
   §0 metadata + totals + accounting (needs --before for the delta)
-  §2 audit table (one row per name+verdict group, <=3 cites each)
+  §2 audit table (rows grouped by name+verdict+new+citation, <=3 cites
   §3 per-file summary (from apply.log)
 The agent adds §1 (protocol inventory, from recon/) and §4/§5 by hand.
 """

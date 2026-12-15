@@ -11,3 +11,9 @@ For a C security/conformance audit of this repository, load the skill at
 `.agents/skills/c-security-audit/SKILL.md` (profile: `profiles/c-security.json`;
 recipes: `references/detections/`; deterministic pre-pass: `scripts/audit.sh`).
 Do not audit ad hoc — follow the skill's five phases.
+
+For a C readability/naming audit of this repository, load the skill at
+`.agents/skills/c-readability-audit/SKILL.md` (profile:
+`profiles/c-readability.json`; recipes: `references/detections/`;
+deterministic engine: `scripts/`). Do not rename ad hoc — follow the
+skill's five phases; the engine, not a text editor, changes identifiers.

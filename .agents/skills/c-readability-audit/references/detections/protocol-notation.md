@@ -1,12 +1,12 @@
 # Detection family: protocol-notation (spec survey + catalog)
 
 ## Purpose
-Find, per file, WHICH protocol/pattern the code implements, so spec notation is
-identified from the repo's own evidence — never from a remembered generic rule.
+Per file, WHICH protocol/pattern the code implements - notation comes from
+the repo's own evidence, never from a remembered generic rule.
 
 ## Patterns to look for
-- File banners and citations: `grep -nE '(spec|RFC|MUST|per [a-z-]+\.md|torspec|
-  datatracker)'` over code comments; each hit anchors K1 eligibility for that file.
+- File banners and citations: `grep -nE '(spec|RFC|MUST|\.md|torspec|datatracker)'`
+  over code comments; each hit anchors K1 eligibility for that file.
 - Protocol version strings embedded in code often NAME their primitives
   (`"ntor-curve25519-sha256-1"` = ntor + curve25519 + SHA-256): three notation
   families in one file.

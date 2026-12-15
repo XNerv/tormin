@@ -24,9 +24,9 @@ reliable check first, so a wrong rule dies before it costs a build cycle.
 minus documented follow-alongs (2+ char companions are excluded from the
 1-char histogram and counted separately). Any mismatch is a rule that did
 not fire or fired on the wrong entity: investigate before closing. The
-1-char count the inventory script prints is the §0 baseline (mask() counts
-blanks include-path tokens — the v2 corpus correction, 2026-12-13; note
-the correction once in the first post-v2 report).
+1-char count the inventory script prints is the §0 baseline; mask() blanks
+include-path tokens, so they never inflate it (v2 corpus correction,
+2026-12-13 - note it once in the first post-v2 report).
 
 ## Red-gate protocol
 A failing gate is reproduced on the untouched baseline (git stash / fresh
@@ -52,7 +52,7 @@ and loop indices (those diff hunks read line by line) covers it.
   (json.load keeps the last, silently) or LOSE a key a script needs.
   Both now abort at load (audit_common.config: duplicate + required keys).
 - A `git diff --name-only | clang-format -i` loop without a path filter
-  feeds the skill own .py tools to the C formatter, which mangles them
+  feeds the skill's own .py tools to the C formatter, which mangles them
   while keeping them parseable. Scope format commands to the repo code
   dirs. (True story — the same review found member rules renaming
   accesses only, never struct declarations; the engine now does both,
@@ -65,9 +65,8 @@ and loop indices (those diff hunks read line by line) covers it.
 
 ## Why not the obvious tools
 - clangd/LSP rename is symbol-exact but needs a compile_commands database
-  in the target repo; this engine stays text-first so it works anywhere.
-  With a CDB, a clangd cross-check of func/member renames is a bonus,
-  never a dependency.
-- clang-tidy readability-identifier-naming enforces fixed prefix/case
-  conventions, not role semantics — it cannot replace the K-table and is
-  not gated on.
+  in the target repo; this engine stays text-first so it works anywhere
+  (with a CDB, a clangd cross-check of func/member renames is a bonus,
+  never a gate).
+- clang-tidy readability-identifier-naming enforces fixed prefix/case,
+  not role semantics — cannot replace the K-table; not gated on.

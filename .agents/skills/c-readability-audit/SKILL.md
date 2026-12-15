@@ -18,11 +18,9 @@ by git. Counterpart of `c-security-audit` (SAFE vs READS); same five-phase
 shape, same evidence bar, different object.
 
 Doctrine (never negotiable): **the implemented specification is normative.**
-Spec notation kept in code is documentation; renaming it is vandalism.
-Everything not covered by a cited KEEP rule is fair game for a rename,
-REGARDLESS of identifier length. A name either matches a KEEP row WITH its
-citation, or it gets a role name from the naming-sources priority list. No
-gray zones, no exceptions by taste.
+Spec notation kept in code is documentation; renaming it is vandalism. A
+name either matches a cited KEEP row or gets a role name - length is never
+a criterion (decision table: identifier-classes.md).
 
 ## Where each rule lives (owners; do not restate them elsewhere)
 
@@ -47,8 +45,8 @@ two places is a bug: point to the owner instead.
   other claim about a green pipeline is prose, not proof.
 - **residue** - an old name that survived the apply somewhere in scope.
 - **accounting** - the hits-before minus hits-after ledger (verification.md).
-- **final_hits** - the engine's single count of positions a rule renames
-  (`audit_common`/`apply_renames`); the only legitimate expect number.
+- **final_hits** - `apply_renames.py`'s single count of the positions a rule
+  renames; the only legitimate `expect` number.
 - **tN** - selftest block ids (t1..t18): one numbered group per guarded
   contract, house numbering by convention - not a test framework.
 
@@ -58,9 +56,15 @@ two places is a bug: point to the owner instead.
     python scripts/inventory.py <ROOT> --new-round          # ROUND dir + caches
     # classify ROUND/inventory.csv -> ROUND/decisions.csv   (Phase 3, this skill)
     python scripts/apply_renames.py ROUND/decisions.csv <ROOT> --dry
-    python scripts/apply_renames.py ROUND/decisions.csv <ROOT>
+    python scripts/apply_renames.py ROUND/decisions.csv <ROOT> > ROUND/apply.log 2>&1
+    python scripts/token_check.py ROUND/decisions.csv <ROOT>       # needs git
     python scripts/token_check.py ROUND/decisions.csv <ROOT> --residue
     python scripts/report_skeleton.py ROUND --before <prev>/inventory.csv
+
+Run everything from the repository root (example paths are relative to
+it; `report_skeleton` takes `--root` only if you cannot). The real apply's
+stdout+stderr IS `apply.log` (input of report §3); the token diff proof
+and §0 need git, `--residue` does not.
 
 Artifacts live ONLY under `build/c-readability/roundN/` (profile workspace
 tempdir; git-ignored): `recon/` caches, `inventory.csv`, `decisions.csv`,
@@ -69,28 +73,30 @@ nothing from this skill may ever be committed.
 
 ## Phase 1 - Recon (read-only, cached once)
 
-`selftest.py` FIRST: it proves the skill own mechanics in <5s (mask,
-transactionality, scope collisions, fan-out, residue, profile contract and
-the tooling own house style, t18); red
-means stop before touching the repo. Then `inventory.py <ROOT> --new-round`
+`selftest.py` FIRST: it proves the skill's own mechanics in <5s (mask,
+transactionality, scope collisions, fan-out, residue, profile contract,
+house style t18); red means stop before touching the repo. Then
+`inventory.py <ROOT> --new-round`
 bootstraps the round: `roundN/`, `recon/banners.txt` (spec citations, RAW
 comment text), `recon/libs.txt` (include graph), `recon/vectors.txt`
 (NIST/RFC vectors: letters around them belong to the standard formula), the
 inventory, and `decisions-previous.csv` from the last round. A previous
 round IS input: its renames may be mislabels - re-audit them mechanically by
 joining inventories. Record `git rev-parse --short HEAD` and a clean
-`git status` in report section 0. Read the printed summary, not the files;
-later phases consume the cache, never re-walk the tree.
+`git status` in report section 0. Read the printed summary, not the files.
+Later phases consume the cache instead of re-running scripts over the tree
+(judgment still opens the source at the cited lines).
 
 ## Phase 2 - Inventory (one script pass, zero manual counting)
 
-`inventory.py <ROOT> --out ROUND/inventory.csv`: stateful comment/string/
-include-path masking, then ONE aggregated row per (file, identifier, kind)
-with occurrence count, declaration lines and a pre-flag column (placeholder
-shapes; the regex lives in the profile). Kind is a review hint, not a
-verdict. Analysis reads ONLY the CSV aggregates - raw dumps must never
-enter the reasoning context (performance + hallucination guard). The
-printed 1-char count is the section-0 accounting baseline.
+The CSV exists from Phase 1 (`--new-round` wrote it); re-run
+`inventory.py <ROOT> --out ROUND/inventory.csv` only if the tree changed
+since. One pass: stateful comment/string/include-path masking, ONE
+aggregated row per (file, identifier, kind) with occurrence count,
+declaration lines and a pre-flag column (placeholder shapes; regex in the
+profile). Kind is a review hint, not a verdict. Analysis reads ONLY the CSV
+aggregates; raw dumps never enter the reasoning context. The printed
+1-char count is the section-0 accounting baseline.
 
 ## Phase 3 - Classify (parallel fan-out over disjoint files)
 
@@ -112,7 +118,7 @@ code regions only (comments/strings byte-identical - they cite spec
 formulas), word boundaries both ends, per-file validation (occurrence,
 collision, `expect`) before any byte is written, tree-wide fan-out for
 members/public names (`file=*`, empty fan-out = loud error), follow-along
-ceiling (2+-char tokens move only as the SAME entity). One mismatch keeps
+ceiling (2+ char tokens move only as the SAME entity). One mismatch keeps
 the file intact; the error goes to `apply.log` + section 4. API-visible
 renames are intentional interface changes: one row in section 4, with the
 consumer list.
@@ -129,7 +135,7 @@ section 5.
 ## Output contract (every run ends with both)
 
 1. `report.txt` - section 0 metadata/totals, 1 protocol inventory, 2 audit
-   table (one row per name+entity+verdict group, <=3 cites each), 3
+   table (rows grouped by name+verdict+new+citation, <=3 cites each), 3
    per-file rename summary, 4 divergences/boundary calls/glossary
    conflicts, 5 pasted verification evidence.
 2. `decisions.csv` - machine truth; the report and the NEXT round derive
