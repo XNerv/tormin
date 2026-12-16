@@ -51,7 +51,7 @@
     "f251afd5e4544800d96ee364a7d960b37bf2828c05f75096c8b89cde888e9669"
 
 static void
-hx (const char * hex, uint8_t * out, size_t n)
+load_hex (const char * hex, uint8_t * out, size_t n)
 {
     T_CHECK(tm_hex_dec(hex, strlen(hex), out, n) == (int) n);
 }
@@ -124,7 +124,7 @@ t_address (void)
     THEN("the 32-byte identity key is the one that produces that address")
     {
         uint8_t want[32];
-        hx(KAT_PUB_0, want, 32);
+        load_hex(KAT_PUB_0, want, 32);
         T_EQBIN(pub, want, 32);
     }
     AND("re-encoding reproduces the address, so checksum and version "
@@ -144,8 +144,8 @@ t_address (void)
     AND("the second and third addresses decode and re-encode the same way")
     {
         uint8_t p1[32], p2[32], w1[32], w2[32];
-        hx(KAT_PUB_1, w1, 32);
-        hx(KAT_PUB_2, w2, 32);
+        load_hex(KAT_PUB_1, w1, 32);
+        load_hex(KAT_PUB_2, w2, 32);
         T_EQINT(tm_hs32_decode(KAT_ADDR_1, p1), TM_HS_OK);
         T_EQINT(tm_hs32_decode(KAT_ADDR_2, p2), TM_HS_OK);
         T_EQBIN(p1, w1, 32);
@@ -184,7 +184,7 @@ t_address (void)
     {
         char    v2[TM_HS_B32_LEN + 1];
         uint8_t id[32];
-        hx(KAT_PUB_0, id, 32);
+        load_hex(KAT_PUB_0, id, 32);
         addr_of(id, 2, v2);
         T_EQINT(tm_hs32_decode(v2, pub), TM_HS_ERR);
     }
@@ -206,8 +206,9 @@ t_address (void)
     {
         uint8_t tors[32];
         char    addr[TM_HS_B32_LEN + 1];
-        hx("ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
-           tors, 32);
+        load_hex(
+            "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+            tors, 32);
         addr_of(tors, 3,
                 addr); /* checksum and version are valid: only the key is not */
         WHEN("the address is decoded")
@@ -223,7 +224,7 @@ t_address (void)
             AND("while a genuine identity key passes the same predicate")
             {
                 uint8_t id[32];
-                hx(KAT_PUB_0, id, 32);
+                load_hex(KAT_PUB_0, id, 32);
                 T_EQINT(tm_hs_no_torsion(id), 1);
             }
         }
@@ -245,8 +246,8 @@ t_period (void)
     }
     WHEN("the period number is computed for the default period length")
     {
-        uint64_t per = tm_hs_period_of_time(KAT_EPOCH, TM_HS_PERIOD_MINUTES);
-        THEN("it is the published 16903") { T_EQINT(per, KAT_PERIOD); }
+        uint64_t period = tm_hs_period_of_time(KAT_EPOCH, TM_HS_PERIOD_MINUTES);
+        THEN("it is the published 16903") { T_EQINT(period, KAT_PERIOD); }
         AND("the minutes form agrees")
         {
             T_EQINT(tm_hs_period_of_minutes(24342435LL, TM_HS_PERIOD_MINUTES),
@@ -303,7 +304,7 @@ t_blind (void)
              "period");
     GIVEN("the identity key of the first example address")
     {
-        hx(KAT_PUB_0, pub, 32);
+        load_hex(KAT_PUB_0, pub, 32);
     }
     WHEN("it is blinded twice for the same period")
     {
@@ -342,19 +343,19 @@ t_blind (void)
 
     SCENARIO(
         "the blinded keys match the reference values of the KEYBLIND formulas");
-    GIVEN("the KAT identity key") { hx(KAT_PUB_0, pub, 32); }
+    GIVEN("the KAT identity key") { load_hex(KAT_PUB_0, pub, 32); }
     WHEN("period 16903 is blinded")
     {
         uint8_t want[32];
         T_EQINT(tm_hs_blind(pub, KAT_PERIOD, b0, sc0), TM_HS_OK);
         THEN("the result is the expected 32 bytes")
         {
-            hx(KAT_BLIND_16903, want, 32);
+            load_hex(KAT_BLIND_16903, want, 32);
             T_EQBIN(b0, want, 32);
         }
         AND("and so is the subcredential of that period")
         {
-            hx(KAT_SUB_16903, want, 32);
+            load_hex(KAT_SUB_16903, want, 32);
             T_EQBIN(sc0, want, 32);
         }
     }
@@ -362,16 +363,16 @@ t_blind (void)
     {
         uint8_t want[32];
         T_EQINT(tm_hs_blind(pub, 12345, b0, NULL), TM_HS_OK);
-        hx(KAT_BLIND_12345, want, 32);
+        load_hex(KAT_BLIND_12345, want, 32);
         THEN("period 12345 matches its reference") { T_EQBIN(b0, want, 32); }
         T_EQINT(tm_hs_blind(pub, 1, b1, NULL), TM_HS_OK);
-        hx(KAT_BLIND_1, want, 32);
+        load_hex(KAT_BLIND_1, want, 32);
         AND("period 1 matches its own reference") { T_EQBIN(b1, want, 32); }
     }
 
     SCENARIO(
         "the credential and the subcredential follow their SHA3-256 formulas");
-    GIVEN("the KAT identity key") { hx(KAT_PUB_0, pub, 32); }
+    GIVEN("the KAT identity key") { load_hex(KAT_PUB_0, pub, 32); }
     WHEN("the credential is derived")
     {
         uint8_t cred[32], ref[32], blinded[32], sub[32];
@@ -413,7 +414,7 @@ t_url (void)
              "with no .z suffix");
     GIVEN("the identity key of the first example address and a period")
     {
-        hx(KAT_PUB_0, pub, 32);
+        load_hex(KAT_PUB_0, pub, 32);
         T_EQINT(tm_hs_blind(pub, KAT_PERIOD, blinded, NULL), TM_HS_OK);
     }
     WHEN("the URL is built for that blinded key")
@@ -566,7 +567,7 @@ t_hsdirs (void)
     {
         memset(&cons, 0, sizeof cons);
         build_consensus(&cons, NULL, NULL);
-        hx(KAT_PUB_0, pub, 32);
+        load_hex(KAT_PUB_0, pub, 32);
         T_EQINT(tm_hs_blind(pub, KAT_PERIOD, blinded, NULL), TM_HS_OK);
     }
     WHEN("the ranked set for period 16903 is computed with no shared random "
@@ -633,8 +634,9 @@ t_hsdirs (void)
         uint8_t      sr[32];
         tm_hs_hsdirs withsr;
         int          same;
-        hx("7a7b7c7d7e7f808182838485868788898a8b8c8d8e8f90919293949596979899",
-           sr, 32);
+        load_hex(
+            "7a7b7c7d7e7f808182838485868788898a8b8c8d8e8f90919293949596979899",
+            sr, 32);
         T_EQINT(tm_hs_hsdirs_fetch(&cons, KAT_PERIOD, blinded, sr, &withsr),
                 TM_HS_OK);
         THEN("the chosen relays change: the SRV enters every relay index")
@@ -715,7 +717,7 @@ t_hsdirs (void)
         AND("and the selection still yields candidates")
         {
             tm_hs_hsdirs set2;
-            hx(KAT_PUB_0, pub, 32);
+            load_hex(KAT_PUB_0, pub, 32);
             T_EQINT(tm_hs_blind(pub, KAT_PERIOD, blinded, NULL), TM_HS_OK);
             T_EQINT(tm_hs_hsdirs_fetch(&cons, KAT_PERIOD, blinded, NULL, &set2),
                     TM_HS_OK);

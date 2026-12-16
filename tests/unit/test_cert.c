@@ -15,7 +15,7 @@ t_build_parse (void)
 
     uint8_t    id_seed[32], id_pub[32], sg_seed[32], sg_pub[32];
     tm_buf     c4;
-    tm_torcert pc;
+    tm_torcert cert;
 
     GIVEN("an identity key and an online signing key")
     {
@@ -34,17 +34,17 @@ t_build_parse (void)
 
     THEN("the header fields read back as written")
     {
-        T_CHECK(tm_torcert_parse(c4.bytes, c4.len, &pc) == 0);
-        T_EQINT(pc.cert_type, 0x04);
-        T_EQINT(pc.key_type, 0x01);
+        T_CHECK(tm_torcert_parse(c4.bytes, c4.len, &cert) == 0);
+        T_EQINT(cert.cert_type, 0x04);
+        T_EQINT(cert.key_type, 0x01);
     }
 
     AND("the subject is the signing key and the extension repeats the identity "
         "key")
     {
-        T_EQINT(pc.has_ext_ed_key, 1);
-        T_EQBIN(pc.ext_ed_key, id_pub, 32);
-        T_EQBIN(pc.certified, sg_pub, 32);
+        T_EQINT(cert.has_ext_ed_key, 1);
+        T_EQBIN(cert.ext_ed_key, id_pub, 32);
+        T_EQBIN(cert.certified, sg_pub, 32);
     }
 
     WHEN("the signature is checked once with the signer taken from the "
@@ -180,10 +180,10 @@ t_certs_parse (void)
     WHEN("the two blobs are packed into a CERTS cell as types 4 and 5 and that "
          "cell is parsed back")
     {
-        tm_cert_wire_item it[2] = {{4, der1.bytes, der1.len},
-                                   {5, der2.bytes, der2.len}};
+        tm_cert_wire_item items[2] = {{4, der1.bytes, der1.len},
+                                      {5, der2.bytes, der2.len}};
         tm_buf_init(&cell);
-        T_CHECK(tm_certs_cell_build(&cell, it, 2) == 0);
+        T_CHECK(tm_certs_cell_build(&cell, items, 2) == 0);
         T_CHECK(tm_certs_cell_parse(cell.bytes, cell.len, out, 4, &cnt) == 0);
     }
 

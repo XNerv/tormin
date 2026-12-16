@@ -68,7 +68,7 @@ typedef struct
 int tm_certs_cell_parse (const uint8_t * body, size_t n, tm_cert_item * items,
                          int max, int * count);
 /* release the item’s der buffer: it (inout: freed, do not reuse). */
-void tm_cert_item_free (tm_cert_item * it);
+void tm_cert_item_free (tm_cert_item * item);
 typedef struct
 {
     uint16_t        wire_type;

@@ -64,7 +64,7 @@ int tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len);
 /* index of the key with this identity fingerprint, or -1; auth in:
  * key set, fp in: 20-byte identity digest (== v3ident for v3)
  * (docs/torspec/spec/dir-spec/creating-key-certificates.md) */
-int tm_authkeys_find (const tm_authkeys * auth, const uint8_t fp[20]);
+int tm_authkeys_find (const tm_authkeys * auth, const uint8_t identity[20]);
 /* fetches across authorities until a valid document is assembled,
  * unioning partial views and refreshing the on-disk cache per authority
  * (ADR-005-keys-all-union); auth out: replaced, owned keys freed first.

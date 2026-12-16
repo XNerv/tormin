@@ -40,8 +40,8 @@ tr_init (void)
     static int done;
     if (!done)
     {
-        WSADATA wd;
-        if (WSAStartup(MAKEWORD(2, 2), &wd))
+        WSADATA wsa_data;
+        if (WSAStartup(MAKEWORD(2, 2), &wsa_data))
             return -1;
         done = 1;
     }
@@ -51,10 +51,10 @@ tr_init (void)
 static int
 tr_dial (tormin_handle * out, const char * ip, uint16_t port)
 {
-    uint32_t be = 0;
+    uint32_t ip_be = 0;
     if (tr_init())
         return -1;
-    if (ip4_parse(ip, &be))
+    if (ip4_parse(ip, &ip_be))
         return -1;
     SOCKET sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (sock == INVALID_SOCKET)
@@ -64,7 +64,7 @@ tr_dial (tormin_handle * out, const char * ip, uint16_t port)
     memset(&sa, 0, sizeof sa);
     sa.sin_family = AF_INET;
     sa.sin_port   = htons(port);
-    memmove(&sa.sin_addr.s_addr, &be, 4);
+    memmove(&sa.sin_addr.s_addr, &ip_be, 4);
     if (connect(sock, (struct sockaddr *) &sa, sizeof sa) == 0)
     {
         *out = (tormin_handle) (uintptr_t) sock;
@@ -84,19 +84,20 @@ static int
 tr_dial_poll (tormin_handle sock)
 {
     fd_set    wset;
-    int       err = 0;
-    socklen_t el  = sizeof err;
+    int       err     = 0;
+    socklen_t socklen = sizeof err;
     FD_ZERO(&wset);
     FD_SET((SOCKET) sock, &wset);
     struct timeval tv = {0, 0};
     if (select(0, NULL, &wset, NULL, &tv) > 0)
     {
-        getsockopt((SOCKET) sock, SOL_SOCKET, SO_ERROR, (char *) &err, &el);
+        getsockopt((SOCKET) sock, SOL_SOCKET, SO_ERROR, (char *) &err,
+                   &socklen);
         if (err)
             return -1;
         return 1;
     }
-    getsockopt((SOCKET) sock, SOL_SOCKET, SO_ERROR, (char *) &err, &el);
+    getsockopt((SOCKET) sock, SOL_SOCKET, SO_ERROR, (char *) &err, &socklen);
     return err ? -1 : 0;
 }
 
@@ -108,21 +109,21 @@ tr_listen (const char * ip, uint16_t port, uint16_t * bound)
     SOCKET sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (sock == INVALID_SOCKET)
         return 0;
-    int on = 1;
-    setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, (char *) &on, sizeof on);
+    int value = 1;
+    setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, (char *) &value, sizeof value);
     struct sockaddr_in sa;
     memset(&sa, 0, sizeof sa);
     sa.sin_family = AF_INET;
     sa.sin_port   = htons(port);
     if (ip)
     {
-        uint32_t be = 0;
-        if (ip4_parse(ip, &be))
+        uint32_t ip_be = 0;
+        if (ip4_parse(ip, &ip_be))
         {
             closesocket(sock);
             return 0;
         }
-        memmove(&sa.sin_addr.s_addr, &be, 4);
+        memmove(&sa.sin_addr.s_addr, &ip_be, 4);
     }
     else
         sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -133,8 +134,8 @@ tr_listen (const char * ip, uint16_t port, uint16_t * bound)
     }
     if (bound)
     {
-        socklen_t sl = sizeof sa;
-        getsockname(sock, (struct sockaddr *) &sa, &sl);
+        socklen_t socklen = sizeof sa;
+        getsockname(sock, (struct sockaddr *) &sa, &socklen);
         *bound = ntohs(sa.sin_port);
     }
     set_nb(sock);
@@ -146,8 +147,9 @@ tr_accept (tormin_handle listener, tormin_handle * out, uint32_t * peer_ip_be,
            uint16_t * peer_port)
 {
     struct sockaddr_in sa;
-    socklen_t          sl = sizeof sa;
-    SOCKET client = accept((SOCKET) listener, (struct sockaddr *) &sa, &sl);
+    socklen_t          socklen = sizeof sa;
+    SOCKET             client =
+        accept((SOCKET) listener, (struct sockaddr *) &sa, &socklen);
     if (client == INVALID_SOCKET)
     {
         return WSAGetLastError() == WSAEWOULDBLOCK ? 0 : -1;

@@ -9,11 +9,11 @@
 #include "../../sources/tormin/protocol/rend-spec/rend_e2e.h"
 
 static const char *
-hx (const uint8_t * bytes)
+to_hex (const uint8_t * bytes)
 {
-    static char buf[8][68];
+    static char hex_lines[8][68];
     static int  slot;
-    char *      line = buf[slot++ & 7];
+    char *      line = hex_lines[slot++ & 7];
     for (int i = 0; i < 32; i++)
         snprintf(line + 2 * i, 3, "%02x", (unsigned) bytes[i]);
     return line;
@@ -26,19 +26,19 @@ main (int argc, char ** argv)
         fprintf(stderr, "usage: hsdump file onion [period]\n");
         return 2;
     }
-    FILE * f = fopen(argv[1], "rb");
-    if (!f)
+    FILE * fp = fopen(argv[1], "rb");
+    if (!fp)
     {
         perror("open");
         return 1;
     }
-    fseek(f, 0, SEEK_END);
-    long n = ftell(f);
-    fseek(f, 0, SEEK_SET);
+    fseek(fp, 0, SEEK_END);
+    long n = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
     char * doc = malloc((size_t) n + 1);
-    if (fread(doc, 1, (size_t) n, f) != (size_t) n)
+    if (fread(doc, 1, (size_t) n, fp) != (size_t) n)
         return 1;
-    fclose(f);
+    fclose(fp);
     uint8_t pk[32];
     if (tm_hs32_decode(argv[2], pk))
     {
@@ -66,19 +66,21 @@ main (int argc, char ** argv)
         {
             tm_hs_service svc;
             memset(&svc, 0, sizeof svc);
-            int rd = tm_hs_desc_decrypt(&desc, blinded, subcred, &svc);
-            printf("decrypt rc=%d n_intro=%d n_ports=%d\n", rd, svc.n_intro,
+            int rc_dec = tm_hs_desc_decrypt(&desc, blinded, subcred, &svc);
+            printf("decrypt rc=%d n_intro=%d n_ports=%d\n", rc_dec, svc.n_intro,
                    svc.n_ports);
             for (int i = 0; i < svc.n_intro && i < 4; i++)
             {
                 char   hexb[140];
-                size_t o2 = 0;
+                size_t offset = 0;
                 for (int j = 0; j < 32 && svc.intro[i].has_ed; j++)
-                    o2 += (size_t) snprintf(hexb + o2, sizeof hexb - o2, "%02x",
-                                            svc.intro[i].ed[j]);
+                    offset +=
+                        (size_t) snprintf(hexb + offset, sizeof hexb - offset,
+                                          "%02x", svc.intro[i].ed[j]);
                 printf("   keys enc=%s\n        auth=%s\n        onion=%s\n",
-                       hx(svc.intro[i].enc_key), hx(svc.intro[i].auth_key),
-                       hx(svc.intro[i].onion_key));
+                       to_hex(svc.intro[i].enc_key),
+                       to_hex(svc.intro[i].auth_key),
+                       to_hex(svc.intro[i].onion_key));
                 printf("intro[%d] ed=%s linklen=%zu ipv4=%d:%d\n", i,
                        svc.intro[i].has_ed ? hexb : "-", svc.intro[i].link_len,
                        (int) svc.intro[i].has_ipv4,

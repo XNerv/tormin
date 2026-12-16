@@ -83,7 +83,7 @@ t_varlen (void)
     SCENARIO("a variable-length cell states its body size in the header, and a "
              "VERSIONS cell keeps a 2-byte CircID even on link 4");
 
-    const char * vs =
+    const char * versions =
         "\x02\x00\x03\x00\x04\x00\x05"; /* opaque bytes: the cell layer does not
                                            parse the list */
     tm_buf  buf;
@@ -121,7 +121,8 @@ t_varlen (void)
         /* spec: VERSIONS is always sent as if v = 0, so its CircID stays 2
          * bytes */
         tm_buf_init(&buf);
-        T_CHECK(tm_cell_write(&buf, 1, 0x8000, TM_CMD_VERSIONS, vs, 7) == 0);
+        T_CHECK(tm_cell_write(&buf, 1, 0x8000, TM_CMD_VERSIONS, versions, 7) ==
+                0);
         T_EQINT(buf.bytes[0], 0x80); /* high byte of the truncated CircID */
         T_EQINT(buf.len, 2 + 1 + 2 + 7);
     }
@@ -130,7 +131,7 @@ t_varlen (void)
     {
         T_EQINT(tm_cell_read(&buf, 1, &cell), 1);
         T_EQINT(cell.cmd, TM_CMD_VERSIONS);
-        T_EQBIN(cell.body.bytes, vs, 7);
+        T_EQBIN(cell.body.bytes, versions, 7);
     }
 
     tm_cell_free(&cell);

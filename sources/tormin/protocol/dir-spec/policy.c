@@ -34,12 +34,13 @@ rule_push (tm_policy * pol, tm_pol_rule * rule)
 {
     if (pol->n == pol->cap)
     {
-        int           nc = pol->cap ? pol->cap * 2 : 16;
-        tm_pol_rule * nr = tm_realloc(pol->rules, (size_t) nc * sizeof *nr);
-        if (!nr)
+        int           new_cap = pol->cap ? pol->cap * 2 : 16;
+        tm_pol_rule * new_rules =
+            tm_realloc(pol->rules, (size_t) new_cap * sizeof *new_rules);
+        if (!new_rules)
             return -1;
-        pol->rules = nr;
-        pol->cap   = nc;
+        pol->rules = new_rules;
+        pol->cap   = new_cap;
     }
     pol->rules[pol->n++] = *rule;
     return 0;
@@ -51,28 +52,28 @@ rule_push (tm_policy * pol, tm_pol_rule * rule)
 static int
 parse_ip4 (const char * text, size_t len, uint32_t * out)
 {
-    unsigned octet[4] = {0, 0, 0, 0};
-    int      oct = 0, dots = 0, digits = 0;
+    unsigned octet[4]  = {0, 0, 0, 0};
+    int      octet_idx = 0, dots = 0, digits = 0;
     for (size_t k = 0; k < len; k++)
     {
-        char c = text[k];
-        if (c == '.')
+        char ch = text[k];
+        if (ch == '.')
         {
-            if (oct >= 3 || digits == 0 || dots != oct)
+            if (octet_idx >= 3 || digits == 0 || dots != octet_idx)
                 return -1;
-            oct++;
+            octet_idx++;
             dots++;
             digits = 0;
             continue;
         }
-        if (c < '0' || c > '9')
+        if (ch < '0' || ch > '9')
             return -1;
-        octet[oct] = octet[oct] * 10u + (unsigned) (c - '0');
-        if (octet[oct] > 255u)
+        octet[octet_idx] = octet[octet_idx] * 10u + (unsigned) (ch - '0');
+        if (octet[octet_idx] > 255u)
             return -1;
         digits++;
     }
-    if (oct != 3 || digits == 0)
+    if (octet_idx != 3 || digits == 0)
         return -1;
     *out = (octet[0] << 24) | (octet[1] << 16) | (octet[2] << 8) | octet[3];
     return 0;
@@ -95,34 +96,35 @@ all_digits (const char * text, size_t n)
  * pattern in: sl bytes of one list item; allow in: 1 accept, 0 reject;
  * rule out: zeroed then filled. Returns 0, -1 malformed (fail closed) */
 static int
-parse_pattern (const char * pattern, size_t sl, int allow, tm_pol_rule * rule)
+parse_pattern (const char * pattern, size_t pattern_len, int allow,
+               tm_pol_rule * rule)
 {
     memset(rule, 0, sizeof *rule);
     rule->allow        = allow;
     const char * colon = NULL;
     /* the LAST top-level colon splits addr from ports (IPv4 dotted-quad has
      * no colon of its own beyond the separator) */
-    for (size_t i = sl; i-- > 0;)
+    for (size_t i = pattern_len; i-- > 0;)
         if (pattern[i] == ':')
         {
             colon = pattern + i;
             break;
         }
-    const char * ps;
-    size_t       pl;
+    const char * ports_text;
+    size_t       ports_len;
     if (colon)
     {
-        ps        = colon + 1;
-        pl        = sl - (size_t) (colon - pattern) - 1;
-        size_t al = (size_t) (colon - pattern);
-        if (al == 1 && pattern[0] == '*')
+        ports_text      = colon + 1;
+        ports_len       = pattern_len - (size_t) (colon - pattern) - 1;
+        size_t addr_len = (size_t) (colon - pattern);
+        if (addr_len == 1 && pattern[0] == '*')
         {
             rule->has_net = 0;
         } /* "*:..." == any */
         else
         {
             const char * slash = NULL;
-            for (size_t i = 0; i < al; i++)
+            for (size_t i = 0; i < addr_len; i++)
                 if (pattern[i] == '/')
                 {
                     slash = pattern + i;
@@ -130,18 +132,19 @@ parse_pattern (const char * pattern, size_t sl, int allow, tm_pol_rule * rule)
                 }
             uint32_t ip;
             int      bits = 32;
-            if (parse_ip4(pattern, slash ? (size_t) (slash - pattern) : al,
-                          &ip))
+            if (parse_ip4(pattern,
+                          slash ? (size_t) (slash - pattern) : addr_len, &ip))
                 return -1;
             if (slash)
             {
                 /* strict digits only: "1.2.3.4/abc" must fail closed, not
                    atoi's silent 0 = /0 = any-address (CERT INT32-C) */
-                uint64_t bv;
-                if (tm_parse_num(slash + 1, (size_t) (pattern + al - slash - 1),
-                                 0, 32, &bv))
+                uint64_t bits_val;
+                if (tm_parse_num(slash + 1,
+                                 (size_t) (pattern + addr_len - slash - 1), 0,
+                                 32, &bits_val))
                     return -1;
-                bits = (int) bv;
+                bits = (int) bits_val;
             }
             uint32_t mask =
                 bits == 0
@@ -156,52 +159,53 @@ parse_pattern (const char * pattern, size_t sl, int allow, tm_pol_rule * rule)
     }
     else
     {
-        ps = pattern;
-        pl = sl;
+        ports_text = pattern;
+        ports_len  = pattern_len;
     }
-    if (pl == 1 && ps[0] == '*')
+    if (ports_len == 1 && ports_text[0] == '*')
     {
-        rule->plo = 0;
-        rule->phi = 0;
+        rule->port_lo = 0;
+        rule->port_hi = 0;
         return 0;
     } /* "*"/any port */
     /* portspec: single or range here (lists are split by the caller) */
     const char * dash = NULL;
-    for (size_t i = 0; i < pl; i++)
-        if (ps[i] == '-')
+    for (size_t i = 0; i < ports_len; i++)
+        if (ports_text[i] == '-')
         {
-            dash = ps + i;
+            dash = ports_text + i;
             break;
         }
     long lo, hi;
     if (dash)
     {
-        size_t n1 = (size_t) (dash - ps), n2 = pl - n1 - 1;
-        char   tmp[8];
-        if (n1 == 0 || n1 > 5 || n2 == 0 || n2 > 5)
+        size_t lo_len = (size_t) (dash - ports_text),
+               hi_len = ports_len - lo_len - 1;
+        char tmp[8];
+        if (lo_len == 0 || lo_len > 5 || hi_len == 0 || hi_len > 5)
             return -1;
-        if (!all_digits(ps, n1) || !all_digits(dash + 1, n2))
+        if (!all_digits(ports_text, lo_len) || !all_digits(dash + 1, hi_len))
             return -1;
-        memcpy(tmp, ps, n1);
-        tmp[n1] = 0;
-        lo      = strtol(tmp, NULL, 10);
-        hi      = strtol(dash + 1, NULL, 10);
+        memcpy(tmp, ports_text, lo_len);
+        tmp[lo_len] = 0;
+        lo          = strtol(tmp, NULL, 10);
+        hi          = strtol(dash + 1, NULL, 10);
     }
     else
     {
         char tmp[8];
-        if (pl == 0 || pl > 5)
+        if (ports_len == 0 || ports_len > 5)
             return -1;
-        if (!all_digits(ps, pl))
+        if (!all_digits(ports_text, ports_len))
             return -1;
-        memcpy(tmp, ps, pl);
-        tmp[pl] = 0;
+        memcpy(tmp, ports_text, ports_len);
+        tmp[ports_len] = 0;
         lo = hi = strtol(tmp, NULL, 10);
     }
     if (lo < 0 || hi > 65535 || lo > hi)
         return -1;
-    rule->plo = (uint16_t) lo;
-    rule->phi = (uint16_t) hi;
+    rule->port_lo = (uint16_t) lo;
+    rule->port_hi = (uint16_t) hi;
     return 0;
 }
 
@@ -288,7 +292,7 @@ tm_policy_bogon4 (uint32_t ip_be)
 static int
 rule_match (const tm_pol_rule * rule, uint32_t ip_be, uint16_t port)
 {
-    if (rule->phi && (port < rule->plo || port > rule->phi))
+    if (rule->port_hi && (port < rule->port_lo || port > rule->port_hi))
         return 0;
     if (rule->has_net)
     {

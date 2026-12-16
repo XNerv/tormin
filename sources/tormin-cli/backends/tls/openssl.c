@@ -20,16 +20,16 @@ struct tls_sess
 {
     SSL *     ssl;
     int       is_server;
-    int       st; /* 1 handshake, 0 open, -1 err */
+    int       state; /* 1 handshake, 0 open, -1 err */
     uint8_t * peer_der;
     size_t    peer_len;
 };
 
 static SSL_CTX *
-base_ctx (int server)
+base_ctx (int is_server)
 {
     SSL_CTX * ctx =
-        SSL_CTX_new(server ? TLS_server_method() : TLS_client_method());
+        SSL_CTX_new(is_server ? TLS_server_method() : TLS_client_method());
     if (!ctx)
         return NULL;
     SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
@@ -60,39 +60,40 @@ tl_ctx_client (void)
 static void *
 tl_ctx_server_selfsigned (uint8_t ** der_out, size_t * len_out)
 {
-    EVP_PKEY *     pk = NULL;
-    EVP_PKEY_CTX * kc = EVP_PKEY_CTX_new_id(EVP_PKEY_EC, NULL);
-    if (!kc)
+    EVP_PKEY *     pkey = NULL;
+    EVP_PKEY_CTX * pctx = EVP_PKEY_CTX_new_id(EVP_PKEY_EC, NULL);
+    if (!pctx)
         return NULL;
-    if (EVP_PKEY_keygen_init(kc) <= 0 ||
-        EVP_PKEY_CTX_set_ec_paramgen_curve_nid(kc, NID_X9_62_prime256v1) <= 0 ||
-        EVP_PKEY_keygen(kc, &pk) <= 0)
+    if (EVP_PKEY_keygen_init(pctx) <= 0 ||
+        EVP_PKEY_CTX_set_ec_paramgen_curve_nid(pctx, NID_X9_62_prime256v1) <=
+            0 ||
+        EVP_PKEY_keygen(pctx, &pkey) <= 0)
     {
-        EVP_PKEY_CTX_free(kc);
+        EVP_PKEY_CTX_free(pctx);
         return NULL;
     }
-    EVP_PKEY_CTX_free(kc);
+    EVP_PKEY_CTX_free(pctx);
 
     X509 * cert = X509_new();
     if (!cert)
     {
-        EVP_PKEY_free(pk);
+        EVP_PKEY_free(pkey);
         return NULL;
     }
     X509_set_version(cert, 2); /* encodes as X.509 v3 */
     ASN1_INTEGER_set(X509_get_serialNumber(cert), 1);
     X509_gmtime_adj(X509_getm_notBefore(cert), 0);
     X509_gmtime_adj(X509_getm_notAfter(cert), 60L * 60 * 24 * 365); /* 1 year */
-    X509_set_pubkey(cert, pk);
-    X509_NAME * nm = X509_get_subject_name(cert);
-    X509_NAME_add_entry_by_txt(nm, "CN", MBSTRING_ASC,
+    X509_set_pubkey(cert, pkey);
+    X509_NAME * name = X509_get_subject_name(cert);
+    X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC,
                                (const unsigned char *) "tormin-mock", -1, -1,
                                0);
-    X509_set_issuer_name(cert, nm);
-    if (!X509_sign(cert, pk, EVP_sha256()))
+    X509_set_issuer_name(cert, name);
+    if (!X509_sign(cert, pkey, EVP_sha256()))
     {
         X509_free(cert);
-        EVP_PKEY_free(pk);
+        EVP_PKEY_free(pkey);
         return NULL;
     }
 
@@ -100,15 +101,15 @@ tl_ctx_server_selfsigned (uint8_t ** der_out, size_t * len_out)
     if (!ctx)
     {
         X509_free(cert);
-        EVP_PKEY_free(pk);
+        EVP_PKEY_free(pkey);
         return NULL;
     }
     ctx->ctx = base_ctx(1);
     if (!ctx->ctx || SSL_CTX_use_certificate(ctx->ctx, cert) != 1 ||
-        SSL_CTX_use_PrivateKey(ctx->ctx, pk) != 1)
+        SSL_CTX_use_PrivateKey(ctx->ctx, pkey) != 1)
     {
         X509_free(cert);
-        EVP_PKEY_free(pk);
+        EVP_PKEY_free(pkey);
         SSL_CTX_free(ctx->ctx);
         free(ctx);
         return NULL;
@@ -124,7 +125,7 @@ tl_ctx_server_selfsigned (uint8_t ** der_out, size_t * len_out)
         }
     }
     X509_free(cert);
-    EVP_PKEY_free(pk);
+    EVP_PKEY_free(pkey);
     return ctx;
 }
 
@@ -147,7 +148,7 @@ tl_session (void * ctx, tormin_handle sock, int is_server, const char * sni)
         return NULL;
     sess->ssl       = SSL_new(((struct tls_ctx *) ctx)->ctx);
     sess->is_server = is_server;
-    sess->st        = 1;
+    sess->state     = 1;
     SSL_set_fd(sess->ssl,
                (int) (uintptr_t) sock); /* same handle space as transport */
     if (is_server)
@@ -165,33 +166,33 @@ static int
 tl_handshake (void * self)
 {
     struct tls_sess * sess = self;
-    if (sess->st == 0)
+    if (sess->state == 0)
         return 0;
-    if (sess->st < 0)
+    if (sess->state < 0)
         return -1;
     ERR_clear_error();
     int rc = sess->is_server ? SSL_accept(sess->ssl) : SSL_connect(sess->ssl);
     if (rc == 1)
     {
-        sess->st  = 0;
-        X509 * pe = SSL_get_peer_certificate(sess->ssl);
-        if (pe)
+        sess->state      = 0;
+        X509 * peer_cert = SSL_get_peer_certificate(sess->ssl);
+        if (peer_cert)
         {
             unsigned char * der     = NULL;
-            int             der_len = i2d_X509(pe, &der);
+            int             der_len = i2d_X509(peer_cert, &der);
             if (der_len > 0)
             {
                 sess->peer_der = der;
                 sess->peer_len = (size_t) der_len;
             }
-            X509_free(pe);
+            X509_free(peer_cert);
         }
         return 0;
     }
     int err = SSL_get_error(sess->ssl, rc);
     if (err == SSL_ERROR_WANT_READ || err == SSL_ERROR_WANT_WRITE)
         return 1;
-    sess->st = -1;
+    sess->state = -1;
     return -1;
 }
 
@@ -199,7 +200,7 @@ static int
 tl_state (void * self)
 {
     struct tls_sess * sess = self;
-    return sess->st;
+    return sess->state;
 }
 
 static const char *
@@ -213,8 +214,8 @@ static int
 tl_write (void * self, const void * src, size_t n)
 {
     struct tls_sess * sess = self;
-    if (sess->st != 0)
-        return sess->st < 0 ? -1 : 0;
+    if (sess->state != 0)
+        return sess->state < 0 ? -1 : 0;
     ERR_clear_error();
     int written = SSL_write(sess->ssl, src, (int) n);
     if (written > 0)
@@ -229,8 +230,8 @@ static int
 tl_read (void * self, void * buf, int cap)
 {
     struct tls_sess * sess = self;
-    if (sess->st != 0)
-        return sess->st < 0 ? -1 : 0;
+    if (sess->state != 0)
+        return sess->state < 0 ? -1 : 0;
     ERR_clear_error();
     int rc = SSL_read(sess->ssl, buf, cap);
     if (rc > 0)

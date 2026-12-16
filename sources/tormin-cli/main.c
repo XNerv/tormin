@@ -31,29 +31,30 @@ cli_num (const char * text, long max, long * out)
  * Returns 0 on ok. (ADR-013: the CLI parses its own arguments; the public
  * surface is the stream/onion calls below.) */
 static int
-url_split (const char * url, char * host, size_t hcap, uint16_t * port,
-           char * path, size_t pcap)
+url_split (const char * url, char * host, size_t host_cap, uint16_t * port,
+           char * path, size_t path_cap)
 {
     if (strncmp(url, "http://", 7))
         return -1;
-    const char * pos = url + 7;
-    const char * sl  = strchr(pos, '/');
-    const char * end = sl ? sl : pos + strlen(pos);
-    const char * col = (const char *) memchr(pos, ':', (size_t) (end - pos));
-    size_t hl = (size_t) (col ? (size_t) (col - pos) : (size_t) (end - pos));
-    if (hl == 0 || hl >= hcap)
+    const char * pos   = url + 7;
+    const char * slash = strchr(pos, '/');
+    const char * end   = slash ? slash : pos + strlen(pos);
+    const char * colon = (const char *) memchr(pos, ':', (size_t) (end - pos));
+    size_t       host_len =
+        (size_t) (colon ? (size_t) (colon - pos) : (size_t) (end - pos));
+    if (host_len == 0 || host_len >= host_cap)
         return -1;
-    memcpy(host, pos, hl);
-    host[hl] = 0;
-    *port    = 80;
-    if (col)
+    memcpy(host, pos, host_len);
+    host[host_len] = 0;
+    *port          = 80;
+    if (colon)
     {
-        long pv;
-        if (cli_num(col + 1, 65535, &pv) || pv == 0)
+        long port_value;
+        if (cli_num(colon + 1, 65535, &port_value) || port_value == 0)
             return -1;
-        *port = (uint16_t) pv;
+        *port = (uint16_t) port_value;
     }
-    snprintf(path, pcap, "%s", sl ? sl : "/");
+    snprintf(path, path_cap, "%s", slash ? slash : "/");
     return 0;
 }
 
@@ -114,13 +115,13 @@ main (int argc, char ** argv)
             build_only = 1;
         else if (!strcmp(argv[i], "--timeout"))
         {
-            long tv;
-            if (i + 1 >= argc || cli_num(argv[i + 1], 600000, &tv))
+            long timeout_value;
+            if (i + 1 >= argc || cli_num(argv[i + 1], 600000, &timeout_value))
             {
                 fprintf(stderr, "bad --timeout value\n");
                 return 2;
             }
-            timeout = (int) tv;
+            timeout = (int) timeout_value;
             i++;
         }
         else if (!strcmp(argv[i], "--trace"))
@@ -188,8 +189,8 @@ main (int argc, char ** argv)
                 rc = 2;
                 break;
             }
-            size_t hlen  = strlen(host);
-            int    onion = hlen > 6 && !strcmp(host + hlen - 6, ".onion");
+            size_t host_len = strlen(host);
+            int onion = host_len > 6 && !strcmp(host + host_len - 6, ".onion");
             if (onion)
             {
                 /* v3 onion service end to end (ADR-012; the tor-spec book
@@ -217,14 +218,15 @@ main (int argc, char ** argv)
                     break;
                 }
                 char req[1500];
-                int  rl  = snprintf(req, sizeof req,
-                                    "GET %s HTTP/1.0\r\nHost: %s\r\n"
-                                      "User-Agent: tormin\r\n"
-                                      "Connection: close\r\n\r\n",
-                                    path, host);
-                int  err = rl < 0 || rl >= (int) sizeof req;
-                int  n   = 0;
-                if (!err && tormin_stream_write(stream, req, rl, &n, timeout))
+                int  req_len = snprintf(req, sizeof req,
+                                        "GET %s HTTP/1.0\r\nHost: %s\r\n"
+                                         "User-Agent: tormin\r\n"
+                                         "Connection: close\r\n\r\n",
+                                        path, host);
+                int  err     = req_len < 0 || req_len >= (int) sizeof req;
+                int  n       = 0;
+                if (!err &&
+                    tormin_stream_write(stream, req, req_len, &n, timeout))
                     err = 1;
                 size_t total = 0;
                 while (!err && total < sizeof body - 1)
@@ -303,27 +305,28 @@ main (int argc, char ** argv)
             const char * colon = strrchr(socks_ep, ':');
             if (colon)
             {
-                size_t il = (size_t) (colon - socks_ep);
-                if (il >= sizeof ip)
-                    il = sizeof ip - 1;
-                memcpy(ip, socks_ep, il);
-                ip[il] = 0;
-                long pv;
-                if (cli_num(colon + 1, 0xFFFF /* max uint16 port */, &pv))
+                size_t ip_len = (size_t) (colon - socks_ep);
+                if (ip_len >= sizeof ip)
+                    ip_len = sizeof ip - 1;
+                memcpy(ip, socks_ep, ip_len);
+                ip[ip_len] = 0;
+                long port_value;
+                if (cli_num(colon + 1, 0xFFFF /* max uint16 port */,
+                            &port_value))
                 {
                     fprintf(stderr, "bad --socks port\n");
                     rc = 2;
                     break;
                 }
-                port = (uint16_t) pv;
+                port = (uint16_t) port_value;
             }
             else
             {
-                size_t el = strlen(socks_ep);
-                if (el >= sizeof ip)
-                    el = sizeof ip - 1;
-                memcpy(ip, socks_ep, el);
-                ip[el] = 0;
+                size_t ip_len = strlen(socks_ep);
+                if (ip_len >= sizeof ip)
+                    ip_len = sizeof ip - 1;
+                memcpy(ip, socks_ep, ip_len);
+                ip[ip_len] = 0;
             }
             rc = tormin_serve_socks(client, ip, port) ? 1 : 0;
         }

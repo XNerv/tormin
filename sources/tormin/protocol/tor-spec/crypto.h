@@ -13,7 +13,7 @@
 
 /* fill with CSPRNG bytes: buf (out: n random bytes), n (in: byte count).
  * Fail-stop: aborts if the backend or its CSPRNG fails (ADR-013). */
-void tm_rand (void * buf, size_t n);
+void tm_rand (void * dst, size_t n);
 
 /* one-shot hashes of msg (in: n bytes); out (out: digest); n (in: byte
  * count). Returns 0 on success, -1 with no backend. */

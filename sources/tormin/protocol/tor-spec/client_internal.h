@@ -11,7 +11,7 @@
 
 struct tm_stream
 {
-    tm_client *        cl;
+    tm_client *        owner;
     uint16_t           sid;
     int                state; /* 0=new, 1=connected, 2=remote END, 3=closed */
     tm_buf             rx;

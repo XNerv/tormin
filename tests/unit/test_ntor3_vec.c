@@ -9,7 +9,7 @@
 #include "../../sources/tormin/protocol/common/util.h"
 
 static void
-hx (const char * hex, uint8_t * out, size_t n)
+load_hex (const char * hex, uint8_t * out, size_t n)
 {
     T_CHECK(tm_hex_dec(hex, strlen(hex), out, n) == (int) n);
 }
@@ -33,20 +33,26 @@ tm_tests_run (void)
              "the published onionskin byte for byte");
     GIVEN("the official vector's fixed keys, identity and handshake material")
     {
-        hx("4051daa5921cfa2a1c27b08451324919538e79e788a81b38cbed097a5dff454a",
-           b_priv, 32);
-        hx("f8307a2bc1870b00b828bb74dbb8fd88e632a6375ab3bcd1ae706aaa8b6cdd1d",
-           B, 32);
-        hx("9fad2af287ef942632833d21f946c6260c33fae6172b60006e86e4a6911753a2",
-           ID, 32);
-        hx("b825a3719147bcbe5fb1d0b0fcb9c09e51948048e2e3283d2ab7b45b5ef38b49",
-           x, 32);
-        hx("252fe9ae91264c91d4ecb8501f79d0387e34ad8ca0f7c995184f7d11d5da4f46",
-           X, 32);
-        hx("4bf4814326fdab45ad5184f5518bd7fae25dc59374062698201a50a22954246d",
-           y_pub, 32);
-        hx("78797a7a79", ver, 5);
-        hx("68656c6c6f20776f726c64", cm, 11);
+        load_hex(
+            "4051daa5921cfa2a1c27b08451324919538e79e788a81b38cbed097a5dff454a",
+            b_priv, 32);
+        load_hex(
+            "f8307a2bc1870b00b828bb74dbb8fd88e632a6375ab3bcd1ae706aaa8b6cdd1d",
+            B, 32);
+        load_hex(
+            "9fad2af287ef942632833d21f946c6260c33fae6172b60006e86e4a6911753a2",
+            ID, 32);
+        load_hex(
+            "b825a3719147bcbe5fb1d0b0fcb9c09e51948048e2e3283d2ab7b45b5ef38b49",
+            x, 32);
+        load_hex(
+            "252fe9ae91264c91d4ecb8501f79d0387e34ad8ca0f7c995184f7d11d5da4f46",
+            X, 32);
+        load_hex(
+            "4bf4814326fdab45ad5184f5518bd7fae25dc59374062698201a50a22954246d",
+            y_pub, 32);
+        load_hex("78797a7a79", ver, 5);
+        load_hex("68656c6c6f20776f726c64", cm, 11);
         tm_buf_init(&hd);
     }
 
@@ -64,12 +70,13 @@ tm_tests_run (void)
     AND("it equals the golden onionskin byte for byte")
     {
         uint8_t want_skin[139];
-        hx("9fad2af287ef942632833d21f946c6260c33fae6172b60006e86e4a6911753a2"
-           "f8307a2bc1870b00b828bb74dbb8fd88e632a6375ab3bcd1ae706aaa8b6cdd1d"
-           "252fe9ae91264c91d4ecb8501f79d0387e34ad8ca0f7c995184f7d11d5da4f46"
-           "3bebd9151fd3b47c180abc9e044d53565f04d82bbb3bebed3d06cea65db8be9c"
-           "72b68cd461942088502f67",
-           want_skin, 139);
+        load_hex(
+            "9fad2af287ef942632833d21f946c6260c33fae6172b60006e86e4a6911753a2"
+            "f8307a2bc1870b00b828bb74dbb8fd88e632a6375ab3bcd1ae706aaa8b6cdd1d"
+            "252fe9ae91264c91d4ecb8501f79d0387e34ad8ca0f7c995184f7d11d5da4f46"
+            "3bebd9151fd3b47c180abc9e044d53565f04d82bbb3bebed3d06cea65db8be9c"
+            "72b68cd461942088502f67",
+            want_skin, 139);
         T_EQBIN(hd.bytes, want_skin, 139);
     }
 
@@ -94,10 +101,11 @@ tm_tests_run (void)
          */
         uint8_t server_hsk[74];
         tm_buf_init(&rep);
-        hx("4bf4814326fdab45ad5184f5518bd7fae25dc59374062698201a50a22954246d"
-           "2fc5f8773ca824542bc6cf6f57c7c29bbf4e5476461ab130c5b18ab0a9127665"
-           "1202c3e1e87c0d32054c",
-           server_hsk, 74);
+        load_hex(
+            "4bf4814326fdab45ad5184f5518bd7fae25dc59374062698201a50a22954246d"
+            "2fc5f8773ca824542bc6cf6f57c7c29bbf4e5476461ab130c5b18ab0a9127665"
+            "1202c3e1e87c0d32054c",
+            server_hsk, 74);
         T_CHECK(tm_ntor3_client_finish_x(&st, server_hsk, 74, ver, 5, keys) ==
                 0);
     }
@@ -106,10 +114,11 @@ tm_tests_run (void)
         "the derived 92 key bytes equal the official golden KEYSTREAM material")
     {
         uint8_t want_keys[92];
-        hx("9c19b631fd94ed86a817e01f6c80b0743a43f5faebd39cfaa8b00fa8bcc65c3b"
-           "feaa403d91acbd68a821bf6ee8504602b094a254392a07737d5662768c7a9fb1"
-           "b2814bb34780eaee6e867c773e28c212ead563e98a1cd5d5b4576f5e",
-           want_keys, 92);
+        load_hex(
+            "9c19b631fd94ed86a817e01f6c80b0743a43f5faebd39cfaa8b00fa8bcc65c3b"
+            "feaa403d91acbd68a821bf6ee8504602b094a254392a07737d5662768c7a9fb1"
+            "b2814bb34780eaee6e867c773e28c212ead563e98a1cd5d5b4576f5e",
+            want_keys, 92);
         T_EQBIN(keys, want_keys, 92);
     }
     (void) rep;

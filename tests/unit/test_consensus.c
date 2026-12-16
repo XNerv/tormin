@@ -76,7 +76,7 @@ t_parse (void)
     AND("the first relay has a positive bandwidth")
     {
         /* bandwidth of one relay */
-        T_CHECK(cons.relays[0].bw > 0);
+        T_CHECK(cons.relays[0].bandwidth > 0);
     }
     tm_consensus_free(&cons);
     free(doc);
@@ -141,18 +141,18 @@ t_verify (void)
     tm_consensus consensus;
     tm_authkeys  auth;
     int          valid = 0;
-    char *       cons = NULL, *keys = NULL;
+    char *       doc = NULL, *keys = NULL;
 
     GIVEN("the parsed consensus and the parsed authority key set")
     {
-        cons = tm_load_file(tm_fixture_dir(), "consensus_live.txt", &clen);
+        doc  = tm_load_file(tm_fixture_dir(), "consensus_live.txt", &clen);
         keys = tm_load_file(tm_fixture_dir(), "keys_all.txt", &klen);
-        if (!cons || !keys)
+        if (!doc || !keys)
         {
             printf("   (fixtures missing  - skipping)\n");
             return;
         }
-        T_CHECK(tm_consensus_parse(&consensus, cons, clen) == 0);
+        T_CHECK(tm_consensus_parse(&consensus, doc, clen) == 0);
         tm_authkeys_init(&auth);
         T_CHECK(tm_authkeys_parse(&auth, keys, klen) == 0);
     }
@@ -175,7 +175,7 @@ t_verify (void)
 
     tm_consensus_free(&consensus);
     tm_authkeys_free(&auth);
-    free(cons);
+    free(doc);
     free(keys);
 }
 
@@ -195,22 +195,22 @@ t_verify_tamper (void)
     tm_consensus consensus;
     tm_authkeys  auth;
     int          valid = 0;
-    char *       cons = NULL, *keys = NULL;
+    char *       doc = NULL, *keys = NULL;
     char *       pos = NULL;
 
     GIVEN("the captured consensus with one r-line nickname byte tampered")
     {
-        cons = tm_load_file(tm_fixture_dir(), "consensus_live.txt", &clen);
+        doc  = tm_load_file(tm_fixture_dir(), "consensus_live.txt", &clen);
         keys = tm_load_file(tm_fixture_dir(), "keys_all.txt", &klen);
-        if (!cons || !keys)
+        if (!doc || !keys)
         {
             printf("   (fixtures missing  - skipping)\n");
             return;
         }
-        pos = strstr(cons, "\nr "); /* an r-line: inside the signed prefix */
+        pos = strstr(doc, "\nr "); /* an r-line: inside the signed prefix */
         T_CHECK(pos != NULL);
         pos[4] ^= 0x01; /* stays a printable token: parse must still succeed */
-        T_CHECK(tm_consensus_parse(&consensus, cons, clen) == 0);
+        T_CHECK(tm_consensus_parse(&consensus, doc, clen) == 0);
         tm_authkeys_init(&auth);
         T_CHECK(tm_authkeys_parse(&auth, keys, klen) == 0);
     }
@@ -224,7 +224,7 @@ t_verify_tamper (void)
 
     tm_consensus_free(&consensus);
     tm_authkeys_free(&auth);
-    free(cons);
+    free(doc);
     free(keys);
 }
 

@@ -24,7 +24,7 @@
 struct tormin
 {
     tm_bootstrap boot;
-    tm_client *  cl;
+    tm_client *  owner;
     int          booted;
     char         err[200];
 };
@@ -93,8 +93,8 @@ tormin_new (void)
     tormin * client = (tormin *) tm_calloc(sizeof *client);
     if (!client)
         return NULL;
-    client->cl = tm_client_new(&client->boot);
-    if (!client->cl)
+    client->owner = tm_client_new(&client->boot);
+    if (!client->owner)
     {
         free(client);
         return NULL;
@@ -107,7 +107,7 @@ tormin_free (tormin * client)
 {
     if (!client)
         return;
-    tm_client_free(client->cl);
+    tm_client_free(client->owner);
     if (client->booted)
         tm_boot_free(&client->boot);
     free(client);
@@ -144,7 +144,7 @@ tormin_build_circuit (tormin * client, uint16_t want_port, int timeout_ms)
     if (tormin_bootstrap(client, timeout_ms > 30000 ? timeout_ms : 30000))
         return -1;
     int64_t deadline = tm_mono_ms() + timeout_ms;
-    if (tm_client_build(client->cl, want_port, timeout_ms))
+    if (tm_client_build(client->owner, want_port, timeout_ms))
     {
         fail(client, "circuit construction failed");
         return -1;
@@ -156,14 +156,14 @@ tormin_build_circuit (tormin * client, uint16_t want_port, int timeout_ms)
 int
 tormin_is_ready (const tormin * client)
 {
-    return client && client->booted && tm_client_up(client->cl);
+    return client && client->booted && tm_client_up(client->owner);
 }
 
 void
 tormin_destroy_circuit (tormin * client)
 {
     if (client)
-        tm_client_destroy_circuit(client->cl);
+        tm_client_destroy_circuit(client->owner);
 }
 
 tormin_stream *
@@ -172,12 +172,12 @@ tormin_connect (tormin * client, const char * host, uint16_t port,
 {
     if (!client || !host)
         return NULL;
-    if (!tm_client_up(client->cl) &&
+    if (!tm_client_up(client->owner) &&
         tormin_build_circuit(client, port, timeout_ms))
         return NULL;
     size_t n = 0;
     (void) n;
-    tm_stream * stream = tm_stream_open(client->cl, host, port, timeout_ms);
+    tm_stream * stream = tm_stream_open(client->owner, host, port, timeout_ms);
     if (!stream)
         fail(client, "stream open failed or exit policy denied");
     return (tormin_stream *) stream;
@@ -237,18 +237,18 @@ tormin_resolve (tormin * client, const char * host, char * out, int out_cap,
     if (!tormin_is_ready(client) && tormin_build_circuit(client, 0, timeout_ms))
         return -1;
     uint8_t ip4[4];
-    if (tm_client_resolve(client->cl, host, ip4, timeout_ms))
+    if (tm_client_resolve(client->owner, host, ip4, timeout_ms))
     {
         fail(client, "resolve failed or timed out");
         return -1;
     }
-    uint32_t be = ((uint32_t) ip4[0] << 24) | ((uint32_t) ip4[1] << 16) |
-                  ((uint32_t) ip4[2] << 8) | ip4[3];
+    uint32_t ip4_be = ((uint32_t) ip4[0] << 24) | ((uint32_t) ip4[1] << 16) |
+                      ((uint32_t) ip4[2] << 8) | ip4[3];
     /* tm_ip4_format reports characters written (snprintf convention), not a
      * 0-ok code: only a negative is failure (bug found by the 2026-12-11
      * params pass - tormin_resolve used to read >0 as error and always
      * failed; live --resolve is now the guard) */
-    if (tm_ip4_format(be, out, (size_t) out_cap) < 0)
+    if (tm_ip4_format(ip4_be, out, (size_t) out_cap) < 0)
         return -1;
     return 0;
 }
@@ -259,19 +259,20 @@ tormin_resolve_reverse (tormin * client, const char * ipv4, char * out,
 {
     if (!client || !ipv4 || !out || out_cap < 32)
         return -1;
-    uint32_t be = 0;
-    if (tm_ip4_parse(ipv4, &be))
+    uint32_t ip4_be = 0;
+    if (tm_ip4_parse(ipv4, &ip4_be))
     {
         fail(client, "not a dotted-quad");
         return -1;
     }
     char arpa[64];
     snprintf(arpa, sizeof arpa, "%u.%u.%u.%u.in-addr.arpa",
-             (unsigned) (be & 255), (unsigned) ((be >> 8) & 255),
-             (unsigned) ((be >> 16) & 255), (unsigned) ((be >> 24) & 255));
+             (unsigned) (ip4_be & 255), (unsigned) ((ip4_be >> 8) & 255),
+             (unsigned) ((ip4_be >> 16) & 255),
+             (unsigned) ((ip4_be >> 24) & 255));
     if (!tormin_is_ready(client) && tormin_build_circuit(client, 0, timeout_ms))
         return -1;
-    if (tm_client_resolve_ptr(client->cl, arpa, out, (size_t) out_cap,
+    if (tm_client_resolve_ptr(client->owner, arpa, out, (size_t) out_cap,
                               timeout_ms))
     {
         fail(client, "reverse resolve failed");
@@ -296,11 +297,11 @@ tormin_http_get (tormin * client, const char * url, char * buf, int buf_cap,
     char         host[256];
     uint16_t     port = 80;
     char         path[1024];
-    const char * pos  = url + 7;
-    const char * sl   = strchr(pos, '/');
-    const char * end  = sl ? sl : pos + strlen(pos);
-    const char * col  = (const char *) memchr(pos, ':', (size_t) (end - pos));
-    size_t       hlen = (size_t) (col ? col : end) - (size_t) pos;
+    const char * pos   = url + 7;
+    const char * slash = strchr(pos, '/');
+    const char * end   = slash ? slash : pos + strlen(pos);
+    const char * colon = (const char *) memchr(pos, ':', (size_t) (end - pos));
+    size_t       hlen  = (size_t) (colon ? colon : end) - (size_t) pos;
     if (hlen == 0 || hlen >= sizeof host)
     {
         fail(client, "malformed URL host");
@@ -308,35 +309,35 @@ tormin_http_get (tormin * client, const char * url, char * buf, int buf_cap,
     }
     memcpy(host, pos, hlen);
     host[hlen] = 0;
-    if (col)
+    if (colon)
     {
-        uint64_t pv;
-        if (tm_parse_num(col + 1, (size_t) (end - col - 1), 1, TOR_PORT_MAX,
-                         &pv))
+        uint64_t port_value;
+        if (tm_parse_num(colon + 1, (size_t) (end - colon - 1), 1, TOR_PORT_MAX,
+                         &port_value))
         {
             fail(client, "malformed URL port");
             return -1;
         }
-        port = (uint16_t) pv;
+        port = (uint16_t) port_value;
     }
-    snprintf(path, sizeof path, "%s", sl ? sl : "/");
+    snprintf(path, sizeof path, "%s", slash ? slash : "/");
 
     tormin_stream * stream = tormin_connect(client, host, port, timeout_ms);
     if (!stream)
         return -1;
     char req[1500];
-    int  rl = snprintf(req, sizeof req,
-                       "GET %s HTTP/1.0\r\nHost: %s\r\n"
-                        "User-Agent: tormin\r\nConnection: close\r\n\r\n",
-                       path, host);
-    if (rl < 0 || rl >= (int) sizeof req)
+    int  req_len = snprintf(req, sizeof req,
+                            "GET %s HTTP/1.0\r\nHost: %s\r\n"
+                             "User-Agent: tormin\r\nConnection: close\r\n\r\n",
+                            path, host);
+    if (req_len < 0 || req_len >= (int) sizeof req)
     {
         tormin_stream_close(stream);
         fail(client, "URL too long for a request line");
         return -1;
     }
     int n = 0;
-    if (tormin_stream_write(stream, req, rl, &n, timeout_ms))
+    if (tormin_stream_write(stream, req, req_len, &n, timeout_ms))
     {
         tormin_stream_close(stream);
         return -1;
@@ -355,47 +356,49 @@ tormin_http_get (tormin * client, const char * url, char * buf, int buf_cap,
             break;
     }
     tormin_stream_close(stream);
-    buf[total] = 0;
-    int st     = 0;
+    buf[total]      = 0;
+    int status_code = 0;
     /* HTTP lines end CRLF (docs/torspec/spec/dir-spec/standards-compliance.md:
      * requests/replies use CRLF terminators; RFC 9112 2.2): the header block
      * ends at the first CR LF CR LF. A bare LF LF terminator is tolerated
      * too (some servers/echoes send LF-only); whichever comes first wins.
      * Scanning for only "\n\n" here silently dropped whole CRLF responses. */
-    int body = -1;
-    for (int k = 0; body < 0 && k + 1 < total; k++)
+    int body_pos = -1;
+    for (int k = 0; body_pos < 0 && k + 1 < total; k++)
     {
         if (buf[k] == '\n' && buf[k + 1] == '\n')
-            body = k + 2; /* LF LF */
+            body_pos = k + 2; /* LF LF */
         else if (buf[k] == '\r' && buf[k + 1] == '\n' && k + 3 < total &&
                  buf[k + 2] == '\r' && buf[k + 3] == '\n')
-            body = k + 4; /* CRLF CRLF */
+            body_pos = k + 4; /* CRLF CRLF */
     }
     if (strncmp(buf, "HTTP/1.", 7) == 0)
     {
-        const char * sp = buf + 9;
-        uint64_t     sv = 0;
-        (void) tm_parse_num(sp, strcspn(sp, "\r\n "), 100, 999, &sv);
-        st = (int) sv; /* a parse failure keeps 0 and falls to non-2xx below */
+        const char * status_pos   = buf + 9;
+        uint64_t     status_value = 0;
+        (void) tm_parse_num(status_pos, strcspn(status_pos, "\r\n "), 100, 999,
+                            &status_value);
+        status_code = (int) status_value; /* a parse failure keeps 0 and falls
+                                             to non-2xx below */
     }
     if (status)
-        *status = st;
-    if (body > 0 && body < total)
+        *status = status_code;
+    if (body_pos > 0 && body_pos < total)
     {
-        memmove(buf, buf + body, (size_t) (total - body));
-        total -= body;
+        memmove(buf, buf + body_pos, (size_t) (total - body_pos));
+        total -= body_pos;
         buf[total] = 0;
     }
-    else if (body >= total && body >= 0)
+    else if (body_pos >= total && body_pos >= 0)
     {
         total  = 0; /* the response was headers only */
         buf[0] = 0;
     }
     /* body < 0: no delimiter seen - keep the buffer as-is (statusless/raw
      * responses); the status rule below still decides success */
-    if (st < 200 || st >= 300)
+    if (status_code < 200 || status_code >= 300)
         fail(client, "non-2xx HTTP status");
-    return (st >= 200 && st < 300) ? 0 : -1;
+    return (status_code >= 200 && status_code < 300) ? 0 : -1;
 }
 
 int
@@ -403,28 +406,29 @@ tormin_serve_socks (tormin * client, const char * addr, uint16_t port)
 {
     if (!client || !addr)
         return -1;
-    uint16_t got      = 0;
-    tm_sock  listener = tm_listen(addr, port, &got);
+    uint16_t bound_port = 0;
+    tm_sock  listener   = tm_listen(addr, port, &bound_port);
     if (listener == TM_SOCK_BAD)
     {
         fail(client, "SOCKS listen bind failed");
         return -1;
     }
-    tm_socks * sk = tm_socks_new(client->cl);
-    if (!sk)
+    tm_socks * socks = tm_socks_new(client->owner);
+    if (!socks)
     {
         tm_sock_close(listener);
         fail(client, "socks allocation failed");
         return -1;
     }
-    tm_log(TM_LOG_N, "SOCKS5 on %s:%u (Ctrl-C to quit)", addr, (unsigned) got);
+    tm_log(TM_LOG_N, "SOCKS5 on %s:%u (Ctrl-C to quit)", addr,
+           (unsigned) bound_port);
     for (;;)
     {
-        int rc = tm_socks_serve_once(sk, listener, 1000);
+        int rc = tm_socks_serve_once(socks, listener, 1000);
         if (rc < 0)
             break; /* listen socket died */
     }
-    tm_socks_free(sk);
+    tm_socks_free(socks);
     tm_sock_close(listener);
     return 0;
 }

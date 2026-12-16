@@ -23,20 +23,20 @@ t_onehop (void)
              "and attributes the reply to hop 1");
 
     uint8_t         k[92];
-    tm_circuit *    cl = NULL, *r1 = NULL;
+    tm_circuit *    client_circ = NULL, *r1 = NULL;
     tm_buf          body, back;
-    uint8_t         plain[509], b2[509], plain2[509];
+    uint8_t         plain[509], back_copy[509], back_plain[509];
     uint8_t         cmd;
     uint16_t        sid;
     const uint8_t * data;
     size_t          dl;
-    int             rec = 0, recognized = 0, from = 0;
+    int             hop_recognized = 0, recognized = 0, from = 0;
 
     GIVEN("a client circuit whose single hop is the relay under test")
     {
         rnd_keys(k);
-        cl = tm_circuit_new_client();
-        T_CHECK(tm_circuit_append_hop(cl, k, NULL) == 0);
+        client_circ = tm_circuit_new_client();
+        T_CHECK(tm_circuit_append_hop(client_circ, k, NULL) == 0);
         r1 = tm_circuit_new_relay_side(k);
         tm_buf_init(&body);
         tm_buf_init(&back);
@@ -44,8 +44,8 @@ t_onehop (void)
 
     WHEN("the client seals a RELAY DATA cell for hop 1")
     {
-        T_CHECK(tm_circuit_wrap(cl, 1, TM_RELAY_DATA, 7, "hello", 5, &body) ==
-                0);
+        T_CHECK(tm_circuit_wrap(client_circ, 1, TM_RELAY_DATA, 7, "hello", 5,
+                                &body) == 0);
         T_EQINT(body.len - body.off,
                 509); /* CELL_BODY_LEN: preliminaries.md#msg-len */
     }
@@ -53,9 +53,9 @@ t_onehop (void)
     THEN("the relay strips its layer and recognizes the cell through its "
          "forward digest")
     {
-        T_CHECK(tm_circuit_relay_recv_fwd(r1, body.bytes, 509, plain, &rec) ==
-                1);
-        T_EQINT(rec, 1);
+        T_CHECK(tm_circuit_relay_recv_fwd(r1, body.bytes, 509, plain,
+                                          &hop_recognized) == 1);
+        T_EQINT(hop_recognized, 1);
     }
 
     AND("the decrypted envelope carries the command, stream ID and data as "
@@ -73,21 +73,22 @@ t_onehop (void)
     WHEN("the relay originates a DATA reply, stamped with its backward digest")
     {
         T_CHECK(tm_relay_encode(&back, TM_RELAY_DATA, 7, "world", 5) == 0);
-        memcpy(b2, back.bytes, 509);
-        T_CHECK(tm_circuit_relay_send_back(r1, b2, 509, 1) == 0);
+        memcpy(back_copy, back.bytes, 509);
+        T_CHECK(tm_circuit_relay_send_back(r1, back_copy, 509, 1) == 0);
     }
 
     THEN("the client recognizes the reply and learns that hop 1 sent it")
     {
         /* routing-relay-cells.md#routing-to-the-origin: first matching hop is
          * the sender */
-        T_CHECK(tm_circuit_unwrap_back(cl, b2, 509, &from, plain2) == 1);
+        T_CHECK(tm_circuit_unwrap_back(client_circ, back_copy, 509, &from,
+                                       back_plain) == 1);
         T_EQINT(from, 1);
     }
 
     AND("the payload survived the backward layer")
     {
-        T_CHECK(tm_relay_decode(plain2, 509, &cmd, &sid, &data, &dl,
+        T_CHECK(tm_relay_decode(back_plain, 509, &cmd, &sid, &data, &dl,
                                 &recognized) == 0);
         T_EQINT(cmd, TM_RELAY_DATA);
         T_EQINT(dl, 5);
@@ -98,7 +99,8 @@ t_onehop (void)
     {
         tm_buf_free(&body);
         tm_buf_init(&body);
-        T_CHECK(tm_circuit_wrap(cl, 1, TM_RELAY_DATA, 8, "abc", 3, &body) == 0);
+        T_CHECK(tm_circuit_wrap(client_circ, 1, TM_RELAY_DATA, 8, "abc", 3,
+                                &body) == 0);
         body.bytes[100] ^= 0x10;
     }
 
@@ -106,14 +108,14 @@ t_onehop (void)
     {
         /* relay-cells.md#relay-cells: unrecognized bytes must not enter the
          * running digest */
-        T_CHECK(tm_circuit_relay_recv_fwd(r1, body.bytes, 509, plain, &rec) ==
-                0);
-        T_EQINT(rec, 0);
+        T_CHECK(tm_circuit_relay_recv_fwd(r1, body.bytes, 509, plain,
+                                          &hop_recognized) == 0);
+        T_EQINT(hop_recognized, 0);
     }
 
     tm_buf_free(&body);
     tm_buf_free(&back);
-    tm_circuit_free(cl);
+    tm_circuit_free(client_circ);
     tm_circuit_free(r1);
 }
 
@@ -130,24 +132,24 @@ t_threehop (void)
              "recognizes it");
 
     uint8_t         k1[92], k2[92], k3[92];
-    tm_circuit *    cl = NULL, *r1 = NULL, *r2 = NULL, *r3 = NULL;
+    tm_circuit *    client_circ = NULL, *r1 = NULL, *r2 = NULL, *r3 = NULL;
     tm_buf          body;
     uint8_t         plain[509];
     uint8_t         cmd;
     uint16_t        sid;
     const uint8_t * data;
     size_t          dl;
-    int             rec = 0, recognized = 0, from = 0;
+    int             hop_recognized = 0, recognized = 0, from = 0;
 
     GIVEN("a client circuit of three hops and a relay-side instance per hop")
     {
         rnd_keys(k1);
         rnd_keys(k2);
         rnd_keys(k3);
-        cl = tm_circuit_new_client();
-        T_CHECK(tm_circuit_append_hop(cl, k1, NULL) == 0);
-        T_CHECK(tm_circuit_append_hop(cl, k2, NULL) == 0);
-        T_CHECK(tm_circuit_append_hop(cl, k3, NULL) == 0);
+        client_circ = tm_circuit_new_client();
+        T_CHECK(tm_circuit_append_hop(client_circ, k1, NULL) == 0);
+        T_CHECK(tm_circuit_append_hop(client_circ, k2, NULL) == 0);
+        T_CHECK(tm_circuit_append_hop(client_circ, k3, NULL) == 0);
         r1 = tm_circuit_new_relay_side(k1);
         r2 = tm_circuit_new_relay_side(k2);
         r3 = tm_circuit_new_relay_side(k3);
@@ -156,24 +158,25 @@ t_threehop (void)
 
     WHEN("the client seals a RELAY DATA cell destined for hop 3")
     {
-        T_CHECK(tm_circuit_wrap(cl, 3, TM_RELAY_DATA, 9, "xyz", 3, &body) == 0);
+        T_CHECK(tm_circuit_wrap(client_circ, 3, TM_RELAY_DATA, 9, "xyz", 3,
+                                &body) == 0);
     }
 
     THEN("hops 1 and 2 strip their layer and pass the cell through")
     {
-        T_CHECK(tm_circuit_relay_recv_fwd(r1, body.bytes, 509, plain, &rec) ==
-                0);
-        T_EQINT(rec, 0);
-        T_CHECK(tm_circuit_relay_recv_fwd(r2, body.bytes, 509, plain, &rec) ==
-                0);
-        T_EQINT(rec, 0);
+        T_CHECK(tm_circuit_relay_recv_fwd(r1, body.bytes, 509, plain,
+                                          &hop_recognized) == 0);
+        T_EQINT(hop_recognized, 0);
+        T_CHECK(tm_circuit_relay_recv_fwd(r2, body.bytes, 509, plain,
+                                          &hop_recognized) == 0);
+        T_EQINT(hop_recognized, 0);
     }
 
     AND("hop 3, the destination, recognizes it and recovers the payload")
     {
-        T_CHECK(tm_circuit_relay_recv_fwd(r3, body.bytes, 509, plain, &rec) ==
-                1);
-        T_EQINT(rec, 1);
+        T_CHECK(tm_circuit_relay_recv_fwd(r3, body.bytes, 509, plain,
+                                          &hop_recognized) == 1);
+        T_EQINT(hop_recognized, 1);
         T_CHECK(tm_relay_decode(plain, 509, &cmd, &sid, &data, &dl,
                                 &recognized) == 0);
         T_EQINT(cmd, TM_RELAY_DATA);
@@ -192,7 +195,8 @@ t_threehop (void)
 
     THEN("the client recognizes the answer on hop 3's backward digest")
     {
-        T_CHECK(tm_circuit_unwrap_back(cl, plain, 509, &from, body.bytes) == 1);
+        T_CHECK(tm_circuit_unwrap_back(client_circ, plain, 509, &from,
+                                       body.bytes) == 1);
         T_EQINT(from, 3);
     }
 
@@ -211,16 +215,16 @@ t_threehop (void)
         tm_buf_init(&body);
         /* EXTEND2 is a control command: StreamID must be zero
          * (relay-cells.md#relay-cells) */
-        T_CHECK(tm_circuit_wrap(cl, 2, TM_RELAY_EXTEND2, 0, "E2", 2, &body) ==
-                0);
+        T_CHECK(tm_circuit_wrap(client_circ, 2, TM_RELAY_EXTEND2, 0, "E2", 2,
+                                &body) == 0);
     }
 
     THEN("EXTEND2 to hop 2 is only recognized by the second relay")
     {
-        T_CHECK(tm_circuit_relay_recv_fwd(r1, body.bytes, 509, plain, &rec) ==
-                0);
-        T_CHECK(tm_circuit_relay_recv_fwd(r2, body.bytes, 509, plain, &rec) ==
-                1);
+        T_CHECK(tm_circuit_relay_recv_fwd(r1, body.bytes, 509, plain,
+                                          &hop_recognized) == 0);
+        T_CHECK(tm_circuit_relay_recv_fwd(r2, body.bytes, 509, plain,
+                                          &hop_recognized) == 1);
         /* 'plain' now holds the cell as hop 2 sees it; its bytes are not
          * asserted */
     }
@@ -233,7 +237,8 @@ t_threehop (void)
 
     THEN("the client sees the reply as coming from hop 2")
     {
-        T_CHECK(tm_circuit_unwrap_back(cl, plain, 509, &from, body.bytes) == 1);
+        T_CHECK(tm_circuit_unwrap_back(client_circ, plain, 509, &from,
+                                       body.bytes) == 1);
         T_EQINT(from, 2);
     }
 
@@ -246,7 +251,7 @@ t_threehop (void)
     }
 
     tm_buf_free(&body);
-    tm_circuit_free(cl);
+    tm_circuit_free(client_circ);
     tm_circuit_free(r1);
     tm_circuit_free(r2);
     tm_circuit_free(r3);
@@ -264,7 +269,7 @@ t_rolling (void)
              "chain one digest");
 
     uint8_t         k[92];
-    tm_circuit *    cl = NULL;
+    tm_circuit *    client_circ = NULL;
     tm_buf          cell_a, cell_b;
     tm_aes *        s0, *s1;
     tm_md *         h;
@@ -278,16 +283,16 @@ t_rolling (void)
     GIVEN("a client circuit with one hop")
     {
         rnd_keys(k);
-        cl = tm_circuit_new_client();
-        T_CHECK(tm_circuit_append_hop(cl, k, NULL) == 0);
+        client_circ = tm_circuit_new_client();
+        T_CHECK(tm_circuit_append_hop(client_circ, k, NULL) == 0);
         tm_buf_init(&cell_a);
         tm_buf_init(&cell_b);
     }
 
     WHEN("the client seals the first DATA cell for that hop")
     {
-        T_CHECK(tm_circuit_wrap(cl, 1, TM_RELAY_DATA, 7, "hello", 5, &cell_a) ==
-                0);
+        T_CHECK(tm_circuit_wrap(client_circ, 1, TM_RELAY_DATA, 7, "hello", 5,
+                                &cell_a) == 0);
         T_EQINT(cell_a.len, 509);
     }
 
@@ -313,8 +318,8 @@ t_rolling (void)
 
     WHEN("the client seals a second cell carrying the same payload")
     {
-        T_CHECK(tm_circuit_wrap(cl, 1, TM_RELAY_DATA, 8, "hello", 5, &cell_b) ==
-                0);
+        T_CHECK(tm_circuit_wrap(client_circ, 1, TM_RELAY_DATA, 8, "hello", 5,
+                                &cell_b) == 0);
     }
 
     THEN("the keystream is 509 bytes further along, so two passes are needed "
@@ -347,7 +352,7 @@ t_rolling (void)
 
     tm_buf_free(&cell_a);
     tm_buf_free(&cell_b);
-    tm_circuit_free(cl);
+    tm_circuit_free(client_circ);
 }
 
 static void

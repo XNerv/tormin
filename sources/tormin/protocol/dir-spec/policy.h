@@ -16,10 +16,10 @@
 
 typedef struct
 {
-    int      allow;           /* 1 = accept rule, 0 = reject rule */
-    int      has_net;         /* explicit addrspec present */
-    uint32_t net_be, mask_be; /* network + mask, big-endian bits */
-    uint16_t plo, phi;        /* port range, inclusive; phi==0 means "*" */
+    int      allow;            /* 1 = accept rule, 0 = reject rule */
+    int      has_net;          /* explicit addrspec present */
+    uint32_t net_be, mask_be;  /* network + mask, big-endian bits */
+    uint16_t port_lo, port_hi; /* port range, inclusive; phi==0 means "*" */
 } tm_pol_rule;
 
 typedef struct

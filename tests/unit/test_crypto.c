@@ -16,9 +16,9 @@ unhex (const char * hex, uint8_t * out, size_t cap)
         n = cap;
     for (size_t i = 0; i < n; i++)
     {
-        int a, b;
-        sscanf(hex + 2 * i, "%1x%1x", &a, &b);
-        out[i] = (uint8_t) ((a << 4) | b);
+        int hi, lo;
+        sscanf(hex + 2 * i, "%1x%1x", &hi, &lo);
+        out[i] = (uint8_t) ((hi << 4) | lo);
     }
 }
 
@@ -132,10 +132,10 @@ t_kdf (void)
         for (int i = 0; i < 22; i++)
             ikm[i] = 0x0b;
         /* extract the PRK via OpenSSL */
-        kdf              = EVP_KDF_fetch(NULL, "HKDF", NULL);
-        kc               = EVP_KDF_CTX_new(kdf);
-        EVP_PKEY * dummy = NULL;
-        (void) dummy;
+        kdf                    = EVP_KDF_fetch(NULL, "HKDF", NULL);
+        kc                     = EVP_KDF_CTX_new(kdf);
+        EVP_PKEY * unused_pkey = NULL;
+        (void) unused_pkey;
         int    mode = EVP_KDF_HKDF_MODE_EXTRACT_ONLY;
         size_t zero = 0;
         params[0]   = OSSL_PARAM_construct_int(OSSL_KDF_PARAM_MODE, &mode);
@@ -179,7 +179,7 @@ t_x25519 (void)
     SCENARIO("X25519 scalarmult hits the RFC 7748 vector and both directions "
              "of a fresh pair agree");
     uint8_t apriv[32], apub[32], base[32] = {9}, out[32];
-    uint8_t p1[32], q1[32], p2[32], q2[32], s1[32], s2[32];
+    uint8_t p1[32], pub1[32], p2[32], pub2[32], s1[32], s2[32];
     GIVEN("Alice's RFC 7748 private key and expected public key")
     {
         unhex(
@@ -199,9 +199,10 @@ t_x25519 (void)
 
     WHEN("two fresh keypairs are combined in both orders")
     {
-        T_CHECK(tm_x25519_keygen(p1, q1) == 0 && tm_x25519_keygen(p2, q2) == 0);
-        T_CHECK(tm_x25519_scalarmult(s1, p1, q2) == 0);
-        T_CHECK(tm_x25519_scalarmult(s2, p2, q1) == 0);
+        T_CHECK(tm_x25519_keygen(p1, pub1) == 0 &&
+                tm_x25519_keygen(p2, pub2) == 0);
+        T_CHECK(tm_x25519_scalarmult(s1, p1, pub2) == 0);
+        T_CHECK(tm_x25519_scalarmult(s2, p2, pub1) == 0);
     }
 
     THEN("both shared secrets agree") { T_EQBIN(s1, s2, 32); }
@@ -219,7 +220,7 @@ t_aesctr (void)
     SCENARIO("one AES-128-CTR context advances its counter across calls so "
              "chunked and one-shot output agree");
     uint8_t  key[16], blk[32];
-    uint8_t  c1[16], c2[16], all[32], j[32], back[32];
+    uint8_t  c1[16], c2[16], whole[32], joined[32], back[32];
     tm_aes * aes;
     GIVEN("the NIST SP 800-38A key and a 32-byte plaintext")
     {
@@ -240,22 +241,22 @@ t_aesctr (void)
     {
         /* one shot */
         aes = tm_aes_ctr_new(key);
-        T_CHECK(tm_aes_ctr_crypt(aes, blk, 32, all) == 0);
+        T_CHECK(tm_aes_ctr_crypt(aes, blk, 32, whole) == 0);
         tm_aes_ctr_free(aes);
     }
 
     THEN("both ciphertexts agree, so the counter continued seamlessly")
     {
-        memcpy(j, c1, 16);
-        memcpy(j + 16, c2, 16);
-        T_EQBIN(all, j, 32);
+        memcpy(joined, c1, 16);
+        memcpy(joined + 16, c2, 16);
+        T_EQBIN(whole, joined, 32);
     }
 
     WHEN("the ciphertext is decrypted from a fresh context")
     {
         /* round trip */
         aes = tm_aes_ctr_new(key);
-        tm_aes_ctr_crypt(aes, all, 32, back);
+        tm_aes_ctr_crypt(aes, whole, 32, back);
         tm_aes_ctr_free(aes);
     }
 
@@ -309,39 +310,39 @@ t_rsa (void)
      * tor-spec/preliminaries.md#rsa-digest. */
     SCENARIO("the RSA PKCS#1 SHA-1 verifier accepts consensus-style signatures "
              "over the RSAPublicKey DER and rejects tampered ones");
-    EVP_PKEY_CTX *  kc = NULL;
-    EVP_PKEY *      k  = NULL;
-    EVP_MD_CTX *    mc;
+    EVP_PKEY_CTX *  kc   = NULL;
+    EVP_PKEY *      pkey = NULL;
+    EVP_MD_CTX *    mdctx;
     RSA *           rsa = NULL;
     unsigned char * der = NULL;
     int             dl  = 0;
     unsigned char   sig[512];
     size_t          sl  = sizeof sig;
     const char *    msg = "test document";
-    uint8_t         fp[20];
+    uint8_t         fingerprint[20];
     GIVEN("a freshly generated 2048-bit RSA identity key")
     {
         kc = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
         T_CHECK(kc && EVP_PKEY_keygen_init(kc) > 0 &&
                 EVP_PKEY_CTX_set_rsa_keygen_bits(kc, 2048) > 0 &&
-                EVP_PKEY_keygen(kc, &k) > 0);
+                EVP_PKEY_keygen(kc, &pkey) > 0);
         EVP_PKEY_CTX_free(kc);
     }
 
     WHEN("the message is signed with SHA-1 via EVP")
     {
-        mc = EVP_MD_CTX_new();
-        EVP_DigestSignInit(mc, NULL, EVP_sha1(), NULL, k);
-        T_CHECK(EVP_DigestSign(mc, sig, &sl, (const unsigned char *) msg,
+        mdctx = EVP_MD_CTX_new();
+        EVP_DigestSignInit(mdctx, NULL, EVP_sha1(), NULL, pkey);
+        T_CHECK(EVP_DigestSign(mdctx, sig, &sl, (const unsigned char *) msg,
                                strlen(msg)) == 1);
-        EVP_MD_CTX_free(mc);
+        EVP_MD_CTX_free(mdctx);
     }
 
     THEN("our verifier accepts it over the PKCS#1 RSAPublicKey DER used by "
          "dir-key-certificates")
     {
         /* export DER PKCS#1 RSAPublicKey (the dir-key-certificates format) */
-        rsa = EVP_PKEY_get1_RSA(k);
+        rsa = EVP_PKEY_get1_RSA(pkey);
         dl  = i2d_RSAPublicKey(rsa, &der);
         T_CHECK(dl > 0);
         T_CHECK(tm_rsa_p1_sha1_verify(der, (size_t) dl, msg, strlen(msg), sig,
@@ -358,11 +359,11 @@ t_rsa (void)
 
     AND("SHA1(DER) still computes the digest used for fingerprints")
     {
-        T_CHECK(tm_sha1_der_rsa(der, (size_t) dl, fp) == 0);
+        T_CHECK(tm_sha1_der_rsa(der, (size_t) dl, fingerprint) == 0);
     }
     OPENSSL_free(der);
     RSA_free(rsa);
-    EVP_PKEY_free(k);
+    EVP_PKEY_free(pkey);
 }
 
 static void

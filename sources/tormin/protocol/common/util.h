@@ -117,8 +117,8 @@ const char * tm_line_next (const char * line, const char * end, size_t * llen);
 /* first line of doc starting with kw; *linelen = line length, LF included.
  * doc/doclen: the document (in). kw: keyword, matched at line start (in).
  * linelen: out (may be NULL). returns: the line start, NULL if absent. */
-const char * tm_find_line (const char * doc, size_t doclen, const char * kw,
-                           size_t * linelen);
+const char * tm_find_line (const char * doc, size_t doclen,
+                           const char * keyword, size_t * linelen);
 /* decode base64 into a fixed-size wire field: succeeds only when the
  * decoded length equals want (the length is the only gate).
  * text: the base64 (in). n: bytes of text (in). dst: field (out).

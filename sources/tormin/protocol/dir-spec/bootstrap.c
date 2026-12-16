@@ -19,24 +19,24 @@ int
 tm_boot_init (tm_bootstrap * boot)
 {
     memset(boot, 0, sizeof *boot);
-    int novr;
-    (void) tm_dir_get_overrides(&novr);
-    if (!novr)
+    int n_overrides;
+    (void) tm_dir_get_overrides(&n_overrides);
+    if (!n_overrides)
     {
         tm_authkeys_init(&boot->keys);
         for (int i = 0; i < tm_n_authorities; i++)
         {
-            char nm[32];
-            snprintf(nm, sizeof nm, TOR_DOC_KEYSALL_FMT, i);
+            char name[32];
+            snprintf(name, sizeof name, TOR_DOC_KEYSALL_FMT, i);
             tm_buf doc;
             tm_buf_init(&doc);
-            if (tm_cache_get(nm, &doc) == 0)
+            if (tm_cache_get(name, &doc) == 0)
             {
-                tm_authkeys tmp;
-                tm_authkeys_init(&tmp);
-                if (tm_authkeys_parse(&tmp, (char *) doc.bytes, doc.len) == 0)
-                    tm_authkeys_merge(&boot->keys, &tmp);
-                tm_authkeys_free(&tmp);
+                tm_authkeys fresh;
+                tm_authkeys_init(&fresh);
+                if (tm_authkeys_parse(&fresh, (char *) doc.bytes, doc.len) == 0)
+                    tm_authkeys_merge(&boot->keys, &fresh);
+                tm_authkeys_free(&fresh);
             }
             tm_buf_free(&doc);
         }
@@ -70,13 +70,13 @@ fetch_parallel (tm_buf * dst, const char * path, int budget_ms)
                 break; /* no room for a new try */
             if (left > DIR_ATTEMPT_MAX_MS)
                 left = DIR_ATTEMPT_MAX_MS;
-            int    st = 0;
+            int    status = 0;
             tm_buf body;
             tm_buf_init(&body);
             int rc =
                 tm_http_get(tm_authorities[i].ip, tm_authorities[i].dirport,
-                            path, &body, &st, (int) left);
-            if (rc == 0 && st == 200 && body.len > DIR_BODY_MIN_OK)
+                            path, &body, &status, (int) left);
+            if (rc == 0 && status == 200 && body.len > DIR_BODY_MIN_OK)
             {
                 tm_buf_put(dst, body.bytes, body.len);
                 tm_buf_free(&body);
@@ -101,22 +101,23 @@ fetch_parallel (tm_buf * dst, const char * path, int budget_ms)
      * on the ORPort is an implementation choice of the mirror, not a
      * spec requirement */
     {
-        unsigned rot = 0;
-        tm_rand(&rot, sizeof rot);
+        unsigned rand_offset = 0;
+        tm_rand(&rand_offset, sizeof rand_offset);
         for (int k = 0; k < 24 && k < tm_n_fallbacks && tm_mono_ms() < deadline;
              k++)
         {
-            const tm_fallback * fb   = &tm_fallback_dirs[(
-                int) ((rot + (unsigned) k) % (unsigned) tm_n_fallbacks)];
-            int64_t             left = deadline - tm_mono_ms();
+            const tm_fallback * fallback =
+                &tm_fallback_dirs[(int) ((rand_offset + (unsigned) k) %
+                                         (unsigned) tm_n_fallbacks)];
+            int64_t left = deadline - tm_mono_ms();
             if (left > DIR_ATTEMPT_MAX_MS)
                 left = DIR_ATTEMPT_MAX_MS;
             if (left < DIR_ATTEMPT_FLOOR_MS)
                 left = DIR_ATTEMPT_FLOOR_MS;
-            int st = 0;
-            if (tm_https_get(fb->ip, fb->orport, path, dst, &st, (int) left) ==
-                    0 &&
-                st == 200 && dst->len > DIR_BODY_MIN_OK)
+            int status = 0;
+            if (tm_https_get(fallback->ip, fallback->orport, path, dst, &status,
+                             (int) left) == 0 &&
+                status == 200 && dst->len > DIR_BODY_MIN_OK)
                 return 0;
             dst->len = 0;
         }
@@ -131,17 +132,17 @@ fetch_parallel (tm_buf * dst, const char * path, int budget_ms)
 static int
 fetch_consensus (tm_buf * dst, int budget_ms)
 {
-    int            novr;
-    const tm_dir * ovr  = tm_dir_get_overrides(&novr);
-    const char *   path = TOR_DIR_CONSENSUS_MD;
-    if (novr)
+    int            n_overrides;
+    const tm_dir * overrides = tm_dir_get_overrides(&n_overrides);
+    const char *   path      = TOR_DIR_CONSENSUS_MD;
+    if (n_overrides)
     {
-        for (int i = 0; i < novr; i++)
+        for (int i = 0; i < n_overrides; i++)
         {
-            int st = 0;
-            if (tm_http_get(ovr[i].ip, ovr[i].port, path, dst, &st,
-                            DIRECT_FETCH_MS) == 0 &&
-                st == 200)
+            int status = 0;
+            if (tm_http_get(overrides[i].ip, overrides[i].port, path, dst,
+                            &status, DIRECT_FETCH_MS) == 0 &&
+                status == 200)
                 return 0;
         }
         return -1;
@@ -153,13 +154,13 @@ int
 tm_boot_load_consensus (tm_bootstrap * boot, int timeout_ms, int * sigs_ok)
 {
     int budget = timeout_ms > 0 ? timeout_ms : 240000;
-    int novr;
-    (void) tm_dir_get_overrides(&novr);
+    int n_overrides;
+    (void) tm_dir_get_overrides(&n_overrides);
 
     /* 1) cached document still inside its validity window?
        (live consensus: docs/torspec/spec/dir-spec/client-operation.md) */
     int from_cache = 0;
-    if (!novr)
+    if (!n_overrides)
     {
         tm_buf doc;
         tm_buf_init(&doc);
@@ -196,7 +197,7 @@ tm_boot_load_consensus (tm_bootstrap * boot, int timeout_ms, int * sigs_ok)
                 tm_buf_free(&doc);
                 return -1;
             }
-            if (!novr)
+            if (!n_overrides)
                 tm_cache_put(TOR_DOC_CONSENSUS, doc.bytes, doc.len);
             free(boot->doc);
             boot->doc     = (char *) doc.bytes;
@@ -213,15 +214,15 @@ tm_boot_load_consensus (tm_bootstrap * boot, int timeout_ms, int * sigs_ok)
         }
     }
     { /* quorum of authority signatures over the document we settled on */
-        int ok = tm_consensus_verify(&boot->cons, &boot->keys);
+        int valid_sigs = tm_consensus_verify(&boot->cons, &boot->keys);
         if (sigs_ok)
-            *sigs_ok = ok;
+            *sigs_ok = valid_sigs;
         int known =
             boot->keys.n < tm_n_authorities ? boot->keys.n : tm_n_authorities;
         if (!known)
             known = 1;
-        if (ok * 2 <= known) /* majority = more than half
-                              * (computing-consensus.md:7, netdoc.md) */
+        if (valid_sigs * 2 <= known) /* majority = more than half
+                                      * (computing-consensus.md:7, netdoc.md) */
         {
             tm_consensus_free(&boot->cons);
             return -1;
@@ -239,10 +240,10 @@ tm_boot_fetch_mds (tm_bootstrap * boot, const int * idx, int n,
     static int cap;
     if (n > cap)
     {
-        uint8_t(*nd)[32] = tm_realloc(digs, (size_t) n * 32);
-        if (!nd)
+        uint8_t(*new_digs)[32] = tm_realloc(digs, (size_t) n * 32);
+        if (!new_digs)
             return -1; /* keep old digs/cap consistent */
-        digs = nd;
+        digs = new_digs;
         cap  = n;
     }
     int nd = 0;
@@ -254,10 +255,10 @@ tm_boot_fetch_mds (tm_bootstrap * boot, const int * idx, int n,
     }
     if (!nd)
         return -1;
-    int novr;
-    (void) tm_dir_get_overrides(&novr);
+    int n_overrides;
+    (void) tm_dir_get_overrides(&n_overrides);
     return tm_microdesc_fetch((const uint8_t(*)[32]) digs, nd, out,
-                              novr ? 0 : 1);
+                              n_overrides ? 0 : 1);
 }
 
 int
@@ -265,10 +266,10 @@ tm_boot_fetch_one_md (tm_consensus * cons, int idx, tm_microdesc * out)
 {
     uint8_t dig[32];
     memcpy(dig, cons->relays[idx].mdigest, 32);
-    int novr;
-    (void) tm_dir_get_overrides(&novr);
+    int n_overrides;
+    (void) tm_dir_get_overrides(&n_overrides);
     return tm_microdesc_fetch((const uint8_t(*)[32]) & dig, 1, out,
-                              novr ? 0 : 1);
+                              n_overrides ? 0 : 1);
 }
 
 void

@@ -35,7 +35,7 @@
 int  tm_hs_fetch_set_budget (int ms);   /* one deadline for every attempt */
 int  tm_hs_fetch_set_probe_cap (int n); /* attempts per run, ranked only */
 void tm_hs_fetch_stats_reset (void);    /* forget a previous run */
-int  tm_hs_fetch_stats (int i, const char ** name, long * count,
+int  tm_hs_fetch_stats (int row, const char ** name, long * count,
                         long long * total_ms,
                         long long * max_ms); /* row i of the table, -1 past it */
 
@@ -51,8 +51,8 @@ int  tm_hs_fetch_stats (int i, const char ** name, long * count,
            */
 #define LT_PAGE_MAX (1024 * 1024) /* the delimited page may grow to 1 MiB */
 
-static char * buf; /* accumulating response; grown as pages arrive */
-static size_t buf_cap;
+static char * http_resp; /* accumulating response; grown as pages arrive */
+static size_t http_resp_cap;
 
 static int64_t g_run0; /* GetTickCount64() at the start of the run */
 
@@ -100,7 +100,7 @@ tm_tests_run (void)
 {
     SCENARIO("a live client reaches the acceptance onion service over v3 "
              "rendezvous");
-    WSADATA         wd;
+    WSADATA         wsa_data;
     tormin *        client   = NULL;
     tormin_onion *  onion    = NULL;
     tormin_stream * stream   = NULL;
@@ -109,7 +109,7 @@ tm_tests_run (void)
 
     GIVEN("the local network is reachable and the cycle is bounded")
     {
-        WSAStartup(MAKEWORD(2, 2), &wd);
+        WSAStartup(MAKEWORD(2, 2), &wsa_data);
         tormin_set_log_level(tm_argc > 1 ? 3 : 2); /* lt_onion.exe -v: debug */
         setvbuf(stdout, NULL, _IONBF, 0);
         g_run0 = (int64_t) GetTickCount64();
@@ -215,30 +215,30 @@ tm_tests_run (void)
             for (;;)
             {
                 int n = 0;
-                if (total + 8192 + 1 > buf_cap)
+                if (total + 8192 + 1 > http_resp_cap)
                 { /* room for the next read */
-                    size_t want = buf_cap ? buf_cap * 2 : 16384;
+                    size_t want = http_resp_cap ? http_resp_cap * 2 : 16384;
                     char * more;
                     if (want > (size_t) LT_PAGE_MAX)
                         want = (size_t) LT_PAGE_MAX;
-                    more = (char *) realloc(buf, want);
+                    more = (char *) realloc(http_resp, want);
                     if (!more)
                         break;
-                    buf     = more;
-                    buf_cap = want;
+                    http_resp     = more;
+                    http_resp_cap = want;
                 }
-                if (tormin_stream_read(stream, buf + total,
-                                       (int) (buf_cap - total - 1), &n,
+                if (tormin_stream_read(stream, http_resp + total,
+                                       (int) (http_resp_cap - total - 1), &n,
                                        lt_ms(20000)))
                     break;
                 if (n <= 0)
                     break;
                 total += (size_t) n;
-                if ((int64_t) total + 2 >= (int64_t) buf_cap &&
-                    buf_cap >= (size_t) LT_PAGE_MAX)
+                if ((int64_t) total + 2 >= (int64_t) http_resp_cap &&
+                    http_resp_cap >= (size_t) LT_PAGE_MAX)
                     break; /* page exceeds the 1 MiB cap: stop, say so */
             }
-            buf[total] = 0;
+            http_resp[total] = 0;
             tormin_stream_close(stream);
             stream = NULL;
         }
@@ -248,7 +248,7 @@ tm_tests_run (void)
         {
             ok = 1;
             printf("   response: %zu bytes, first 60:\n   ", total);
-            fwrite(buf, 1, total < 60 ? total : 60, stdout);
+            fwrite(http_resp, 1, total < 60 ? total : 60, stdout);
             printf("\n");
         }
     }
@@ -259,7 +259,7 @@ tm_tests_run (void)
         T_CHECK(ok);
         if (ok)
         {
-            T_CHECK(strncmp(buf, "HTTP/", 5) == 0);
+            T_CHECK(strncmp(http_resp, "HTTP/", 5) == 0);
             T_CHECK(total > 6);
         }
         else
@@ -282,30 +282,31 @@ tm_tests_run (void)
         GIVEN("the rendezvous attempt captured one full HTTP/1.0 response")
         {
             for (i = 0; i + 3 < total; i++) /* RFC 7230 CRLF-CRLF header end */
-                if (!memcmp(buf + i, "\r\n\r\n", 4))
+                if (!memcmp(http_resp + i, "\r\n\r\n", 4))
                 {
-                    sep = buf + i + 4;
+                    sep = http_resp + i + 4;
                     break;
                 }
             if (!sep) /* tolerate bare-LF servers, still an HTTP framing fact */
                 for (i = 0; i + 1 < total; i++)
-                    if (buf[i] == '\n' && buf[i + 1] == '\n')
+                    if (http_resp[i] == '\n' && http_resp[i + 1] == '\n')
                     {
-                        sep = buf + i + 2;
+                        sep = http_resp + i + 2;
                         break;
                     }
         }
         WHEN("the header block is separated from the page")
         {
             T_CHECK(sep != NULL);
-            body = sep ? sep : buf;
-            blen = sep ? total - (size_t) (body - buf) : 0;
+            body = sep ? sep : http_resp;
+            blen = sep ? total - (size_t) (body - http_resp) : 0;
             printf("\n   ---- headers (%zu bytes) ----\n",
-                   sep ? (size_t) (body - buf) : 0);
-            fwrite(buf, 1, sep ? (size_t) (body - buf) : total, stdout);
+                   sep ? (size_t) (body - http_resp) : 0);
+            fwrite(http_resp, 1, sep ? (size_t) (body - http_resp) : total,
+                   stdout);
             printf("\n   ---- HTML page begins (%zu bytes%s) ----\n", blen,
-                   (int64_t) total + 2 >= (int64_t) buf_cap &&
-                           buf_cap >= (size_t) LT_PAGE_MAX
+                   (int64_t) total + 2 >= (int64_t) http_resp_cap &&
+                           http_resp_cap >= (size_t) LT_PAGE_MAX
                        ? ", capped at LT_PAGE_MAX"
                        : "");
             fwrite(body, 1, blen, stdout);

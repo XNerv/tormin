@@ -141,24 +141,27 @@ typedef struct
  * (introduction-protocol.md:319-330, 698-722; N_EXTENSIONS here 0 — the only
  * defined encrypted extensions are optional, :545-618). TM_HS_OK / TM_HS_ERR.
  */
-int tm_hs_ntor_client_create (tm_hs_ntor_client * st, const uint8_t B[32],
-                              const uint8_t auth_key[32],
-                              const uint8_t subcred[32], const uint8_t * pt,
-                              size_t ptlen, tm_buf * body_out);
+int tm_hs_ntor_client_create (tm_hs_ntor_client * ncstate, const uint8_t B[32],
+                              const uint8_t   auth_key[32],
+                              const uint8_t   subcred[32],
+                              const uint8_t * plain_text, size_t plain_text_len,
+                              tm_buf * body_out);
 /* Same with a fixed private key (G.1 KAT only): xpriv in: the secret scalar
  * x (X is derived from it); NULL falls back to a fresh KEYGEN. */
-int tm_hs_ntor_client_create_x (tm_hs_ntor_client * st, const uint8_t xpriv[32],
-                                const uint8_t B[32], const uint8_t auth_key[32],
-                                const uint8_t subcred[32], const uint8_t * pt,
-                                size_t ptlen, tm_buf * body_out);
+int tm_hs_ntor_client_create_x (tm_hs_ntor_client * ncstate,
+                                const uint8_t xpriv[32], const uint8_t B[32],
+                                const uint8_t   auth_key[32],
+                                const uint8_t   subcred[32],
+                                const uint8_t * plain_text,
+                                size_t plain_text_len, tm_buf * body_out);
 /* RENDEZVOUS2/RENDEZVOUS1 HANDSHAKE_INFO = SERVER_PK(32)|AUTH(32)
  * (introduction-protocol.md:765-772, rendezvous-protocol.md:58-88):
  * verify AUTH, store NTOR_KEY_SEED. TM_HS_OK / TM_HS_ERR. */
-int tm_hs_ntor_client_finish (tm_hs_ntor_client * st, const uint8_t * hs_info,
-                              size_t hs_len);
+int tm_hs_ntor_client_finish (tm_hs_ntor_client * ncstate,
+                              const uint8_t * hs_info, size_t hs_len);
 /* K = SHAKE256(NTOR_KEY_SEED | m_hsexpand, 128) = Df(32)|Db(32)|Kf(32)|Kb(32)
  * (docs/torspec/spec/rend-spec/rendezvous-protocol.md:94-108). */
-int tm_hs_ntor_client_expand (const tm_hs_ntor_client * st,
+int tm_hs_ntor_client_expand (const tm_hs_ntor_client * ncstate,
                               uint8_t                   out128[128]);
 
 /* The INTRODUCE1 encrypted plaintext ([PROCESS_INTRO2],

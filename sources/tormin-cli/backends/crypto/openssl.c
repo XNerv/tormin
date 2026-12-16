@@ -36,38 +36,38 @@ cr_rand (void * dst, size_t n)
 }
 
 static int
-digest_one (const EVP_MD * md, const void * m, size_t n, uint8_t * out,
+digest_one (const EVP_MD * md, const void * msg, size_t n, uint8_t * is_id,
             unsigned cap)
 {
-    unsigned ol = 0;
-    if (EVP_Digest(m, n, out, &ol, md, NULL) != 1 || ol != cap)
+    unsigned olen = 0;
+    if (EVP_Digest(msg, n, is_id, &olen, md, NULL) != 1 || olen != cap)
         return -1;
     return 0;
 }
 static int
-cr_sha1 (const void * m, size_t n, uint8_t out[20])
+cr_sha1 (const void * msg, size_t n, uint8_t is_id[20])
 {
-    return digest_one(EVP_sha1(), m, n, out, 20);
+    return digest_one(EVP_sha1(), msg, n, is_id, 20);
 }
 static int
-cr_sha256 (const void * m, size_t n, uint8_t out[32])
+cr_sha256 (const void * msg, size_t n, uint8_t is_id[32])
 {
-    return digest_one(EVP_sha256(), m, n, out, 32);
+    return digest_one(EVP_sha256(), msg, n, is_id, 32);
 }
 static int
-cr_sha3_256 (const void * m, size_t n, uint8_t out[32])
+cr_sha3_256 (const void * msg, size_t n, uint8_t is_id[32])
 {
-    return digest_one(EVP_sha3_256(), m, n, out, 32);
+    return digest_one(EVP_sha3_256(), msg, n, is_id, 32);
 }
 
 static int
-cr_shake256 (const void * m, size_t n, uint8_t * out, size_t outlen)
+cr_shake256 (const void * msg, size_t n, uint8_t * is_id, size_t outlen)
 {
     EVP_MD_CTX * ctx = EVP_MD_CTX_new();
     int          rc  = -1;
     if (ctx && EVP_DigestInit_ex(ctx, EVP_shake256(), NULL) == 1 &&
-        EVP_DigestUpdate(ctx, m, n) == 1 &&
-        EVP_DigestFinalXOF(ctx, out, outlen) == 1)
+        EVP_DigestUpdate(ctx, msg, n) == 1 &&
+        EVP_DigestFinalXOF(ctx, is_id, outlen) == 1)
         rc = 0;
     EVP_MD_CTX_free(ctx);
     return rc;
@@ -81,58 +81,59 @@ struct md_h
 static void *
 cr_md_new (int algo)
 {
-    struct md_h * h = x_calloc(sizeof *h);
-    if (!h)
+    struct md_h * mdh = x_calloc(sizeof *mdh);
+    if (!mdh)
         return NULL;
-    h->ctx = EVP_MD_CTX_new();
-    h->len = algo == 0 ? 20 : 32;
-    if (!h->ctx ||
-        EVP_DigestInit_ex(h->ctx, algo == 0 ? EVP_sha1() : EVP_sha3_256(),
+    mdh->ctx = EVP_MD_CTX_new();
+    mdh->len = algo == 0 ? 20 : 32;
+    if (!mdh->ctx ||
+        EVP_DigestInit_ex(mdh->ctx, algo == 0 ? EVP_sha1() : EVP_sha3_256(),
                           NULL) != 1)
     {
-        if (h->ctx)
-            EVP_MD_CTX_free(h->ctx);
-        free(h);
+        if (mdh->ctx)
+            EVP_MD_CTX_free(mdh->ctx);
+        free(mdh);
         return NULL;
     }
-    return h;
+    return mdh;
 }
 static int
-cr_md_update (void * h, const void * m, size_t n)
+cr_md_update (void * mdh, const void * msg, size_t n)
 {
-    struct md_h * ctx = h;
+    struct md_h * ctx = mdh;
     if (!n)
         return 0;
-    return EVP_DigestUpdate(ctx->ctx, m, n) == 1 ? 0 : -1;
+    return EVP_DigestUpdate(ctx->ctx, msg, n) == 1 ? 0 : -1;
 }
 static int
-cr_md_final (void * h, uint8_t * out, size_t cap)
+cr_md_final (void * mdh, uint8_t * is_id, size_t cap)
 {
-    struct md_h * ctx  = h;
+    struct md_h * ctx  = mdh;
     unsigned      olen = 0;
     if (cap < (size_t) ctx->len)
         return -1;
-    if (EVP_DigestFinal_ex(ctx->ctx, out, &olen) != 1 || (int) olen != ctx->len)
+    if (EVP_DigestFinal_ex(ctx->ctx, is_id, &olen) != 1 ||
+        (int) olen != ctx->len)
         return -1;
     return 0;
 }
-static void * cr_md_clone (const void * h);
-static void   cr_md_free (void * h);
+static void * cr_md_clone (const void * mdh);
+static void   cr_md_free (void * mdh);
 
 static int
-cr_md_now (void * h, uint8_t * out, size_t cap)
+cr_md_now (void * mdh, uint8_t * is_id, size_t cap)
 {
-    void * cl = cr_md_clone(h);
-    if (!cl)
+    void * dup = cr_md_clone(mdh);
+    if (!dup)
         return -1;
-    int rc = cr_md_final(cl, out, cap);
-    cr_md_free(cl);
+    int rc = cr_md_final(dup, is_id, cap);
+    cr_md_free(dup);
     return rc;
 }
 static void *
-cr_md_clone (const void * h)
+cr_md_clone (const void * mdh)
 {
-    const struct md_h * ctx = h;
+    const struct md_h * ctx = mdh;
     struct md_h *       dup = x_calloc(sizeof *dup);
     if (!dup)
         return NULL;
@@ -148,9 +149,9 @@ cr_md_clone (const void * h)
     return dup;
 }
 static void
-cr_md_free (void * h)
+cr_md_free (void * mdh)
 {
-    struct md_h * ctx = h;
+    struct md_h * ctx = mdh;
     if (!ctx)
         return;
     if (ctx->ctx)
@@ -159,18 +160,19 @@ cr_md_free (void * h)
 }
 
 static int
-cr_hmac_sha256 (const uint8_t * key, size_t klen, const void * m, size_t n,
-                uint8_t out[32])
+cr_hmac_sha256 (const uint8_t * key, size_t klen, const void * msg, size_t n,
+                uint8_t is_id[32])
 {
     unsigned olen = 0;
-    if (!HMAC(EVP_sha256(), key, (int) klen, m, n, out, &olen) || olen != 32)
+    if (!HMAC(EVP_sha256(), key, (int) klen, msg, n, is_id, &olen) ||
+        olen != 32)
         return -1;
     return 0;
 }
 
 static int
 cr_hkdf (const uint8_t * prk, size_t plen, const uint8_t * info, size_t ilen,
-         uint8_t * out, size_t outlen)
+         uint8_t * is_id, size_t outlen)
 {
     int       rc  = -1;
     EVP_KDF * kdf = EVP_KDF_fetch(NULL, "HKDF", NULL);
@@ -182,15 +184,16 @@ cr_hkdf (const uint8_t * prk, size_t plen, const uint8_t * info, size_t ilen,
         return -1;
     int        mode = EVP_KDF_HKDF_MODE_EXPAND_ONLY;
     OSSL_PARAM params[5];
-    char       dg[] = "SHA256";
-    params[0]       = OSSL_PARAM_construct_int(OSSL_KDF_PARAM_MODE, &mode);
-    params[1] = OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST, dg, 0);
+    char       digest_name[] = "SHA256";
+    params[0] = OSSL_PARAM_construct_int(OSSL_KDF_PARAM_MODE, &mode);
+    params[1] =
+        OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST, digest_name, 0);
     params[2] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY,
                                                   (void *) prk, plen);
     params[3] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_INFO,
                                                   (void *) info, ilen);
     params[4] = OSSL_PARAM_construct_end();
-    if (EVP_KDF_derive(kc, out, outlen, params) > 0)
+    if (EVP_KDF_derive(kc, is_id, outlen, params) > 0)
         rc = 0;
     EVP_KDF_CTX_free(kc);
     return rc;
@@ -222,12 +225,12 @@ cr_aes_new (const uint8_t * key, int keylen)
     return aes;
 }
 static int
-cr_aes_crypt (void * aes, const uint8_t * in, size_t n, uint8_t * out)
+cr_aes_crypt (void * aes, const uint8_t * in, size_t n, uint8_t * is_id)
 {
-    struct aes_h * ctx = aes;
-    int            ol  = 0;
-    if (EVP_EncryptUpdate(ctx->ctx, out, &ol, in, (int) n) != 1 ||
-        (size_t) ol != n)
+    struct aes_h * ctx  = aes;
+    int            olen = 0;
+    if (EVP_EncryptUpdate(ctx->ctx, is_id, &olen, in, (int) n) != 1 ||
+        (size_t) olen != n)
         return -1;
     return 0;
 }
@@ -242,16 +245,16 @@ cr_aes_free (void * aes)
     free(ctx);
 }
 static int
-cr_aes256_ctr_iv (const uint8_t key[32], const uint8_t iv[16], uint8_t * out,
+cr_aes256_ctr_iv (const uint8_t key[32], const uint8_t iv[16], uint8_t * is_id,
                   const uint8_t * in, size_t n)
 {
     /* STREAM(iv, k) XOR of [HS-DESC-ENCRYPTION-KEYS], hsdesc-encrypt.md:560 */
     EVP_CIPHER_CTX * cx   = EVP_CIPHER_CTX_new();
-    int              olen = 0, l2 = 0, rc = -1;
+    int              olen = 0, final_len = 0, rc = -1;
     if (cx && EVP_EncryptInit_ex(cx, EVP_aes_256_ctr(), NULL, key, iv) == 1 &&
-        EVP_EncryptUpdate(cx, out, &olen, in, (int) n) == 1 &&
-        EVP_EncryptFinal_ex(cx, out + olen, &l2) == 1 && l2 == 0 &&
-        (size_t) olen == n)
+        EVP_EncryptUpdate(cx, is_id, &olen, in, (int) n) == 1 &&
+        EVP_EncryptFinal_ex(cx, is_id + olen, &final_len) == 1 &&
+        final_len == 0 && (size_t) olen == n)
         rc = 0;
     EVP_CIPHER_CTX_free(cx);
     return rc;
@@ -260,20 +263,21 @@ cr_aes256_ctr_iv (const uint8_t key[32], const uint8_t iv[16], uint8_t * out,
 static int
 cr_x25519_keygen (uint8_t priv[32], uint8_t pub[32])
 {
-    EVP_PKEY *     k   = NULL;
-    EVP_PKEY_CTX * ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_X25519, NULL);
-    if (!ctx || EVP_PKEY_keygen_init(ctx) <= 0 || EVP_PKEY_keygen(ctx, &k) <= 0)
+    EVP_PKEY *     pkey = NULL;
+    EVP_PKEY_CTX * ctx  = EVP_PKEY_CTX_new_id(EVP_PKEY_X25519, NULL);
+    if (!ctx || EVP_PKEY_keygen_init(ctx) <= 0 ||
+        EVP_PKEY_keygen(ctx, &pkey) <= 0)
     {
         if (ctx)
             EVP_PKEY_CTX_free(ctx);
         return -1;
     }
     EVP_PKEY_CTX_free(ctx);
-    size_t l1 = 32, l2 = 32;
-    int    r1 = EVP_PKEY_get_raw_private_key(k, priv, &l1);
-    int    r2 = EVP_PKEY_get_raw_public_key(k, pub, &l2);
-    EVP_PKEY_free(k);
-    if (r1 == 1 && r2 == 1 && l1 == 32 && l2 == 32)
+    size_t priv_len = 32, pub_len = 32;
+    int    rc1 = EVP_PKEY_get_raw_private_key(pkey, priv, &priv_len);
+    int    rc2 = EVP_PKEY_get_raw_public_key(pkey, pub, &pub_len);
+    EVP_PKEY_free(pkey);
+    if (rc1 == 1 && rc2 == 1 && priv_len == 32 && pub_len == 32)
         return 0;
     if (priv)
         memset(priv, 0, 32);
@@ -283,7 +287,7 @@ cr_x25519_keygen (uint8_t priv[32], uint8_t pub[32])
 }
 
 static int
-cr_x25519 (uint8_t out[32], const uint8_t priv[32], const uint8_t pub[32])
+cr_x25519 (uint8_t is_id[32], const uint8_t priv[32], const uint8_t pub[32])
 {
     EVP_PKEY * pk = EVP_PKEY_new_raw_public_key(EVP_PKEY_X25519, NULL, pub, 32);
     EVP_PKEY * sk =
@@ -296,7 +300,7 @@ cr_x25519 (uint8_t out[32], const uint8_t priv[32], const uint8_t pub[32])
         size_t len = 32;
         if (EVP_PKEY_derive_init(ctx) > 0 &&
             EVP_PKEY_derive_set_peer(ctx, pk) > 0 &&
-            EVP_PKEY_derive(ctx, out, &len) > 0 && len == 32)
+            EVP_PKEY_derive(ctx, is_id, &len) > 0 && len == 32)
             rc = 0;
     }
     EVP_PKEY_CTX_free(ctx);
@@ -308,9 +312,10 @@ cr_x25519 (uint8_t out[32], const uint8_t priv[32], const uint8_t pub[32])
 static int
 cr_ed25519_keygen (uint8_t seed[32], uint8_t pub[32])
 {
-    EVP_PKEY *     k   = NULL;
-    EVP_PKEY_CTX * ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, NULL);
-    if (!ctx || EVP_PKEY_keygen_init(ctx) <= 0 || EVP_PKEY_keygen(ctx, &k) <= 0)
+    EVP_PKEY *     pkey = NULL;
+    EVP_PKEY_CTX * ctx  = EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, NULL);
+    if (!ctx || EVP_PKEY_keygen_init(ctx) <= 0 ||
+        EVP_PKEY_keygen(ctx, &pkey) <= 0)
     {
         if (ctx)
             EVP_PKEY_CTX_free(ctx);
@@ -318,11 +323,11 @@ cr_ed25519_keygen (uint8_t seed[32], uint8_t pub[32])
     }
     EVP_PKEY_CTX_free(ctx);
     size_t len = 32;
-    int    r1  = EVP_PKEY_get_raw_private_key(k, seed, &len);
+    int    rc1 = EVP_PKEY_get_raw_private_key(pkey, seed, &len);
     len        = 32;
-    int r2     = EVP_PKEY_get_raw_public_key(k, pub, &len);
-    EVP_PKEY_free(k);
-    return (r1 == 1 && r2 == 1) ? 0 : -1;
+    int rc2    = EVP_PKEY_get_raw_public_key(pkey, pub, &len);
+    EVP_PKEY_free(pkey);
+    return (rc1 == 1 && rc2 == 1) ? 0 : -1;
 }
 
 static EVP_PKEY *
@@ -335,86 +340,87 @@ ed_from (const uint8_t * raw, size_t rawlen, int is_pub)
 }
 
 static int
-cr_ed25519_sign (const uint8_t seed[32], const uint8_t pub[32], const void * m,
-                 size_t n, uint8_t sig[64])
+cr_ed25519_sign (const uint8_t seed[32], const uint8_t pub[32],
+                 const void * msg, size_t n, uint8_t sig[64])
 {
     (void) pub; /* this OpenSSL build accepts the raw 32-byte seed */
-    EVP_PKEY * k = ed_from(seed, 32, 0);
-    if (!k)
+    EVP_PKEY * pkey = ed_from(seed, 32, 0);
+    if (!pkey)
         return -1;
     EVP_MD_CTX * mc = EVP_MD_CTX_new();
     size_t       sl = 64;
     int          rc = -1;
-    if (mc && EVP_DigestSignInit(mc, NULL, NULL, NULL, k) > 0 &&
-        EVP_DigestSign(mc, sig, &sl, m, n) > 0 && sl == 64)
+    if (mc && EVP_DigestSignInit(mc, NULL, NULL, NULL, pkey) > 0 &&
+        EVP_DigestSign(mc, sig, &sl, msg, n) > 0 && sl == 64)
         rc = 0;
     if (mc)
         EVP_MD_CTX_free(mc);
-    EVP_PKEY_free(k);
+    EVP_PKEY_free(pkey);
     return rc;
 }
 
 static int
-cr_ed25519_verify (const uint8_t pub[32], const void * m, size_t n,
+cr_ed25519_verify (const uint8_t pub[32], const void * msg, size_t n,
                    const uint8_t sig[64])
 {
-    EVP_PKEY * k = ed_from(pub, 32, 1);
-    if (!k)
+    EVP_PKEY * pkey = ed_from(pub, 32, 1);
+    if (!pkey)
         return -1;
     EVP_MD_CTX * mc = EVP_MD_CTX_new();
     int          rc = -1;
-    if (mc && EVP_DigestVerifyInit(mc, NULL, NULL, NULL, k) > 0 &&
-        EVP_DigestVerify(mc, sig, 64, m, n) == 1)
+    if (mc && EVP_DigestVerifyInit(mc, NULL, NULL, NULL, pkey) > 0 &&
+        EVP_DigestVerify(mc, sig, 64, msg, n) == 1)
         rc = 0;
     if (mc)
         EVP_MD_CTX_free(mc);
-    EVP_PKEY_free(k);
+    EVP_PKEY_free(pkey);
     return rc;
 }
 
 static int
-rsa_p1_verify (const uint8_t * pub_der, size_t dlen, const void * m, size_t n,
+rsa_p1_verify (const uint8_t * pub_der, size_t dlen, const void * msg, size_t n,
                const uint8_t * sig, size_t slen, const EVP_MD * md)
 {
-    const uint8_t * pp  = pub_der;
-    RSA *           rsa = d2i_RSAPublicKey(NULL, &pp, (long) dlen);
+    const uint8_t * cursor = pub_der;
+    RSA *           rsa    = d2i_RSAPublicKey(NULL, &cursor, (long) dlen);
     if (!rsa)
         return -1;
-    EVP_PKEY * k = EVP_PKEY_new();
-    if (!k || EVP_PKEY_assign_RSA(k, rsa) != 1)
+    EVP_PKEY * pkey = EVP_PKEY_new();
+    if (!pkey || EVP_PKEY_assign_RSA(pkey, rsa) != 1)
     {
-        if (k)
-            EVP_PKEY_free(k);
+        if (pkey)
+            EVP_PKEY_free(pkey);
         RSA_free(rsa);
         return -1;
     }
     EVP_MD_CTX * ctx = EVP_MD_CTX_new();
     int          rc  = -1;
-    if (ctx && EVP_DigestVerifyInit(ctx, NULL, md, NULL, k) == 1)
+    if (ctx && EVP_DigestVerifyInit(ctx, NULL, md, NULL, pkey) == 1)
     {
-        if (EVP_DigestVerify(ctx, sig, slen, m, n) == 1)
+        if (EVP_DigestVerify(ctx, sig, slen, msg, n) == 1)
             rc = 0; /* PKCS1-v1_5 + DigestInfo */
     }
     if (ctx)
         EVP_MD_CTX_free(ctx);
-    EVP_PKEY_free(k); /* takes ownership: also frees rsa */
+    EVP_PKEY_free(pkey); /* takes ownership: also frees rsa */
     if (rc == 0)
         return 0;
     /* Tor legacy scheme: PKCS1 type-1 over the RAW digest (no ASN.1
        DigestInfo). Authorities sign that way (tor-gencert uses
        RSA_private_encrypt over the bare digest).
        docs/torspec/spec/dir-spec/netdoc.md#signing */
-    pp  = pub_der;
-    rsa = d2i_RSAPublicKey(NULL, &pp, (long) dlen);
+    cursor = pub_der;
+    rsa    = d2i_RSAPublicKey(NULL, &cursor, (long) dlen);
     if (!rsa)
         return -1;
     uint8_t  dig[64], rec[1024]; /* rsa: room for moduli up to 8192 bits */
-    unsigned dl = 0;
-    if (EVP_Digest(m, n, dig, &dl, md, NULL) == 1 && dl <= sizeof dig)
+    unsigned dig_len = 0;
+    if (EVP_Digest(msg, n, dig, &dig_len, md, NULL) == 1 &&
+        dig_len <= sizeof dig)
     {
         int written =
             RSA_public_decrypt((int) slen, sig, rec, rsa, RSA_PKCS1_PADDING);
-        if (written == (int) dl && !memcmp(rec, dig, dl))
+        if (written == (int) dig_len && !memcmp(rec, dig, dig_len))
             rc = 0;
     }
     RSA_free(rsa);
@@ -422,10 +428,10 @@ rsa_p1_verify (const uint8_t * pub_der, size_t dlen, const void * m, size_t n,
 }
 
 static int
-cr_rsa_verify (int hash_alg, const uint8_t * der, size_t dlen, const void * m,
+cr_rsa_verify (int hash_alg, const uint8_t * der, size_t dlen, const void * msg,
                size_t n, const uint8_t * sig, size_t slen)
 {
-    return rsa_p1_verify(der, dlen, m, n, sig, slen,
+    return rsa_p1_verify(der, dlen, msg, n, sig, slen,
                          hash_alg == 0 ? EVP_sha1() : EVP_sha256());
 }
 
@@ -452,19 +458,20 @@ struct ge_t
 };
 
 static void cv_free (struct cv_t * cv);
-static int  ge_alloc (struct ge_t * g);
-static void ge_free (struct ge_t * g);
+static int  ge_alloc (struct ge_t * point);
+static void ge_free (struct ge_t * point);
 static void ge_copy (const struct ge_t * srcg, struct ge_t * dst);
-static void ge_identity (struct cv_t * cv, struct ge_t * g);
+static void ge_identity (struct cv_t * cv, struct ge_t * point);
 static int  ge_add (struct cv_t * cv, const struct ge_t * p,
                     const struct ge_t * q, struct ge_t * r);
 static int  ge_scalarmult (struct cv_t * cv, const struct ge_t * p,
                            const BIGNUM * k, struct ge_t * r);
 static int  ge_decode (struct cv_t * cv, const uint8_t in32[32],
-                       struct ge_t * g);
-static int  ge_encode (struct cv_t * cv, const struct ge_t * g,
+                       struct ge_t * point);
+static int  ge_encode (struct cv_t * cv, const struct ge_t * point,
                        uint8_t out32[32]);
-static int  ge_is_identity (struct cv_t * cv, const struct ge_t * g, int * out);
+static int  ge_is_identity (struct cv_t * cv, const struct ge_t * point,
+                            int * is_id);
 
 static int
 cv_init (struct cv_t * cv)
@@ -492,19 +499,20 @@ cv_init (struct cv_t * cv)
     if (ok)
     {
         /* d = -121665 / 121666 mod p */
-        BIGNUM *a = BN_new(), *b = BN_new(), *inv = BN_new(), *neg = BN_new();
-        ok = a && b && inv && neg;
+        BIGNUM *num = BN_new(), *den = BN_new(), *inv = BN_new(),
+               *neg = BN_new();
+        ok          = num && den && inv && neg;
         if (ok)
-            ok = BN_set_word(a, 121665) && BN_set_word(b, 121666);
+            ok = BN_set_word(num, 121665) && BN_set_word(den, 121666);
         if (ok)
-            ok = BN_mod_inverse(inv, b, cv->p, cv->ctx) != NULL;
+            ok = BN_mod_inverse(inv, den, cv->p, cv->ctx) != NULL;
         if (ok)
-            ok = BN_mod_mul(cv->d, a, inv, cv->p, cv->ctx);
+            ok = BN_mod_mul(cv->d, num, inv, cv->p, cv->ctx);
         if (ok)
             ok = BN_sub(neg, cv->zero, cv->d) &&
                  BN_nnmod(cv->d, neg, cv->p, cv->ctx);
-        BN_free(a);
-        BN_free(b);
+        BN_free(num);
+        BN_free(den);
         BN_free(inv);
         BN_free(neg);
     }
@@ -548,24 +556,24 @@ cv_free (struct cv_t * cv)
 }
 
 static int
-ge_alloc (struct ge_t * g)
+ge_alloc (struct ge_t * point)
 {
-    memset(g, 0, sizeof *g);
-    g->x = BN_new();
-    g->y = BN_new();
-    g->z = BN_new();
-    g->t = BN_new();
-    return g->x && g->y && g->z && g->t;
+    memset(point, 0, sizeof *point);
+    point->x = BN_new();
+    point->y = BN_new();
+    point->z = BN_new();
+    point->t = BN_new();
+    return point->x && point->y && point->z && point->t;
 }
 
 static void
-ge_free (struct ge_t * g)
+ge_free (struct ge_t * point)
 {
-    BN_free(g->x);
-    BN_free(g->y);
-    BN_free(g->z);
-    BN_free(g->t);
-    memset(g, 0, sizeof *g);
+    BN_free(point->x);
+    BN_free(point->y);
+    BN_free(point->z);
+    BN_free(point->t);
+    memset(point, 0, sizeof *point);
 }
 
 static void
@@ -578,12 +586,12 @@ ge_copy (const struct ge_t * srcg, struct ge_t * dst)
 }
 
 static void
-ge_identity (struct cv_t * cv, struct ge_t * g)
+ge_identity (struct cv_t * cv, struct ge_t * point)
 {
-    BN_copy(g->x, cv->zero);
-    BN_copy(g->y, cv->one);
-    BN_copy(g->z, cv->one);
-    BN_copy(g->t, cv->zero);
+    BN_copy(point->x, cv->zero);
+    BN_copy(point->y, cv->one);
+    BN_copy(point->z, cv->one);
+    BN_copy(point->t, cv->zero);
 }
 
 static int
@@ -698,17 +706,17 @@ ge_scalarmult (struct cv_t * cv, const struct ge_t * p, const BIGNUM * k,
 
 /* decode a 32-byte point: y little-endian, bit 255 = sign of x */
 static int
-ge_decode (struct cv_t * cv, const uint8_t in32[32], struct ge_t * g)
+ge_decode (struct cv_t * cv, const uint8_t in32[32], struct ge_t * point)
 {
     int      ok = -1, bad = 0;
     uint8_t  le[32];
     unsigned sign = 0;
     BIGNUM * y = BN_new(), *y2 = BN_new(), *u = BN_new(), *v = BN_new(),
            *x   = BN_new();
-    BIGNUM *chk = BN_new(), *iv = BN_new(), *e = BN_new(), *negu = BN_new();
+    BIGNUM *chk = BN_new(), *vinv = BN_new(), *e = BN_new(), *negu = BN_new();
     do
     {
-        if (!y || !y2 || !u || !v || !x || !chk || !iv || !e || !negu)
+        if (!y || !y2 || !u || !v || !x || !chk || !vinv || !e || !negu)
             break;
         memcpy(le, in32, 32);
         sign   = (unsigned) (le[31] >> 7);
@@ -727,9 +735,9 @@ ge_decode (struct cv_t * cv, const uint8_t in32[32], struct ge_t * g)
             break; /* v = d*y^2 + 1 */
         if (BN_is_zero(v))
             break; /* y = +-1/d^0.5: no point above it */
-        if (!BN_mod_inverse(iv, v, cv->p, cv->ctx))
+        if (!BN_mod_inverse(vinv, v, cv->p, cv->ctx))
             break;
-        if (!BN_mod_mul(x, u, iv, cv->p, cv->ctx))
+        if (!BN_mod_mul(x, u, vinv, cv->p, cv->ctx))
             break; /* x^2 = u/v */
         /* p = 5 mod 8, so a square root is x^((p+3)/8), off by sqrt(-1) at
          * worst */
@@ -765,13 +773,13 @@ ge_decode (struct cv_t * cv, const uint8_t in32[32], struct ge_t * g)
         bad = (int) ((unsigned) (BN_is_odd(x) ? 1 : 0) != sign);
         if (bad && !BN_sub(x, cv->p, x))
             break;
-        if (!BN_copy(g->x, x))
+        if (!BN_copy(point->x, x))
             break;
-        if (!BN_copy(g->y, y))
+        if (!BN_copy(point->y, y))
             break;
-        if (!BN_copy(g->z, cv->one))
+        if (!BN_copy(point->z, cv->one))
             break;
-        if (!BN_mod_mul(g->t, x, y, cv->p, cv->ctx))
+        if (!BN_mod_mul(point->t, x, y, cv->p, cv->ctx))
             break;
         ok = 0;
     } while (0);
@@ -781,14 +789,14 @@ ge_decode (struct cv_t * cv, const uint8_t in32[32], struct ge_t * g)
     BN_free(v);
     BN_free(x);
     BN_free(chk);
-    BN_free(iv);
+    BN_free(vinv);
     BN_free(e);
     BN_free(negu);
     return ok;
 }
 
 static int
-ge_encode (struct cv_t * cv, const struct ge_t * g, uint8_t out32[32])
+ge_encode (struct cv_t * cv, const struct ge_t * point, uint8_t out32[32])
 {
     int     ok = -1;
     BIGNUM *zi = BN_new(), *x = BN_new(), *y = BN_new();
@@ -797,13 +805,13 @@ ge_encode (struct cv_t * cv, const struct ge_t * g, uint8_t out32[32])
     {
         if (!zi || !x || !y)
             break;
-        if (BN_is_zero(g->z))
+        if (BN_is_zero(point->z))
             break;
-        if (!BN_mod_inverse(zi, g->z, cv->p, cv->ctx))
+        if (!BN_mod_inverse(zi, point->z, cv->p, cv->ctx))
             break;
-        if (!BN_mod_mul(x, g->x, zi, cv->p, cv->ctx))
+        if (!BN_mod_mul(x, point->x, zi, cv->p, cv->ctx))
             break;
-        if (!BN_mod_mul(y, g->y, zi, cv->p, cv->ctx))
+        if (!BN_mod_mul(y, point->y, zi, cv->p, cv->ctx))
             break;
         memset(le, 0, sizeof le);
         if (!BN_bn2lebinpad(y, le, 32))
@@ -820,31 +828,31 @@ ge_encode (struct cv_t * cv, const struct ge_t * g, uint8_t out32[32])
 }
 
 static int
-ge_is_identity (struct cv_t * cv, const struct ge_t * g, int * out)
+ge_is_identity (struct cv_t * cv, const struct ge_t * point, int * is_id)
 {
     int     ok = -1;
     BIGNUM *zi = BN_new(), *x = BN_new(), *y = BN_new();
-    *out = 0;
+    *is_id = 0;
     do
     {
         if (!zi || !x || !y)
             break;
-        if (!BN_is_zero(g->z))
+        if (!BN_is_zero(point->z))
         {
-            if (!BN_mod_inverse(zi, g->z, cv->p, cv->ctx))
+            if (!BN_mod_inverse(zi, point->z, cv->p, cv->ctx))
                 break;
-            if (!BN_mod_mul(x, g->x, zi, cv->p, cv->ctx))
+            if (!BN_mod_mul(x, point->x, zi, cv->p, cv->ctx))
                 break;
-            if (!BN_mod_mul(y, g->y, zi, cv->p, cv->ctx))
+            if (!BN_mod_mul(y, point->y, zi, cv->p, cv->ctx))
                 break;
         }
         else
         {
-            if (!BN_copy(x, g->x) || !BN_copy(y, g->y))
+            if (!BN_copy(x, point->x) || !BN_copy(y, point->y))
                 break;
         }
-        *out = BN_is_zero(x) && BN_is_one(y);
-        ok   = 0;
+        *is_id = BN_is_zero(x) && BN_is_one(y);
+        ok     = 0;
     } while (0);
     BN_free(zi);
     BN_free(x);
@@ -855,7 +863,7 @@ ge_is_identity (struct cv_t * cv, const struct ge_t * g, int * out)
 static int
 cr_ed_no_torsion (const uint8_t pubkey[32])
 {
-    int         torsion_free = -1, idn = 0;
+    int         torsion_free = -1, identity = 0;
     struct cv_t cv;
     struct ge_t p, q;
     memset(&p, 0, sizeof p);
@@ -873,9 +881,9 @@ cr_ed_no_torsion (const uint8_t pubkey[32])
          * (docs/torspec/spec/rend-spec/deriving-keys.md:466-468) */
         if (ge_scalarmult(&cv, &p, cv.l, &q))
             break;
-        if (ge_is_identity(&cv, &q, &idn))
+        if (ge_is_identity(&cv, &q, &identity))
             break;
-        torsion_free = idn ? 1 : 0;
+        torsion_free = identity ? 1 : 0;
     } while (0);
     ge_free(&p);
     ge_free(&q);
@@ -884,8 +892,8 @@ cr_ed_no_torsion (const uint8_t pubkey[32])
 }
 
 static int
-cr_ed_blind (const uint8_t pub[32], const uint8_t * s, size_t slen,
-             uint8_t out[32])
+cr_ed_blind (const uint8_t pub[32], const uint8_t * scalar, size_t slen,
+             uint8_t is_id[32])
 {
     int         rc = -1;
     struct cv_t cv;
@@ -901,14 +909,14 @@ cr_ed_blind (const uint8_t pub[32], const uint8_t * s, size_t slen,
     {
         if (!ge_alloc(&p) || !ge_alloc(&q) || !(k = BN_new()))
             break;
-        memcpy(le, s, 32);
+        memcpy(le, scalar, 32);
         if (!BN_lebin2bn(le, 32, k))
             break;
         if (ge_decode(&cv, pub, &p))
             break; /* not a curve point */
         if (ge_scalarmult(&cv, &p, k, &q))
             break; /* A' = hA (keyblinding-scheme.md:84) */
-        if (ge_encode(&cv, &q, out))
+        if (ge_encode(&cv, &q, is_id))
             break;
         rc = 0;
     } while (0);

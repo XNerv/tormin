@@ -34,75 +34,80 @@ tm_microdesc_parse (tm_microdesc * md, const char * doc, size_t len)
     const char *pos = doc, *end = doc + len;
     while (pos < end)
     {
-        size_t ll = tm_line_len(pos, end);
-        if (ll >= 17 && !strncmp(pos, TOR_MD_NTOR_ONION_KEY, 15))
+        size_t line_len = tm_line_len(pos, end);
+        if (line_len >= 17 && !strncmp(pos, TOR_MD_NTOR_ONION_KEY, 15))
         {
             /* the ntor onion key: 32 bytes (computing-microdescriptors.md) */
-            if (tm_b64_exact(pos + 15, ll - 15, md->ntor_onion, 32) == 0)
+            if (tm_b64_exact(pos + 15, line_len - 15, md->ntor_onion, 32) == 0)
                 md->has_ntor = 1;
         }
-        else if (ll >= 13 && !strncmp(pos, TOR_MD_ID_ED25519, 11))
+        else if (line_len >= 13 && !strncmp(pos, TOR_MD_ID_ED25519, 11))
         {
-            if (tm_b64_exact(pos + 11, ll - 11, md->ed_pub, 32) == 0)
+            if (tm_b64_exact(pos + 11, line_len - 11, md->ed_pub, 32) == 0)
                 md->has_ed = 1;
         }
-        else if (ll >= 12 && !strncmp(pos, TOR_MD_ID_RSA1024, 11))
+        else if (line_len >= 12 && !strncmp(pos, TOR_MD_ID_RSA1024, 11))
         {
-            if (tm_b64_exact(pos + 11, ll - 11, md->rsa_id_digest, 20) == 0)
+            if (tm_b64_exact(pos + 11, line_len - 11, md->rsa_id_digest, 20) ==
+                0)
                 md->has_rsa_digest = 1;
         }
-        else if (ll >= 9 && !strncmp(pos, TOR_MD_P_ACCEPT, 9))
+        else if (line_len >= 9 && !strncmp(pos, TOR_MD_P_ACCEPT, 9))
         {
             tm_policy_add(&md->pol, 1, pos + 9); /* full-engine view
                                                   * (policy.h) */
-            tm_port_range * prs;
-            size_t          np;
-            if (!tm_parse_portlist(pos + 9, &prs, &np))
+            tm_port_range * ranges;
+            size_t          n_ranges;
+            if (!tm_parse_portlist(pos + 9, &ranges, &n_ranges))
             {
-                if (np)
+                if (n_ranges)
                 {
-                    tm_port_range * tmp = tm_realloc(
-                        md->accept, (md->n_accept + np) * sizeof *md->accept);
+                    tm_port_range * tmp =
+                        tm_realloc(md->accept, (md->n_accept + n_ranges) *
+                                                   sizeof *md->accept);
                     if (!tmp)
                     {
-                        free(prs);
+                        free(ranges);
                         return -1; /* OOM: dropping the policy line is fail-open
                                     */
                     }
                     md->accept = tmp;
-                    memcpy(md->accept + md->n_accept, prs, np * sizeof *prs);
-                    md->n_accept += np;
+                    memcpy(md->accept + md->n_accept, ranges,
+                           n_ranges * sizeof *ranges);
+                    md->n_accept += n_ranges;
                 }
-                free(prs);
+                free(ranges);
             }
         }
-        else if (ll >= 9 && !strncmp(pos, TOR_MD_P_REJECT, 9))
+        else if (line_len >= 9 && !strncmp(pos, TOR_MD_P_REJECT, 9))
         {
             if (tm_policy_add(&md->pol, 0, pos + 9))
                 md->pol.n = 0, md->pol.saw_any = 1,
                 md->pol.mode = 0; /* fail closed */
-            tm_port_range * prs;
-            size_t          np;
-            if (!tm_parse_portlist(pos + 9, &prs, &np))
+            tm_port_range * ranges;
+            size_t          n_ranges;
+            if (!tm_parse_portlist(pos + 9, &ranges, &n_ranges))
             {
-                if (np)
+                if (n_ranges)
                 {
-                    tm_port_range * tmp = tm_realloc(
-                        md->reject, (md->n_reject + np) * sizeof *md->reject);
+                    tm_port_range * tmp =
+                        tm_realloc(md->reject, (md->n_reject + n_ranges) *
+                                                   sizeof *md->reject);
                     if (!tmp)
                     {
-                        free(prs);
+                        free(ranges);
                         return -1; /* OOM: dropping the policy line is fail-open
                                     */
                     }
                     md->reject = tmp;
-                    memcpy(md->reject + md->n_reject, prs, np * sizeof *prs);
-                    md->n_reject += np;
+                    memcpy(md->reject + md->n_reject, ranges,
+                           n_ranges * sizeof *ranges);
+                    md->n_reject += n_ranges;
                 }
-                free(prs);
+                free(ranges);
             }
         }
-        pos += ll + 1;
+        pos += line_len + 1;
     }
     return 0;
 }
@@ -119,12 +124,12 @@ build_url (const uint8_t (*digests)[32], int n, char * url, size_t cap)
     {
         if (i)
             url[used++] = '-';
-        char * b64 = tm_b64_enc(digests[i], 32);
-        size_t bl  = strlen(b64);
-        while (bl && b64[bl - 1] == '=')
-            bl--; /* 43 chars per SHA-256 digest */
-        memcpy(url + used, b64, bl);
-        used += bl;
+        char * b64     = tm_b64_enc(digests[i], 32);
+        size_t b64_len = strlen(b64);
+        while (b64_len && b64[b64_len - 1] == '=')
+            b64_len--; /* 43 chars per SHA-256 digest */
+        memcpy(url + used, b64, b64_len);
+        used += b64_len;
         free(b64);
     }
     url[used] = 0;
@@ -141,29 +146,29 @@ build_url (const uint8_t (*digests)[32], int n, char * url, size_t cap)
 static int
 md_from_cache (tm_microdesc * md, const uint8_t want[32])
 {
-    char * hx = tm_hex_enc(want, 32);
-    char   nmf[80];
-    snprintf(nmf, sizeof nmf, TOR_DOC_MD_FMT, hx);
-    free(hx);
+    char * hex = tm_hex_enc(want, 32);
+    char   fname[80];
+    snprintf(fname, sizeof fname, TOR_DOC_MD_FMT, hex);
+    free(hex);
     tm_buf doc;
     tm_buf_init(&doc);
     int found = 0;
-    if (tm_cache_get(nmf, &doc) == 0 && doc.len >= 9)
+    if (tm_cache_get(fname, &doc) == 0 && doc.len >= 9)
     {
         char * dup = tm_malloc(doc.len + 2);
         memcpy(dup, doc.bytes, doc.len);
-        dup[doc.len] = 0;
-        size_t dl    = doc.len;
-        while (dl && dup[dl - 1] == '\n')
-            dl--;
-        dup[dl]     = '\n';
-        dup[dl + 1] = 0;
-        dl++;
+        dup[doc.len]   = 0;
+        size_t doc_len = doc.len;
+        while (doc_len && dup[doc_len - 1] == '\n')
+            doc_len--;
+        dup[doc_len]     = '\n';
+        dup[doc_len + 1] = 0;
+        doc_len++;
         uint8_t dig[32];
-        tm_sha256(dup, dl, dig);
+        tm_sha256(dup, doc_len, dig);
         if (!memcmp(dig, want, 32))
         {
-            tm_microdesc_parse(md, dup, dl); /* dup becomes md->raw */
+            tm_microdesc_parse(md, dup, doc_len); /* dup becomes md->raw */
             found = 1;
         }
         else
@@ -181,19 +186,19 @@ md_from_cache (tm_microdesc * md, const uint8_t want[32])
  * digest, so the sort is for canonical, retry-stable URLs, not a server
  * requirement. */
 static void
-md_sort_digests (uint8_t (*bd)[32], int n)
+md_sort_digests (uint8_t (*batch_digests)[32], int n)
 {
-    for (int a1 = 1; a1 < n; a1++)
+    for (int i = 1; i < n; i++)
     {
         uint8_t tmp[32];
-        memcpy(tmp, bd[a1], 32);
-        int b1 = a1 - 1;
-        while (b1 >= 0 && memcmp(bd[b1], tmp, 32) > 0)
+        memcpy(tmp, batch_digests[i], 32);
+        int j = i - 1;
+        while (j >= 0 && memcmp(batch_digests[j], tmp, 32) > 0)
         {
-            memcpy(bd[b1 + 1], bd[b1], 32);
-            b1--;
+            memcpy(batch_digests[j + 1], batch_digests[j], 32);
+            j--;
         }
-        memcpy(bd[b1 + 1], tmp, 32);
+        memcpy(batch_digests[j + 1], tmp, 32);
     }
 }
 
@@ -205,11 +210,11 @@ md_sort_digests (uint8_t (*bd)[32], int n)
  * mismatches). */
 static int
 md_match_adopt (tm_microdesc * out, const uint8_t (*digests)[32],
-                const int * miss, int done, int batch, char * dup, size_t dl,
-                int use_cache)
+                const int * miss, int done, int batch, char * dup,
+                size_t doc_len, int use_cache)
 {
     uint8_t dig[32];
-    tm_sha256(dup, dl + 1, dig);
+    tm_sha256(dup, doc_len + 1, dig);
     int pos = -1;
     for (int k2 = 0; k2 < batch; k2++)
     {
@@ -224,14 +229,14 @@ md_match_adopt (tm_microdesc * out, const uint8_t (*digests)[32],
         free(dup);
         return 0;
     }
-    tm_microdesc_parse(&out[miss[done + pos]], dup, dl + 1);
+    tm_microdesc_parse(&out[miss[done + pos]], dup, doc_len + 1);
     if (use_cache)
     {
-        char * hx = tm_hex_enc(dig, 32);
-        char   nmf[80];
-        snprintf(nmf, sizeof nmf, "md_%s.txt", hx);
-        free(hx);
-        tm_cache_put(nmf, dup, dl + 1);
+        char * hex = tm_hex_enc(dig, 32);
+        char   fname[80];
+        snprintf(fname, sizeof fname, "md_%s.txt", hex);
+        free(hex);
+        tm_cache_put(fname, dup, doc_len + 1);
     }
     return 1;
 }
@@ -246,20 +251,23 @@ md_take_batch (tm_microdesc * out, const uint8_t (*digests)[32],
                const int * miss, int done, int batch, const char * url,
                int use_cache)
 {
-    int            got = 0;
-    int            novr;
-    const tm_dir * ovr = tm_dir_get_overrides(&novr);
-    int ndirs = novr ? novr : (tm_n_authorities < 4 ? tm_n_authorities : 4);
-    for (int idx = 0; idx < ndirs && !got; idx++)
+    int            filled = 0;
+    int            n_overrides;
+    const tm_dir * overrides = tm_dir_get_overrides(&n_overrides);
+    int            ndirs     = n_overrides ? n_overrides
+                                           : (tm_n_authorities < 4 ? tm_n_authorities : 4);
+    for (int idx = 0; idx < ndirs && !filled; idx++)
     {
-        const char * ip   = novr ? ovr[idx].ip : tm_authorities[idx].ip;
-        uint16_t     port = novr ? ovr[idx].port : tm_authorities[idx].dirport;
-        tm_buf       body;
+        const char * ip =
+            n_overrides ? overrides[idx].ip : tm_authorities[idx].ip;
+        uint16_t port =
+            n_overrides ? overrides[idx].port : tm_authorities[idx].dirport;
+        tm_buf body;
         tm_buf_init(&body);
         int status = 0;
-        int hrc = tm_http_get(ip, port, url, &body, &status, DIR_MD_FETCH_MS);
-        (void) hrc;
-        if (hrc == 0)
+        int rc = tm_http_get(ip, port, url, &body, &status, DIR_MD_FETCH_MS);
+        (void) rc;
+        if (rc == 0)
         {
             /* the batch is concatenated docs with no separator
                (the server orders them by digest!); boundary =
@@ -281,29 +289,29 @@ md_take_batch (tm_microdesc * out, const uint8_t (*digests)[32],
                 while (cur + 9 < end &&
                        (cur[-1] != '\n' || memcmp(cur, TOR_MD_FIRST_ITEM, 9)))
                     cur++;
-                const char * b2   = cur + 9 < end ? cur : NULL;
-                const char * dend = b2 ? b2 : end;
-                size_t       dl   = (size_t) (dend - pos);
-                while (dl && pos[dl - 1] == '\n')
-                    dl--; /* normaliza: exactly one trailing '\n' before
-                           * hashing (ADR-008 per-document digest rule) */
-                if (dl >= 9)
+                const char * next_doc = cur + 9 < end ? cur : NULL;
+                const char * doc_end  = next_doc ? next_doc : end;
+                size_t       doc_len  = (size_t) (doc_end - pos);
+                while (doc_len && pos[doc_len - 1] == '\n')
+                    doc_len--; /* normaliza: exactly one trailing '\n' before
+                                * hashing (ADR-008 per-document digest rule) */
+                if (doc_len >= 9)
                 {
-                    char * dup = tm_malloc(dl + 2);
-                    memcpy(dup, pos, dl);
-                    dup[dl]     = '\n';
-                    dup[dl + 1] = 0;
-                    got += md_match_adopt(out, digests, miss, done, batch, dup,
-                                          dl, use_cache);
+                    char * dup = tm_malloc(doc_len + 2);
+                    memcpy(dup, pos, doc_len);
+                    dup[doc_len]     = '\n';
+                    dup[doc_len + 1] = 0;
+                    filled += md_match_adopt(out, digests, miss, done, batch,
+                                             dup, doc_len, use_cache);
                 }
-                if (!b2)
+                if (!next_doc)
                     break;
-                pos = b2;
+                pos = next_doc;
             }
         }
         tm_buf_free(&body);
     }
-    return got;
+    return filled;
 }
 
 int
@@ -311,34 +319,35 @@ tm_microdesc_fetch (const uint8_t (*digests)[32], int n, tm_microdesc * out,
                     int use_cache)
 {
     memset(out, 0, sizeof *out * (size_t) n);
-    int * miss = tm_malloc(sizeof *miss * (size_t) n);
-    int   nm   = 0;
+    int * miss   = tm_malloc(sizeof *miss * (size_t) n);
+    int   n_miss = 0;
     if (use_cache)
     {
         for (int k = 0; k < n; k++)
         {
             if (!md_from_cache(&out[k], digests[k]))
-                miss[nm++] = k;
+                miss[n_miss++] = k;
         }
     }
     else
     {
         for (int k = 0; k < n; k++)
-            miss[nm++] = k;
+            miss[n_miss++] = k;
     }
-    if (!nm)
+    if (!n_miss)
     {
         free(miss);
         return 0;
     }
     int done = 0;
-    while (done < nm)
+    while (done < n_miss)
     {
         /* keep the URL short: the spec cap is 92 digests per URL
          * (docs/torspec/spec/dir-spec/directory-cache-operation.md:128-129,
          * the proxy-limitation NOTE); TOR_MD_BATCH_MAX balances server
          * URL limits against round trips */
-        int batch = nm - done < TOR_MD_BATCH_MAX ? nm - done : TOR_MD_BATCH_MAX;
+        int batch =
+            n_miss - done < TOR_MD_BATCH_MAX ? n_miss - done : TOR_MD_BATCH_MAX;
         /* Sizing follows TOR_MD_BATCH_MAX (C99: no static_assert, so this
          * is checked by construction): build_url writes at most
          * strlen(TOR_DIR_MICRO_PREFIX) + TOR_MD_BATCH_MAX * 44 + 1 bytes
@@ -346,14 +355,14 @@ tm_microdesc_fetch (const uint8_t (*digests)[32], int n, tm_microdesc * out,
          * TOR_MD_BATCH_MAX * 44 + 32 is roomy; 64 keeps the URL inside
          * HTTP_REQ_BUF (see the TOR_MD_BATCH_MAX comment in proto.h). */
         char    url[TOR_MD_BATCH_MAX * 44 + 32];
-        uint8_t bd[TOR_MD_BATCH_MAX][32];
+        uint8_t batch_digests[TOR_MD_BATCH_MAX][32];
         for (int i = 0; i < batch; i++)
-            memcpy(bd[i], digests[miss[done + i]], 32);
-        md_sort_digests(bd, batch);
-        build_url(bd, batch, url, sizeof url);
-        int got =
+            memcpy(batch_digests[i], digests[miss[done + i]], 32);
+        md_sort_digests(batch_digests, batch);
+        build_url(batch_digests, batch, url, sizeof url);
+        int filled =
             md_take_batch(out, digests, miss, done, batch, url, use_cache);
-        if (!got)
+        if (!filled)
         {
             free(miss);
             return -1;
@@ -361,7 +370,7 @@ tm_microdesc_fetch (const uint8_t (*digests)[32], int n, tm_microdesc * out,
         /* advance past any misses already filled in. Audit note: after a
          * partial batch the still-missing docs are re-fetched by the next
          * pass over [done, nm); this window behavior is preserved. */
-        while (done < nm && out[miss[done]].raw)
+        while (done < n_miss && out[miss[done]].raw)
             done++;
     }
     free(miss);

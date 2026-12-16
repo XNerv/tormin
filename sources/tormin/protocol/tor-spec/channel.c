@@ -21,7 +21,7 @@ struct tm_chan
 {
     tm_tls *        tls;
     int             is_server;
-    int             st;
+    int             state;
     int             link_ver;
     int             link4;
     tm_buf          rx;   /* post-TLS byte stream */
@@ -80,8 +80,8 @@ tm_chan_new_client (tm_tls * tls, const uint8_t expected_ed25519[32])
     tm_chan * ch = tm_calloc(sizeof *ch);
     if (!ch)
         return NULL;
-    ch->tls = tls;
-    ch->st  = TM_CH_TLS;
+    ch->tls   = tls;
+    ch->state = TM_CH_TLS;
     tm_buf_init(&ch->rx);
     tm_buf_init(&ch->outq);
     if (expected_ed25519)
@@ -99,7 +99,7 @@ tm_chan_new_responder (tm_tls * tls, const uint8_t * certs_body,
     if (!ch)
         return NULL;
     ch->tls       = tls;
-    ch->st        = TM_CH_TLS;
+    ch->state     = TM_CH_TLS;
     ch->is_server = 1;
     tm_buf_init(&ch->rx);
     tm_buf_init(&ch->outq);
@@ -112,7 +112,7 @@ tm_chan_new_responder (tm_tls * tls, const uint8_t * certs_body,
 int
 tm_chan_state (tm_chan * ch)
 {
-    return ch->st;
+    return ch->state;
 }
 int
 tm_chan_link_ver (tm_chan * ch)
@@ -146,7 +146,7 @@ send_versions (tm_chan * ch)
 /* find the highest version we also offer; buf (in: n bytes of 2-octet
  * pairs), best (out: negotiated version). 0 found, -1 malformed/none. */
 static int
-parse_versions (const uint8_t * buf, size_t n, int * best)
+parse_versions (const uint8_t * versions, size_t n, int * best)
 {
     /* VERSIONS body: a sequence of 2-octet version numbers
      * docs/torspec/spec/tor-spec/negotiating-channels.md#VERSIONS-cells */
@@ -155,7 +155,7 @@ parse_versions (const uint8_t * buf, size_t n, int * best)
     *best = 0;
     for (size_t i = 0; i + 1 < n; i += 2)
     {
-        int ver = (buf[i] << 8) | buf[i + 1];
+        int ver = (versions[i] << 8) | versions[i + 1];
         if ((ver == TOR_LINK_VERSION_MIN || ver == TOR_LINK_VERSION_MAX) &&
             ver > *best)
             *best = ver;
@@ -167,13 +167,13 @@ parse_versions (const uint8_t * buf, size_t n, int * best)
 static int
 send_netinfo (tm_chan * ch)
 {
-    uint8_t ni[11];
+    uint8_t netinfo[11];
     int     n;
     /* BODY layout + octet rules documented at the builder: ADR-001 evidence
      * lives in docs/decisions/ADR-001-netinfo-other-addr.md */
-    n = tm_netinfo_body(ni, ch->is_server, (uint32_t) tm_now_sec(),
+    n = tm_netinfo_body(netinfo, ch->is_server, (uint32_t) tm_now_sec(),
                         ch->has_ip4 ? ch->peer_ip4 : 0u);
-    return queue_cell_raw(ch, 0, TM_CMD_NETINFO, ni, (size_t) n);
+    return queue_cell_raw(ch, 0, TM_CMD_NETINFO, netinfo, (size_t) n);
 }
 
 /* responder: queue an AUTH_CHALLENGE with no methods on ch (inout);
@@ -213,7 +213,7 @@ try_flush (tm_chan * ch)
             return 0;
         if (written < 0)
         {
-            ch->st = TM_CH_ERR;
+            ch->state = TM_CH_ERR;
             return -1;
         }
         if (written == 0)
@@ -235,15 +235,15 @@ chan_fail (tm_chan * ch, tm_cell * cell)
 {
     if (cell)
         tm_cell_free(cell);
-    ch->st = TM_CH_ERR;
-    return ch->st;
+    ch->state = TM_CH_ERR;
+    return ch->state;
 }
 
 int
 tm_chan_pump (tm_chan * ch)
 {
-    if (ch->st == TM_CH_ERR)
-        return ch->st;
+    if (ch->state == TM_CH_ERR)
+        return ch->state;
 
     /* ALWAYS retry the flush first: a mid-handshake WANT_WRITE would leave
      * cells (e.g. our NETINFO/CREATE2) stuck in outq forever; the channel
@@ -254,16 +254,16 @@ tm_chan_pump (tm_chan * ch)
     if (tm_tls_state(ch->tls) != 0)
     {
         int rc = tm_tls_handshake(ch->tls);
-        if (rc == TM_TLS_OK && ch->st == TM_CH_TLS)
+        if (rc == TM_TLS_OK && ch->state == TM_CH_TLS)
         {
-            ch->st = TM_CH_VERSIONS_WAIT;
+            ch->state = TM_CH_VERSIONS_WAIT;
             if (!ch->is_server)
                 send_versions(ch);
         }
         if (rc == TM_TLS_ERR)
-            ch->st = TM_CH_ERR;
+            ch->state = TM_CH_ERR;
         try_flush(ch);
-        return ch->st;
+        return ch->state;
     }
     /* TLS done: pull bytes */
     int rc = tm_tls_read(ch->tls, &ch->rx);
@@ -272,22 +272,22 @@ tm_chan_pump (tm_chan * ch)
 
     for (;;)
     {
-        if (ch->st == TM_CH_OPEN)
+        if (ch->state == TM_CH_OPEN)
             break; /* cells: tm_chan_next_cell path */
         tm_cell cell;
         int     link4_now = ch->link_ver >= 4;
-        int     pr        = tm_cell_read(&ch->rx, link4_now, &cell);
-        if (pr == 0)
+        int     read_rc   = tm_cell_read(&ch->rx, link4_now, &cell);
+        if (read_rc == 0)
             break;
-        if (pr < 0)
+        if (read_rc < 0)
         {
             return chan_fail(ch, NULL);
         }
         if (tm_trace & TM_TRACE_CELLS)
-            tm_log(TM_LOG_D, "hs cell: st=%d cmd=%d len=%zu", ch->st, cell.cmd,
-                   cell.body.len);
+            tm_log(TM_LOG_D, "hs cell: st=%d cmd=%d len=%zu", ch->state,
+                   cell.cmd, cell.body.len);
 
-        if (ch->st == TM_CH_VERSIONS_WAIT)
+        if (ch->state == TM_CH_VERSIONS_WAIT)
         {
             if (cell.cmd != TM_CMD_VERSIONS)
             {
@@ -310,32 +310,32 @@ tm_chan_pump (tm_chan * ch)
                 send_auth_challenge(ch);
                 send_netinfo(ch);
                 ch->netinfo_sent = 1;
-                ch->st =
+                ch->state =
                     TM_CH_NETINFO_WAIT; /* wait for the initiator NETINFO */
             }
             else
             {
-                ch->st = TM_CH_CERTS_WAIT;
+                ch->state = TM_CH_CERTS_WAIT;
             }
             tm_cell_free(&cell);
         }
-        else if (ch->st == TM_CH_CERTS_WAIT)
+        else if (ch->state == TM_CH_CERTS_WAIT)
         {
             if (cell.cmd != TM_CMD_CERTS)
             {
                 return chan_fail(ch, &cell);
             }
-            size_t          plen = 0;
-            const uint8_t * pder = tm_tls_peer_cert_der(ch->tls, &plen);
+            size_t          peer_len = 0;
+            const uint8_t * peer_der = tm_tls_peer_cert_der(ch->tls, &peer_len);
             int rv = tm_verify_relay_identity(cell.body.bytes, cell.body.len,
-                                              pder, plen, ch->expected_ed,
-                                              ch->signing_pub);
+                                              peer_der, peer_len,
+                                              ch->expected_ed, ch->signing_pub);
             tm_cell_free(&cell);
             if (rv)
                 return chan_fail(ch, NULL);
-            ch->st = TM_CH_CHALLENGE_WAIT;
+            ch->state = TM_CH_CHALLENGE_WAIT;
         }
-        else if (ch->st == TM_CH_CHALLENGE_WAIT)
+        else if (ch->state == TM_CH_CHALLENGE_WAIT)
         {
             if (cell.cmd == TM_CMD_AUTH_CHALLENGE)
             {
@@ -356,17 +356,17 @@ tm_chan_pump (tm_chan * ch)
                 send_netinfo(ch); /* clients never authenticate */
                 ch->netinfo_sent = 1;
             }
-            ch->st = TM_CH_NETINFO_WAIT;
+            ch->state = TM_CH_NETINFO_WAIT;
             continue;
         }
-        else if (ch->st == TM_CH_NETINFO_WAIT)
+        else if (ch->state == TM_CH_NETINFO_WAIT)
         {
             if (cell.cmd != TM_CMD_NETINFO)
             {
                 return chan_fail(ch, &cell);
             }
             tm_cell_free(&cell);
-            ch->st = TM_CH_OPEN; /* both roles have now sent and received
+            ch->state = TM_CH_OPEN; /* both roles have now sent and received
                                     NETINFO */
         }
         else
@@ -379,14 +379,14 @@ tm_chan_pump (tm_chan * ch)
             return chan_fail(ch, NULL);
         }
     }
-    return ch->st;
+    return ch->state;
 }
 
 int
 tm_chan_send_cell (tm_chan * ch, uint32_t cid, uint8_t cmd, const void * body,
                    size_t n)
 {
-    if (ch->st != TM_CH_OPEN)
+    if (ch->state != TM_CH_OPEN)
         return -1;
     if (queue_cell_raw(ch, cid, cmd, body, n))
         return -1;
@@ -397,7 +397,7 @@ tm_chan_send_cell (tm_chan * ch, uint32_t cid, uint8_t cmd, const void * body,
 int
 tm_chan_next_cell (tm_chan * ch, tm_cell * out)
 {
-    if (ch->st != TM_CH_OPEN)
+    if (ch->state != TM_CH_OPEN)
         return -1;
     int rc = tm_cell_read(&ch->rx, ch->link4, out);
     return rc <= 0 ? rc : 1;

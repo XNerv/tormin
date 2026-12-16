@@ -47,16 +47,16 @@ main (void)
     EVP_PKEY_CTX_free(kctx);
     unsigned char  ss1[32], ss2[32];
     size_t         l1 = 32, l2 = 32;
-    EVP_PKEY_CTX * cc = EVP_PKEY_CTX_new(key_a, NULL);
-    EVP_PKEY_derive_init(cc);
-    EVP_PKEY_derive_set_peer(cc, key_b);
-    EVP_PKEY_derive(cc, ss1, &l1);
-    EVP_PKEY_CTX_free(cc);
-    cc = EVP_PKEY_CTX_new(key_b, NULL);
-    EVP_PKEY_derive_init(cc);
-    EVP_PKEY_derive_set_peer(cc, key_a);
-    EVP_PKEY_derive(cc, ss2, &l2);
-    EVP_PKEY_CTX_free(cc);
+    EVP_PKEY_CTX * dctx = EVP_PKEY_CTX_new(key_a, NULL);
+    EVP_PKEY_derive_init(dctx);
+    EVP_PKEY_derive_set_peer(dctx, key_b);
+    EVP_PKEY_derive(dctx, ss1, &l1);
+    EVP_PKEY_CTX_free(dctx);
+    dctx = EVP_PKEY_CTX_new(key_b, NULL);
+    EVP_PKEY_derive_init(dctx);
+    EVP_PKEY_derive_set_peer(dctx, key_a);
+    EVP_PKEY_derive(dctx, ss2, &l2);
+    EVP_PKEY_CTX_free(dctx);
     printf("x25519 derive: %s\n",
            (l1 == 32 && l2 == 32 && !memcmp(ss1, ss2, 32)) ? "OK" : "FAILED");
 

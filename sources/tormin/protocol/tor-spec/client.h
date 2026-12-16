@@ -31,11 +31,11 @@ tm_stream * tm_stream_open (tm_client * cli, const char * host, uint16_t port,
 /* stream (inout: rx consumed), buf (out: up to cap bytes), cap (in), n
  * (out: bytes stored; *n == 0 on remote EOF (END received)), timeout_ms
  * (in). 0 ok; -1 closed/error. */
-int tm_stream_read (tm_stream * stream, void * buf, size_t cap, size_t * n,
+int tm_stream_read (tm_stream * stream, void * dst, size_t cap, size_t * n,
                     int timeout_ms);
 /* stream (inout), buf (in: len bytes), len (in: count), n (out: bytes
  * accepted), timeout_ms (in). 0 ok; -1 closed/error. */
-int tm_stream_write (tm_stream * stream, const void * buf, size_t len,
+int tm_stream_write (tm_stream * stream, const void * dst, size_t len,
                      size_t * n, int timeout_ms);
 int tm_stream_eof (tm_stream * stream); /* in: 1 if remote END/EOF */
 /* send END (stream: inout) (docs/torspec/spec/tor-spec/closing-streams.md)

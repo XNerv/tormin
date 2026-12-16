@@ -19,7 +19,7 @@ typedef struct
     uint16_t orport;
     uint16_t dirport;     /* r-line DirPort; 0 = no directory port (item:r) */
     uint8_t  mdigest[32]; /* m-line: SHA-256 digest of the microdescriptor */
-    uint64_t bw;          /* w-line, Kbit/s (0 = unknown) */
+    uint64_t bandwidth;   /* w-line, Kbit/s (0 = unknown) */
     uint64_t flagbits;    /* positional mask from known-flags */
     uint8_t  hsdir_proto; /* pr line: highest HSDir subprotocol advertised, 0 =
                              none */
@@ -87,7 +87,7 @@ int tm_consensus_verify (tm_consensus * cons, const tm_authkeys * auth);
  * cons->relays[idx]); cons in: parsed consensus, ed in: 32-byte key. Returns
  * the matching row (owned by cons) or NULL */
 tm_cons_relay * tm_consensus_find_ed (tm_consensus * cons,
-                                      const uint8_t  ed[32]);
+                                      const uint8_t  ed_id[32]);
 /* 1 if the relay policy allows connecting to port */
 /* NOTE: exit-policy decisions are made by the policy engine (policy.h,
  * ADR-011); the former tm_exit_allows summary helper was dead code and was

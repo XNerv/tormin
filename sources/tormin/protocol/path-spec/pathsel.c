@@ -19,32 +19,35 @@ int
 tm_same_subnet16 (const tm_cons_relay * left, const tm_cons_relay * right)
 {
     /* dotted-quad prefix up to the 2nd dot (== /16) */
-    char   ka[32] = {0}, kb[32] = {0};
+    char   left_prefix[32] = {0}, right_prefix[32] = {0};
     int    dots = 0;
-    size_t j, ia, ib;
-    for (j = 0, ia = 0; left->address[j] && dots < 2 && ia < sizeof ka - 1; j++)
+    size_t j, left_len, right_len;
+    for (j = 0, left_len = 0;
+         left->address[j] && dots < 2 && left_len < sizeof left_prefix - 1; j++)
     {
         if (left->address[j] == '.')
             dots++;
         if (dots < 2)
-            ka[ia++] = left->address[j];
+            left_prefix[left_len++] = left->address[j];
     }
     dots = 0;
-    for (j = 0, ib = 0; right->address[j] && dots < 2 && ib < sizeof kb - 1;
+    for (j = 0, right_len = 0;
+         right->address[j] && dots < 2 && right_len < sizeof right_prefix - 1;
          j++)
     {
         if (right->address[j] == '.')
             dots++;
         if (dots < 2)
-            kb[ib++] = right->address[j];
+            right_prefix[right_len++] = right->address[j];
     }
-    return ia == ib && !memcmp(ka, kb, ia);
+    return left_len == right_len &&
+           !memcmp(left_prefix, right_prefix, left_len);
 }
 
 /* slot of the microdescriptor of consensus index idx, -1 if not fetched.
  * mds: the fetched set (in). n: how many (in). idx: consensus index (in). */
 static int
-md_for (const tm_mdx * mds, int n, int idx)
+md_slot (const tm_mdx * mds, int n, int idx)
 {
     for (int i = 0; i < n; i++)
         if (mds[i].idx == idx)
@@ -75,7 +78,7 @@ eligible (tm_consensus * cons, size_t i, int role, uint16_t port,
         return 0;
     if (mds)
     { /* refined filter when mds are cached */
-        int md_idx = md_for(mds, n_mds, (int) i);
+        int md_idx = md_slot(mds, n_mds, (int) i);
         if (md_idx < 0 || !mds[md_idx].md.has_ntor)
             return 0;
     }
@@ -107,16 +110,16 @@ pick_weighted (tm_consensus * cons, int role, uint16_t port, const tm_mdx * mds,
 {
     /* cumulative weights by bandwidth;
        docs/torspec/spec/path-spec/path-selection-constraints.md#weights */
-    size_t     total_i = 0;
-    uint64_t * cum     = tm_malloc(sizeof(*cum) * cons->n);
-    if (!cum)
+    size_t     unused_total = 0;
+    uint64_t * cum_weights  = tm_malloc(sizeof(*cum_weights) * cons->n);
+    if (!cum_weights)
         return -1;
-    uint64_t tot = 0;
+    uint64_t total_weight = 0;
     for (size_t i = 0; i < cons->n; i++)
     {
         int ok = eligible(cons, i, role, port, mds, n_mds);
-        for (int bb = 0; ok && bb < nbanned; bb++)
-            if (banned[bb] == (int) i)
+        for (int j = 0; ok && j < nbanned; j++)
+            if (banned[j] == (int) i)
                 ok = 0;
         if (ok && n_sub_ok)
         {
@@ -125,30 +128,32 @@ pick_weighted (tm_consensus * cons, int role, uint16_t port, const tm_mdx * mds,
         }
         if (ok)
         {
-            tot += (cons->relays[i].bw ? cons->relays[i].bw : 1);
+            total_weight +=
+                (cons->relays[i].bandwidth ? cons->relays[i].bandwidth : 1);
         }
-        cum[i] = tot;
+        cum_weights[i] = total_weight;
     }
     int chosen = -1;
-    if (tot)
+    if (total_weight)
     {
         /* weighted sampling with retries on /16 collisions */
         for (int attempt = 0; attempt < 32 && chosen < 0; attempt++)
         {
-            uint8_t rb[4];
-            tm_rand(rb, 4);
-            uint64_t pick = ((uint64_t) rb[0] << 32 | (uint64_t) rb[1] << 24 |
-                             (uint64_t) rb[2] << 8 | rb[3]) %
-                            tot;
+            uint8_t rand_bytes[4];
+            tm_rand(rand_bytes, 4);
+            uint64_t pick = ((uint64_t) rand_bytes[0] << 32 |
+                             (uint64_t) rand_bytes[1] << 24 |
+                             (uint64_t) rand_bytes[2] << 8 | rand_bytes[3]) %
+                            total_weight;
             for (size_t i = 0; i < cons->n; i++)
-                if (cum[i] > pick)
+                if (cum_weights[i] > pick)
                 {
                     chosen = (int) i;
                     break;
                 }
         }
     }
-    free(cum);
+    free(cum_weights);
     return chosen;
 }
 
@@ -166,28 +171,28 @@ tm_path_pick_one (tm_consensus * cons, int role, uint16_t want_port,
                   const int * already, int n_already)
 {
     int ban[PATHSEL_BAN_MAX];
-    int nb = 0;
-    for (int i = 0; i < n_already && nb < PATHSEL_BAN_MAX; i++)
+    int n_ban = 0;
+    for (int i = 0; i < n_already && n_ban < PATHSEL_BAN_MAX; i++)
         if (already[i] >= 0)
-            ban[nb++] = already[i];
+            ban[n_ban++] = already[i];
     for (int attempt = 0; attempt < 24; attempt++)
     { /* role retry cap */
-        int cand = pick_weighted(cons, role, want_port, NULL, 0, ban, nb, 0);
+        int cand = pick_weighted(cons, role, want_port, NULL, 0, ban, n_ban, 0);
         if (cand < 0)
             return -1;
-        int coll = 0;
-        for (int k = 0; k < nb; k++)
+        int collided = 0;
+        for (int k = 0; k < n_ban; k++)
             /* loopback test mesh: the /16 rule does not apply there
                (docs/torspec/spec/path-spec/path-selection-constraints.md) */
             if (!is_loopback(cons->relays + cand) ||
                 !is_loopback(cons->relays + ban[k]))
                 if (tm_same_subnet16(&cons->relays[cand],
                                      &cons->relays[ban[k]]))
-                    coll = 1;
-        if (!coll)
+                    collided = 1;
+        if (!collided)
             return cand;
-        if (nb < PATHSEL_BAN_MAX)
-            ban[nb++] = cand;
+        if (n_ban < PATHSEL_BAN_MAX)
+            ban[n_ban++] = cand;
     }
     return -1;
 }

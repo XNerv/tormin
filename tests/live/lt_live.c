@@ -35,27 +35,27 @@ trim (char * text)
 static void
 body_of (char * resp, size_t len, char * out, size_t cap)
 {
-    char * cut = tm_memmem(resp, len, "\r\n\r\n", 4);
-    if (!cut)
+    char * delim = tm_memmem(resp, len, "\r\n\r\n", 4);
+    if (!delim)
     {
         snprintf(out, cap, "%.60s", resp);
         return;
     }
-    size_t bl = len - (size_t) (cut - resp) - 4;
-    if (bl >= cap)
-        bl = cap - 1;
-    memcpy(out, cut + 4, bl);
-    out[bl] = 0;
+    size_t body_len = len - (size_t) (delim - resp) - 4;
+    if (body_len >= cap)
+        body_len = cap - 1;
+    memcpy(out, delim + 4, body_len);
+    out[body_len] = 0;
     trim(out);
 }
 
 static int
 resolve_first (const char * host, char * ip, size_t cap)
 {
-    struct hostent * he = gethostbyname(host);
-    if (!he || !he->h_addr)
+    struct hostent * hent = gethostbyname(host);
+    if (!hent || !hent->h_addr)
         return -1;
-    uint8_t * addr = (uint8_t *) he->h_addr;
+    uint8_t * addr = (uint8_t *) hent->h_addr;
     snprintf(ip, cap, "%u.%u.%u.%u", addr[0], addr[1], addr[2], addr[3]);
     return 0;
 }
@@ -70,16 +70,16 @@ tm_tests_run (void)
      * Environment-dependent: an unreachable network SKIPS, never fails. */
     SCENARIO("the public address a live three-hop Tor circuit reveals differs "
              "from this host's direct address");
-    WSADATA             wd;
+    WSADATA             wsa_data;
     static tm_bootstrap boot;
     int                 rc = -1;
-    tm_client *         cl;
-    tm_stream *         st;
+    tm_client *         client;
+    tm_stream *         stream;
     char                via_tor[64] = {0}, direct[64] = {0};
 
     GIVEN("the local network is reachable")
     {
-        WSAStartup(MAKEWORD(2, 2), &wd);
+        WSAStartup(MAKEWORD(2, 2), &wsa_data);
         tm_log_level = 3;
         setvbuf(stdout, NULL, _IONBF, 0);
     }
@@ -115,11 +115,11 @@ tm_tests_run (void)
 
     WHEN("a 3-hop circuit is built on the real network")
     {
-        cl = tm_client_new(&boot);
-        rc = -1;
+        client = tm_client_new(&boot);
+        rc     = -1;
         for (int i = 0; i < 4 && rc; i++)
         {
-            rc = tm_client_build(cl, 80, 240000);
+            rc = tm_client_build(client, 80, 240000);
             if (rc)
             {
                 printf("   circuit retry (%d)\n", i);
@@ -128,35 +128,35 @@ tm_tests_run (void)
         }
         if (rc)
         {
-            tm_client_free(cl);
+            tm_client_free(client);
             SKIPPED("no usable path (orports blocked?)");
         }
     }
 
-    THEN("the circuit reports itself up") { T_CHECK(tm_client_up(cl)); }
+    THEN("the circuit reports itself up") { T_CHECK(tm_client_up(client)); }
 
     WHEN("the public IP is fetched over HTTP through Tor")
     {
-        st = tm_stream_open(cl, "checkip.amazonaws.com", 80, 45000);
-        T_CHECK(st != NULL);
-        if (st)
+        stream = tm_stream_open(client, "checkip.amazonaws.com", 80, 45000);
+        T_CHECK(stream != NULL);
+        if (stream)
         {
             const char * req =
                 "GET / HTTP/1.0\r\nHost: checkip.amazonaws.com\r\n"
                 "Connection: close\r\n\r\n";
             size_t n;
-            T_CHECK(tm_stream_write(st, req, strlen(req), &n, 20000) == 0);
+            T_CHECK(tm_stream_write(stream, req, strlen(req), &n, 20000) == 0);
             tm_buf resp;
             tm_buf_init(&resp);
-            char    part[4096];
+            char    chunk[4096];
             int64_t t0 = tm_mono_ms();
             for (;;)
             {
-                if (tm_stream_read(st, part, sizeof part, &n, 30000))
+                if (tm_stream_read(stream, chunk, sizeof chunk, &n, 30000))
                     break;
                 if (!n)
                     break;
-                tm_buf_put(&resp, part, n);
+                tm_buf_put(&resp, chunk, n);
                 if (tm_mono_ms() - t0 > 90000)
                     break;
             }
@@ -166,7 +166,7 @@ tm_tests_run (void)
             printf("   IP via Tor: %s (%zu bytes of response)\n", via_tor,
                    resp.len);
             tm_buf_free(&resp);
-            tm_stream_close(st);
+            tm_stream_close(stream);
         }
     }
 
@@ -179,17 +179,17 @@ tm_tests_run (void)
 
     WHEN("the same echo service is fetched directly")
     {
-        char ipn[64];
-        if (!resolve_first("checkip.amazonaws.com", ipn, sizeof ipn))
+        char ip_str[64];
+        if (!resolve_first("checkip.amazonaws.com", ip_str, sizeof ip_str))
         {
             tm_buf buf;
             tm_buf_init(&buf);
-            int dst = 0;
-            if (tm_http_get(ipn, 80, "/", &buf, &dst, 20000) == 0)
+            int http_status = 0;
+            if (tm_http_get(ip_str, 80, "/", &buf, &http_status, 20000) == 0)
             {
-                char bd[128];
-                body_of((char *) buf.bytes, buf.len, bd, sizeof bd);
-                snprintf(direct, sizeof direct, "%s", bd);
+                char body[128];
+                body_of((char *) buf.bytes, buf.len, body, sizeof body);
+                snprintf(direct, sizeof direct, "%s", body);
             }
             tm_buf_free(&buf);
         }
@@ -207,7 +207,7 @@ tm_tests_run (void)
     char last_oct[64];
     (void) last_oct;
 
-    tm_client_free(cl);
+    tm_client_free(client);
     tm_boot_free(&boot);
 }
 T_MAIN()

@@ -72,9 +72,9 @@ fs_get (const char * name, void ** bytes, size_t * len)
 {
     char      path[MAX_PATH * 2];
     FILE *    file;
-    long      sz;
+    long      file_size;
     uint8_t * buf;
-    size_t    rd, total;
+    size_t    read, total;
     cache_file(path, sizeof path, name);
     file = fopen(path, "rb");
     if (!file)
@@ -84,23 +84,23 @@ fs_get (const char * name, void ** bytes, size_t * len)
         fclose(file);
         return -1;
     }
-    sz = ftell(file);
-    if (sz <= 0)
+    file_size = ftell(file);
+    if (file_size <= 0)
     {
         fclose(file);
         return -1;
     }
     rewind(file);
-    buf = (uint8_t *) malloc((size_t) sz);
+    buf = (uint8_t *) malloc((size_t) file_size);
     if (!buf)
     {
         fclose(file);
         return -1;
     }
-    for (total = 0; total < (size_t) sz; total += rd)
+    for (total = 0; total < (size_t) file_size; total += read)
     {
-        rd = fread(buf + total, 1, (size_t) sz - total, file);
-        if (rd == 0)
+        read = fread(buf + total, 1, (size_t) file_size - total, file);
+        if (read == 0)
         {
             free(buf);
             fclose(file);
@@ -109,7 +109,7 @@ fs_get (const char * name, void ** bytes, size_t * len)
     }
     fclose(file);
     *bytes = buf;
-    *len   = (size_t) sz;
+    *len   = (size_t) file_size;
     return 0;
 }
 

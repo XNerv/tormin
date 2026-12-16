@@ -41,10 +41,10 @@ tm_client_free (tm_client * cli)
     tm_client_destroy_circuit(cli);
     while (cli->streams)
     { /* circuits are gone: no END cells */
-        tm_stream * nx = cli->streams->next;
+        tm_stream * next_stream = cli->streams->next;
         tm_buf_free(&cli->streams->rx);
         free(cli->streams);
-        cli->streams = nx;
+        cli->streams = next_stream;
     }
     for (int i = 0; i < 3; i++)
         tm_microdesc_free(&cli->md[i]);
@@ -73,8 +73,9 @@ handle_relay_cell (tm_client * cli, const uint8_t * plain, int from_hop)
     uint16_t        sid;
     const uint8_t * data;
     size_t          dl;
-    int             rec;
-    if (tm_relay_decode(plain, TM_RELAY_BODY_LEN, &cmd, &sid, &data, &dl, &rec))
+    int             header_recognized;
+    if (tm_relay_decode(plain, TM_RELAY_BODY_LEN, &cmd, &sid, &data, &dl,
+                        &header_recognized))
         return -1;
     switch (cmd)
     {
@@ -352,12 +353,13 @@ flow_sendme_v1 (tm_client * cli)
     body[1] = 0;
     body[2] = (uint8_t) TM_SHA1_LEN;
     memcpy(body + 3, cli->trig_bwd, TM_SHA1_LEN);
-    tm_buf sb;
-    tm_buf_init(&sb);
+    tm_buf wrap_buf;
+    tm_buf_init(&wrap_buf);
     tm_circuit_wrap(cli->circ, tm_circuit_nops(cli->circ), TM_RELAY_SENDME, 0,
-                    body, sizeof body, &sb);
-    tm_chan_send_cell(cli->chan, cli->circid, TM_CMD_RELAY, sb.bytes, sb.len);
-    tm_buf_free(&sb);
+                    body, sizeof body, &wrap_buf);
+    tm_chan_send_cell(cli->chan, cli->circid, TM_CMD_RELAY, wrap_buf.bytes,
+                      wrap_buf.len);
+    tm_buf_free(&wrap_buf);
 }
 
 int
@@ -430,7 +432,7 @@ tm_stream_open (tm_client * cli, const char * host, uint16_t port,
     tm_stream * stream = tm_calloc(sizeof *stream);
     if (!stream)
         return NULL;
-    stream->cl = cli;
+    stream->owner = cli;
     tm_buf_init(&stream->rx);
     stream->sid  = next_stream_id(cli);
     stream->next = cli->streams;
@@ -440,15 +442,16 @@ tm_stream_open (tm_client * cli, const char * host, uint16_t port,
     /* BEGIN body: "ADDR:PORT", NUL-terminated
      * docs/torspec/spec/tor-spec/opening-streams.md#opening */
     tm_buf_init(&buf);
-    char ap[300];
-    int  al = snprintf(ap, sizeof ap, "%s:%u", host, (unsigned) port);
-    if (al < 0 || al >= (int) sizeof ap)
+    char addr_port[300];
+    int  addr_port_len =
+        snprintf(addr_port, sizeof addr_port, "%s:%u", host, (unsigned) port);
+    if (addr_port_len < 0 || addr_port_len >= (int) sizeof addr_port)
     {
         tm_buf_free(&buf);
         tm_stream_close(stream);
         return NULL;
     }
-    tm_buf_put(&buf, ap, (size_t) al);
+    tm_buf_put(&buf, addr_port, (size_t) addr_port_len);
     tm_buf_putc(&buf, 0); /* FLAGS absent (== 0) -> omitted */
     /* Client-side guess from the exit's port SUMMARY only: the spec says
      * clients "can only guess whether a relay accepts their request, try
@@ -457,13 +460,14 @@ tm_stream_open (tm_client * cli, const char * host, uint16_t port,
      * wanted port is not summarized as open, skip the round-trip. */
     int nops = tm_circuit_nops(cli->circ);
     {
-        int ex = nops - 1;
-        if (ex >= 0 && ex < 3 &&
-            !tm_policy_allows_public_port(&cli->md[ex].pol, port))
+        int exit_hop = nops - 1;
+        if (exit_hop >= 0 && exit_hop < 3 &&
+            !tm_policy_allows_public_port(&cli->md[exit_hop].pol, port))
         {
             stream->end_reason = TM_END_REASON_EXITPOLICY;
             tm_log(TM_LOG_D, "exit %s summary does not list port %u",
-                   cli->hops[ex] ? cli->hops[ex]->nick : "?", (unsigned) port);
+                   cli->hops[exit_hop] ? cli->hops[exit_hop]->nick : "?",
+                   (unsigned) port);
             tm_buf_free(&buf);
             tm_stream_close(stream);
             return NULL;
@@ -495,7 +499,7 @@ tm_stream_open (tm_client * cli, const char * host, uint16_t port,
 }
 
 int
-tm_stream_read (tm_stream * stream, void * buf, size_t cap, size_t * n,
+tm_stream_read (tm_stream * stream, void * dst, size_t cap, size_t * n,
                 int timeout_ms)
 {
     *n         = 0;
@@ -506,14 +510,14 @@ tm_stream_read (tm_stream * stream, void * buf, size_t cap, size_t * n,
         {
             size_t avail = stream->rx.len - stream->rx.off;
             size_t take  = avail < cap ? avail : cap;
-            memcpy(buf, stream->rx.bytes + stream->rx.off, take);
+            memcpy(dst, stream->rx.bytes + stream->rx.off, take);
             tm_buf_consume(&stream->rx, take);
             *n = take;
             return 0;
         }
         if (stream->state >= 2)
             return 0; /* EOF */
-        if (pump_once(stream->cl, POLL_STEP_MS) < 0)
+        if (pump_once(stream->owner, POLL_STEP_MS) < 0)
             return -1;
         if (tm_mono_ms() - t0 > timeout_ms)
         {
@@ -524,7 +528,7 @@ tm_stream_read (tm_stream * stream, void * buf, size_t cap, size_t * n,
 }
 
 int
-tm_stream_write (tm_stream * stream, const void * buf, size_t len, size_t * n,
+tm_stream_write (tm_stream * stream, const void * dst, size_t len, size_t * n,
                  int timeout_ms)
 {
     size_t offset = 0;
@@ -542,18 +546,18 @@ tm_stream_write (tm_stream * stream, const void * buf, size_t len, size_t * n,
         /* docs/torspec/spec/tor-spec/flow-control.md: with a zero package
          * window we MUST stop sending DATA cells until a SENDME credits the
          * circuit */
-        while (stream->cl->up && stream->cl->pack_window == 0)
+        while (stream->owner->up && stream->owner->pack_window == 0)
         {
-            if (pump_once(stream->cl, 50) < 0)
+            if (pump_once(stream->owner, 50) < 0)
                 return -1; /* slower poll while stalled */
             if (tm_mono_ms() - t0 > timeout_ms)
                 return -1;
         }
-        if (!stream->cl->up)
+        if (!stream->owner->up)
             return -1;
-        if (send_relay(stream->cl, TM_RELAY_DATA,
-                       tm_circuit_nops(stream->cl->circ), stream->sid,
-                       (const uint8_t *) buf + offset, chunk, 0))
+        if (send_relay(stream->owner, TM_RELAY_DATA,
+                       tm_circuit_nops(stream->owner->circ), stream->sid,
+                       (const uint8_t *) dst + offset, chunk, 0))
             return -1;
         offset += chunk;
         *n = offset;
@@ -574,7 +578,7 @@ tm_stream_close (tm_stream * stream)
 {
     if (!stream)
         return;
-    tm_client * cli = stream->cl;
+    tm_client * cli = stream->owner;
     if (cli->up && stream->state < 2)
     {
         /* docs/torspec/spec/tor-spec/closing-streams.md: originators SHOULD
@@ -583,15 +587,15 @@ tm_stream_close (tm_stream * stream)
         send_relay(cli, TM_RELAY_END, tm_circuit_nops(cli->circ), stream->sid,
                    &reason, 1, 0);
     }
-    tm_stream ** pp = &cli->streams;
-    while (*pp)
+    tm_stream ** cur = &cli->streams;
+    while (*cur)
     {
-        if (*pp == stream)
+        if (*cur == stream)
         {
-            *pp = stream->next;
+            *cur = stream->next;
             break;
         }
-        pp = &(*pp)->next;
+        cur = &(*cur)->next;
     }
     tm_buf_free(&stream->rx);
     free(stream);
@@ -611,10 +615,11 @@ resolve_want (tm_client * cli, const char * name, int wants_type,
     tm_buf_put(&buf, name, strlen(name));
     /* hostname NUL: docs/torspec/spec/tor-spec/remote-hostname-lookup.md */
     tm_buf_putc(&buf, 0); /* remote-hostname-lookup: NUL; FLAGS absent */
-    int      dest = tm_circuit_nops(cli->circ);
-    uint16_t rsid = next_stream_id(cli);
-    cli->res_sid  = rsid;
-    if (send_relay(cli, TM_RELAY_RESOLVE, dest, rsid, buf.bytes, buf.len, 0))
+    int      dest        = tm_circuit_nops(cli->circ);
+    uint16_t resolve_sid = next_stream_id(cli);
+    cli->res_sid         = resolve_sid;
+    if (send_relay(cli, TM_RELAY_RESOLVE, dest, resolve_sid, buf.bytes, buf.len,
+                   0))
     {
         tm_buf_free(&buf);
         return -1;

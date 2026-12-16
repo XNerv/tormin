@@ -30,10 +30,10 @@ pem_obj (tm_buf * buf, const char * label, const uint8_t * src, size_t n)
     snprintf(hdr, sizeof hdr, "%s\n-----BEGIN %s-----\n", label,
              "RSA PUBLIC KEY");
     tm_buf_put(buf, hdr, strlen(hdr));
-    size_t i = 0, sl = strlen(b64);
-    while (i < sl)
+    size_t i = 0, b64_len = strlen(b64);
+    while (i < b64_len)
     {
-        size_t take = sl - i < 64 ? sl - i : 64;
+        size_t take = b64_len - i < 64 ? b64_len - i : 64;
         tm_buf_put(buf, b64 + i, take);
         tm_buf_putc(buf, '\n');
         i += take;
@@ -49,10 +49,10 @@ sig_obj (tm_buf * buf, const uint8_t * sig, size_t n, const char * marker)
     char   hdr[80];
     snprintf(hdr, sizeof hdr, "-----BEGIN %s-----\n", marker);
     tm_buf_put(buf, hdr, strlen(hdr));
-    size_t i = 0, sl = strlen(b64);
-    while (i < sl)
+    size_t i = 0, b64_len = strlen(b64);
+    while (i < b64_len)
     {
-        size_t take = sl - i < 64 ? sl - i : 64;
+        size_t take = b64_len - i < 64 ? b64_len - i : 64;
         tm_buf_put(buf, b64 + i, take);
         tm_buf_putc(buf, '\n');
         i += take;
@@ -64,12 +64,12 @@ sig_obj (tm_buf * buf, const uint8_t * sig, size_t n, const char * marker)
 static void
 iso_time (char out[20], int64_t offset)
 {
-    time_t    t = time(NULL) + (time_t) offset;
+    time_t    epoch = time(NULL) + (time_t) offset;
     struct tm cal;
 #ifdef _WIN32
-    gmtime_s(&cal, &t);
+    gmtime_s(&cal, &epoch);
 #else
-    gmtime_r(&t, &cal);
+    gmtime_r(&epoch, &cal);
 #endif
     strftime(out, 20, "%Y-%m-%d %H:%M:%S", &cal);
 }
@@ -86,33 +86,33 @@ gen_rsa (int bits)
 }
 
 static size_t
-rsa_pub_der (RSA * k, uint8_t * out, size_t cap)
+rsa_pub_der (RSA * rsa, uint8_t * out, size_t cap)
 {
     uint8_t * der = out;
-    int       len = i2d_RSAPublicKey(k, &der);
+    int       len = i2d_RSAPublicKey(rsa, &der);
     return len > 0 && (size_t) len <= cap ? (size_t) len : 0;
 }
 
 #define PUT(b, s) tm_buf_put(b, s, strlen(s))
 
 int
-mocknet_build_material (mocknet_material * mm, int n_relays)
+mocknet_build_material (mocknet_material * material, int n_relays)
 {
-    memset(mm, 0, sizeof *mm);
-    mm->n         = n_relays;
-    mm->auth_id   = gen_rsa(2048);
-    mm->auth_sign = gen_rsa(2048);
+    memset(material, 0, sizeof *material);
+    material->n         = n_relays;
+    material->auth_id   = gen_rsa(2048);
+    material->auth_sign = gen_rsa(2048);
     uint8_t der[2048];
     size_t  len;
-    len = rsa_pub_der(mm->auth_id, der, sizeof der);
-    tm_sha1(der, len, mm->auth_id_fp);
-    len = rsa_pub_der(mm->auth_sign, der, sizeof der);
-    tm_sha1(der, len, mm->auth_sign_fp);
+    len = rsa_pub_der(material->auth_id, der, sizeof der);
+    tm_sha1(der, len, material->auth_id_fp);
+    len = rsa_pub_der(material->auth_sign, der, sizeof der);
+    tm_sha1(der, len, material->auth_sign_fp);
     for (int i = 0; i < n_relays; i++)
     {
-        mock_relay_keys * relay = &mm->relays[i];
+        mock_relay_keys * relay = &material->relays[i];
         tm_ed25519_keygen(relay->id_seed, relay->id_pub);
-        tm_ed25519_keygen(relay->sg_seed, relay->sg_pub);
+        tm_ed25519_keygen(relay->signing_seed, relay->signing_pub);
         uint8_t priv[32];
         tm_x25519_keygen(priv, relay->onion_pub);
         memcpy(relay->onion_priv, priv, 32);
@@ -127,10 +127,10 @@ mocknet_build_material (mocknet_material * mm, int n_relays)
  * Everything the service publishes is fabricated by the test that asks for it,
  * so the mock stays a transport and never a second implementation. */
 int
-mocknet_hs_material (mocknet_material * mm)
+mocknet_hs_material (mocknet_material * material)
 {
-    tm_ed25519_keygen(mm->hs.id_seed, mm->hs.id_pub);
-    if (tm_hs32_encode(mm->hs.id_pub, mm->hs.addr) != TM_HS_OK)
+    tm_ed25519_keygen(material->hs.id_seed, material->hs.id_pub);
+    if (tm_hs32_encode(material->hs.id_pub, material->hs.addr) != TM_HS_OK)
         return -1;
     return 0;
 }
@@ -170,8 +170,8 @@ mocknet_microdesc (const mock_relay_keys * relay, char * out, size_t cap,
 
 /* full synthetic consensus; *out is malloc'd */
 char *
-mocknet_consensus (const mocknet_material * mm, const size_t *      md_len,
-                   const uint8_t (*md_digest)[32], const uint16_t * ports,
+mocknet_consensus (const mocknet_material * material, const size_t * md_len,
+                   const uint8_t (*md_digest)[32], const uint16_t *  ports,
                    size_t * out_len)
 {
     char t_after[20], t_fresh[20], t_until[20];
@@ -203,13 +203,13 @@ mocknet_consensus (const mocknet_material * mm, const size_t *      md_len,
     printf("[tr] after header len=%zu tail=[%.40s]\n", cons.len,
            cons.bytes + cons.len - 20);
 #endif
-    for (int i = 0; i < mm->n; i++)
+    for (int i = 0; i < material->n; i++)
     {
 #ifdef MKCONS_TRACE
         printf("[tr] loop i=%d len=%zu tail=[%.30s]\n", i, cons.len,
                cons.bytes + (cons.len > 30 ? cons.len - 30 : 0));
 #endif
-        const mock_relay_keys * relay = &mm->relays[i];
+        const mock_relay_keys * relay = &material->relays[i];
         tm_buf                  b64;
         tm_buf_init(&b64);
         b64_nopad(&b64, relay->rsa_digest, 20);
@@ -219,13 +219,13 @@ mocknet_consensus (const mocknet_material * mm, const size_t *      md_len,
          * (docs/torspec/spec/dir-spec/consensus-formats.md#item:r) */
         snprintf(line, sizeof line,
                  "r M%02d %s 2026-01-01 00:00:00 127.0.0.1 %u %u\n", i + 1,
-                 (char *) b64.bytes, ports[i], mm->dirports[i]);
+                 (char *) b64.bytes, ports[i], material->dirports[i]);
         tm_buf_put(&cons, line, strlen(line));
 #ifdef MKCONS_TRACE
         printf("[tr] rline i=%d slen=%zu out=[%s]\n", i, strlen(line), line);
 #endif
         tm_buf_free(&b64);
-        if (mm->hsdir)
+        if (material->hsdir)
         {
             /* [WHERE-HSDESC] ranks HSDirs on KP_relayid_ed
              * (docs/torspec/spec/rend-spec/deriving-keys.md:165-178). A live
@@ -239,13 +239,13 @@ mocknet_consensus (const mocknet_material * mm, const size_t *      md_len,
         {
             const char * base =
                 i == 0 ? "s Fast Guard Running Stable V2Dir Valid"
-                       : (i + 1 == mm->n ? "s Exit Fast Running Valid"
-                                         : "s Fast Running Valid");
+                       : (i + 1 == material->n ? "s Exit Fast Running Valid"
+                                               : "s Fast Running Valid");
             snprintf(line, sizeof line, "%s%s\n", base,
-                     mm->hsdir == i + 1 ? " HSDir" : "");
+                     material->hsdir == i + 1 ? " HSDir" : "");
             tm_buf_put(&cons, line, strlen(line));
         }
-        if (mm->hsdir == i + 1)
+        if (material->hsdir == i + 1)
             /* v3 descriptors live only on relays advertising HSDir=2
              * (docs/torspec/spec/rend-spec/hsdesc.md:5-8,
              * tor-spec/subprotocol-versioning.md:47) */
@@ -266,23 +266,23 @@ mocknet_consensus (const mocknet_material * mm, const size_t *      md_len,
         size_t  signed_len = cons.len;
         PUT(&cons, TOR_ND_ALG_SHA256 " ");
         tm_sha256(cons.bytes, signed_len, dig);
-        int rc =
-            RSA_private_encrypt(32, dig, sig, mm->auth_sign, RSA_PKCS1_PADDING);
+        int rc = RSA_private_encrypt(32, dig, sig, material->auth_sign,
+                                     RSA_PKCS1_PADDING);
         if (rc <= 0)
         {
             tm_buf_free(&cons);
             return NULL;
         }
-        char   hx[64];
-        char * hex = tm_hex_enc(mm->auth_id_fp, 20);
-        memcpy(hx, hex, 41);
+        char   fp_hex[64];
+        char * hex = tm_hex_enc(material->auth_id_fp, 20);
+        memcpy(fp_hex, hex, 41);
         free(hex);
-        tm_buf_put(&cons, hx, 40);
+        tm_buf_put(&cons, fp_hex, 40);
         tm_buf_putc(&cons, ' ');
-        hex = tm_hex_enc(mm->auth_sign_fp, 20);
-        memcpy(hx, hex, 41);
+        hex = tm_hex_enc(material->auth_sign_fp, 20);
+        memcpy(fp_hex, hex, 41);
         free(hex);
-        tm_buf_put(&cons, hx, 40);
+        tm_buf_put(&cons, fp_hex, 40);
         tm_buf_putc(&cons, '\n');
         sig_obj(&cons, sig, (size_t) rc, "SIGNATURE");
     }
@@ -295,13 +295,13 @@ mocknet_consensus (const mocknet_material * mm, const size_t *      md_len,
 }
 
 char *
-mocknet_keys_all (const mocknet_material * mm, size_t * out_len)
+mocknet_keys_all (const mocknet_material * material, size_t * out_len)
 {
     tm_buf scratch;
     tm_buf_init(&scratch);
     char line[128];
     PUT(&scratch, TOR_ND_KEY_CERT_VERSION " 3\n");
-    char * hex = tm_hex_enc(mm->auth_id_fp, 20);
+    char * hex = tm_hex_enc(material->auth_id_fp, 20);
     snprintf(line, sizeof line, "fingerprint %s\n", hex);
     free(hex);
     tm_buf_put(&scratch, line, strlen(line));
@@ -314,19 +314,19 @@ mocknet_keys_all (const mocknet_material * mm, size_t * out_len)
     tm_buf_put(&scratch, line, strlen(line));
     uint8_t der[2048];
     size_t  len;
-    len = rsa_pub_der(mm->auth_id, der, sizeof der);
+    len = rsa_pub_der(material->auth_id, der, sizeof der);
     pem_obj(&scratch, "dir-identity-key", der, len);
-    len = rsa_pub_der(mm->auth_sign, der, sizeof der);
+    len = rsa_pub_der(material->auth_sign, der, sizeof der);
     pem_obj(&scratch, "dir-signing-key", der, len);
     /* crosscert: the signing key signs SHA1(DER(identity))
        docs/torspec/spec/dir-spec/creating-key-certificates.md#item:dir-key-crosscert
      */
     {
         uint8_t dig[20], sig[1024];
-        len = rsa_pub_der(mm->auth_id, der, sizeof der);
+        len = rsa_pub_der(material->auth_id, der, sizeof der);
         tm_sha1(der, len, dig);
-        int rc =
-            RSA_private_encrypt(20, dig, sig, mm->auth_sign, RSA_PKCS1_PADDING);
+        int rc = RSA_private_encrypt(20, dig, sig, material->auth_sign,
+                                     RSA_PKCS1_PADDING);
         PUT(&scratch, "dir-key-crosscert\n");
         sig_obj(&scratch, sig, (size_t) rc, "ID SIGNATURE");
     }
@@ -337,8 +337,8 @@ mocknet_keys_all (const mocknet_material * mm, size_t * out_len)
         PUT(&scratch, TOR_ND_KEY_CERTIFICATION "\n");
         uint8_t dig[20], sig[1024];
         tm_sha1(scratch.bytes, scratch.len, dig);
-        int rc =
-            RSA_private_encrypt(20, dig, sig, mm->auth_id, RSA_PKCS1_PADDING);
+        int rc = RSA_private_encrypt(20, dig, sig, material->auth_id,
+                                     RSA_PKCS1_PADDING);
         sig_obj(&scratch, sig, (size_t) rc, "SIGNATURE");
     }
     char * doc = tm_malloc(scratch.len + 1);

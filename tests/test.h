@@ -174,26 +174,26 @@ tm_load_file (const char * dir, const char * name, size_t * len)
 {
     char path[1200];
     snprintf(path, sizeof path, "%s/%s", dir, name);
-    FILE * f = fopen(path, "rb");
-    if (!f)
+    FILE * fp = fopen(path, "rb");
+    if (!fp)
     {
         *len = 0;
         return NULL;
     }
-    fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    char * buf = malloc((size_t) sz + 1);
-    if (!buf)
+    fseek(fp, 0, SEEK_END);
+    long size = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    char * content = malloc((size_t) size + 1);
+    if (!content)
     {
-        fclose(f);
+        fclose(fp);
         *len = 0;
         return NULL;
     }
-    size_t rd = fread(buf, 1, (size_t) sz, f);
-    fclose(f);
-    buf[rd] = 0;
-    *len    = rd;
-    return buf;
+    size_t nread = fread(content, 1, (size_t) size, fp);
+    fclose(fp);
+    content[nread] = 0;
+    *len           = nread;
+    return content;
 }
 #endif

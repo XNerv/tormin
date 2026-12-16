@@ -7,12 +7,12 @@
 #include "util.h"
 #include "ifaces.h"
 
-#define TR() (tm_if ? tm_if->transport : NULL)
+#define TRANSPORT_DISPATCH() (tm_if ? tm_if->transport : NULL)
 
 int
 tm_net_init (void)
 {
-    const tormin_transport * disp = TR();
+    const tormin_transport * disp = TRANSPORT_DISPATCH();
     return disp ? disp->init() : -1;
 }
 
@@ -44,7 +44,7 @@ tm_ip4_format (uint32_t ip_be, char * out, size_t cap)
 int
 tm_conn_connect_nb (tm_conn * conn, const char * dotted_ip, uint16_t port)
 {
-    const tormin_transport * disp   = TR();
+    const tormin_transport * disp   = TRANSPORT_DISPATCH();
     tormin_handle            handle = 0;
     int                      rc;
     if (!disp || tm_net_init())
@@ -64,7 +64,7 @@ tm_conn_connect_nb (tm_conn * conn, const char * dotted_ip, uint16_t port)
 int
 tm_conn_connect_poll (tm_conn * conn)
 {
-    const tormin_transport * disp = TR();
+    const tormin_transport * disp = TRANSPORT_DISPATCH();
     if (!disp)
         return -1;
     if (!conn->connecting)
@@ -80,7 +80,7 @@ tm_conn_connect_poll (tm_conn * conn)
 tm_sock
 tm_listen (const char * dotted_ip, uint16_t port, uint16_t * bound_port_out)
 {
-    const tormin_transport * disp = TR();
+    const tormin_transport * disp = TRANSPORT_DISPATCH();
     tormin_handle            handle;
     if (!disp)
         return TM_SOCK_BAD;
@@ -93,7 +93,7 @@ tm_listen (const char * dotted_ip, uint16_t port, uint16_t * bound_port_out)
 int
 tm_accept_nb (tm_sock listener, tm_conn * conn)
 {
-    const tormin_transport * disp   = TR();
+    const tormin_transport * disp   = TRANSPORT_DISPATCH();
     tormin_handle            handle = 0;
     uint32_t                 ip     = 0;
     uint16_t                 port   = 0;
@@ -114,7 +114,7 @@ tm_accept_nb (tm_sock listener, tm_conn * conn)
 void
 tm_sock_close (tm_sock sock)
 {
-    const tormin_transport * disp = TR();
+    const tormin_transport * disp = TRANSPORT_DISPATCH();
     if (disp && sock != TM_SOCK_BAD)
         disp->close((tormin_handle) sock);
 }
@@ -122,21 +122,21 @@ tm_sock_close (tm_sock sock)
 int
 tm_sock_pending_data (tm_sock sock, int timeout_ms)
 {
-    const tormin_transport * disp = TR();
+    const tormin_transport * disp = TRANSPORT_DISPATCH();
     return disp ? disp->readable((tormin_handle) sock, timeout_ms) : -1;
 }
 
 int
 tm_send_nb (tm_sock sock, const void * buf, int len)
 {
-    const tormin_transport * disp = TR();
+    const tormin_transport * disp = TRANSPORT_DISPATCH();
     return disp ? disp->send((tormin_handle) sock, buf, len) : -1;
 }
 
 int
 tm_recv_nb (tm_sock sock, void * buf, int cap)
 {
-    const tormin_transport * disp = TR();
+    const tormin_transport * disp = TRANSPORT_DISPATCH();
     return disp ? disp->recv((tormin_handle) sock, buf, cap) : -1;
 }
 
@@ -153,12 +153,12 @@ tm_ls_find (const uint8_t * block, size_t len, uint8_t type, size_t want)
     int    n   = len ? (int) block[0] : 0;
     while (n-- > 0 && pos + 2 <= len)
     {
-        uint8_t lt = block[pos], ll = block[pos + 1];
-        if (pos + 2 + (size_t) ll > len)
+        uint8_t ls_type = block[pos], ls_len = block[pos + 1];
+        if (pos + 2 + (size_t) ls_len > len)
             break;
-        if (lt == type && (size_t) ll == want)
+        if (ls_type == type && (size_t) ls_len == want)
             return block + pos + 2;
-        pos += 2 + (size_t) ll;
+        pos += 2 + (size_t) ls_len;
     }
     return NULL;
 }

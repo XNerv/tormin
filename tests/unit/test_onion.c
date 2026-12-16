@@ -43,7 +43,7 @@
 #include "../support/mocknet.h"
 
 static void
-hx (const char * hex, uint8_t * out, size_t n)
+load_hex (const char * hex, uint8_t * out, size_t n)
 {
     T_CHECK(tm_hex_dec(hex, strlen(hex), out, n) == (int) n);
 }
@@ -102,12 +102,12 @@ t_g1 (void)
              "for byte");
     GIVEN("the private x and the service values the vector names")
     {
-        hx(G1_X, x, 32);
-        hx(G1_KPNTOR, B, 32);
-        hx(G1_IPTSID, auth, 32);
-        hx(G1_SUBCRED, sub, 32);
-        hx(G1_PT, pt, sizeof pt);
-        hx(G1_BODY, want, sizeof want);
+        load_hex(G1_X, x, 32);
+        load_hex(G1_KPNTOR, B, 32);
+        load_hex(G1_IPTSID, auth, 32);
+        load_hex(G1_SUBCRED, sub, 32);
+        load_hex(G1_PT, pt, sizeof pt);
+        load_hex(G1_BODY, want, sizeof want);
         tm_buf_init(&body);
         THEN("CLIENT_PK is x25519(x, G) and the assembled body equals the "
              "vector")
@@ -122,12 +122,12 @@ t_g1 (void)
     WHEN("the service's RENDEZVOUS2 HANDSHAKE_INFO (SERVER_PK | AUTH) arrives")
     {
         uint8_t info[64], seed[32], k128a[128], k128b[128];
-        hx(G1_Y, info, 32);
-        hx(G1_AUTH, info + 32, 32);
+        load_hex(G1_Y, info, 32);
+        load_hex(G1_AUTH, info + 32, 32);
         THEN("AUTH verifies and NTOR_KEY_SEED equals the vector value")
         {
             T_EQINT(tm_hs_ntor_client_finish(&st, info, sizeof info), TM_HS_OK);
-            hx(G1_SEED, seed, 32);
+            load_hex(G1_SEED, seed, 32);
             T_EQBIN(st.seed, seed, 32);
         }
         AND("the [JOIN_REND] key expansion is deterministic (Df|Db|Kf|Kb, 128 "
@@ -605,19 +605,19 @@ static int
 hs_blinding_factor (const hs_service * svc, BIGNUM * h)
 {
     uint8_t dig[32], pn[8], pl[8];
-    tm_buf  buf;
-    tm_buf_init(&buf);
-    tm_buf_put(&buf, TM_HS_BLIND_STRING, sizeof TM_HS_BLIND_STRING - 1);
-    tm_buf_putc(&buf, 0);
-    tm_buf_put(&buf, svc->id_pub, 32);
-    tm_buf_put(&buf, HS_BLIND_B, sizeof HS_BLIND_B - 1);
-    tm_buf_put(&buf, TM_HS_BLIND_NONCE, sizeof TM_HS_BLIND_NONCE - 1);
+    tm_buf  scratch;
+    tm_buf_init(&scratch);
+    tm_buf_put(&scratch, TM_HS_BLIND_STRING, sizeof TM_HS_BLIND_STRING - 1);
+    tm_buf_putc(&scratch, 0);
+    tm_buf_put(&scratch, svc->id_pub, 32);
+    tm_buf_put(&scratch, HS_BLIND_B, sizeof HS_BLIND_B - 1);
+    tm_buf_put(&scratch, TM_HS_BLIND_NONCE, sizeof TM_HS_BLIND_NONCE - 1);
     hs_be8(pn, svc->period);
     hs_be8(pl, TM_HS_PERIOD_MINUTES);
-    tm_buf_put(&buf, pn, 8);
-    tm_buf_put(&buf, pl, 8);
-    int rc = tm_sha3_256(buf.bytes, buf.len, dig);
-    tm_buf_free(&buf);
+    tm_buf_put(&scratch, pn, 8);
+    tm_buf_put(&scratch, pl, 8);
+    int rc = tm_sha3_256(scratch.bytes, scratch.len, dig);
+    tm_buf_free(&scratch);
     if (rc)
         return -1;
     dig[0]  = (uint8_t) (dig[0] & 248);
@@ -641,14 +641,15 @@ hs_blinded_sign (const hs_service * svc, const uint8_t * m, size_t n,
 {
     int      rc  = -1;
     BN_CTX * ctx = BN_CTX_new();
-    BIGNUM * l = BN_new(), *a = BN_new(), *h = BN_new(), *kk = BN_new(),
+    BIGNUM * l = BN_new(), *a = BN_new(), *h = BN_new(), *aprime = BN_new(),
            *e   = BN_new();
     BIGNUM *rho = BN_new(), *S = BN_new();
-    uint8_t sh[64], rh[32], id_sig[64], hash[64], *probe = NULL, *buf = NULL;
-    static const char PROBE_HDR[] = "tormin-hs-probe!";
+    uint8_t sh[64], rh[32], id_sig[64], hash[64], *probe = NULL,
+                                                  *scratch = NULL;
+    static const char PROBE_HDR[]                          = "tormin-hs-probe!";
     do
     {
-        if (!ctx || !l || !a || !h || !kk || !e || !rho || !S)
+        if (!ctx || !l || !a || !h || !aprime || !e || !rho || !S)
             break;
         if (!BN_hex2bn(&l, HS_L_HEX))
             break;
@@ -663,13 +664,13 @@ hs_blinded_sign (const hs_service * svc, const uint8_t * m, size_t n,
             break;
         if (hs_blinding_factor(svc, h))
             break;
-        if (!BN_nnmod(h, h, l, ctx) || !BN_mod_mul(kk, h, a, l, ctx))
+        if (!BN_nnmod(h, h, l, ctx) || !BN_mod_mul(aprime, h, a, l, ctx))
             break;
         probe = tm_malloc(sizeof PROBE_HDR - 1 + n);
         /* big enough for both hash preimages: RH|probe (48+n) and R|A'|M (64+n)
          */
-        buf = tm_malloc(64 + n);
-        if (!probe || !buf)
+        scratch = tm_malloc(64 + n);
+        if (!probe || !scratch)
             break;
         memcpy(probe, PROBE_HDR, sizeof PROBE_HDR - 1);
         memcpy(probe + sizeof PROBE_HDR - 1, m, n);
@@ -677,31 +678,31 @@ hs_blinded_sign (const hs_service * svc, const uint8_t * m, size_t n,
                             (size_t) (sizeof PROBE_HDR - 1) + n, id_sig))
             break;
         memcpy(sig, id_sig, 32); /* R = rho B */
-        memcpy(buf, rh, 32);
-        memcpy(buf + 32, probe, (size_t) (sizeof PROBE_HDR - 1) + n);
-        if (hs_sha512(buf, 32 + sizeof PROBE_HDR - 1 + n, hash))
+        memcpy(scratch, rh, 32);
+        memcpy(scratch + 32, probe, (size_t) (sizeof PROBE_HDR - 1) + n);
+        if (hs_sha512(scratch, 32 + sizeof PROBE_HDR - 1 + n, hash))
             break;
         if (!BN_lebin2bn(hash, 64, rho) || !BN_nnmod(rho, rho, l, ctx))
             break;
-        memcpy(buf, sig, 32);
-        memcpy(buf + 32, svc->blinded, 32);
-        memcpy(buf + 64, m, n);
-        if (hs_sha512(buf, 64 + n, hash))
+        memcpy(scratch, sig, 32);
+        memcpy(scratch + 32, svc->blinded, 32);
+        memcpy(scratch + 64, m, n);
+        if (hs_sha512(scratch, 64 + n, hash))
             break;
         if (!BN_lebin2bn(hash, 64, e) || !BN_nnmod(e, e, l, ctx))
             break;
-        if (!BN_mod_mul(S, e, kk, l, ctx) || !BN_mod_add(S, S, rho, l, ctx))
+        if (!BN_mod_mul(S, e, aprime, l, ctx) || !BN_mod_add(S, S, rho, l, ctx))
             break;
         if (!BN_bn2lebinpad(S, sig + 32, 32))
             break;
         rc = 0;
     } while (0);
     free(probe);
-    free(buf);
+    free(scratch);
     BN_free(l);
     BN_free(a);
     BN_free(h);
-    BN_free(kk);
+    BN_free(aprime);
     BN_free(e);
     BN_free(rho);
     BN_free(S);
@@ -714,9 +715,10 @@ hs_blinded_sign (const hs_service * svc, const uint8_t * m, size_t n,
  * STRING_CONSTANT, 80), ENCRYPTED = STREAM(SECRET_IV, SECRET_KEY) XOR plain,
  * blob = SALT | ENCRYPTED | D_MAC (hsdesc-encrypt.md:541-566). */
 static int
-hs_env_seal (const uint8_t * plain, size_t plen, const uint8_t * sd, size_t sdl,
-             const uint8_t subcred[32], uint64_t rev, const char * strconst,
-             const uint8_t salt[TM_HS_ENV_SALT_LEN], tm_buf * out)
+hs_env_seal (const uint8_t * plain, size_t plen, const uint8_t * secret_input,
+             size_t secret_input_len, const uint8_t subcred[32], uint64_t rev,
+             const char * strconst, const uint8_t salt[TM_HS_ENV_SALT_LEN],
+             tm_buf * out)
 {
     int     rc = -1;
     uint8_t keys[TM_HS_ENV_KEYS_LEN], mac[TM_HS_ENV_MAC_LEN], rn[8],
@@ -725,7 +727,7 @@ hs_env_seal (const uint8_t * plain, size_t plen, const uint8_t * sd, size_t sdl,
     tm_buf_init(&kdf);
     tm_buf_init(&mm);
     hs_be8(rn, rev);
-    tm_buf_put(&kdf, sd, sdl);
+    tm_buf_put(&kdf, secret_input, secret_input_len);
     tm_buf_put(&kdf, subcred, 32); /* N_hs_subcred */
     tm_buf_put(&kdf, rn, 8);       /* INT_8(revision_counter) */
     tm_buf_put(&kdf, salt, TM_HS_ENV_SALT_LEN);
@@ -760,9 +762,9 @@ hs_env_seal (const uint8_t * plain, size_t plen, const uint8_t * sd, size_t sdl,
 
 /* the same scheme backwards, for the cross-check against the library's seal */
 static int
-hs_env_open (const uint8_t * blob, size_t blen, const uint8_t * sd, size_t sdl,
-             const uint8_t subcred[32], uint64_t rev, const char * strconst,
-             tm_buf * out)
+hs_env_open (const uint8_t * blob, size_t blen, const uint8_t * secret_input,
+             size_t secret_input_len, const uint8_t subcred[32], uint64_t rev,
+             const char * strconst, tm_buf * out)
 {
     int     rc = -1;
     uint8_t keys[TM_HS_ENV_KEYS_LEN], mac[TM_HS_ENV_MAC_LEN], rn[8],
@@ -779,7 +781,7 @@ hs_env_open (const uint8_t * blob, size_t blen, const uint8_t * sd, size_t sdl,
     tm_buf_init(&kdf);
     tm_buf_init(&mm);
     hs_be8(rn, rev);
-    tm_buf_put(&kdf, sd, sdl);
+    tm_buf_put(&kdf, secret_input, secret_input_len);
     tm_buf_put(&kdf, subcred, 32);
     tm_buf_put(&kdf, rn, 8);
     tm_buf_put(&kdf, salt, TM_HS_ENV_SALT_LEN);
@@ -1478,7 +1480,7 @@ t_mocknet_404 (void)
 static void
 t_envelope_crossval (void)
 {
-    uint8_t sub[32], sd[32], salt[TM_HS_ENV_SALT_LEN];
+    uint8_t sub[32], secret_input[32], salt[TM_HS_ENV_SALT_LEN];
     tm_buf  plain, mine, theirs, back;
 
     SCENARIO("this file's envelope implementation and the library's open each "
@@ -1495,7 +1497,7 @@ t_envelope_crossval (void)
         tm_buf_init(&theirs);
         tm_buf_init(&back);
         tm_rand(sub, 32);
-        tm_rand(sd, 32);
+        tm_rand(secret_input, 32);
         for (int i = 0; i < TM_HS_ENV_SALT_LEN; i++)
             salt[i] = (uint8_t) i;
         for (int i = 0; i < 4096; i++)
@@ -1504,15 +1506,15 @@ t_envelope_crossval (void)
     WHEN(
         "this file seals with the [HS-DESC-ENCRYPTION-KEYS] recipe of the page")
     {
-        T_EQINT(hs_env_seal(plain.bytes, plain.len, sd, 32, sub,
+        T_EQINT(hs_env_seal(plain.bytes, plain.len, secret_input, 32, sub,
                             0x0102030405060708ULL, TM_HS_L1_STRCONST, salt,
                             &mine),
                 0);
         THEN("the library's opener recovers the plaintext byte for byte")
         {
             T_EQINT(mine.len, (size_t) TM_HS_ENV_OVERHEAD + plain.len);
-            T_EQINT(tm_hs_envelope_open(mine.bytes, mine.len, sd, 32, sub,
-                                        0x0102030405060708ULL,
+            T_EQINT(tm_hs_envelope_open(mine.bytes, mine.len, secret_input, 32,
+                                        sub, 0x0102030405060708ULL,
                                         TM_HS_L1_STRCONST, &back),
                     TM_HS_OK);
             T_EQINT((int) back.len, (int) plain.len);
@@ -1524,12 +1526,12 @@ t_envelope_crossval (void)
             tm_buf_init(&theirs2);
             tm_buf_free(&back);
             tm_buf_init(&back);
-            T_EQINT(tm_hs_envelope_seal(plain.bytes, plain.len, sd, 32, sub,
-                                        0x0102030405060708ULL,
+            T_EQINT(tm_hs_envelope_seal(plain.bytes, plain.len, secret_input,
+                                        32, sub, 0x0102030405060708ULL,
                                         TM_HS_L2_STRCONST, &theirs2),
                     TM_HS_OK);
-            T_EQINT(hs_env_open(theirs2.bytes, theirs2.len, sd, 32, sub,
-                                0x0102030405060708ULL, TM_HS_L2_STRCONST,
+            T_EQINT(hs_env_open(theirs2.bytes, theirs2.len, secret_input, 32,
+                                sub, 0x0102030405060708ULL, TM_HS_L2_STRCONST,
                                 &back),
                     0);
             T_EQBIN(back.bytes, plain.bytes, plain.len);
@@ -1540,11 +1542,11 @@ t_envelope_crossval (void)
             tm_buf junk;
             tm_buf_init(&junk);
             mine.bytes[mine.len - 1] ^= 0x08;
-            T_CHECK(hs_env_open(mine.bytes, mine.len, sd, 32, sub,
+            T_CHECK(hs_env_open(mine.bytes, mine.len, secret_input, 32, sub,
                                 0x0102030405060708ULL, TM_HS_L1_STRCONST,
                                 &junk) != 0);
-            T_CHECK(tm_hs_envelope_open(mine.bytes, mine.len, sd, 32, sub,
-                                        0x0102030405060708ULL,
+            T_CHECK(tm_hs_envelope_open(mine.bytes, mine.len, secret_input, 32,
+                                        sub, 0x0102030405060708ULL,
                                         TM_HS_L1_STRCONST, &junk) != TM_HS_OK);
             T_EQINT((int) junk.len, 0);
             tm_buf_free(&junk);

@@ -8,10 +8,10 @@
 #include "../../sources/tormin/protocol/dir-spec/policy.h"
 
 static uint32_t
-ip (const char * a, const char * b, const char * c, const char * d)
+ip (const char * oct1, const char * oct2, const char * oct3, const char * oct4)
 {
-    return ((uint32_t) atoi(a) << 24) | ((uint32_t) atoi(b) << 16) |
-           ((uint32_t) atoi(c) << 8) | (uint32_t) atoi(d);
+    return ((uint32_t) atoi(oct1) << 24) | ((uint32_t) atoi(oct2) << 16) |
+           ((uint32_t) atoi(oct3) << 8) | (uint32_t) atoi(oct4);
 }
 
 static void
@@ -142,7 +142,8 @@ t_exact_rules (void)
     }
     THEN("port 0 parses without error")
     {
-        T_CHECK(pol.n == 1 && pol.rules[0].plo == 0 && pol.rules[0].phi == 0);
+        T_CHECK(pol.n == 1 && pol.rules[0].port_lo == 0 &&
+                pol.rules[0].port_hi == 0);
     }
     tm_policy_free(&pol);
 }

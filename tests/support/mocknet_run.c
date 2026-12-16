@@ -40,7 +40,7 @@ typedef struct m_relay m_relay;
 typedef struct
 {
     int       used;
-    tm_conn   con;
+    tm_conn   conn;
     tm_tls *  tls;
     tm_chan * ch;
     int       open, is_server;
@@ -75,14 +75,14 @@ struct m_relay
     int idx;
     int is_hsdir; /* this relay plays the HSDir role (cfg.hsdir designates it)
                    */
-    mocknet_material * mm;
+    mocknet_material * material;
     mock_relay_keys *  keys;
     tm_tlsctx *        srvctx;
     uint8_t *          tls_der;
     size_t             tls_len;
     uint8_t            certs[8192];
     size_t             certs_len;
-    tm_sock            listen;
+    tm_sock            or_listen;
     mchan              chans[MR_CHANS];
     mcirc              circs[MR_CIRCS];
     mstream            streams[MR_STREAMS];
@@ -102,7 +102,7 @@ struct m_relay
 
 struct tm_mocknet
 {
-    mocknet_material mm;
+    mocknet_material material;
     m_relay          relays[MOCK_MAX_RELAYS];
     int              n_relays;
     int    hsdir; /* 1-based index of the relay with the HSDir role, 0 = none */
@@ -129,7 +129,7 @@ struct tm_mocknet
     {
         uint8_t      blinded[32]; /* the z this slot answers for */
         int          bound;       /* 0 = wildcard: answer for every z */
-        uint8_t *    buf;         /* MOCK_HS_DESC_BUF bytes */
+        uint8_t *    desc_buf;    /* MOCK_HS_DESC_BUF bytes */
         size_t       len;
         volatile int ready;
     } hs_slots[MOCK_HS_SLOTS];
@@ -165,10 +165,10 @@ chan_free (mchan * chan)
         tm_chan_free(chan->ch);
     chan->ch  = NULL;
     chan->tls = NULL;
-    if (chan->con.fd != 0 && chan->con.fd != TM_SOCK_BAD)
-        tm_sock_close(chan->con.fd);
-    chan->con.fd = TM_SOCK_BAD;
-    chan->used   = 0;
+    if (chan->conn.fd != 0 && chan->conn.fd != TM_SOCK_BAD)
+        tm_sock_close(chan->conn.fd);
+    chan->conn.fd = TM_SOCK_BAD;
+    chan->used    = 0;
 }
 static mcirc *
 circ_alloc (m_relay * relay)
@@ -291,9 +291,9 @@ chan_to (m_relay * relay, const char * ip, uint16_t port, const uint8_t ed[32])
         chan_free(chan);
         return NULL;
     }
-    chan->con = cn;
-    chan->tls = tm_tls_new(mock_cli_ctx(), cn.fd, 0, NULL);
-    chan->ch  = tm_chan_new_client(chan->tls, ed);
+    chan->conn = cn;
+    chan->tls  = tm_tls_new(mock_cli_ctx(), cn.fd, 0, NULL);
+    chan->ch   = tm_chan_new_client(chan->tls, ed);
     if (!chan->ch)
     {
         chan_free(chan);
@@ -875,7 +875,7 @@ hs_lookup (tm_mocknet * mock, const char * path, const uint8_t ** body,
         if (!slot->ready || !slot->bound || !have_key ||
             memcmp(slot->blinded, key, 32))
             continue;
-        *body = slot->buf;
+        *body = slot->desc_buf;
         *blen = slot->len;
         return 200;
     }
@@ -884,7 +884,7 @@ hs_lookup (tm_mocknet * mock, const char * path, const uint8_t ** body,
         struct mock_hs_slot * slot = &mock->hs_slots[i];
         if (!slot->ready || slot->bound)
             continue;
-        *body = slot->buf;
+        *body = slot->desc_buf;
         *blen = slot->len;
         return 200;
     }
@@ -961,7 +961,7 @@ accept_chans (m_relay * relay)
     tm_conn cn;
     memset(&cn, 0, sizeof cn);
     cn.fd  = TM_SOCK_BAD;
-    int rc = tm_accept_nb(relay->listen, &cn);
+    int rc = tm_accept_nb(relay->or_listen, &cn);
     if (rc != 1)
         return NULL;
     mchan * chan = chan_alloc(relay);
@@ -970,8 +970,8 @@ accept_chans (m_relay * relay)
         tm_sock_close(cn.fd);
         return NULL;
     }
-    chan->con = cn;
-    chan->tls = tm_tls_new(relay->srvctx, cn.fd, 1, NULL);
+    chan->conn = cn;
+    chan->tls  = tm_tls_new(relay->srvctx, cn.fd, 1, NULL);
     chan->ch = tm_chan_new_responder(chan->tls, relay->certs, relay->certs_len);
     /* NETINFO other_addr: the peer address (mesh runs on loopback)
        docs/torspec/spec/tor-spec/negotiating-channels.md#NETINFO-cells;
@@ -994,16 +994,16 @@ relay_thread (void * arg)
         fd_set rf;
         FD_ZERO(&rf);
         int    maxfd = 0;
-        SOCKET ls    = (SOCKET) relay->listen;
+        SOCKET ls    = (SOCKET) relay->or_listen;
         FD_SET(ls, &rf);
         if ((int) ls > maxfd)
             maxfd = (int) ls;
         for (int i = 0; i < MR_CHANS; i++)
-            if (relay->chans[i].used && relay->chans[i].con.fd)
+            if (relay->chans[i].used && relay->chans[i].conn.fd)
             {
-                FD_SET((SOCKET) relay->chans[i].con.fd, &rf);
-                if ((int) relay->chans[i].con.fd > maxfd)
-                    maxfd = (int) relay->chans[i].con.fd;
+                FD_SET((SOCKET) relay->chans[i].conn.fd, &rf);
+                if ((int) relay->chans[i].conn.fd > maxfd)
+                    maxfd = (int) relay->chans[i].conn.fd;
             }
         struct timeval tv = {0, 5000}; /* 5 ms poll slice */
         select(maxfd + 1, &rf, NULL, NULL, &tv);
@@ -1017,12 +1017,13 @@ relay_thread (void * arg)
 }
 
 static m_relay *
-relay_init (m_relay * relay, int idx, mocknet_material * mm, uint16_t port)
+relay_init (m_relay * relay, int idx, mocknet_material * material,
+            uint16_t port)
 {
     memset(relay, 0, sizeof *relay);
-    relay->idx  = idx;
-    relay->mm   = mm;
-    relay->keys = &mm->relays[idx];
+    relay->idx      = idx;
+    relay->material = material;
+    relay->keys     = &material->relays[idx];
     tm_policy_init(&relay->exit_pol);
     /* mirror the published summary, plus relay-"config" acceptance of the
      * loopback echo this mock hosts (a real operator sets such rules).
@@ -1034,7 +1035,7 @@ relay_init (m_relay * relay, int idx, mocknet_material * mm, uint16_t port)
     tm_policy_add(&relay->exit_pol, 1, "127.0.0.1:1-65535");
     tm_policy_add(&relay->exit_pol, 1, MOCK_MD_ACCEPT);
     uint16_t gotp       = 0;
-    relay->listen       = tm_listen("127.0.0.1", port, &gotp);
+    relay->or_listen    = tm_listen("127.0.0.1", port, &gotp);
     relay->keys->orport = gotp ? gotp : port;
     relay->srvctx =
         tm_tls_server_ctx_selfsigned(&relay->tls_der, &relay->tls_len);
@@ -1044,26 +1045,26 @@ relay_init (m_relay * relay, int idx, mocknet_material * mm, uint16_t port)
        docs/torspec/spec/cert-spec.md#list-cert-types) */
     uint8_t thash[32];
     tm_sha256(relay->tls_der, relay->tls_len, thash);
-    tm_buf c4, c5, certs;
-    tm_buf_init(&c4);
-    tm_buf_init(&c5);
+    tm_buf cert4, cert5, certs;
+    tm_buf_init(&cert4);
+    tm_buf_init(&cert5);
     tm_buf_init(&certs);
-    tm_torcert_build(&c4, TM_CERTTYPE_IDENTITY_V_SIGNING, TM_KEYTYPE_ED25519,
-                     relay->keys->sg_pub, 0xFFFFFF00u /* far-future expiry h */,
-                     1, relay->keys->id_pub, relay->keys->id_seed,
-                     relay->keys->id_pub);
-    tm_torcert_build(&c5, TM_CERTTYPE_SIGNING_V_TLS_CERT,
+    tm_torcert_build(
+        &cert4, TM_CERTTYPE_IDENTITY_V_SIGNING, TM_KEYTYPE_ED25519,
+        relay->keys->signing_pub, 0xFFFFFF00u /* far-future expiry h */, 1,
+        relay->keys->id_pub, relay->keys->id_seed, relay->keys->id_pub);
+    tm_torcert_build(&cert5, TM_CERTTYPE_SIGNING_V_TLS_CERT,
                      TM_KEYTYPE_SHA256_X509, thash, 0xFFFFFF00u, 0, NULL,
-                     relay->keys->sg_seed, relay->keys->sg_pub);
+                     relay->keys->signing_seed, relay->keys->signing_pub);
     tm_cert_wire_item items[2] = {
-        {TM_CERTTYPE_IDENTITY_V_SIGNING, c4.bytes, c4.len},
-        {TM_CERTTYPE_SIGNING_V_TLS_CERT, c5.bytes, c5.len}};
+        {TM_CERTTYPE_IDENTITY_V_SIGNING, cert4.bytes, cert4.len},
+        {TM_CERTTYPE_SIGNING_V_TLS_CERT, cert5.bytes, cert5.len}};
     tm_certs_cell_build(&certs, items, 2);
     relay->certs_len =
         certs.len < sizeof relay->certs ? certs.len : sizeof relay->certs;
     memcpy(relay->certs, certs.bytes, relay->certs_len);
-    tm_buf_free(&c4);
-    tm_buf_free(&c5);
+    tm_buf_free(&cert4);
+    tm_buf_free(&cert5);
     tm_buf_free(&certs);
     return relay;
 }
@@ -1128,8 +1129,8 @@ dir_thread (void * arg)
                docs/torspec/spec/dir-spec/directory-cache-operation.md#download-md-from-auth
              */
             const char * cur = path + sizeof TOR_DIR_MICRO_PREFIX - 1;
-            tm_buf       bb;
-            tm_buf_init(&bb);
+            tm_buf       buf;
+            tm_buf_init(&buf);
             while (*cur)
             {
                 const char * tok = cur;
@@ -1149,28 +1150,28 @@ dir_thread (void * arg)
                             if (mock->mdl[i] &&
                                 !memcmp(dg.bytes, mock->mdd[i], 32))
                             {
-                                if (bb.len)
-                                    tm_buf_put(&bb, "\n", 1);
-                                tm_buf_put(&bb, mock->mds[i], mock->mdl[i]);
+                                if (buf.len)
+                                    tm_buf_put(&buf, "\n", 1);
+                                tm_buf_put(&buf, mock->mds[i], mock->mdl[i]);
                             }
                         }
                     }
                     tm_buf_free(&dg);
                 }
             }
-            if (bb.len)
+            if (buf.len)
             {
                 /* single live body ptr for this thread: free the previous reply
                  */
                 static char * dyn;
                 free(dyn);
-                dyn = (char *) bb.bytes;
-                tm_buf_init(&bb);
+                dyn = (char *) buf.bytes;
+                tm_buf_init(&buf);
                 body   = dyn;
                 blen   = dyn ? strlen(dyn) : 0;
                 status = blen ? 200 : 404;
             }
-            tm_buf_free(&bb);
+            tm_buf_free(&buf);
         }
         char hdr[256];
         int  hl = snprintf(hdr, sizeof hdr,
@@ -1248,8 +1249,8 @@ tm_mocknet_start (const tm_mockcfg * cfg)
     mock->n_relays = cfg && cfg->n_relays > 0 ? cfg->n_relays : 3;
     mock->hsdir =
         cfg && cfg->hsdir > 0 && cfg->hsdir <= cfg->n_relays ? cfg->hsdir : 0;
-    mocknet_build_material(&mock->mm, mock->n_relays);
-    if (mock->hsdir && mocknet_hs_material(&mock->mm) != 0)
+    mocknet_build_material(&mock->material, mock->n_relays);
+    if (mock->hsdir && mocknet_hs_material(&mock->material) != 0)
     {
         free(mock);
         return NULL;
@@ -1257,7 +1258,7 @@ tm_mocknet_start (const tm_mockcfg * cfg)
     /* relay sockets on dynamic ports */
     for (int i = 0; i < mock->n_relays; i++)
     {
-        relay_init(&mock->relays[i], i, &mock->mm, 0);
+        relay_init(&mock->relays[i], i, &mock->material, 0);
         mock->relays[i].is_hsdir = mock->hsdir == i + 1;
     }
     if (mock->hsdir)
@@ -1265,18 +1266,19 @@ tm_mocknet_start (const tm_mockcfg * cfg)
         /* the HSDir's own directory port, published in its r-line: created
          * before the consensus so the document can carry the real number
          * (docs/torspec/spec/dir-spec/consensus-formats.md#item:r) */
-        uint16_t hp                        = 0;
-        mock->hs_listen                    = tm_listen("127.0.0.1", 0, &hp);
-        mock->hs_port                      = hp;
-        mock->mm.hsdir                     = mock->hsdir;
-        mock->mm.dirports[mock->hsdir - 1] = hp;
+        uint16_t hp          = 0;
+        mock->hs_listen      = tm_listen("127.0.0.1", 0, &hp);
+        mock->hs_port        = hp;
+        mock->material.hsdir = mock->hsdir;
+        mock->material.dirports[mock->hsdir - 1] = hp;
         for (int i = 0; i < MOCK_HS_SLOTS; i++)
-            mock->hs_slots[i].buf = tm_malloc(MOCK_HS_DESC_BUF);
-        if (hp == 0 || !mock->hs_slots[0].buf || !mock->hs_slots[1].buf ||
-            !mock->hs_slots[2].buf || !mock->hs_slots[3].buf)
+            mock->hs_slots[i].desc_buf = tm_malloc(MOCK_HS_DESC_BUF);
+        if (hp == 0 || !mock->hs_slots[0].desc_buf ||
+            !mock->hs_slots[1].desc_buf || !mock->hs_slots[2].desc_buf ||
+            !mock->hs_slots[3].desc_buf)
         {
             for (int i = 0; i < MOCK_HS_SLOTS; i++)
-                free(mock->hs_slots[i].buf);
+                free(mock->hs_slots[i].desc_buf);
             free(mock);
             gp_mock = NULL;
             return NULL;
@@ -1288,7 +1290,8 @@ tm_mocknet_start (const tm_mockcfg * cfg)
         mock->ports[i] = mock->relays[i].keys->orport;
         char    md[2048];
         uint8_t dg[32];
-        size_t  len = mocknet_microdesc(&mock->mm.relays[i], md, sizeof md, dg);
+        size_t  len =
+            mocknet_microdesc(&mock->material.relays[i], md, sizeof md, dg);
         mock->mds[i] = tm_malloc(len + 1);
         if (!mock->mds[i])
             return NULL;
@@ -1296,9 +1299,9 @@ tm_mocknet_start (const tm_mockcfg * cfg)
         mock->mdl[i] = len;
         memcpy(mock->mdd[i], dg, 32);
     }
-    mock->cons = mocknet_consensus(&mock->mm, mock->mdl, mock->mdd, mock->ports,
-                                   &mock->cons_len);
-    mock->keys_doc = mocknet_keys_all(&mock->mm, &mock->keys_len);
+    mock->cons     = mocknet_consensus(&mock->material, mock->mdl, mock->mdd,
+                                       mock->ports, &mock->cons_len);
+    mock->keys_doc = mocknet_keys_all(&mock->material, &mock->keys_len);
     if (!mock->cons || !mock->keys_doc)
     {
         free(mock);
@@ -1342,8 +1345,8 @@ tm_mocknet_stop (tm_mocknet * mock)
         for (int i = 0; i < MOCK_HS_SLOTS; i++)
         {
             mock->hs_slots[i].ready = 0;
-            free(mock->hs_slots[i].buf);
-            mock->hs_slots[i].buf = NULL;
+            free(mock->hs_slots[i].desc_buf);
+            mock->hs_slots[i].desc_buf = NULL;
         }
     }
     WaitForSingleObject(mock->echo_thread, MOCK_JOIN_MS);
@@ -1355,7 +1358,7 @@ tm_mocknet_stop (tm_mocknet * mock)
             chan_free(&mock->relays[i].chans[k]);
         for (int k = 0; k < MR_CIRCS; k++)
             circ_free(&mock->relays[i].circs[k]);
-        tm_sock_close(mock->relays[i].listen);
+        tm_sock_close(mock->relays[i].or_listen);
         tm_tlsctx_free(mock->relays[i].srvctx);
         if (mock->relays[i].tls_der)
             OPENSSL_free(mock->relays[i].tls_der);
@@ -1417,7 +1420,7 @@ tm_mocknet_hs_serve (tm_mocknet * mock, const uint8_t blinded[32],
     if (slot < 0)
         return -1;
     struct mock_hs_slot * hslot = &mock->hs_slots[slot];
-    memcpy(hslot->buf, desc, len);
+    memcpy(hslot->desc_buf, desc, len);
     hslot->len   = len;
     hslot->bound = blinded != NULL;
     if (blinded)
@@ -1442,7 +1445,7 @@ tm_mocknet_hs_dirport (tm_mocknet * mock)
 const char *
 tm_mocknet_hs_addr (tm_mocknet * mock)
 {
-    return mock && mock->hsdir ? mock->mm.hs.addr : NULL;
+    return mock && mock->hsdir ? mock->material.hs.addr : NULL;
 }
 void
 tm_mocknet_hs_identity (tm_mocknet * mock, uint8_t seed32[32],
@@ -1451,9 +1454,9 @@ tm_mocknet_hs_identity (tm_mocknet * mock, uint8_t seed32[32],
     if (!mock || !mock->hsdir)
         return;
     if (seed32)
-        memcpy(seed32, mock->mm.hs.id_seed, 32);
+        memcpy(seed32, mock->material.hs.id_seed, 32);
     if (pub32)
-        memcpy(pub32, mock->mm.hs.id_pub, 32);
+        memcpy(pub32, mock->material.hs.id_pub, 32);
 }
 
 size_t
@@ -1531,5 +1534,5 @@ tm_mocknet_relay_signing (tm_mocknet * mock, int i, uint8_t out32[32])
 {
     if (!mock || i < 0 || i >= mock->n_relays)
         return;
-    memcpy(out32, mock->relays[i].keys->sg_pub, 32);
+    memcpy(out32, mock->relays[i].keys->signing_pub, 32);
 }

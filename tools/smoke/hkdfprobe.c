@@ -19,13 +19,14 @@ main (void)
     for (int i = 0; i < 10; i++)
         info[i] = (uint8_t) (0xf0 + i);
 
-    EVP_KDF *     kdf  = EVP_KDF_fetch(NULL, "HKDF", NULL);
-    EVP_KDF_CTX * kc   = EVP_KDF_CTX_new(kdf);
-    int           mode = EVP_KDF_HKDF_MODE_EXTRACT_AND_EXPAND;
-    char          dg[] = "SHA256";
+    EVP_KDF *     kdf      = EVP_KDF_fetch(NULL, "HKDF", NULL);
+    EVP_KDF_CTX * kc       = EVP_KDF_CTX_new(kdf);
+    int           mode     = EVP_KDF_HKDF_MODE_EXTRACT_AND_EXPAND;
+    char          digest[] = "SHA256";
     OSSL_PARAM    params[6];
     params[0] = OSSL_PARAM_construct_int(OSSL_KDF_PARAM_MODE, &mode);
-    params[1] = OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST, dg, 0);
+    params[1] =
+        OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST, digest, 0);
     params[2] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY, ikm, 22);
     params[3] =
         OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_SALT, salt, 13);

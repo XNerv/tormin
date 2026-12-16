@@ -183,7 +183,7 @@ t_findline (void)
                         "r Foo AAA BBB 2026-11-15 12:00:00 1.2.3.4 9001 0\n"
                         "s Fast Guard Running Stable Valid\nw Bandwidth=1234\n";
     const char * doc2 = "router foo bar 9001 0 0\n";
-    size_t       ll;
+    size_t       line_len;
     const char * pos;
     GIVEN("a small status document and a one-line router descriptor")
     {
@@ -192,18 +192,18 @@ t_findline (void)
 
     WHEN("the line for a multi-word keyword is looked up")
     {
-        pos = tm_find_line(doc, strlen(doc), "vote-status", &ll);
+        pos = tm_find_line(doc, strlen(doc), "vote-status", &line_len);
     }
 
     THEN("the whole line is found")
     {
         T_CHECK(pos != NULL);
-        T_CHECK(pos && ll == strlen("vote-status consensus\n"));
+        T_CHECK(pos && line_len == strlen("vote-status consensus\n"));
     }
 
     WHEN("a one-letter keyword is looked up")
     {
-        pos = tm_find_line(doc, strlen(doc), "w", &ll);
+        pos = tm_find_line(doc, strlen(doc), "w", &line_len);
     }
 
     THEN("its line is found")
@@ -213,7 +213,7 @@ t_findline (void)
 
     WHEN("the routerstatus keyword is looked up")
     {
-        pos = tm_find_line(doc, strlen(doc), "r", &ll);
+        pos = tm_find_line(doc, strlen(doc), "r", &line_len);
     }
 
     THEN("the r-line is found") { T_CHECK(pos && pos[2] == 'F'); }
@@ -222,7 +222,7 @@ t_findline (void)
         "\"r \" but not "
         "\"router\"")
     {
-        T_CHECK(tm_find_line(doc2, strlen(doc2), "r", &ll) == NULL);
+        T_CHECK(tm_find_line(doc2, strlen(doc2), "r", &line_len) == NULL);
     }
 }
 

@@ -40,7 +40,7 @@
         * (docs/torspec/spec/rend-spec/introduction-protocol.md:694) */
 
 static void
-be8 (uint8_t out8[8], uint64_t value)
+put_int8 (uint8_t out8[8], uint64_t value)
 {
     /* INT_8: multi-byte integers are big-endian
      * (docs/torspec/spec/intro/conventions.md:48-57) */
@@ -49,12 +49,12 @@ be8 (uint8_t out8[8], uint64_t value)
 }
 
 static int
-hs_h3 (const void * key, size_t klen, const void * m, size_t ml,
-       uint8_t out[32])
+hs_mac (const void * key, size_t key_len, const void * m, size_t ml,
+        uint8_t out[32])
 {
     /* MAC(k, m) = SHA3_256(htonll(len k) | k | m)
      * (docs/torspec/spec/rend-spec/overview.md:131-132) == tm_mac_sha3. */
-    return tm_mac_sha3((const uint8_t *) key, klen, m, ml, out);
+    return tm_mac_sha3((const uint8_t *) key, key_len, m, ml, out);
 }
 
 static int
@@ -78,12 +78,12 @@ env_derive (const uint8_t * secret_data, size_t sd_len,
      * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:546-552) */
     tm_buf  scratch;
     int     rc;
-    uint8_t rn[8];
+    uint8_t rev_be[8];
     tm_buf_init(&scratch);
-    be8(rn, revision);
+    put_int8(rev_be, revision);
     tm_buf_put(&scratch, secret_data, sd_len);
     tm_buf_put(&scratch, subcred, 32);
-    tm_buf_put(&scratch, rn, 8);
+    tm_buf_put(&scratch, rev_be, 8);
     tm_buf_put(&scratch, salt, 16);
     tm_buf_put(&scratch, strconst, strlen(strconst));
     rc = shake_kdf(scratch.bytes, scratch.len, keys, TM_HS_ENV_KEYS_LEN);
@@ -102,13 +102,13 @@ env_mac (const uint8_t mac_key[32], const uint8_t salt[16], const uint8_t * enc,
      * salt_len|SALT|ENCRYPTED with salt_len = htonll(16). */
     tm_buf  scratch;
     int     rc;
-    uint8_t l16[8];
-    be8(l16, 16);
+    uint8_t salt_len_be[8];
+    put_int8(salt_len_be, 16);
     tm_buf_init(&scratch);
-    tm_buf_put(&scratch, l16, 8);
+    tm_buf_put(&scratch, salt_len_be, 8);
     tm_buf_put(&scratch, salt, 16);
     tm_buf_put(&scratch, enc, enc_len);
-    rc = hs_h3(mac_key, 32, scratch.bytes, scratch.len, out);
+    rc = hs_mac(mac_key, 32, scratch.bytes, scratch.len, out);
     tm_buf_free(&scratch);
     return rc;
 }
@@ -210,29 +210,32 @@ pem_block (const uint8_t * doc, size_t len, const char * label,
 
 /* first line starting with the keyword kw (word boundary), or NULL */
 static const uint8_t *
-find_line (const uint8_t * doc, size_t len, const char * kw,
+find_line (const uint8_t * doc, size_t len, const char * keyword,
            const uint8_t ** lineend)
 {
-    size_t kl = strlen(kw), offset = 0;
+    size_t keyword_len = strlen(keyword), offset = 0;
     while (offset < len)
     {
         const uint8_t * nl =
             (const uint8_t *) memchr(doc + offset, '\n', len - offset);
-        size_t llen = nl ? (size_t) (nl - (doc + offset)) : (len - offset);
-        if (llen >= kl && !memcmp(doc + offset, kw, kl) &&
-            (llen == kl || doc[offset + kl] == ' ' ||
-             doc[offset + kl] == '\r' || doc[offset + kl] == '\t'))
+        size_t line_len = nl ? (size_t) (nl - (doc + offset)) : (len - offset);
+        if (line_len >= keyword_len &&
+            !memcmp(doc + offset, keyword, keyword_len) &&
+            (line_len == keyword_len || doc[offset + keyword_len] == ' ' ||
+             doc[offset + keyword_len] == '\r' ||
+             doc[offset + keyword_len] == '\t'))
         {
-            *lineend = doc + offset + llen;
+            *lineend = doc + offset + line_len;
             return doc + offset;
         }
-        offset += llen + (nl ? 1 : 0);
+        offset += line_len + (nl ? 1 : 0);
     }
     return NULL;
 }
 
 static const uint8_t *
-line_tok (const uint8_t * line, const uint8_t * end, size_t skip, size_t * tl)
+line_tok (const uint8_t * line, const uint8_t * end, size_t skip,
+          size_t * tok_len)
 {
     const uint8_t * pos = line + skip;
     size_t          i   = 0;
@@ -243,7 +246,7 @@ line_tok (const uint8_t * line, const uint8_t * end, size_t skip, size_t * tl)
     while (pos + i < end && pos[i] != ' ' && pos[i] != '\t' && pos[i] != '\r' &&
            pos[i] != '\n')
         i++;
-    *tl = i;
+    *tok_len = i;
     return i ? pos : NULL;
 }
 
@@ -274,12 +277,14 @@ tm_hs_desc_parse_inner (const uint8_t * plain, size_t len, tm_hs_service * out)
     {
         const uint8_t * nl =
             (const uint8_t *) memchr(plain + offset, '\n', len - offset);
-        size_t llen = nl ? (size_t) (nl - (plain + offset)) : (len - offset);
+        size_t line_len =
+            nl ? (size_t) (nl - (plain + offset)) : (len - offset);
         const uint8_t * line = plain + offset;
-        offset += llen + (nl ? 1 : 0);
-        while (llen && (line[llen - 1] == '\r' || line[llen - 1] == '\n'))
-            llen--;
-        if (llen >= 10 && !memcmp(line, "-----BEGIN", 10))
+        offset += line_len + (nl ? 1 : 0);
+        while (line_len &&
+               (line[line_len - 1] == '\r' || line[line_len - 1] == '\n'))
+            line_len--;
+        if (line_len >= 10 && !memcmp(line, "-----BEGIN", 10))
         {
             /* an Object nobody consumes here: step over it */
             while (offset < len)
@@ -295,14 +300,14 @@ tm_hs_desc_parse_inner (const uint8_t * plain, size_t len, tm_hs_service * out)
             }
             continue;
         }
-        if (llen >= 18 && !memcmp(line, "introduction-point", 18) &&
-            (llen == 18 || line[18] == ' '))
+        if (line_len >= 18 && !memcmp(line, "introduction-point", 18) &&
+            (line_len == 18 || line[18] == ' '))
         {
             /* "introduction-point" SP link-specifiers NL, one per intro point
              * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:357-364) */
-            size_t          tl = 0;
+            size_t          tok_len = 0;
             tm_buf          ls;
-            const uint8_t * tok = line_tok(line, line + llen, 18, &tl);
+            const uint8_t * tok = line_tok(line, line + line_len, 18, &tok_len);
             if (cur + 1 >= TM_HS_MAX_INTROS)
                 return TM_HS_ERR; /* [NUM_INTRO_POINT] maximum 20
                                    * (hsdesc-encrypt.md:571-576) */
@@ -312,7 +317,7 @@ tm_hs_desc_parse_inner (const uint8_t * plain, size_t len, tm_hs_service * out)
             memset(&out->intro[cur], 0, sizeof out->intro[cur]);
             out->n_intro = cur + 1;
             tm_buf_init(&ls);
-            if (tm_b64_dec((const char *) tok, tl, &ls) || ls.len < 1 ||
+            if (tm_b64_dec((const char *) tok, tok_len, &ls) || ls.len < 1 ||
                 ls.len > TM_HS_LINK_MAX)
             {
                 tm_buf_free(&ls);
@@ -323,21 +328,21 @@ tm_hs_desc_parse_inner (const uint8_t * plain, size_t len, tm_hs_service * out)
             tm_buf_free(&ls);
             continue;
         }
-        if (llen >= 10 && !memcmp(line, "onion-key ", 10))
+        if (line_len >= 10 && !memcmp(line, "onion-key ", 10))
         {
             /* "onion-key" SP "ntor" SP key NL (hsdesc-encrypt.md:391-397);
              * other KeyTypes are accepted and ignored (:401-408) */
-            size_t          t1 = 0, t2 = 0;
-            const uint8_t * typ = line_tok(line, line + llen, 10, &t1);
+            size_t          tok1 = 0, tok2 = 0;
+            const uint8_t * type = line_tok(line, line + line_len, 10, &tok1);
             const uint8_t * arg;
             tm_buf          kb;
-            if (cur < 0 || !typ || t1 != 4 || memcmp(typ, "ntor", 4))
+            if (cur < 0 || !type || tok1 != 4 || memcmp(type, "ntor", 4))
                 continue;
-            arg = line_tok(line, line + llen, 10 + t1 + 1, &t2);
+            arg = line_tok(line, line + line_len, 10 + tok1 + 1, &tok2);
             if (!arg)
                 return TM_HS_ERR;
             tm_buf_init(&kb);
-            if (tm_b64_dec((const char *) arg, t2, &kb) || kb.len != 32)
+            if (tm_b64_dec((const char *) arg, tok2, &kb) || kb.len != 32)
             {
                 tm_buf_free(&kb);
                 return TM_HS_ERR;
@@ -347,7 +352,7 @@ tm_hs_desc_parse_inner (const uint8_t * plain, size_t len, tm_hs_service * out)
             tm_buf_free(&kb);
             continue;
         }
-        if (llen == 8 && !memcmp(line, "auth-key", 8))
+        if (line_len == 8 && !memcmp(line, "auth-key", 8))
         {
             /* "auth-key" NL certificate NL (hsdesc-encrypt.md:410-431):
              * certificate type [09]; CERTIFIED_KEY is the introduction point
@@ -358,7 +363,7 @@ tm_hs_desc_parse_inner (const uint8_t * plain, size_t len, tm_hs_service * out)
             const uint8_t * raw    = NULL;
             size_t          rawlen = 0;
             tm_buf          der;
-            tm_torcert      tc;
+            tm_torcert      cert;
             if (cur < 0)
                 return TM_HS_ERR;
             if (pem_block(plain, len, "ED25519 CERT", plain + offset, &raw,
@@ -367,32 +372,32 @@ tm_hs_desc_parse_inner (const uint8_t * plain, size_t len, tm_hs_service * out)
             tm_buf_init(&der);
             if (tm_b64_dec((const char *) raw, rawlen, &der) ||
                 der.len < TOR_CERT_MIN_DER ||
-                tm_torcert_parse(der.bytes, der.len, &tc))
+                tm_torcert_parse(der.bytes, der.len, &cert))
             {
                 tm_buf_free(&der);
                 return TM_HS_ERR;
             }
-            memcpy(out->intro[cur].auth_key, tc.certified, 32);
+            memcpy(out->intro[cur].auth_key, cert.certified, 32);
             out->intro[cur].has_auth_key = 1;
             tm_buf_free(&der);
             offset = skip_object(plain, len, raw, rawlen, offset);
             continue;
         }
-        if (llen >= 8 && !memcmp(line, "enc-key ", 8))
+        if (line_len >= 8 && !memcmp(line, "enc-key ", 8))
         {
             /* "enc-key" SP "ntor" SP key NL = KP_hss_ntor
              * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:434-440) */
-            size_t          t1 = 0, t2 = 0;
-            const uint8_t * typ = line_tok(line, line + llen, 8, &t1);
+            size_t          tok1 = 0, tok2 = 0;
+            const uint8_t * type = line_tok(line, line + line_len, 8, &tok1);
             const uint8_t * arg;
             tm_buf          kb;
-            if (cur < 0 || !typ || t1 != 4 || memcmp(typ, "ntor", 4))
+            if (cur < 0 || !type || tok1 != 4 || memcmp(type, "ntor", 4))
                 continue;
-            arg = line_tok(line, line + llen, 8 + t1 + 1, &t2);
+            arg = line_tok(line, line + line_len, 8 + tok1 + 1, &tok2);
             if (!arg)
                 return TM_HS_ERR;
             tm_buf_init(&kb);
-            if (tm_b64_dec((const char *) arg, t2, &kb) || kb.len != 32)
+            if (tm_b64_dec((const char *) arg, tok2, &kb) || kb.len != 32)
             {
                 tm_buf_free(&kb);
                 return TM_HS_ERR;
@@ -402,7 +407,7 @@ tm_hs_desc_parse_inner (const uint8_t * plain, size_t len, tm_hs_service * out)
             tm_buf_free(&kb);
             continue;
         }
-        if (llen >= 12 && !memcmp(line, "enc-key-cert", 12))
+        if (line_len >= 12 && !memcmp(line, "enc-key-cert", 12))
         {
             /* skip the certificate Object (hsdesc-encrypt.md:452-486): the
              * enc-key line carries the key, and the document signature
@@ -416,38 +421,39 @@ tm_hs_desc_parse_inner (const uint8_t * plain, size_t len, tm_hs_service * out)
                 offset = skip_object(plain, len, raw, rawlen, offset);
             continue;
         }
-        if (llen >= 5 && !memcmp(line, "ports", 5) &&
-            (llen == 5 || line[5] == ' '))
+        if (line_len >= 5 && !memcmp(line, "ports", 5) &&
+            (line_len == 5 || line[5] == ' '))
         {
             /* The vendored second-layer section (hsdesc-encrypt.md:216-524)
              * lists no "ports" item, but live descriptors carry
              * "ports" SP PortList NL; parsed leniently (flagged as a spec gap
              * in the report). Unknown content drops the list. */
-            size_t          tl  = 0;
-            const uint8_t * tok = line_tok(line, line + llen, 5, &tl);
+            size_t          tok_len = 0;
+            const uint8_t * tok = line_tok(line, line + line_len, 5, &tok_len);
             if (tok && !out->has_ports)
             {
-                char * tmp = tm_malloc(tl + 1);
-                if (tmp)
+                char * xor_scratch = tm_malloc(tok_len + 1);
+                if (xor_scratch)
                 {
-                    memcpy(tmp, tok, tl);
-                    tmp[tl] = 0;
-                    if (!tm_parse_portlist(tmp, &out->ports, &out->n_ports))
+                    memcpy(xor_scratch, tok, tok_len);
+                    xor_scratch[tok_len] = 0;
+                    if (!tm_parse_portlist(xor_scratch, &out->ports,
+                                           &out->n_ports))
                         out->has_ports = 1;
-                    free(tmp);
+                    free(xor_scratch);
                 }
             }
             continue;
         }
-        if (llen >= 17 && !memcmp(line, "intro-auth-required", 17))
+        if (line_len >= 17 && !memcmp(line, "intro-auth-required", 17))
         {
             /* "intro-auth-required" SP types NL (hsdesc-encrypt.md:289-297):
              * ed25519 introduction authentication is not implemented here
              * (introduction-protocol.md:796-801: the page says so); a client
              * that lacks it cannot contact the host (:295-297) */
-            size_t          tl  = 0;
-            const uint8_t * tok = line_tok(line, line + llen, 18, &tl);
-            if (cur >= 0 && tok && tl >= 7 && !memcmp(tok, "ed25519", 7))
+            size_t          tok_len = 0;
+            const uint8_t * tok = line_tok(line, line + line_len, 18, &tok_len);
+            if (cur >= 0 && tok && tok_len >= 7 && !memcmp(tok, "ed25519", 7))
                 out->intro[cur].intro_auth_ed25519 = 1;
             continue;
         }
@@ -479,14 +485,14 @@ tm_hs_service_free (tm_hs_service * service)
 static void
 link_scan (tm_hs_intro * intro)
 {
-    const uint8_t * v4 =
+    const uint8_t * ipv4_val =
         tm_ls_find(intro->link, intro->link_len, TOR_LS_IPV4, 6);
     const uint8_t * ed =
         tm_ls_find(intro->link, intro->link_len, TOR_LS_ED25519, 32);
-    if (v4)
+    if (ipv4_val)
     {
-        memcpy(&intro->ipv4_be, v4, 4);
-        intro->ipv4_port = (uint16_t) ((v4[4] << 8) | v4[5]);
+        memcpy(&intro->ipv4_be, ipv4_val, 4);
+        intro->ipv4_port = (uint16_t) ((ipv4_val[4] << 8) | ipv4_val[5]);
         intro->has_ipv4  = 1;
     }
     if (ed)
@@ -500,7 +506,7 @@ int
 tm_hs_desc_decrypt (const tm_hs_desc * desc, const uint8_t blinded[32],
                     const uint8_t subcred[32], tm_hs_service * out)
 {
-    tm_buf          b64, blob1, blob2, p2;
+    tm_buf          b64, l1_cipher, l2_cipher, l2_plain;
     const uint8_t * raw    = NULL;
     size_t          rawlen = 0, l1_content = 0;
     int             rc = TM_HS_ERR;
@@ -508,9 +514,9 @@ tm_hs_desc_decrypt (const tm_hs_desc * desc, const uint8_t blinded[32],
         return TM_HS_ERR;
     memset(out, 0, sizeof *out);
     tm_buf_init(&b64);
-    tm_buf_init(&blob1);
-    tm_buf_init(&blob2);
-    tm_buf_init(&p2);
+    tm_buf_init(&l1_cipher);
+    tm_buf_init(&l2_cipher);
+    tm_buf_init(&l2_plain);
     do
     {
         if (!desc->superenc)
@@ -524,52 +530,53 @@ tm_hs_desc_decrypt (const tm_hs_desc * desc, const uint8_t blinded[32],
          * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:29-32) */
         if (tm_hs_envelope_open(b64.bytes, b64.len, blinded, 32, subcred,
                                 desc->revision_counter, TM_HS_L1_STRCONST,
-                                &blob1))
+                                &l1_cipher))
             break;
         /* layer-1 plaintext padding: NUL bytes to the nearest multiple of 10k
          * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:41-42) */
-        if (blob1.len == 0 || blob1.len % TM_HS_L1_PAD_MULTIPLE != 0)
+        if (l1_cipher.len == 0 || l1_cipher.len % TM_HS_L1_PAD_MULTIPLE != 0)
             break; /* fail closed; no environment switches in the library
                     * (tools/diag README policy - diagnostics come via
                     * parameters, 2026-12-11 cleanup) */
-        l1_content = blob1.len;
-        while (l1_content && blob1.bytes[l1_content - 1] == 0)
+        l1_content = l1_cipher.len;
+        while (l1_content && l1_cipher.bytes[l1_content - 1] == 0)
             l1_content--;
         /* the layer-2 ciphertext sits in an "encrypted" MESSAGE Object inside
          * the layer-1 plaintext (hsdesc-encrypt.md:124-130); the fake
          * desc-auth / auth-client lines are ignored with restricted discovery
          * off (hsdesc-encrypt.md:60-61,163-182) */
         {
-            const uint8_t * le = NULL;
-            const uint8_t * el =
-                find_line(blob1.bytes, l1_content, "encrypted", &le);
-            if (!el)
+            const uint8_t * line_end = NULL;
+            const uint8_t * enc_line =
+                find_line(l1_cipher.bytes, l1_content, "encrypted", &line_end);
+            if (!enc_line)
                 break;
-            if (pem_block(blob1.bytes, l1_content, "MESSAGE", le, &raw,
-                          &rawlen))
+            if (pem_block(l1_cipher.bytes, l1_content, "MESSAGE", line_end,
+                          &raw, &rawlen))
                 break;
         }
-        if (tm_b64_dec((const char *) raw, rawlen, &blob2))
+        if (tm_b64_dec((const char *) raw, rawlen, &l2_cipher))
             break;
         /* layer 2: SECRET_DATA = blinded-public-key | descriptor_cookie with
          * STRING_CONSTANT = "hsdir-encrypted-data"; the cookie is left blank
          * when restricted discovery is off (hsdesc-encrypt.md:205-209) */
-        if (tm_hs_envelope_open(blob2.bytes, blob2.len, blinded, 32, subcred,
-                                desc->revision_counter, TM_HS_L2_STRCONST, &p2))
+        if (tm_hs_envelope_open(l2_cipher.bytes, l2_cipher.len, blinded, 32,
+                                subcred, desc->revision_counter,
+                                TM_HS_L2_STRCONST, &l2_plain))
             break;
-        if (tm_hs_desc_parse_inner(p2.bytes, p2.len, out))
+        if (tm_hs_desc_parse_inner(l2_plain.bytes, l2_plain.len, out))
             break;
         if (!out->n_intro)
             break; /* a service reachable by nobody is a failure */
-        out->plain     = p2.bytes; /* ownership moves to the service */
-        out->plain_len = p2.len;
-        tm_buf_init(&p2);
+        out->plain     = l2_plain.bytes; /* ownership moves to the service */
+        out->plain_len = l2_plain.len;
+        tm_buf_init(&l2_plain);
         rc = TM_HS_OK;
     } while (0);
     tm_buf_free(&b64);
-    tm_buf_free(&blob1);
-    tm_buf_free(&blob2);
-    tm_buf_free(&p2);
+    tm_buf_free(&l1_cipher);
+    tm_buf_free(&l2_cipher);
+    tm_buf_free(&l2_plain);
     if (rc != TM_HS_OK)
         tm_hs_service_free(out);
     return rc;
@@ -634,41 +641,43 @@ tweak (tm_buf * scratch, const char * suffix)
 }
 
 int
-tm_hs_ntor_client_create_x (tm_hs_ntor_client * st, const uint8_t xpriv[32],
-                            const uint8_t B[32], const uint8_t auth_key[32],
-                            const uint8_t subcred[32], const uint8_t * pt,
-                            size_t ptlen, tm_buf * body_out)
+tm_hs_ntor_client_create_x (tm_hs_ntor_client * ncstate,
+                            const uint8_t xpriv[32], const uint8_t B[32],
+                            const uint8_t   auth_key[32],
+                            const uint8_t   subcred[32],
+                            const uint8_t * plain_text, size_t plain_text_len,
+                            tm_buf * body_out)
 {
     /* x,X = KEYGEN()
      * (docs/torspec/spec/rend-spec/introduction-protocol.md:685-688) */
     uint8_t              basep[32];
-    uint8_t              ss_bx[32], keys[HS_NTOR_HSKEYS_LEN], macv[32];
+    uint8_t              ss_bx[32], keys[HS_NTOR_HSKEYS_LEN], mac_value[32];
     tm_buf               isi;
     int                  rc = TM_HS_ERR, bail = 0;
     static const uint8_t zero_iv[16] = {0};
-    memset(st, 0, sizeof *st);
+    memset(ncstate, 0, sizeof *ncstate);
     memset(basep, 0, sizeof basep);
     basep[0] = 9; /* the curve25519 base point
                      (tor-spec/create-created-cells.md#ntor:221) */
     if (xpriv)
     {
-        memcpy(st->x, xpriv, 32);
-        if (tm_x25519_scalarmult(st->X, st->x, basep))
+        memcpy(ncstate->x, xpriv, 32);
+        if (tm_x25519_scalarmult(ncstate->X, ncstate->x, basep))
             return TM_HS_ERR;
     }
     else
     {
-        if (tm_x25519_keygen(st->x, st->X))
+        if (tm_x25519_keygen(ncstate->x, ncstate->X))
             return TM_HS_ERR;
     }
-    memcpy(st->B, B, 32);
-    memcpy(st->auth_key, auth_key, 32);
-    memcpy(st->subcred, subcred, 32);
-    if (ptlen && !pt)
+    memcpy(ncstate->B, B, 32);
+    memcpy(ncstate->auth_key, auth_key, 32);
+    memcpy(ncstate->subcred, subcred, 32);
+    if (plain_text_len && !plain_text)
         return TM_HS_ERR;
     /* intro_secret_hs_input = EXP(B,x) | AUTH_KEY | X | B | PROTOID
      * (docs/torspec/spec/rend-spec/introduction-protocol.md:692) */
-    if (tm_x25519_scalarmult(ss_bx, st->x, B))
+    if (tm_x25519_scalarmult(ss_bx, ncstate->x, B))
         return TM_HS_ERR;
     { /* none of the EXP() results may be the point at infinity
        * (docs/torspec/spec/tor-spec/create-created-cells.md#ntor:283-287) */
@@ -681,29 +690,32 @@ tm_hs_ntor_client_create_x (tm_hs_ntor_client * st, const uint8_t xpriv[32],
     }
     tm_buf_init(&isi);
     tm_buf_put(&isi, ss_bx, 32);
-    tm_buf_put(&isi, st->auth_key, 32);
-    tm_buf_put(&isi, st->X, 32);
-    tm_buf_put(&isi, st->B, 32);
+    tm_buf_put(&isi, ncstate->auth_key, 32);
+    tm_buf_put(&isi, ncstate->X, 32);
+    tm_buf_put(&isi, ncstate->B, 32);
     tm_buf_put(&isi, TM_HS_NTOR_PROTOID, sizeof TM_HS_NTOR_PROTOID - 1);
     do
     {
         {
-            tm_buf kpre;
-            tm_buf_init(&kpre);
-            tm_buf_put(&kpre, isi.bytes, isi.len);
-            tweak(&kpre, ":hs_key_extract");    /* t_hsenc (:677) */
-            tweak(&kpre, ":hs_key_expand");     /* info: m_hsexpand (:693) */
-            tm_buf_put(&kpre, st->subcred, 32); /* info: N_hs_subcred (:693) */
+            tm_buf kdf_preimage;
+            tm_buf_init(&kdf_preimage);
+            tm_buf_put(&kdf_preimage, isi.bytes, isi.len);
+            tweak(&kdf_preimage, ":hs_key_extract"); /* t_hsenc (:677) */
+            tweak(&kdf_preimage,
+                  ":hs_key_expand"); /* info: m_hsexpand (:693) */
+            tm_buf_put(&kdf_preimage, ncstate->subcred,
+                       32); /* info: N_hs_subcred (:693) */
             /* hs_keys = SHAKE256_KDF(..., S_KEY_LEN+MAC_LEN) (:694-696) */
-            if (shake_kdf(kpre.bytes, kpre.len, keys, sizeof keys))
+            if (shake_kdf(kdf_preimage.bytes, kdf_preimage.len, keys,
+                          sizeof keys))
             {
-                tm_buf_free(&kpre);
+                tm_buf_free(&kdf_preimage);
                 break;
             }
-            tm_buf_free(&kpre);
+            tm_buf_free(&kdf_preimage);
         }
-        memcpy(st->enc_key, keys, 32);
-        memcpy(st->mac_key, keys + 32, 32);
+        memcpy(ncstate->enc_key, keys, 32);
+        memcpy(ncstate->mac_key, keys + 32, 32);
         /* body: LEGACY_KEY_ID 20 zeros | AUTH_KEY_TYPE [02] | AUTH_KEY_LEN
          * 0x0020 | AUTH_KEY | N_EXTENSIONS 0 | CLIENT_PK | ENCRYPTED_DATA
          * (docs/torspec/spec/rend-spec/introduction-protocol.md:
@@ -720,11 +732,11 @@ tm_hs_ntor_client_create_x (tm_hs_ntor_client * st, const uint8_t xpriv[32],
             break;
         if (tm_buf_put_be(body_out, 32, 2))
             break;
-        if (tm_buf_put(body_out, st->auth_key, 32))
+        if (tm_buf_put(body_out, ncstate->auth_key, 32))
             break;
         if (tm_buf_putc(body_out, 0))
             break;
-        if (tm_buf_put(body_out, st->X, 32))
+        if (tm_buf_put(body_out, ncstate->X, 32))
             break; /* CLIENT_PK (:700,731) */
         /* ENCRYPTED_DATA = STREAM(ENC_KEY) XOR plaintext
          * (docs/torspec/spec/rend-spec/introduction-protocol.md:729-730; STREAM
@@ -732,24 +744,26 @@ tm_hs_ntor_client_create_x (tm_hs_ntor_client * st, const uint8_t xpriv[32],
          * counter to zero: test-vectors.md:60-74) */
         {
             size_t before = body_out->len;
-            if (tm_buf_reserve(body_out, ptlen ? ptlen : 1))
+            if (tm_buf_reserve(body_out, plain_text_len ? plain_text_len : 1))
                 break;
-            if (tm_aes256_ctr_iv(st->enc_key, zero_iv, body_out->bytes + before,
-                                 pt, ptlen))
+            if (tm_aes256_ctr_iv(ncstate->enc_key, zero_iv,
+                                 body_out->bytes + before, plain_text,
+                                 plain_text_len))
             {
                 body_out->len = before;
                 break;
             }
-            body_out->len = before + ptlen;
+            body_out->len = before + plain_text_len;
         }
         /* MAC of all of the message from AUTH_KEY through the end of
          * ENCRYPTED_DATA with MAC_KEY (docs/torspec/spec/rend-spec/
          * introduction-protocol.md:731-732); the vector computes it over
          * H | X | C (test-vectors.md:61), i.e. everything the body holds so far
          */
-        if (hs_h3(st->mac_key, 32, body_out->bytes, body_out->len, macv))
+        if (hs_mac(ncstate->mac_key, 32, body_out->bytes, body_out->len,
+                   mac_value))
             break;
-        if (tm_buf_put(body_out, macv, 32))
+        if (tm_buf_put(body_out, mac_value, 32))
             break;
         rc = TM_HS_OK;
     } while (0);
@@ -758,16 +772,17 @@ tm_hs_ntor_client_create_x (tm_hs_ntor_client * st, const uint8_t xpriv[32],
 }
 
 int
-tm_hs_ntor_client_create (tm_hs_ntor_client * st, const uint8_t B[32],
+tm_hs_ntor_client_create (tm_hs_ntor_client * ncstate, const uint8_t B[32],
                           const uint8_t auth_key[32], const uint8_t subcred[32],
-                          const uint8_t * pt, size_t ptlen, tm_buf * body_out)
+                          const uint8_t * plain_text, size_t plain_text_len,
+                          tm_buf * body_out)
 {
-    return tm_hs_ntor_client_create_x(st, NULL, B, auth_key, subcred, pt, ptlen,
-                                      body_out);
+    return tm_hs_ntor_client_create_x(ncstate, NULL, B, auth_key, subcred,
+                                      plain_text, plain_text_len, body_out);
 }
 
 int
-tm_hs_ntor_client_finish (tm_hs_ntor_client * st, const uint8_t * hs_info,
+tm_hs_ntor_client_finish (tm_hs_ntor_client * ncstate, const uint8_t * hs_info,
                           size_t hs_len)
 {
     /* HANDSHAKE_INFO = SERVER_PK | AUTH
@@ -777,13 +792,13 @@ tm_hs_ntor_client_finish (tm_hs_ntor_client * st, const uint8_t * hs_info,
     uint8_t        ss_yx[32], ss_bx[32], verify[32], auth[32];
     const uint8_t *Y, *AUTH;
     tm_buf         rsi;
-    if (!st || !hs_info || hs_len < 64)
+    if (!ncstate || !hs_info || hs_len < 64)
         return TM_HS_ERR;
     Y    = hs_info;
     AUTH = hs_info + 32;
-    if (tm_x25519_scalarmult(ss_yx, st->x, Y))
+    if (tm_x25519_scalarmult(ss_yx, ncstate->x, Y))
         return TM_HS_ERR;
-    if (tm_x25519_scalarmult(ss_bx, st->x, st->B))
+    if (tm_x25519_scalarmult(ss_bx, ncstate->x, ncstate->B))
         return TM_HS_ERR;
     { /* point-at-infinity guards
          (tor-spec/create-created-cells.md#ntor:283-287) */
@@ -803,9 +818,9 @@ tm_hs_ntor_client_finish (tm_hs_ntor_client * st, const uint8_t * hs_info,
      * PROTOID (docs/torspec/spec/rend-spec/rendezvous-protocol.md:79) */
     tm_buf_put(&rsi, ss_yx, 32);
     tm_buf_put(&rsi, ss_bx, 32);
-    tm_buf_put(&rsi, st->auth_key, 32);
-    tm_buf_put(&rsi, st->B, 32);
-    tm_buf_put(&rsi, st->X, 32);
+    tm_buf_put(&rsi, ncstate->auth_key, 32);
+    tm_buf_put(&rsi, ncstate->B, 32);
+    tm_buf_put(&rsi, ncstate->X, 32);
     tm_buf_put(&rsi, Y, 32);
     tm_buf_put(&rsi, TM_HS_NTOR_PROTOID, sizeof TM_HS_NTOR_PROTOID - 1);
     /* NTOR_KEY_SEED = MAC(rend_secret_hs_input, t_hsenc)
@@ -813,51 +828,53 @@ tm_hs_ntor_client_finish (tm_hs_ntor_client * st, const uint8_t * hs_info,
      * order is MAC(k=...,m=...) per overview.md:131-132 and matches the
      * G.1 value: test-vectors.md:92-93) */
     {
-        tm_buf tg;
-        tm_buf_init(&tg);
-        tweak(&tg, ":hs_key_extract");
-        if (hs_h3(rsi.bytes, rsi.len, tg.bytes, tg.len, st->seed))
+        tm_buf tweak_data;
+        tm_buf_init(&tweak_data);
+        tweak(&tweak_data, ":hs_key_extract");
+        if (hs_mac(rsi.bytes, rsi.len, tweak_data.bytes, tweak_data.len,
+                   ncstate->seed))
         {
-            tm_buf_free(&tg);
+            tm_buf_free(&tweak_data);
             tm_buf_free(&rsi);
             return TM_HS_ERR;
         }
-        tm_buf_free(&tg);
+        tm_buf_free(&tweak_data);
     }
     {
-        tm_buf tg;
-        tm_buf_init(&tg);
-        tweak(&tg, ":hs_verify"); /* verify (:678, :81) */
-        if (hs_h3(rsi.bytes, rsi.len, tg.bytes, tg.len, verify))
+        tm_buf tweak_data;
+        tm_buf_init(&tweak_data);
+        tweak(&tweak_data, ":hs_verify"); /* verify (:678, :81) */
+        if (hs_mac(rsi.bytes, rsi.len, tweak_data.bytes, tweak_data.len,
+                   verify))
         {
-            tm_buf_free(&tg);
+            tm_buf_free(&tweak_data);
             tm_buf_free(&rsi);
             return TM_HS_ERR;
         }
-        tm_buf_free(&tg);
+        tm_buf_free(&tweak_data);
     }
     tm_buf_free(&rsi);
     /* auth_input = verify | AUTH_KEY | B | Y | X | PROTOID | "Server"
      * (docs/torspec/spec/rend-spec/rendezvous-protocol.md:82) */
     {
-        tm_buf ai, tg;
+        tm_buf ai, tweak_data;
         tm_buf_init(&ai);
         tm_buf_put(&ai, verify, 32);
-        tm_buf_put(&ai, st->auth_key, 32);
-        tm_buf_put(&ai, st->B, 32);
+        tm_buf_put(&ai, ncstate->auth_key, 32);
+        tm_buf_put(&ai, ncstate->B, 32);
         tm_buf_put(&ai, Y, 32);
-        tm_buf_put(&ai, st->X, 32);
+        tm_buf_put(&ai, ncstate->X, 32);
         tm_buf_put(&ai, TM_HS_NTOR_PROTOID, sizeof TM_HS_NTOR_PROTOID - 1);
         tm_buf_put(&ai, "Server", 6);
-        tm_buf_init(&tg);
-        tweak(&tg, ":hs_mac"); /* AUTH_INPUT_MAC (:83, :86-87) */
-        if (hs_h3(ai.bytes, ai.len, tg.bytes, tg.len, auth))
+        tm_buf_init(&tweak_data);
+        tweak(&tweak_data, ":hs_mac"); /* AUTH_INPUT_MAC (:83, :86-87) */
+        if (hs_mac(ai.bytes, ai.len, tweak_data.bytes, tweak_data.len, auth))
         {
-            tm_buf_free(&tg);
+            tm_buf_free(&tweak_data);
             tm_buf_free(&ai);
             return TM_HS_ERR;
         }
-        tm_buf_free(&tg);
+        tm_buf_free(&tweak_data);
         tm_buf_free(&ai);
     }
     if (!tm_memeq(auth, AUTH, 32))
@@ -866,7 +883,8 @@ tm_hs_ntor_client_finish (tm_hs_ntor_client * st, const uint8_t * hs_info,
 }
 
 int
-tm_hs_ntor_client_expand (const tm_hs_ntor_client * st, uint8_t out128[128])
+tm_hs_ntor_client_expand (const tm_hs_ntor_client * ncstate,
+                          uint8_t                   out128[128])
 {
     /* K = KDF(NTOR_KEY_SEED | m_hsexpand, SHA3_256_LEN*2 + S_KEY_LEN*2) and
      * Df|Db|Kf|Kb in order (docs/torspec/spec/rend-spec/
@@ -874,7 +892,7 @@ tm_hs_ntor_client_expand (const tm_hs_ntor_client * st, uint8_t out128[128])
     tm_buf scratch;
     int    rc;
     tm_buf_init(&scratch);
-    tm_buf_put(&scratch, st->seed, 32);
+    tm_buf_put(&scratch, ncstate->seed, 32);
     tweak(&scratch, ":hs_key_expand"); /* m_hsexpand
                                         * (introduction-protocol.md:680) */
     rc = shake_kdf(scratch.bytes, scratch.len, out128, 128);
@@ -947,7 +965,7 @@ tm_hs_e2e_open (tm_hs_e2e * e2e, uint8_t * body509)
      * rolling state advances only on an authenticating cell, mirroring the
      * circuit-side rule in circuit.c (tor-spec/relay-cells.md#digest-field) */
     tm_md * clone = tm_md_clone(e2e->db);
-    uint8_t tmp[TOR_CELL_BODY_LEN], dig[32];
+    uint8_t xor_scratch[TOR_CELL_BODY_LEN], dig[32];
     int     ok;
     if (!clone)
         return -1;
@@ -956,9 +974,9 @@ tm_hs_e2e_open (tm_hs_e2e * e2e, uint8_t * body509)
         tm_md_free(clone);
         return -1;
     }
-    memcpy(tmp, body509, TOR_CELL_BODY_LEN);
-    memset(tmp + TOR_RELAY_DIG_OFF, 0, 4);
-    ok = tm_md_update(clone, tmp, TOR_CELL_BODY_LEN) == 0 &&
+    memcpy(xor_scratch, body509, TOR_CELL_BODY_LEN);
+    memset(xor_scratch + TOR_RELAY_DIG_OFF, 0, 4);
+    ok = tm_md_update(clone, xor_scratch, TOR_CELL_BODY_LEN) == 0 &&
          tm_md_digest_now(clone, dig, sizeof dig) == 0 &&
          !memcmp(dig, body509 + TOR_RELAY_DIG_OFF, 4);
     if (ok)

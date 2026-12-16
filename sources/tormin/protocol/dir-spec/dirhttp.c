@@ -16,17 +16,17 @@
 #define HTTP_READ_UNTIL_EOF 0x7FFFFFFF
 
 static const tm_dir * g_ovr;
-static int            g_novr;
+static int            g_n_overrides;
 void
 tm_dir_set_overrides (const tm_dir * dirs, int n)
 {
-    g_ovr  = dirs;
-    g_novr = n;
+    g_ovr         = dirs;
+    g_n_overrides = n;
 }
 const tm_dir *
 tm_dir_get_overrides (int * n)
 {
-    *n = g_novr;
+    *n = g_n_overrides;
     return g_ovr;
 }
 
@@ -34,12 +34,14 @@ tm_dir_get_overrides (int * n)
  * occurrence of the nl-byte needle in the hl-byte hay, or NULL.
  * needle in: bytes to find (may contain NUL) */
 static const uint8_t *
-dh_memmem (const uint8_t * hay, size_t hl, const char * needle, size_t nl)
+dh_memmem (const uint8_t * hay, size_t hay_len, const char * needle,
+           size_t needle_len)
 {
-    if (nl > hl)
+    if (needle_len > hay_len)
         return NULL;
-    for (size_t i = 0; i + nl <= hl; i++)
-        if (hay[i] == (uint8_t) needle[0] && !memcmp(hay + i, needle, nl))
+    for (size_t i = 0; i + needle_len <= hay_len; i++)
+        if (hay[i] == (uint8_t) needle[0] &&
+            !memcmp(hay + i, needle, needle_len))
             return hay + i;
     return NULL;
 }
@@ -48,8 +50,8 @@ dh_memmem (const uint8_t * hay, size_t hl, const char * needle, size_t nl)
  * -1 = malformed (fail closed: a junk status line or Content-Length aborts
  * the fetch instead of guessing a length) */
 static int
-http_headers (tm_buf * raw, size_t * hdr_end, int * content_len, int * st,
-              int * header_done, int assume_close_delimited)
+http_headers (tm_buf * raw, size_t * hdr_end, int * content_len,
+              int * http_status, int * header_done, int assume_close_delimited)
 {
     if (*header_done)
         return 0;
@@ -63,26 +65,28 @@ http_headers (tm_buf * raw, size_t * hdr_end, int * content_len, int * st,
     memcpy(headers, raw->bytes, *hdr_end);
     char proto[16] = {0};
     *header_done   = 1;
-    if (sscanf(headers, "HTTP/%15s %d", proto, st) != 2 || *st < 100 ||
-        *st > 999)
+    if (sscanf(headers, "HTTP/%15s %d", proto, http_status) != 2 ||
+        *http_status < 100 || *http_status > 999)
     {
         free(headers);
         return -1; /* status line is not "<proto> <3-digit code>" */
     }
-    char * cl = strstr(headers, "\r\nContent-Length:");
-    if (cl)
+    char * content_len_hdr = strstr(headers, "\r\nContent-Length:");
+    if (content_len_hdr)
     {
-        const char * vs = cl + sizeof "\r\nContent-Length:" - 1;
-        uint64_t     value;
-        if (tm_parse_num(vs, strcspn(vs, "\r\n"), 0, DIR_BODY_MAX, &value))
+        const char * value_start =
+            content_len_hdr + sizeof "\r\nContent-Length:" - 1;
+        uint64_t value;
+        if (tm_parse_num(value_start, strcspn(value_start, "\r\n"), 0,
+                         DIR_BODY_MAX, &value))
         {
             free(headers);
             return -1; /* junk or oversized body promise: read nothing */
         }
         *content_len = (int) value;
     }
-    char * cc = strstr(headers, "\r\nConnection:");
-    if (cc && strstr(cc, "close"))
+    char * connection_hdr = strstr(headers, "\r\nConnection:");
+    if (connection_hdr && strstr(connection_hdr, "close"))
         *content_len = HTTP_READ_UNTIL_EOF;
     if (*content_len < 0 &&
         (assume_close_delimited || !strncmp(proto, "1.0", 3)))
@@ -120,18 +124,19 @@ tm_http_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
     /* Tor dirports are minimal: GET + Host
      * docs/torspec/spec/dir-spec/standards-compliance.md (HTTP/1.0, GET);
      * URLs: docs/torspec/spec/dir-spec/general-use-http-urls.md */
-    int rl = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: %s:%u\r\n\r\n",
-                      path, ip, port);
+    int req_len =
+        snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: %s:%u\r\n\r\n",
+                 path, ip, port);
     int64_t deadline = tm_mono_ms() + timeout_ms;
     int     sent     = 0;
-    while (sent < rl)
+    while (sent < req_len)
     {
         if (tm_mono_ms() > deadline)
         {
             tm_sock_close(conn.fd);
             return -1;
         }
-        int n = tm_send_nb(conn.fd, req + sent, rl - sent);
+        int n = tm_send_nb(conn.fd, req + sent, req_len - sent);
         if (n > 0)
             sent += n;
         else if (n < 0)
@@ -148,7 +153,7 @@ tm_http_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
     int    header_done = 0;
     size_t hdr_end     = 0;
     int    content_len = -1;
-    int    st          = 0;
+    int    http_status = 0;
     int    eof         = 0;
     for (;;)
     {
@@ -172,8 +177,8 @@ tm_http_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
                 break;
             continue;
         }
-        uint8_t tmp[16384];
-        int     n = tm_recv_nb(conn.fd, tmp, sizeof tmp);
+        uint8_t chunk[16384];
+        int     n = tm_recv_nb(conn.fd, chunk, sizeof chunk);
         if (n == 0)
             continue; /* would-block */
         if (n == -2)
@@ -185,8 +190,9 @@ tm_http_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
         else if (n < 0)
             break;
         else
-            tm_buf_put(&raw, tmp, (size_t) n);
-        if (http_headers(&raw, &hdr_end, &content_len, &st, &header_done, 0))
+            tm_buf_put(&raw, chunk, (size_t) n);
+        if (http_headers(&raw, &hdr_end, &content_len, &http_status,
+                         &header_done, 0))
         {
             tm_buf_free(&raw);
             tm_sock_close(conn.fd);
@@ -204,12 +210,12 @@ tm_http_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
         return -1;
     }
     if (status)
-        *status = st;
+        *status = http_status;
     if (body && raw.len > hdr_end)
         tm_buf_put(body, raw.bytes + hdr_end, raw.len - hdr_end);
     tm_buf_free(&raw);
-    if (st < 200 || st >= 300)
-        return st;
+    if (http_status < 200 || http_status >= 300)
+        return http_status;
     return 0;
 }
 
@@ -242,8 +248,8 @@ tm_https_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
     tm_tlsctx * ctx      = tm_tls_client_ctx();
     tm_tls *    tls      = tm_tls_new(ctx, conn.fd, 0, NULL);
     int64_t     deadline = tm_mono_ms() + timeout_ms;
-    int         hs;
-    while ((hs = tm_tls_handshake(tls)) == TM_TLS_AGAIN)
+    int         hs_result;
+    while ((hs_result = tm_tls_handshake(tls)) == TM_TLS_AGAIN)
     {
         if (tm_mono_ms() > deadline)
         {
@@ -254,7 +260,7 @@ tm_https_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
         }
         tm_sock_pending_data(conn.fd, 20);
     }
-    if (hs != TM_TLS_OK)
+    if (hs_result != TM_TLS_OK)
     {
         tm_tls_free(tls);
         tm_tlsctx_free(ctx);
@@ -262,14 +268,14 @@ tm_https_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
         return -1;
     }
     char req[HTTP_REQ_BUF];
-    int  rl =
+    int  req_len =
         snprintf(req, sizeof req,
                  "GET %s HTTP/1.0\r\nHost: %s:%u\r\nConnection: close\r\n\r\n",
                  path, ip, port);
     int sent = 0;
-    while (sent < rl)
+    while (sent < req_len)
     {
-        int written = tm_tls_write(tls, req + sent, (size_t) (rl - sent));
+        int written = tm_tls_write(tls, req + sent, (size_t) (req_len - sent));
         if (written > 0)
             sent += written;
         else if (written == TM_TLS_AGAIN)
@@ -289,7 +295,7 @@ tm_https_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
     int    header_done = 0;
     size_t hdr_end     = 0;
     int    content_len = -1;
-    int    st          = 0;
+    int    http_status = 0;
     int    eof         = 0;
     for (;;)
     {
@@ -303,7 +309,8 @@ tm_https_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
         }
         if (rc < 0)
             eof = 1;
-        if (http_headers(&raw, &hdr_end, &content_len, &st, &header_done, 1))
+        if (http_headers(&raw, &hdr_end, &content_len, &http_status,
+                         &header_done, 1))
         {
             tm_tls_free(tls);
             tm_tlsctx_free(ctx);
@@ -323,11 +330,11 @@ tm_https_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
         return -1;
     }
     if (status)
-        *status = st;
+        *status = http_status;
     if (body && raw.len > hdr_end)
         tm_buf_put(body, raw.bytes + hdr_end, raw.len - hdr_end);
     tm_buf_free(&raw);
-    if (st < 200 || st >= 300)
-        return st;
+    if (http_status < 200 || http_status >= 300)
+        return http_status;
     return 0;
 }

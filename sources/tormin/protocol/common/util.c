@@ -55,10 +55,10 @@ tm_buf_reserve (tm_buf * buf, size_t extra)
     size_t cap = buf->cap ? buf->cap * 2 : 256; /* grow geometrically */
     while (cap < buf->len + extra)
         cap *= 2;
-    uint8_t * nb = realloc(buf->bytes, cap);
-    if (!nb)
+    uint8_t * new_bytes = realloc(buf->bytes, cap);
+    if (!new_bytes)
         return -1;
-    buf->bytes = nb;
+    buf->bytes = new_bytes;
     buf->cap   = cap;
     return 0;
 }
@@ -221,7 +221,7 @@ tm_b64_enc (const uint8_t * src, size_t n)
 int
 tm_b64_dec (const char * text, size_t textlen, tm_buf * out)
 {
-    int quad[4], nq = 0;
+    int quad[4], n_quad = 0;
     for (size_t i = 0; i < textlen; i++)
     {
         char ch = text[i];
@@ -232,8 +232,8 @@ tm_b64_dec (const char * text, size_t textlen, tm_buf * out)
         int value = b64v(ch);
         if (value < 0)
             return -1;
-        quad[nq++] = value;
-        if (nq == 4)
+        quad[n_quad++] = value;
+        if (n_quad == 4)
         {
             if (tm_buf_putc(out, (uint8_t) ((quad[0] << 2) | (quad[1] >> 4))))
                 return -1;
@@ -242,10 +242,10 @@ tm_b64_dec (const char * text, size_t textlen, tm_buf * out)
                 return -1;
             if (tm_buf_putc(out, (uint8_t) (((quad[2] & 3) << 6) | quad[3])))
                 return -1;
-            nq = 0;
+            n_quad = 0;
         }
     }
-    if (nq == 3)
+    if (n_quad == 3)
     {
         if (tm_buf_putc(out, (uint8_t) ((quad[0] << 2) | (quad[1] >> 4))))
             return -1;
@@ -253,12 +253,12 @@ tm_b64_dec (const char * text, size_t textlen, tm_buf * out)
                         (uint8_t) (((quad[1] & 15) << 4) | (quad[2] >> 2))))
             return -1;
     }
-    else if (nq == 2)
+    else if (n_quad == 2)
     {
         if (tm_buf_putc(out, (uint8_t) ((quad[0] << 2) | (quad[1] >> 4))))
             return -1;
     }
-    else if (nq == 1)
+    else if (n_quad == 1)
     {
         return -1; /* a lone 6-bit remnant: truncated */
     }
@@ -317,12 +317,12 @@ tm_mono_ms (void)
     return (int64_t) clock() * 1000 / CLOCKS_PER_SEC; /* coarse, no backend */
 }
 void
-tm_sleep_ms (int ms)
+tm_sleep_ms (int millis)
 {
-    if (ms <= 0)
+    if (millis <= 0)
         return;
     if (tm_if && tm_if->clock)
-        tm_if->clock->sleep_ms(ms);
+        tm_if->clock->sleep_ms(millis);
 }
 
 void
@@ -344,8 +344,9 @@ tm_line_len (const char * line, const char * end)
 {
     /* bytes to the LF (excluding), or to end: netdoc line walker
      * (docs/torspec/spec/dir-spec/netdoc.md) */
-    const char * nl = (const char *) memchr(line, '\n', (size_t) (end - line));
-    return nl ? (size_t) (nl - line) : (size_t) (end - line);
+    const char * newline =
+        (const char *) memchr(line, '\n', (size_t) (end - line));
+    return newline ? (size_t) (newline - line) : (size_t) (end - line);
 }
 
 const char *
@@ -438,26 +439,26 @@ tm_pem_block (const uint8_t * doc, size_t dlen, const uint8_t * from,
 }
 
 const char *
-tm_find_line (const char * doc, size_t doclen, const char * kw,
+tm_find_line (const char * doc, size_t doclen, const char * keyword,
               size_t * linelen)
 {
-    size_t      klen = strlen(kw);
+    size_t      klen = strlen(keyword);
     const char *cur = doc, *end = doc + doclen;
     while (cur < end)
     {
-        size_t       tl;
-        const char * next = tm_line_next(cur, end, &tl);
-        tl                = (size_t) (next - cur); /* INCLUDING the LF: the
+        size_t       line_len;
+        const char * next = tm_line_next(cur, end, &line_len);
+        line_len          = (size_t) (next - cur); /* INCLUDING the LF: the
                                                     * contract tm_find_line has
                                                     * always returned */
         /* keyword matches at line start, space-terminated:
            docs/torspec/spec/dir-spec/netdoc.md */
-        if (tl >= klen && !memcmp(cur, kw, klen) &&
-            (tl == klen || cur[klen] == ' ' || cur[klen] == '\r' ||
+        if (line_len >= klen && !memcmp(cur, keyword, klen) &&
+            (line_len == klen || cur[klen] == ' ' || cur[klen] == '\r' ||
              cur[klen] == '\n'))
         {
             if (linelen)
-                *linelen = tl;
+                *linelen = line_len;
             return cur;
         }
         cur = next;
@@ -514,13 +515,13 @@ tm_parse_portlist (const char * text, tm_port_range ** ranges, size_t * nout)
         if (n == cap)
         {
             cap *= 2;
-            tm_port_range * nr = realloc(arr, cap * sizeof *nr);
-            if (!nr)
+            tm_port_range * new_ranges = realloc(arr, cap * sizeof *new_ranges);
+            if (!new_ranges)
             {
                 free(arr);
                 return -1;
             }
-            arr = nr;
+            arr = new_ranges;
         }
         arr[n].lo = (uint16_t) lo;
         arr[n].hi = (uint16_t) hi;

@@ -11,7 +11,7 @@
 #include "../common/util.h"
 #include "../common/ifaces.h"
 
-#define TL() (tm_if && tm_if->tls ? tm_if->tls : NULL)
+#define TLS_DISPATCH() (tm_if && tm_if->tls ? tm_if->tls : NULL)
 
 struct tm_tlsctx
 {
@@ -26,14 +26,14 @@ struct tm_tls
 tm_tlsctx *
 tm_tls_client_ctx (void)
 {
-    const tormin_tls * tl = TL();
+    const tormin_tls * disp = TLS_DISPATCH();
     tm_tlsctx *        ctx;
-    if (!tl)
+    if (!disp)
         return NULL;
     ctx = tm_calloc(sizeof *ctx);
     if (!ctx)
         return NULL;
-    ctx->ctx = tl->ctx_client();
+    ctx->ctx = disp->ctx_client();
     if (!ctx->ctx)
     {
         free(ctx);
@@ -45,14 +45,14 @@ tm_tls_client_ctx (void)
 tm_tlsctx *
 tm_tls_server_ctx_selfsigned (uint8_t ** cert_der_out, size_t * len_out)
 {
-    const tormin_tls * tl = TL();
+    const tormin_tls * disp = TLS_DISPATCH();
     tm_tlsctx *        ctx;
-    if (!tl)
+    if (!disp)
         return NULL;
     ctx = tm_calloc(sizeof *ctx);
     if (!ctx)
         return NULL;
-    ctx->ctx = tl->ctx_server_selfsigned(cert_der_out, len_out);
+    ctx->ctx = disp->ctx_server_selfsigned(cert_der_out, len_out);
     if (!ctx->ctx)
     {
         free(ctx);
@@ -64,25 +64,25 @@ tm_tls_server_ctx_selfsigned (uint8_t ** cert_der_out, size_t * len_out)
 void
 tm_tlsctx_free (tm_tlsctx * ctx)
 {
-    const tormin_tls * tl = TL();
+    const tormin_tls * disp = TLS_DISPATCH();
     if (!ctx)
         return;
-    if (tl)
-        tl->ctx_free(ctx->ctx);
+    if (disp)
+        disp->ctx_free(ctx->ctx);
     free(ctx);
 }
 
 tm_tls *
 tm_tls_new (tm_tlsctx * ctx, tm_sock fd, int is_server, const char * sni)
 {
-    const tormin_tls * tl = TL();
+    const tormin_tls * disp = TLS_DISPATCH();
     tm_tls *           tls;
-    if (!tl || !ctx)
+    if (!disp || !ctx)
         return NULL;
     tls = tm_calloc(sizeof *tls);
     if (!tls)
         return NULL;
-    tls->session = tl->session(ctx->ctx, (tormin_handle) fd, is_server, sni);
+    tls->session = disp->session(ctx->ctx, (tormin_handle) fd, is_server, sni);
     if (!tls->session)
     {
         free(tls);
@@ -95,18 +95,18 @@ tm_tls_new (tm_tlsctx * ctx, tm_sock fd, int is_server, const char * sni)
 int
 tm_tls_handshake (tm_tls * tls)
 {
-    const tormin_tls * tl = TL();
-    if (!tl)
+    const tormin_tls * disp = TLS_DISPATCH();
+    if (!disp)
         return TM_TLS_ERR;
     /* 0 ok, 1 again, -1 err — same coding */
-    return tl->handshake(tls->session);
+    return disp->handshake(tls->session);
 }
 
 int
 tm_tls_state (tm_tls * tls)
 {
-    const tormin_tls * tl = TL();
-    return tl ? tl->state(tls->session) : -1;
+    const tormin_tls * disp = TLS_DISPATCH();
+    return disp ? disp->state(tls->session) : -1;
 }
 tm_sock
 tm_tls_fd (tm_tls * tls)
@@ -117,11 +117,11 @@ tm_tls_fd (tm_tls * tls)
 int
 tm_tls_write (tm_tls * tls, const void * src, size_t n)
 {
-    const tormin_tls * tl = TL();
+    const tormin_tls * disp = TLS_DISPATCH();
     int                written;
-    if (!tl)
+    if (!disp)
         return TM_TLS_ERR;
-    written = tl->write(tls->session, src, n); /* >0 bytes, 0 again, -1 err */
+    written = disp->write(tls->session, src, n); /* >0 bytes, 0 again, -1 err */
     if (written > 0 && (tm_trace & TM_TRACE_WIRE))
         tm_log(TM_LOG_D, "wire out %d bytes", written);
     if (written == 0)
@@ -134,20 +134,20 @@ tm_tls_write (tm_tls * tls, const void * src, size_t n)
 int
 tm_tls_read (tm_tls * tls, tm_buf * out)
 {
-    const tormin_tls * tl = TL();
-    uint8_t            tmp[8192];
-    if (!tl)
+    const tormin_tls * disp = TLS_DISPATCH();
+    uint8_t            chunk[8192];
+    if (!disp)
         return TM_TLS_ERR;
     for (;;)
     {
-        int rc = tl->read(tls->session, tmp, sizeof tmp);
+        int rc = disp->read(tls->session, chunk, sizeof chunk);
         if (rc > 0)
         {
             if (tm_trace & TM_TRACE_WIRE)
                 tm_log(TM_LOG_D, "wire in %d bytes", rc);
-            if (tm_buf_put(out, tmp, (size_t) rc))
+            if (tm_buf_put(out, chunk, (size_t) rc))
                 return -1;
-            if ((size_t) rc < sizeof tmp)
+            if ((size_t) rc < sizeof chunk)
                 return rc;
             continue; /* drain more */
         }
@@ -160,30 +160,31 @@ tm_tls_read (tm_tls * tls, tm_buf * out)
 const uint8_t *
 tm_tls_peer_cert_der (tm_tls * tls, size_t * len)
 {
-    const tormin_tls * tl = TL();
-    if (!tl)
+    const tormin_tls * disp = TLS_DISPATCH();
+    if (!disp)
     {
         *len = 0;
         return NULL;
     }
-    return tl->peer_der(tls->session, len);
+    return disp->peer_der(tls->session, len);
 }
 
 int
 tm_tls_exporter (tm_tls * tls, const char * label, const uint8_t * ctx,
                  size_t clen, size_t want, uint8_t * out)
 {
-    const tormin_tls * tl = TL();
-    return tl ? tl->exporter(tls->session, label, ctx, clen, want, out) : -1;
+    const tormin_tls * disp = TLS_DISPATCH();
+    return disp ? disp->exporter(tls->session, label, ctx, clen, want, out)
+                : -1;
 }
 
 void
 tm_tls_free (tm_tls * tls)
 {
-    const tormin_tls * tl = TL();
+    const tormin_tls * disp = TLS_DISPATCH();
     if (!tls)
         return;
-    if (tl)
-        tl->free(tls->session);
+    if (disp)
+        disp->free(tls->session);
     free(tls);
 }

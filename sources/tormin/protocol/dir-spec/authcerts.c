@@ -103,78 +103,82 @@ tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len)
         {
             if (auth->n >= 24)
                 return -1;
-            tm_authkey * k = &auth->keys[auth->n];
-            tm_buf_init(&k->id_der);
-            tm_buf_init(&k->sign_der);
+            tm_authkey * key = &auth->keys[auth->n];
+            tm_buf_init(&key->id_der);
+            tm_buf_init(&key->sign_der);
             const char * cert_start = pos;
             /* fields up to dir-key-certification */
-            const char * cp   = pos;
-            int          done = 0;
-            while (cp < end && !done)
+            const char * cursor = pos;
+            int          done   = 0;
+            while (cursor < end && !done)
             {
-                size_t cl = tm_line_len(cp, end);
-                if (cl >= 11 && !strncmp(cp, "fingerprint", 11))
+                size_t line_len = tm_line_len(cursor, end);
+                if (line_len >= 11 && !strncmp(cursor, "fingerprint", 11))
                 {
-                    char         hx[48] = {0};
-                    const char * sp     = cp + 11;
-                    while (sp < cp + cl && (*sp == ' ' || *sp == '\t'))
-                        sp++;
-                    size_t hl = 0;
-                    while (sp < cp + cl && hl < 46 && *sp != '\r' &&
-                           *sp != '\n' && *sp != ' ')
-                        hx[hl++] = *sp++;
-                    if (tm_hex_dec(hx, hl, k->fingerprint, 20) != 20)
+                    char         hex[48] = {0};
+                    const char * scan    = cursor + 11;
+                    while (scan < cursor + line_len &&
+                           (*scan == ' ' || *scan == '\t'))
+                        scan++;
+                    size_t hex_len = 0;
+                    while (scan < cursor + line_len && hex_len < 46 &&
+                           *scan != '\r' && *scan != '\n' && *scan != ' ')
+                        hex[hex_len++] = *scan++;
+                    if (tm_hex_dec(hex, hex_len, key->fingerprint, 20) != 20)
                     {
-                        tm_buf_free(&k->id_der);
-                        tm_buf_free(&k->sign_der);
+                        tm_buf_free(&key->id_der);
+                        tm_buf_free(&key->sign_der);
                         return -1;
                     }
                 }
-                else if (cl >= 14 && !strncmp(cp, "dir-identity-key", 14))
+                else if (line_len >= 14 &&
+                         !strncmp(cursor, "dir-identity-key", 14))
                 {
-                    cp += cl + 1;
-                    cp = get_object(cp, end, 0, &k->id_der);
+                    cursor += line_len + 1;
+                    cursor = get_object(cursor, end, 0, &key->id_der);
                     continue;
                 }
-                else if (cl >= 13 && !strncmp(cp, "dir-signing-key", 13))
+                else if (line_len >= 13 &&
+                         !strncmp(cursor, "dir-signing-key", 13))
                 {
-                    cp += cl + 1;
-                    cp = get_object(cp, end, 0, &k->sign_der);
+                    cursor += line_len + 1;
+                    cursor = get_object(cursor, end, 0, &key->sign_der);
                     continue;
                 }
-                else if (cl >= 21 && !strncmp(cp, TOR_ND_KEY_CERTIFICATION, 21))
+                else if (line_len >= 21 &&
+                         !strncmp(cursor, TOR_ND_KEY_CERTIFICATION, 21))
                 {
                     /* signature by the identity key over the document from its
                        start through the NL after "dir-key-certification"
                        (docs/torspec/spec/dir-spec/netdoc.md#signing) */
                     size_t prefix =
-                        (size_t) ((cp + 21) - cert_start) + 1; /* +NL */
-                    const char * op = cp + cl + 1;
+                        (size_t) ((cursor + 21) - cert_start) + 1; /* +NL */
+                    const char * obj_pos = cursor + line_len + 1;
                     tm_buf       sig;
                     tm_buf_init(&sig);
-                    op = get_object(op, end, 0, &sig);
-                    if (!sig.len || !k->id_der.len)
+                    obj_pos = get_object(obj_pos, end, 0, &sig);
+                    if (!sig.len || !key->id_der.len)
                     {
                         tm_buf_free(&sig);
-                        tm_buf_free(&k->id_der);
-                        tm_buf_free(&k->sign_der);
+                        tm_buf_free(&key->id_der);
+                        tm_buf_free(&key->sign_der);
                         return -1;
                     }
-                    int rc = tm_rsa_p1_sha1_verify(k->id_der.bytes,
-                                                   k->id_der.len, cert_start,
+                    int rc = tm_rsa_p1_sha1_verify(key->id_der.bytes,
+                                                   key->id_der.len, cert_start,
                                                    prefix, sig.bytes, sig.len);
                     tm_buf_free(&sig);
                     if (rc)
                     {
-                        tm_buf_free(&k->id_der);
-                        tm_buf_free(&k->sign_der);
+                        tm_buf_free(&key->id_der);
+                        tm_buf_free(&key->sign_der);
                         return -1;
                     }
-                    done = 1;
-                    cp   = op;
+                    done   = 1;
+                    cursor = obj_pos;
                     break;
                 }
-                cp += cl + 1;
+                cursor += line_len + 1;
             }
             if (!done)
             {
@@ -182,15 +186,15 @@ tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len)
                  * an UNcertified key document must fail the whole parse,
                  * never be counted (netdoc.md#signing; ADR-015 fail-closed
                  * family; bug hunt of the 2026-12-11 params pass) */
-                tm_buf_free(&k->id_der);
-                tm_buf_free(&k->sign_der);
+                tm_buf_free(&key->id_der);
+                tm_buf_free(&key->sign_der);
                 return -1;
             }
-            tm_sha1(k->id_der.bytes, k->id_der.len, k->id_digest);
-            tm_sha1(k->sign_der.bytes, k->sign_der.len, k->sign_digest);
+            tm_sha1(key->id_der.bytes, key->id_der.len, key->id_digest);
+            tm_sha1(key->sign_der.bytes, key->sign_der.len, key->sign_digest);
             /* expires */
             auth->n++;
-            pos = cp;
+            pos = cursor;
             continue;
         }
         pos += llen + 1;
@@ -199,10 +203,10 @@ tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len)
 }
 
 int
-tm_authkeys_find (const tm_authkeys * auth, const uint8_t fp[20])
+tm_authkeys_find (const tm_authkeys * auth, const uint8_t identity[20])
 {
     for (int i = 0; i < auth->n; i++)
-        if (!memcmp(auth->keys[i].fingerprint, fp, 20))
+        if (!memcmp(auth->keys[i].fingerprint, identity, 20))
             return i;
     return -1;
 }
@@ -214,17 +218,17 @@ tm_authkeys_merge (tm_authkeys * auth, const tm_authkeys * src)
     {
         if (tm_authkeys_find(auth, src->keys[i].fingerprint) >= 0)
             continue;
-        tm_authkey * k = &auth->keys[auth->n++];
-        memcpy(k->fingerprint, src->keys[i].fingerprint, 20);
-        memcpy(k->id_digest, src->keys[i].id_digest, 20);
-        memcpy(k->sign_digest, src->keys[i].sign_digest, 20);
-        k->published = src->keys[i].published;
-        k->expires   = src->keys[i].expires;
-        tm_buf_init(&k->id_der);
-        tm_buf_init(&k->sign_der);
-        tm_buf_put(&k->id_der, src->keys[i].id_der.bytes,
+        tm_authkey * key = &auth->keys[auth->n++];
+        memcpy(key->fingerprint, src->keys[i].fingerprint, 20);
+        memcpy(key->id_digest, src->keys[i].id_digest, 20);
+        memcpy(key->sign_digest, src->keys[i].sign_digest, 20);
+        key->published = src->keys[i].published;
+        key->expires   = src->keys[i].expires;
+        tm_buf_init(&key->id_der);
+        tm_buf_init(&key->sign_der);
+        tm_buf_put(&key->id_der, src->keys[i].id_der.bytes,
                    src->keys[i].id_der.len);
-        tm_buf_put(&k->sign_der, src->keys[i].sign_der.bytes,
+        tm_buf_put(&key->sign_der, src->keys[i].sign_der.bytes,
                    src->keys[i].sign_der.len);
     }
     return auth->n;
@@ -233,17 +237,18 @@ tm_authkeys_merge (tm_authkeys * auth, const tm_authkeys * src)
 int
 tm_authkeys_fetch (tm_authkeys * auth)
 {
-    int            novr;
-    const tm_dir * ovr = tm_dir_get_overrides(&novr);
-    if (novr)
+    int            n_overrides;
+    const tm_dir * overrides = tm_dir_get_overrides(&n_overrides);
+    if (n_overrides)
     {
-        for (int i = 0; i < novr; i++)
+        for (int i = 0; i < n_overrides; i++)
         {
             tm_buf body;
             tm_buf_init(&body);
             int status = 0;
-            if (tm_http_get(ovr[i].ip, ovr[i].port, TOR_DIR_KEYS_ALL, &body,
-                            &status, DIRECT_FETCH_MS) == 0)
+            if (tm_http_get(overrides[i].ip, overrides[i].port,
+                            TOR_DIR_KEYS_ALL, &body, &status,
+                            DIRECT_FETCH_MS) == 0)
             {
                 tm_authkeys_free(auth);
                 /* fresh state; frees any prior content */
@@ -262,18 +267,20 @@ tm_authkeys_fetch (tm_authkeys * auth)
     /* authorities serve partial views of the key cache: UNION until quorum
      * docs/torspec/spec/dir-spec/general-use-http-urls.md */
     tm_authkeys_free(auth);
-    for (int ai = 0; ai < tm_n_authorities && auth->n < tm_n_authorities; ai++)
+    for (int auth_idx = 0;
+         auth_idx < tm_n_authorities && auth->n < tm_n_authorities; auth_idx++)
     {
         tm_buf body;
         tm_buf_init(&body);
         int  status = 0;
-        char nm[32];
-        snprintf(nm, sizeof nm, TOR_DOC_KEYSALL_FMT, ai);
-        if (tm_http_get(tm_authorities[ai].ip, tm_authorities[ai].dirport,
-                        TOR_DIR_KEYS_ALL, &body, &status, KEYS_FETCH_MS) == 0 &&
+        char name[32];
+        snprintf(name, sizeof name, TOR_DOC_KEYSALL_FMT, auth_idx);
+        if (tm_http_get(tm_authorities[auth_idx].ip,
+                        tm_authorities[auth_idx].dirport, TOR_DIR_KEYS_ALL,
+                        &body, &status, KEYS_FETCH_MS) == 0 &&
             status == 200)
         {
-            tm_cache_put(nm, body.bytes, body.len);
+            tm_cache_put(name, body.bytes, body.len);
             tm_authkeys fresh;
             tm_authkeys_init(&fresh);
             if (tm_authkeys_parse(&fresh, (char *) body.bytes, body.len) == 0)

@@ -31,10 +31,10 @@ clk_wall_ms (void)
 }
 
 static void
-clk_sleep_ms (int ms)
+clk_sleep_ms (int millis)
 {
-    if (ms > 0)
-        Sleep((DWORD) ms);
+    if (millis > 0)
+        Sleep((DWORD) millis);
 }
 
 const tormin_clock tormin_clock_windows = {clk_now_ms, clk_wall_ms,

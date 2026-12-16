@@ -31,8 +31,8 @@ t_channel_handshake (void)
     tm_cert_wire_item items[2];
     tm_sock           listener;
     tm_conn           cli, srv;
-    tm_cell           got;
-    tm_chan *         cc, *sc;
+    tm_cell           cell;
+    tm_chan *         cchan, *schan;
     uint16_t          port  = 0;
     uint32_t          cid   = 0;
     int               spins = 0, parsed = 0;
@@ -87,45 +87,45 @@ t_channel_handshake (void)
                 1);
         T_CHECK(tm_conn_connect_poll(&cli) == 1);
 
-        ctls = tm_tls_new(cctx, cli.fd, 0,
-                          NULL); /* the peer address is not sent through SNI */
-        stls = tm_tls_new(sctx, srv.fd, 1, NULL);
-        cc   = tm_chan_new_client(
+        ctls  = tm_tls_new(cctx, cli.fd, 0,
+                           NULL); /* the peer address is not sent through SNI */
+        stls  = tm_tls_new(sctx, srv.fd, 1, NULL);
+        cchan = tm_chan_new_client(
             ctls, id_pub); /* expected identity, as from the consensus */
-        sc = tm_chan_new_responder(stls, certs.bytes, certs.len);
+        schan = tm_chan_new_responder(stls, certs.bytes, certs.len);
 
         while (spins++ < 50000)
         {
             tm_sock_pending_data(cli.fd, 1);
-            tm_chan_pump(cc);
-            tm_chan_pump(sc);
-            if (tm_chan_state(cc) == TM_CH_OPEN &&
-                tm_chan_state(sc) == TM_CH_OPEN)
+            tm_chan_pump(cchan);
+            tm_chan_pump(schan);
+            if (tm_chan_state(cchan) == TM_CH_OPEN &&
+                tm_chan_state(schan) == TM_CH_OPEN)
                 break;
-            if (tm_chan_state(cc) == TM_CH_ERR ||
-                tm_chan_state(sc) == TM_CH_ERR)
+            if (tm_chan_state(cchan) == TM_CH_ERR ||
+                tm_chan_state(schan) == TM_CH_ERR)
                 break;
         }
     }
 
     THEN("VERSIONS, CERTS, AUTH_CHALLENGE and NETINFO leave both sides OPEN")
     {
-        T_EQINT(tm_chan_state(cc), TM_CH_OPEN);
-        T_EQINT(tm_chan_state(sc), TM_CH_OPEN);
-        T_EQINT(tm_chan_link_ver(cc),
+        T_EQINT(tm_chan_state(cchan), TM_CH_OPEN);
+        T_EQINT(tm_chan_state(schan), TM_CH_OPEN);
+        T_EQINT(tm_chan_link_ver(cchan),
                 4); /* highest version in both lists:
                        negotiating-channels.md#VERSIONS-cells */
     }
 
     WHEN("the initiator allocates a circuit ID and sends a RELAY cell")
     {
-        cid = tm_chan_new_circid(cc);
+        cid = tm_chan_new_circid(cchan);
         /* link >= 4: the connection initiator MUST set the MSB
          * (create-created-cells.md#choosing-circid) */
         T_CHECK((cid & 0x80000000u) != 0);
         memset(body, 0x5A, sizeof body);
-        T_CHECK(tm_chan_send_cell(cc, cid, TM_CMD_RELAY, body, sizeof body) ==
-                0);
+        T_CHECK(tm_chan_send_cell(cchan, cid, TM_CMD_RELAY, body,
+                                  sizeof body) == 0);
     }
 
     THEN("the responder receives the same cell, on the same circuit")
@@ -134,8 +134,8 @@ t_channel_handshake (void)
         {
             tm_sock_pending_data(cli.fd, 2);
             tm_sock_pending_data(srv.fd, 0);
-            tm_chan_pump(sc);
-            int rc = tm_chan_next_cell(sc, &got);
+            tm_chan_pump(schan);
+            int rc = tm_chan_next_cell(schan, &cell);
             if (rc == 1)
             {
                 parsed = 1;
@@ -145,16 +145,16 @@ t_channel_handshake (void)
         T_EQINT(parsed, 1);
         if (parsed)
         {
-            T_EQINT(got.cmd, TM_CMD_RELAY);
-            T_EQINT(got.circid, cid);
-            T_EQBIN(got.body.bytes, body, 509);
-            tm_cell_free(&got);
+            T_EQINT(cell.cmd, TM_CMD_RELAY);
+            T_EQINT(cell.circid, cid);
+            T_EQBIN(cell.body.bytes, body, 509);
+            tm_cell_free(&cell);
         }
     }
 
     WHEN("the responder answers on that same circuit")
     {
-        T_CHECK(tm_chan_send_cell(sc, cid, TM_CMD_DESTROY, NULL, 0) == 0);
+        T_CHECK(tm_chan_send_cell(schan, cid, TM_CMD_DESTROY, NULL, 0) == 0);
         parsed = 0;
     }
 
@@ -164,9 +164,9 @@ t_channel_handshake (void)
         {
             tm_sock_pending_data(srv.fd, 2);
             tm_sock_pending_data(cli.fd, 0);
-            tm_chan_pump(sc);
-            tm_chan_pump(cc);
-            int rc = tm_chan_next_cell(cc, &got);
+            tm_chan_pump(schan);
+            tm_chan_pump(cchan);
+            int rc = tm_chan_next_cell(cchan, &cell);
             if (rc == 1)
             {
                 parsed = 1;
@@ -176,13 +176,13 @@ t_channel_handshake (void)
         T_EQINT(parsed, 1);
         if (parsed)
         {
-            T_EQINT(got.cmd, TM_CMD_DESTROY);
-            tm_cell_free(&got);
+            T_EQINT(cell.cmd, TM_CMD_DESTROY);
+            tm_cell_free(&cell);
         }
     }
 
-    tm_chan_free(cc);
-    tm_chan_free(sc);
+    tm_chan_free(cchan);
+    tm_chan_free(schan);
     tm_buf_free(&c4);
     tm_buf_free(&c5);
     tm_buf_free(&certs);
@@ -206,7 +206,7 @@ t_bad_identity (void)
              "expected one never reaches OPEN");
 
     uint8_t id_seed[32], id_pub[32], sg_seed[32], sg_pub[32], x_seed[32],
-        x_pub[32], thash[32];
+        other_pub[32], thash[32];
     uint8_t *         tls_der = NULL;
     size_t            tls_len = 0;
     tm_tlsctx *       sctx, *cctx;
@@ -214,15 +214,15 @@ t_bad_identity (void)
     tm_cert_wire_item items[2];
     tm_sock           listener;
     tm_conn           cli, srv;
-    tm_chan *         cc, *sc;
+    tm_chan *         cchan, *schan;
     uint16_t          port = 0;
 
     GIVEN("a responder certifying id_pub while the client expects x_pub")
     {
         tm_ed25519_keygen(id_seed, id_pub);
         tm_ed25519_keygen(sg_seed, sg_pub);
-        tm_ed25519_keygen(x_seed,
-                          x_pub); /* the identity the client will insist on */
+        tm_ed25519_keygen(
+            x_seed, other_pub); /* the identity the client will insist on */
         sctx = tm_tls_server_ctx_selfsigned(&tls_der, &tls_len);
         cctx = tm_tls_client_ctx();
         tm_sha256(tls_der, tls_len, thash);
@@ -256,17 +256,18 @@ t_bad_identity (void)
         }
         T_CHECK(srv.fd != TM_SOCK_BAD);
         tm_conn_connect_poll(&cli);
-        cc = tm_chan_new_client(tm_tls_new(cctx, cli.fd, 0, NULL), x_pub);
-        sc = tm_chan_new_responder(tm_tls_new(sctx, srv.fd, 1, NULL),
-                                   certs.bytes, certs.len);
+        cchan =
+            tm_chan_new_client(tm_tls_new(cctx, cli.fd, 0, NULL), other_pub);
+        schan = tm_chan_new_responder(tm_tls_new(sctx, srv.fd, 1, NULL),
+                                      certs.bytes, certs.len);
         for (int i = 0; i < 5000; i++)
         {
-            tm_chan_pump(cc);
-            tm_chan_pump(sc);
-            if (tm_chan_state(cc) == TM_CH_ERR)
+            tm_chan_pump(cchan);
+            tm_chan_pump(schan);
+            if (tm_chan_state(cchan) == TM_CH_ERR)
                 break;
-            if (tm_chan_state(cc) == TM_CH_OPEN ||
-                tm_chan_state(sc) == TM_CH_ERR)
+            if (tm_chan_state(cchan) == TM_CH_OPEN ||
+                tm_chan_state(schan) == TM_CH_ERR)
             {
                 printf("   NOTE: handshake ended early at i=%d\n", i);
                 fflush(stdout);
@@ -279,11 +280,11 @@ t_bad_identity (void)
 
     THEN("the client rejects the CERTS chain and faults the channel")
     {
-        T_EQINT(tm_chan_state(cc), TM_CH_ERR);
+        T_EQINT(tm_chan_state(cchan), TM_CH_ERR);
     }
 
-    tm_chan_free(cc);
-    tm_chan_free(sc);
+    tm_chan_free(cchan);
+    tm_chan_free(schan);
     tm_buf_free(&c4);
     tm_buf_free(&c5);
     tm_buf_free(&certs);
