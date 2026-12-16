@@ -74,7 +74,7 @@ fs_get (const char * name, void ** bytes, size_t * len)
     FILE *    file;
     long      file_size;
     uint8_t * buf;
-    size_t    read, total;
+    size_t    bytes_read, total;
     cache_file(path, sizeof path, name);
     file = fopen(path, "rb");
     if (!file)
@@ -97,10 +97,10 @@ fs_get (const char * name, void ** bytes, size_t * len)
         fclose(file);
         return -1;
     }
-    for (total = 0; total < (size_t) file_size; total += read)
+    for (total = 0; total < (size_t) file_size; total += bytes_read)
     {
-        read = fread(buf + total, 1, (size_t) file_size - total, file);
-        if (read == 0)
+        bytes_read = fread(buf + total, 1, (size_t) file_size - total, file);
+        if (bytes_read == 0)
         {
             free(buf);
             fclose(file);

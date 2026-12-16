@@ -436,7 +436,7 @@ extern "C"
          * @param buf Bytes to send (in).
          * @param len Count (in).
          * @return Bytes accepted (> 0), 0 would block, -1 error. */
-        int (*send)(tormin_handle sock, const void * desc_buf, int len);
+        int (*send)(tormin_handle sock, const void * buf, int len);
 
         /** @brief Read.
          * @param sock The handle (in).
@@ -444,7 +444,7 @@ extern "C"
          * @param cap Its size (in).
          * @return Bytes delivered (> 0), 0 would-block, -1 error, -2 peer
          * closed (orderly EOF). */
-        int (*recv)(tormin_handle sock, void * desc_buf, int cap);
+        int (*recv)(tormin_handle sock, void * buf, int cap);
 
         /** @brief Close and release the handle.
          * @param sock The handle (in; not used again afterwards). */
@@ -765,7 +765,7 @@ extern "C"
          * @param buf Destination (out).
          * @param cap Its size (in).
          * @return Bytes, 0 none, -1 error. */
-        int (*read)(void * tls, void * desc_buf, int cap);
+        int (*read)(void * tls, void * buf, int cap);
 
         /** @brief Peer certificate.
          * @param tls The session (in).

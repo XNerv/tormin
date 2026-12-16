@@ -30,8 +30,8 @@ ip4_parse (const char * dotted, uint32_t * out_be)
 static void
 set_nb (SOCKET sock)
 {
-    u_long value = 1;
-    ioctlsocket(sock, FIONBIO, &value);
+    u_long nonblock = 1;
+    ioctlsocket(sock, FIONBIO, &nonblock);
 }
 
 static int
@@ -109,8 +109,8 @@ tr_listen (const char * ip, uint16_t port, uint16_t * bound)
     SOCKET sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (sock == INVALID_SOCKET)
         return 0;
-    int value = 1;
-    setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, (char *) &value, sizeof value);
+    int reuse = 1;
+    setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, (char *) &reuse, sizeof reuse);
     struct sockaddr_in sa;
     memset(&sa, 0, sizeof sa);
     sa.sin_family = AF_INET;
