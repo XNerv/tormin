@@ -112,8 +112,7 @@ cr_md_final (void * mdh, uint8_t * out, size_t cap)
     unsigned      olen = 0;
     if (cap < (size_t) ctx->len)
         return -1;
-    if (EVP_DigestFinal_ex(ctx->ctx, out, &olen) != 1 ||
-        (int) olen != ctx->len)
+    if (EVP_DigestFinal_ex(ctx->ctx, out, &olen) != 1 || (int) olen != ctx->len)
         return -1;
     return 0;
 }
@@ -164,8 +163,7 @@ cr_hmac_sha256 (const uint8_t * key, size_t klen, const void * msg, size_t n,
                 uint8_t out[32])
 {
     unsigned olen = 0;
-    if (!HMAC(EVP_sha256(), key, (int) klen, msg, n, out, &olen) ||
-        olen != 32)
+    if (!HMAC(EVP_sha256(), key, (int) klen, msg, n, out, &olen) || olen != 32)
         return -1;
     return 0;
 }
