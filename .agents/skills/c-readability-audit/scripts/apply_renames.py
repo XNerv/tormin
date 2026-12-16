@@ -3,6 +3,19 @@
 Usage:
   python apply_renames.py DECISIONS.csv ROOT [--dry]
                           [--profile profiles/c-readability.json]
+  Modes that rewrite DECISIONS.csv instead of code (run one at a time,
+  before the apply pass; each is idempotent):
+    --recount         expect := the engine's true final_hits count
+                      (run on the pristine tree - after apply the hits
+                      are legitimately gone)
+    --close-residue   append stateless rows for every code position no
+                      row claims (file-domain row when the target is not
+                      live in the file, ranged gap rows when it is);
+                      families with a keep row, a rename row or several
+                      targets are reported, never auto-renamed
+    --format          after writing, run clang-format -i over the changed
+                      files (renames change line widths; the formatter
+                      owns formatting) and re-run the token proof
 
 DECISIONS.csv columns: file;name;kind;verdict;new;citation[;scope]
                          [;range][;expect]
@@ -23,12 +36,18 @@ DECISIONS.csv columns: file;name;kind;verdict;new;citation[;scope]
 Transactionality: per file, ALL rules are validated (occurrence found,
 collision absent, expect matched) on in-memory text before anything is
 written. One invalid rule keeps the whole file byte-intact and logs ERROR.
+The write phase is atomic too: every planned file is opened r+b as a
+PREFLIGHT before the first save; one unopenable target (locked file,
+NTFS-compressed surprise) aborts the WHOLE run with NOTHING WRITTEN -
+a mixed applied/pristine tree can never exist (round1: PermissionError
+mid-write left 30 files renamed and 30 pristine).
 A declaration site NARROWS scope=func rules to the declaring functions but
 is not a gate: an extern-referenced global has no decl in the consumer file
 and `expect` carries the count promise. Renames touch code regions only
 (comments, strings and #include paths are blanked by the mask and byte-
 identical) with word boundaries both ends; a plain name never matches a
-`.name`/`->name` member access. kind==member rows rename the member
+`.name`/`->name` access nor a struct-body member declaration (both are the
+member domain; kind==member rows own them). kind==member rows rename the member
 accesses AND the member declarations inside struct bodies; their collision
 domain is the set of members of the same struct (locals are a different
 namespace and never block a member). A source's utf-8 BOM (if any) is
@@ -38,6 +57,8 @@ import argparse
 import collections
 import os
 import re
+import shutil
+import subprocess
 import sys
 
 sys.dont_write_bytecode = True   # keep the tree git-clean while running
@@ -46,7 +67,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import audit_common as common
 
 B = common.WORD          # the shared plain-identifier boundary pattern
-MEM = r'(?:[.>])\s*%s\b'                              # member access
+MEM = r'(?:\.|->)\s*%s\b'                              # member access
 DECL = r'[\w_]\s*\*?\s*\b%s\b\s*(?:=|;|\[|,|\))'      # declaration-ish site
 STRUCT = re.compile(r'struct\s+\w*\s*\{([^}]*)\}')
 
@@ -104,6 +125,12 @@ def final_hits(masked, mcode, lm, spans, r):
     if r.get('kind') == 'member':
         return member_sites(masked, mcode, old)
     hits = common.plain_hits(masked, mcode, old)
+    # A bare identifier inside a struct body is a MEMBER declaration: it
+    # belongs to the member domain only. A plain row renaming it while
+    # '.name' consumers stay breaks compilation (production round1:
+    # tm_hsstream.rx decl renamed, its ->rx users left behind).
+    bodies = [(m.start(1), m.end(1)) for m in STRUCT.finditer(masked)]
+    hits = [h for h in hits if not any(a <= h < b for a, b in bodies)]
     if r.get('range'):
         lo, hi = (int(x) for x in r['range'].split('-'))
         return [h for h in hits if lo <= lm.lineno(h) <= hi]
@@ -122,10 +149,27 @@ def main():
     ap.add_argument('decisions')
     ap.add_argument('root')
     ap.add_argument('--dry', action='store_true')
+    ap.add_argument('--recount', action='store_true')
+    ap.add_argument('--close-residue', action='store_true')
+    ap.add_argument('--format', action='store_true')
+    ap.add_argument('--clang-format', default=None)
     ap.add_argument('--profile', default=common.default_profile())
     a = ap.parse_args()
     prof = common.config(a.profile)         # contract gate: bad profile, no run
     rows = common.read_decisions(a.decisions)[0]
+    if a.recount or a.close_residue:
+        if a.recount:
+            n = _recount(a, rows, prof)
+            common.write_decisions(a.decisions, rows)
+            print(f'recount: expect rewritten on {n} rename rows')
+        else:
+            added, notes = _close_rows(a, rows, prof)
+            common.write_decisions(a.decisions, rows + added)
+            print('close-residue: %d rows added, %d notes' %
+                  (len(added), len(notes)))
+            for m in notes:
+                print('  note:', m)
+        sys.exit(0)
     inc, excl_re = common.scope_cfg(prof)
 
     # fan out file=* rules; keep the instances grouped for the sum-expect
@@ -175,6 +219,7 @@ def main():
         if r.get('verdict') == 'rename':
             byfile[r['file']].append(r)
     total = 0
+    writes = {}
     for rel, rules in sorted(byfile.items()):
         rules = [r for r in rules if not r.get('wild_fail')]
         if not rules:
@@ -251,6 +296,17 @@ def main():
         if not ok:
             log.append(f'SKIPPED-FILE {rel}: all rules rolled back')
             continue
+        # Two rules claiming one position would splice the SAME spot twice
+        # (second splice runs on already-edited text and swallows a byte:
+        # free(cons) -> free(doc;). Ledger rows must be disjoint by design;
+        # this gate makes a violation abort the file instead of corrupting.
+        dup = [h for h, k in collections.Counter(
+               h for _r, hs in plan for h in hs).items() if k > 1]
+        if dup:
+            log.append(f'ERROR {rel}: {len(dup)} positions claimed twice by '
+                       f"rename rules (ledger not disjoint)")
+            log.append(f'SKIPPED-FILE {rel}: all rules rolled back')
+            continue
         edits = sorted([(h, len(r['name']), r['new']) for r, hits in plan
                         for h in hits], reverse=True)
         out = src
@@ -260,7 +316,55 @@ def main():
             log.append(f'APPLIED {rel} [{r["name"]}->{r["new"]}] x{len(hits)}')
             total += len(hits)
         if not a.dry:
-            common.save(path, out, bom)
+            writes[rel] = (path, out, bom)
+    if writes:
+        locked = []
+        for rel, (path, _o, _b) in sorted(writes.items()):
+            try:
+                fh = open(path, 'r+b')
+            except OSError as exc:
+                locked.append(f'{rel}: {exc.strerror or exc}')
+                continue
+            fh.close()
+        if locked:
+            log.append('ERROR preflight: cannot open for writing: '
+                       + ' | '.join(locked))
+            log.append('NOTHING WRITTEN: preflight aborts the whole run'
+                       ' (tree byte-intact) - close holders, fix '
+                       'attributes, rerun')
+            writes = {}
+        else:
+            for rel, (path, out, bom) in sorted(writes.items()):
+                common.save(path, out, bom)
+            if a.format:
+                cf = a.clang_format or shutil.which('clang-format')
+                if not cf:
+                    log.append('ERROR --format: clang-format not found '
+                               '(pass --clang-format PATH)')
+                else:
+                    p = subprocess.run(
+                        [cf, '-i', '--style=file',
+                         *[w[0] for w in writes.values()]],
+                        capture_output=True, text=True)
+                    if p.returncode != 0:
+                        log.append('ERROR clang-format rc=%d %s' % (
+                            p.returncode, (p.stderr or '')[:300]))
+                    else:
+                        q = subprocess.run(
+                            [sys.executable, '-B', os.path.join(
+                                os.path.dirname(
+                                    os.path.abspath(__file__)),
+                                'token_check.py'), a.decisions, a.root,
+                             '--profile', a.profile],
+                            capture_output=True, text=True)
+                        tail = (q.stdout + q.stderr).strip().splitlines()
+                        log.append('FORMATTED and re-proved: rc=%d %s'
+                                   % (q.returncode,
+                                      tail[-1] if tail else '?'))
+                        if q.returncode != 0:
+                            log.append('ERROR token proof failed after '
+                                       'formatting')
+
     print('\n'.join(log) + f'\nTOTAL renamed occurrences: {total}'
           f'{" (dry-run)" if a.dry else ""}')
     sys.exit(1 if any(l.startswith(('ERROR', 'SKIPPED')) for l in log) else 0)
@@ -277,6 +381,161 @@ def _wild_groups(rows):
         if r.get('wild'):
             g.setdefault((r['name'], r['new']), []).append(r)
     return [(k, v) for k, v in g.items()]
+
+
+def _ctx(root, rel, cache):
+    if rel not in cache:
+        masked, mcode = _mask(root, rel)
+        cache[rel] = (masked, mcode, common.line_starts(masked),
+                      func_spans(masked))
+    return cache[rel]
+
+
+def _instances(a, rows, prof):
+    tree = None
+    out = []
+    for r in rows:
+        if r.get('file') == '*':
+            if tree is None:
+                inc, excl_re = common.scope_cfg(prof)
+                tree = [rel for _p, rel in common.walk(a.root, inc,
+                        excl_re)]
+            for rel in tree:
+                rr = dict(r)
+                rr['file'] = rel
+                rr['wild'] = '1'
+                out.append(rr)
+        else:
+            out.append(r)
+    return out, tree or []
+
+
+def _recount(a, rows, prof):
+    inst, _tree = _instances(a, rows, prof)
+    cache = {}
+    grp = collections.defaultdict(list)
+    n = 0
+    for r in rows:
+        if r.get('verdict') != 'rename':
+            continue
+        if r.get('file') == '*':
+            grp[(r['name'], r['new'], r.get('kind'))].append(r)
+            continue
+        try:
+            r['expect'] = str(len(final_hits(
+                *_ctx(a.root, r['file'], cache), r)))
+        except OSError:
+            r['expect'] = ''
+        n += 1
+    for key, rs in sorted(grp.items(), key=str):
+        tot = 0
+        for rr in inst:
+            if ((rr['name'], rr['new'], rr.get('kind')) == key and
+                    rr.get('verdict') == 'rename'):
+                try:
+                    tot += len(final_hits(
+                        *_ctx(a.root, rr['file'], cache), rr))
+                except OSError:
+                    pass
+        for r in rs:
+            r['expect'] = str(tot)
+            n += 1
+    return n
+
+
+def _family(a, rel, old, rename_rows, rows, cache):
+    """(dom, gap, new, lm, masked) for one file+spelling; None when no
+    business (un-ranged keep governs it); ('multi', news) when targets
+    disagree. rename_rows: the instances claiming positions in rel."""
+    try:
+        masked, mcode, lm, spans = _ctx(a.root, rel, cache)
+    except OSError:
+        return None
+    for k in rows:
+        if (k.get('verdict') == 'keep' and k.get('name') == old
+                and k.get('file') in (rel, '*') and not k.get('range')):
+            return None
+    news = {r['new'] for r in rename_rows}
+    if len(news) != 1:
+        return ('multi', sorted(news))
+    new = news.pop()
+    dom = set(common.plain_hits(masked, mcode, old))
+    dom |= set(member_sites(masked, mcode, old))
+    for k in rows:
+        if (k.get('verdict') == 'keep' and k.get('name') == old
+                and k.get('file') == rel and k.get('range')):
+            lo, hi = (int(x) for x in k['range'].split('-'))
+            dom = {p for p in dom if not lo <= lm.lineno(p) <= hi}
+    claimed = set()
+    for g in rename_rows:
+        claimed |= set(final_hits(masked, mcode, lm, spans, g))
+    return dom, dom - claimed, new, lm, masked
+
+
+def _gap_rows(rel, old, new, gap, lm):
+    """Ranged rows over the gap lines; gap lines never mix with claimed
+    lines in practice (claims are per-function), and the duplicate-claim
+    gate aborts the file loudly if they ever do."""
+    out = []
+    lines = sorted({lm.lineno(p) for p in gap})
+    iv = []
+    for ln in lines:
+        if iv and ln - iv[-1][1] <= 6:
+            iv[-1][1] = ln
+        else:
+            iv.append([ln, ln])
+    for lo, hi in iv:
+        out.append({
+            'file': rel, 'name': old, 'kind': 'use',
+            'verdict': 'rename', 'new': new, 'scope': 'func',
+            'range': '%d-%d' % (lo, hi),
+            'citation': 'engine close-residue, ranged [P1.2]',
+            'expect': str(len([p for p in gap
+                              if lo <= lm.lineno(p) <= hi]))})
+    return out
+
+
+def _close_rows(a, rows, prof):
+    inst, tree = _instances(a, rows, prof)
+    cache = {}
+    added = []
+    notes = []
+    demote = set()
+    byfile = collections.defaultdict(
+        lambda: collections.defaultdict(list))
+    for r in inst:
+        if r.get('verdict') == 'rename':
+            byfile[r['file']][r['name']].append(r)
+    for rel, olds in sorted(byfile.items()):
+        for old, grp in sorted(olds.items()):
+            res = _family(a, rel, old, grp, rows, cache)
+            if res is None:
+                continue
+            if res[0] == 'multi':
+                notes.append('%s: %s several targets %s - manual' %
+                             (rel, old, res[1]))
+                continue
+            dom, gap, new, lm, masked = res
+            if not gap:
+                continue
+            if re.search('\\b' + re.escape(new) + '\\b', masked):
+                added += _gap_rows(rel, old, new, gap, lm)
+                continue
+            added.append({
+                'file': rel, 'name': old, 'kind': 'use',
+                'verdict': 'rename', 'new': new, 'scope': 'file',
+                'range': '', 'expect': str(len(dom)),
+                'citation': 'engine close-residue [P1.2]'})
+            for g in grp:
+                if not g.get('wild'):
+                    demote.add((g['file'], old, g.get('kind')))
+    for r in rows:
+        if ((r.get('file'), r.get('name'), r.get('kind')) in demote
+                and r.get('verdict') == 'rename'):
+            r['verdict'] = 'follow'
+            r['citation'] = (r.get('citation', '')
+                             + ' [superseded by closure row]').strip()
+    return added, notes
 
 
 if __name__ == '__main__':

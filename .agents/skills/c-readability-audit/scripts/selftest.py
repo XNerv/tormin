@@ -338,6 +338,194 @@ def main():
     check('t17 utf-8 BOM preserved by the writer',
           rc == 0 and head17 == b'\xef\xbb\xbf' and 'qq' in common.load(p17))
 
+    # t19 disjointness gate: a malformed ledger claiming one position for
+    # two rules (twin local+use rows) must ABORT the file, never splice
+    # twice - the round1 production byte-swallow bug (free(cons) became
+    # free(doc; because the second edit sliced already-edited text).
+    p19 = mkfile('src/twin.c',
+                 'int f (void)\n{\n    char cons[4];\n    use(cons);\n'
+                 '    return cons[0];\n}\n')
+    mkfile('r/twin.csv', 'file;name;kind;verdict;new;citation;scope;range\n'
+           'src/twin.c;cons;local;rename;doc;a;func;1-9\n'
+           'src/twin.c;cons;use;rename;doc;b;func;1-9\n')
+    rc19, o19 = run('apply_renames.py', os.path.join(SCRATCH, 'r/twin.csv'),
+                    SCRATCH, '--profile', PROF)
+    kept19 = 'cons' in common.load(p19) and 'doc' not in common.load(p19)
+    check('t19 duplicate positions abort the file (no byte swallow)',
+          rc19 == 1 and 'claimed twice' in o19 and kept19)
+
+    # t20 struct-body doctrine: a plain rule must never rename the bare
+    # member declaration inside a struct body while leaving '.name'
+    # consumers - that mismatch breaks compilation (round1 production:
+    # tm_hsstream.rx decl grabbed by the rx;local row).
+    p20 = mkfile('src/sbody.c',
+                 'int f (void)\n{\n    struct s {\n        int zz;\n'
+                 '    } v;\n    v.zz = 1;\n    int zz = 0;\n    zz++;\n'
+                 '    v.zz = zz;\n    return zz;\n}\n')
+    mkfile('r/sbody.csv',
+           'file;name;kind;verdict;new;citation;scope\n'
+           'src/sbody.c;zz;local;rename;qq;byte counter;func\n')
+    rc20, _o20 = run('apply_renames.py',
+                     os.path.join(SCRATCH, 'r/sbody.csv'), SCRATCH,
+                     '--profile', PROF)
+    t20 = common.load(p20)
+    check('t20 plain rule spares struct-body decls and .name uses',
+          rc20 == 0 and 'int qq = 0;' in t20 and 'int zz;' in t20
+          and 'v.zz = qq;' in t20)
+
+    # t21 comparison-vs-member: 'n > zz' is NOT a member access. The
+    # round1 production bug MEM = [.>] matched '>' alone and corrupted
+    # every 'x > name' consumer of a starred member; the token diff
+    # cannot see it (same old->new pair) - only the compiler did.
+    p21 = mkfile('src/cmp.c',
+                 'struct T {\n    int zz;\n};\nint f (struct T * t)\n'
+                 '{\n    int n = 0, zz = 1;\n    if (n > zz)\n'
+                 '        zz++;\n    t->zz = zz;\n    return zz;\n}\n')
+    mkfile('r/cmp.csv', 'file;name;kind;verdict;new;citation\n'
+           'src/cmp.c;zz;member;rename;qq;member rule test\n')
+    rc21, _o21 = run('apply_renames.py',
+                     os.path.join(SCRATCH, 'r/cmp.csv'), SCRATCH,
+                     '--profile', PROF)
+    t21 = common.load(p21)
+    check('t21 bare > is not member access (comparison survives)',
+          rc21 == 0 and 'n > zz' in t21 and 't->qq' in t21
+          and '    int qq;' in t21 and 'return zz;' in t21)
+
+    # t22 --recount: expect := engine truth, no manual count hunts.
+    mkfile('g/z.c', 'int f (void)\n{\n    int zz = 0;\n'
+                 '    zz++;\n    return zz;\n}\n')
+    mkfile('r/rc.csv', 'file;name;kind;verdict;new;citation;scope;'
+           'range;expect\n'
+           'g/z.c;zz;local;rename;qq;count promise;func;;99\n')
+    rc, o = run('apply_renames.py', os.path.join(SCRATCH, 'r/rc.csv'),
+                SCRATCH, '--recount', '--profile', PROF)
+    rr22, _d = common.read_decisions(os.path.join(SCRATCH, 'r/rc.csv'))
+    rc, o = run('apply_renames.py', os.path.join(SCRATCH, 'r/rc.csv'),
+                SCRATCH, '--dry', '--profile', PROF)
+    check('t22 --recount rewrites expect to the engine truth',
+          rc == 0 and rr22 and rr22[0].get('expect') == '3')
+
+    # t23 --close-residue: unclaimed code positions get a stateless
+    # file-domain row (original demoted); a second run adds nothing.
+    mkfile('h/gap.c', 'int f (void)\n{\n    int zz = 0;\n'
+                 '    zz++;\n    return zz;\n}\nint filler (void)\n'
+                 '{\n    return 7;\n}\nint g (void)\n'
+                 '{\n    return zz + zz;\n}\n\n\n')
+    mkfile('r/gap.csv', 'file;name;kind;verdict;new;citation;scope;'
+           'range;expect\n'
+           'h/gap.c;zz;local;rename;qq;counters;func;;3\n')
+    rc, o = run('apply_renames.py', os.path.join(SCRATCH, 'r/gap.csv'),
+                SCRATCH, '--close-residue', '--profile', PROF)
+    rr23, _d = common.read_decisions(os.path.join(SCRATCH, 'r/gap.csv'))
+    added23 = [r for r in rr23 if 'close-residue' in str(r)]
+    demoted = [r for r in rr23 if r.get('name') == 'zz' and
+               r.get('verdict') == 'follow']
+    rc, o = run('apply_renames.py', os.path.join(SCRATCH, 'r/gap.csv'),
+                SCRATCH, '--profile', PROF)
+    t23 = common.load(os.path.join(SCRATCH, 'h', 'gap.c'))
+    rc2, o2 = run('token_check.py', os.path.join(SCRATCH, 'r/gap.csv'),
+                  SCRATCH, '--residue', '--profile', PROF)
+    rc3, o3 = run('apply_renames.py', os.path.join(SCRATCH, 'r/gap.csv'),
+                  SCRATCH, '--close-residue', '--profile', PROF)
+    check('t23 --close-residue covers gaps, idempotent, residue 0',
+          rc == 0 and added23 and demoted and 'return qq + qq;' in t23
+          and 'residue problems: 0' in o2 and '0 rows added' in o3)
+
+    # t24 ledgers are real CSV: a quoted citation may hold the
+    # delimiter; a field-count break is a NAMED error with line number.
+    mkfile('r/semi.csv',
+           'file;name;kind;verdict;new;citation;scope\n'
+           'g/z.c;qq;use;keep;;"held, split-proof";file\n')
+    rc, o = run('apply_renames.py', os.path.join(SCRATCH, 'r/semi.csv'),
+                SCRATCH, '--dry', '--profile', PROF)
+    rows24, _d = common.read_decisions(os.path.join(SCRATCH, 'r/semi.csv'))
+    ok24 = (rc == 0 and len(rows24) == 1 and
+            'held' in rows24[0].get('citation', ''))
+    mkfile('r/bad.csv', 'file;name;kind\nx.c;zz;local;EXTRA\n')
+    rc, o = run('apply_renames.py', os.path.join(SCRATCH, 'r/bad.csv'),
+                SCRATCH, '--dry', '--profile', PROF)
+    check('t24 quoted citations parse; field drift is named',
+          ok24 and rc == 1 and 'LEDGER ERROR' in o and 'line 2' in o)
+
+    # t25 positional proof: a fabricated same-pair wrong-position edit
+    # (the round1 MEM [.>] shape) is invisible to pair mode and
+    # obvious to --positional.
+    mkfile('gitrepo/src/p.c',
+           'int f (void)\n{\n    struct T {\n        int zz;\n'
+           '    } t;\n    int n = 0, zz = 3;\n    t.zz = zz;\n'
+           '    if (n > zz)\n        n = 1;\n    return n + t.zz;\n}\n')
+    env25 = dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t',
+                 GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@t')
+    for cmd in (['git', 'add', '.'], ['git', 'commit', '-q', '-m', 'p']):
+        subprocess.run(cmd, cwd=os.path.join(SCRATCH, 'gitrepo'),
+                       env=env25, capture_output=True)
+    mkfile('r/pos.csv', 'file;name;kind;verdict;new;citation\n'
+           'src/p.c;zz;member;rename;qq;member rule\n')
+    repo25 = os.path.join(SCRATCH, 'gitrepo')
+    rc, o = run('apply_renames.py', os.path.join(SCRATCH, 'r/pos.csv'),
+                repo25, '--profile', PROF)
+    p25 = os.path.join(repo25, 'src', 'p.c')
+    txt25 = common.load(p25).replace('n > zz', 'n > qq')
+    with open(p25, 'w', encoding='utf-8', newline='') as fh:
+        fh.write(txt25)
+    csv25 = os.path.join(SCRATCH, 'r', 'pos.csv')
+    rcA, oA = run('token_check.py', csv25, repo25, '--profile', PROF)
+    rcB, oB = run('token_check.py', csv25, repo25, '--positional',
+                  '--profile', PROF)
+    check('t25 positional catches what pair mode cannot see',
+          rcA == 0 and rcB == 1 and 'UNJUSTIFIED' in oB)
+
+    # t26 preflight: one unopenable target aborts the WHOLE write
+    # phase; no file gets written (mixed trees are the round1 scar).
+    mkfile('k/a.c', 'int a (void)\n{\n    int aa = 1;\n    return aa;\n}\n')
+    mkfile('k/b.c', 'int b (void)\n{\n    int aa = 2;\n    return aa;\n}\n')
+    mkfile('r/pf.csv', 'file;name;kind;verdict;new;citation;scope\n'
+           'k/a.c;aa;local;rename;bb;x;func\n'
+           'k/b.c;aa;local;rename;bb;x;func\n')
+    import stat as stat26
+    pb = os.path.join(SCRATCH, 'k', 'b.c')
+    os.chmod(pb, stat26.S_IREAD)
+    rc, o = run('apply_renames.py', os.path.join(SCRATCH, 'r/pf.csv'),
+                SCRATCH, '--profile', PROF)
+    os.chmod(pb, stat26.S_IWRITE | stat26.S_IREAD)
+    ka = common.load(os.path.join(SCRATCH, 'k', 'a.c'))
+    check('t26 preflight abort leaves every file byte-intact',
+          rc == 1 and 'preflight' in o and 'int aa' in ka)
+
+    # t27 merge_ledgers: supersede + twin absorb, official tool.
+    mkfile('mr/src/w.c', 'int f (void)\n{\n    int ww = 0;\n'
+                 '    ww++;\n    return ww;\n}\n')
+    mkfile('mr/decisionsW.csv',
+           'file;name;kind;verdict;new;citation;scope\n'
+           'src/w.c;ww;local;rename;xx;worker;func\n'
+           'src/w.c;ww;use;follow;xx;sibling\n')
+    mkfile('mr/decisions_fix_z.csv',
+           'file;name;kind;verdict;new;citation;scope\n'
+           'src/w.c;ww;local;rename;yy;ROOT repair;func\n')
+    rc, o = run('merge_ledgers.py', os.path.join(SCRATCH, 'mr'))
+    merged27, _d = common.read_decisions(os.path.join(SCRATCH, 'mr',
+                                                   'decisions.csv'))
+    ren27 = [r for r in merged27 if r.get('verdict') == 'rename' and
+             r.get('file') == 'src/w.c' and r.get('new') == 'yy']
+    rcf, of = run('apply_renames.py', os.path.join(SCRATCH, 'mr',
+                    'decisions.csv'), os.path.join(SCRATCH, 'mr'),
+                  '--dry', '--profile', PROF)
+    check('t27 merge_ledgers supersedes and absorbs twins',
+          len(ren27) == 1 and rcf == 0)
+
+    # t28 diff_ledgers: the double-blind worksheet counts.
+    mkfile('db/A.csv', 'file;name;kind;verdict;new;citation\n'
+           'src/w.c;ww;local;rename;xx;a\n'
+           'src/w.c;ab;local;rename;cd;only-a\n')
+    mkfile('db/B.csv', 'file;name;kind;verdict;new;citation\n'
+           'src/w.c;ww;local;rename;zz2;b\n'
+           'src/w.c;cd;local;rename;ef;only-b\n')
+    rc, o = run('diff_ledgers.py', os.path.join(SCRATCH, 'db', 'A.csv'),
+                os.path.join(SCRATCH, 'db', 'B.csv'))
+    check('t28 diff_ledgers classifies agree/clash/only',
+          'clash=1' in o and 'only-A=1' in o and 'only-B=1' in o)
+
+
     # t18 python_house_style: the tooling obeys its own doctrine —
     # style holds by assertion, not discipline. Fully dynamic: the file
     # LIST comes from the directory (a new script is covered with no edit

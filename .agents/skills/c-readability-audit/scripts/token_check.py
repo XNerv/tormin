@@ -27,12 +27,107 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import audit_common as common
 
 
+def ident_stream(src):
+    # Identifier tokens with their LINE numbers (code regions only).
+    # Line-based: clang-format reflow never moves an identifier to a
+    # different line, so positional claims survive formatting.
+    masked, _m = common.mask(src)
+    lm = common.line_starts(masked)
+    return [(m.group(0), lm.lineno(m.start()))
+            for m in common.IDENT.finditer(masked)]
+
+
+def positional(a, prof, rename_rows):
+    # P3.8: every token PAIR the git diff shows must be CLAIMED at
+    # that line by a rename rule of the same file/name/new (stars
+    # fanned). The pair-set mode cannot see a site edited by a rule
+    # whose domain excludes it (round1 MEM [.>] bug: n > buf renamed
+    # as a member access - same spelling pair, wrong position).
+    # Chains justify through intermediate targets of the same file.
+    import apply_renames as ar
+    inc, excl_re = common.scope_cfg(prof)
+    tree = [rel for _p, rel in common.walk(a.root, inc, excl_re)]
+    claims = collections.defaultdict(dict)
+    cache = {}
+    changed = subprocess.run(
+        ['git', 'diff', '--name-only', a.base, '--'],
+        capture_output=True, text=True, cwd=a.root).stdout.split()
+    for r in rename_rows:
+        files = tree if r['file'] == '*' else [r['file']]
+        for rel in files:
+            if rel not in cache:
+                p = os.path.join(a.root, *rel.split('/'))
+                if not os.path.isfile(p):
+                    cache[rel] = None
+                    continue
+                base_src = subprocess.run(
+                    ['git', 'show', a.base + ':' + rel],
+                    capture_output=True,
+                    cwd=a.root).stdout.decode('utf-8', 'replace')
+                masked, mcode = common.mask(base_src)
+                cache[rel] = (masked, mcode,
+                                common.line_starts(masked),
+                                ar.func_spans(masked))
+            if cache[rel] is None:
+                continue
+            masked, mcode, lm, spans = cache[rel]
+            rr = dict(r)
+            rr['file'] = rel
+            rr['wild'] = '1' if r['file'] == '*' else ''
+            try:
+                hs = ar.final_hits(masked, mcode, lm, spans, rr)
+            except Exception:
+                continue
+            if not hs:
+                continue
+            s = claims[rel].setdefault((r['name'], r['new']), set())
+            s.update(lm.lineno(h) for h in hs)
+    problems = 0
+    for f in changed:
+        if not f.lower().endswith(('.c', '.h')):
+            continue
+        p = os.path.join(a.root, *f.split('/'))
+        old = subprocess.run(['git', 'show', a.base + ':' + f],
+            capture_output=True,
+            cwd=a.root).stdout.decode('utf-8', 'replace')
+        new = common.load(p)
+        ia, ib = ident_stream(old), ident_stream(new)
+        ops = difflib.SequenceMatcher(None, [x for x, _n in ia],
+                                       [y for y, _n in ib]
+                                       ).get_opcodes()
+        for tag, i1, i2, j1, j2 in ops:
+            if tag == 'equal':
+                continue
+            xa, xb = ia[i1:i2], ib[j1:j2]
+            if len(xa) != len(xb):
+                print('POSITIONAL NON-RENAMES %s [%s] x%d->y%d' %
+                    (f, tag, len(xa), len(xb)))
+                problems += 1
+                continue
+            for (x, lx), (y, _ly) in zip(xa, xb):
+                if x == y:
+                    continue
+                c = claims.get(f, {})
+                ok = lx in c.get((x, y), ())
+                if not ok:
+                    ok = any(lx in c.get((x, z), ())
+                             and (z, y) in c
+                             for z in {t for _n, t in c})
+                if not ok:
+                    print('UNJUSTIFIED %s %s->%s @%d' %
+                          (f, x, y, lx))
+                    problems += 1
+    print('positional problems:', problems)
+    return problems
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('decisions', nargs='+')
     ap.add_argument('root')
     ap.add_argument('--base', default='HEAD')
     ap.add_argument('--residue', action='store_true')
+    ap.add_argument('--positional', action='store_true')
     ap.add_argument('--profile', default=common.default_profile())
     a = ap.parse_args()
     prof = common.config(a.profile)         # contract gate: bad profile, no run
@@ -44,7 +139,7 @@ def main():
             if r.get('verdict') in ('rename', 'follow'):
                 maps[r['file']][r['name']].add(r['new'])
                 if r.get('verdict') == 'rename':
-                    renames.append((r['file'], r['name'], r['new']))
+                    renames.append((r['file'], r['name'], r['new'], r))
             if r.get('verdict') == 'keep':
                 keeps[r['file']].add(r['name'])
     # transitive closure: names touched by sub-round chains (j->off->offset
@@ -60,20 +155,57 @@ def main():
                             ys.add(z)
                             done = False
     problems = 0
+    if a.positional:
+        sys.exit(1 if positional(a, prof, [t[3] for t in renames])
+                 else 0)
     if a.residue:
-        # pure tree check: no git needed, safe for scratch dirs
+        # A residue is an occurrence of a renamed name that NO rename
+        # row claims. Claims are engine truth (final_hits): member rows
+        # own member sites and struct decls, ranges cut plain hits - so
+        # a bare local under a member-only row is a DIFFERENT entity,
+        # not a residue (production round1: 41 false positives came from
+        # counting plain_hits for member rules too).
         inc, excl_re = common.scope_cfg(prof)
         tree = [rel for _p, rel in common.walk(a.root, inc, excl_re)]
+        import apply_renames as ar
         res = 0
-        for f, old, _new in renames:
+        cache = {}
+        # Per-RULE leftover semantics: final_hits(row) on the CURRENT text
+        # is exactly what the row still has to rename. After a complete
+        # apply every claim is empty -> residue 0. Unclaimed tokens of the
+        # same spelling are a DIFFERENT entity (its own keep/rename row
+        # governs it) - never a residue of this row (production round1:
+        # plain_hits-for-everything printed 41 such false positives).
+        targets = collections.defaultdict(set)   # (rel, ismem) -> names WRITTEN
+        star_targets = set()
+        for _f, _o, nw, _r in renames:
+            if _f == '*':
+                star_targets.add((nw, _r.get('kind') == 'member'))
+            else:
+                targets[(_f, _r.get('kind') == 'member')].add(nw)
+        for f, old, _new, r in renames:
+            mem = r.get('kind') == 'member'
             if old in keeps.get(f, ()) or old in keeps.get('*', ()):
                 continue
             for rel in (tree if f == '*' else [f]):
+                if old in {t for t, m in star_targets if m == mem} or \
+                        old in targets.get((rel, mem), ()):
+                    continue   # chained spelling: written by another row
+                    # (its correctness belongs to the diff proof)
                 p = os.path.join(a.root, *rel.split('/'))
                 if not os.path.isfile(p):
                     continue
-                masked, mcode = common.mask(common.load(p))
-                n = len(common.plain_hits(masked, mcode, old))
+                if rel not in cache:
+                    masked, mcode = common.mask(common.load(p))
+                    cache[rel] = (masked, mcode,
+                                  common.line_starts(masked),
+                                  ar.func_spans(masked))
+                masked, mcode, lm, spans = cache[rel]
+                rr = dict(r)
+                rr['file'] = rel
+                if f == '*':
+                    rr['wild'] = '1'
+                n = len(ar.final_hits(masked, mcode, lm, spans, rr))
                 if n and (f == '*' or rel == f):
                     res += 1
                     print(f'RESIDUE {rel}: {old} x{n}')
@@ -87,8 +219,8 @@ def main():
         if not p.lower().endswith(('.c', '.h')):
             continue
         old = subprocess.run(['git', 'show', f'{a.base}:{f}'],
-                             capture_output=True, text=True,
-                             cwd=a.root).stdout
+                             capture_output=True,
+                             cwd=a.root).stdout.decode('utf-8', 'replace')
         new = common.load(p)
         ta, tb = common.tokens(old), common.tokens(new)
         for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(

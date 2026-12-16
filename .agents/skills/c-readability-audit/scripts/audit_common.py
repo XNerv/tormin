@@ -255,14 +255,48 @@ def line_starts(masked):
 def read_decisions(path):
     """decisions.csv -> (rows, delimiter); delimiter needed by re-writers.
     Schema authority: SKILL.md output contract; column semantics: the
-    apply_renames.py docstring. Rows: dict keyed by the header columns."""
+    apply_renames.py docstring. Rows: dict keyed by the header columns.
+    RFC-4180 parsing (csv module): quoted fields may contain the delimiter,
+    so citations with ';' are legal (round1 doctrine said never - the old
+    split-nu parser silently mis-split them; a short/long row is now a
+    NAMED error with its line number, never a silent zip-truncation)."""
+    import csv
     rows = []
-    with open(path, encoding='utf-8-sig') as fh:
-        head = fh.readline().strip()
+    with open(path, encoding='utf-8-sig', newline='') as fh:
+        head = fh.readline()
+        if not head.strip():
+            return [], ';'
         delim = ';' if head.count(';') > head.count(',') else ','
-        cols = head.split(delim)
-        for ln in fh:
-            if not ln.strip():
+        cols = head.rstrip('\r\n').split(delim)
+        fh.seek(0)
+        for i, row in enumerate(csv.reader(fh, delimiter=delim),
+                                start=1):
+            if not row or not ''.join(row).strip():
                 continue
-            rows.append(dict(zip(cols, ln.rstrip('\r\n').split(delim))))
+            if row == cols:          # mid-file header repeat (concat
+                continue             # artifact): phantom, drop loudly
+            if len(row) > len(cols) and any(row[len(cols):]):
+                raise SystemExit(
+                    f'LEDGER ERROR {path} line {i}: {len(row)} fields, '
+                    f'header has {len(cols)} (quote your citations: '
+                    'a bare delimiter inside an unquoted value splits '
+                    'the row)')
+            rows.append(dict(zip(cols, row)))
     return rows, delim
+
+
+def write_decisions(path, rows, delim=';'):
+    """Canonical re-writer (RFC-4180): union of header columns in first-
+    seen order; values needing no quotes stay bare, so plain ledgers are
+    byte-stable across round-trips (selftest t27)."""
+    import csv
+    cols = []
+    for r in rows:
+        for k in r:
+            if k not in cols:
+                cols.append(k)
+    with open(path, 'w', encoding='utf-8', newline='') as fh:
+        w = csv.writer(fh, delimiter=delim, lineterminator='\n')
+        w.writerow(cols)
+        for r in rows:
+            w.writerow([r.get(c, '') for c in cols])
