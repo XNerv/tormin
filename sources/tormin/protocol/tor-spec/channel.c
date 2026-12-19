@@ -1,8 +1,22 @@
-/* tormin — TLS channel + in-protocol handshake (link 3/4).
- * Spec: docs/torspec/spec/tor-spec/negotiating-channels.md and
- *       docs/torspec/spec/tor-spec/cell-packet-format.md.
- * States: TLS_WAIT -> VERSIONS_WAIT -> CERTS_WAIT -> CHALLENGE_WAIT ->
- *         NETINFO_WAIT -> OPEN. */
+/**
+ * @file
+ * @brief The TLS channel and the in-protocol handshake of link 3 and link 4.
+ * Implements docs/torspec/spec/tor-spec/negotiating-channels.md (VERSIONS,
+ * CERTS, AUTH_CHALLENGE, NETINFO) and writes its cells through the framing of
+ * docs/torspec/spec/tor-spec/cell-packet-format.md.
+ * @par State machine
+ * TLS, VERSIONS, CERTS, AUTH_CHALLENGE, NETINFO, OPEN. The client walks that
+ * chain one cell at a time, the responder skips CERTS and CHALLENGE and queues
+ * VERSIONS, CERTS, AUTH_CHALLENGE and NETINFO together as soon as it reads the
+ * initiator VERSIONS. Either role then waits in NETINFO_WAIT for the initiator
+ * NETINFO. A fault in any step lands in TM_CH_ERR, which the pump reports
+ * without touching the socket again.
+ * @par Ownership
+ * All mutable state of a channel lives inside struct tm_chan, there is no
+ * file-scope variable in this module: the TLS session is owned from the
+ * constructor call onward and freed by tm_chan_free(), the caller's CERTS
+ * payload is only borrowed until the responder queues it, and one channel
+ * belongs to the single thread that pumps it. */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -125,8 +139,14 @@ tm_chan_fd (tm_chan * ch)
     return tm_tls_fd(ch->tls);
 }
 
-/* queue one raw cell into ch (inout: outq grows); see tm_cell_write for
- * framing; returns its 0/-1 */
+/** @brief Serialize one raw cell and append it to the channel's write queue.
+ * @param ch The channel (in/out: outq grows, its link4 flag picks the CIRCID
+ *           width).
+ * @param cid Destination circuit id (in).
+ * @param cmd Cell command (in).
+ * @param body Payload (in: n bytes, copied by tm_cell_write).
+ * @param n Its size (in: bytes).
+ * @return 0 on success, -1 if the body was too long to frame. */
 static int
 queue_cell_raw (tm_chan * ch, uint32_t cid, uint8_t cmd, const void * body,
                 size_t n)
@@ -134,7 +154,12 @@ queue_cell_raw (tm_chan * ch, uint32_t cid, uint8_t cmd, const void * body,
     return tm_cell_write(&ch->outq, ch->link4, cid, cmd, body, n);
 }
 
-/* offer our link-version range on ch (inout); 0/-1 from queue_cell_raw */
+/** @brief Queue our VERSIONS cell offering the link versions this build
+ * supports.
+ * The body is two big-endian 2-octet version numbers, the minimum and the
+ * maximum of the supported range (3 and 4).
+ * @param ch The channel (in/out: the cell is appended to its write queue).
+ * @return 0 on success, -1 from queue_cell_raw. */
 static int
 send_versions (tm_chan * ch)
 {
@@ -143,8 +168,15 @@ send_versions (tm_chan * ch)
     return queue_cell_raw(ch, 0, TM_CMD_VERSIONS, ver, sizeof ver);
 }
 
-/* find the highest version we also offer; buf (in: n bytes of 2-octet
- * pairs), best (out: negotiated version). 0 found, -1 malformed/none. */
+/** @brief Pick the highest link version both sides offer.
+ * @param versions The peer body (in: n bytes of big-endian 2-octet version
+ *                 numbers, only TOR_LINK_VERSION_MIN and TOR_LINK_VERSION_MAX
+ *                 are candidates).
+ * @param n Its size (in: bytes, an odd count is malformed).
+ * @param best The negotiated version (out: written as 0 before the scan, then
+ *             raised to the highest match).
+ * @return 0 when a version in common was found, -1 when the body is
+ * malformed or nothing matches - which the caller turns into a fault. */
 static int
 parse_versions (const uint8_t * versions, size_t n, int * best)
 {
@@ -163,7 +195,14 @@ parse_versions (const uint8_t * versions, size_t n, int * best)
     return *best ? 0 : -1;
 }
 
-/* queue our NETINFO on ch (inout: uses is_server/peer state); 0/-1 */
+/** @brief Queue our NETINFO, built from the role and the peer address this
+ * channel carries.
+ * TIME is the wall clock only for a server, and OTHERADDR goes out only while
+ * tm_chan_set_peer_ipv4 recorded a nonzero address (ADR-001). This helper does
+ * not set netinfo_sent, the pump does.
+ * @param ch The channel (in/out: the cell is appended to its write queue,
+ *           is_server, has_ip4 and peer_ip4 are read).
+ * @return 0 on success, -1 from queue_cell_raw. */
 static int
 send_netinfo (tm_chan * ch)
 {
@@ -176,8 +215,12 @@ send_netinfo (tm_chan * ch)
     return queue_cell_raw(ch, 0, TM_CMD_NETINFO, netinfo, (size_t) n);
 }
 
-/* responder: queue an AUTH_CHALLENGE with no methods on ch (inout);
- * 0/-1 from queue_cell_raw */
+/** @brief Queue an AUTH_CHALLENGE that offers no authentication methods.
+ * The body is 36 zeroed octets whose first 32 are a fresh random challenge,
+ * with N_Methods left 0 - the layout of Challenge(32) | N_Methods(2) |
+ * Methods[] with an empty list.
+ * @param ch The channel (in/out: the cell is appended to its write queue).
+ * @return 0 on success, -1 from queue_cell_raw. */
 static int
 send_auth_challenge (tm_chan * ch)
 {
@@ -193,8 +236,12 @@ send_auth_challenge (tm_chan * ch)
     return queue_cell_raw(ch, 0, TM_CMD_AUTH_CHALLENGE, body, sizeof body);
 }
 
-/* drain ch->outq (inout) to the socket; 0 = drained or would-block,
- * -1 = hard error (ch faulted) */
+/** @brief Drain the write queue to the socket.
+ * @param ch The channel (in/out: outq is consumed as much as the socket
+ *           accepts, a hard write failure sets TM_CH_ERR).
+ * @return 0 when the queue drained or the socket would block, -1 on a hard
+ * error, on a write that accepted nothing, or after 10000 rounds without
+ * progress. */
 static int
 try_flush (tm_chan * ch)
 {
@@ -226,10 +273,12 @@ try_flush (tm_chan * ch)
     return 0;
 }
 
-/* fault the channel: release the cell if one was read (cell: in, may be
- * NULL), set TM_CH_ERR and report the state ch (inout) - the single
- * error exit of the pump, so no failure path
- * can leak a cell body (CODING_STYLE rule 8: structured exits, no goto) */
+/** @brief Fault the channel, releasing any cell read on the way out - the
+ * pump's single error exit.
+ * @param ch The channel (in/out: state becomes TM_CH_ERR).
+ * @param cell A cell whose body may be held (in: freed when non-NULL, may be
+ *             NULL).
+ * @return TM_CH_ERR, the state the channel was just put in. */
 static int
 chan_fail (tm_chan * ch, tm_cell * cell)
 {

@@ -452,17 +452,23 @@ extern "C"
 
         /** @brief OPTIONAL escape hatch: the underlying OS socket as an int,
          * for TLS backends that attach file descriptors.
-         * @param sock The handle (in). */
+         * @param sock The handle (in).
+         * @return The handle value cast to int; 0 for handle 0, and no other
+         * error value - the reference implementation cannot fail here. */
         int (*native)(tormin_handle sock);
     } tormin_transport;
 
     /** @brief Time. All callbacks are no-argument except sleep_ms. */
     typedef struct tormin_clock
     {
-        /** @brief Monotonic clock, milliseconds. */
+        /** @brief Monotonic clock, milliseconds.
+         * @return Milliseconds from an unspecified origin - only differences
+         * mean anything; no failure path in the reference implementation. */
         int64_t (*now_ms)(void);
 
-        /** @brief Wall clock, ms since the Unix epoch. */
+        /** @brief Wall clock, ms since the Unix epoch.
+         * @return Milliseconds since 1970-01-01 (the reference
+         * implementation reads a 100 ns clock and has no failure path). */
         int64_t (*wall_ms)(void);
 
         /** @brief Sleep.
@@ -586,17 +592,25 @@ extern "C"
          * @param n Its size (in). */
         int (*md_update)(void * ctx, const void * msg, size_t n);
 
-        /** @brief Finalize the digest; no further update (use md_now/md_clone
-         * for repeat reads).
-         * @param sock Context (in/out).
-         * @param out Destination (out).
-         * @param cap Its size (in). */
+        /** @brief Finalize the digest into out; the run ends here - use md_now
+         * or md_clone to read without ending it.
+         * @param ctx The digest context (in/out: consumed by the finalize, NOT
+         *            released - md_free releases it).
+         * @param out Destination (out: 20 or 32 bytes, per the algo given to
+         *            md_new).
+         * @param cap Its size (in; at least the digest length).
+         * @return 0 digest written; -1 cap is too short or the finalize
+         * failed. */
         int (*md_final)(void * ctx, uint8_t * out, size_t cap);
 
-        /** @brief Read the running digest, keeping h live.
-         * @param sock Context (in/out).
-         * @param out Destination (out).
-         * @param cap Its size (in). */
+        /** @brief Read the running digest into out without ending it: further
+         * tm_md_update calls keep extending the same run.
+         * @param ctx The digest context (in: the original is left as it was).
+         * @param out Destination (out: 20 or 32 bytes, per the algo given to
+         *            md_new).
+         * @param cap Its size (in; at least the digest length).
+         * @return 0 digest written; -1 the internal copy failed, cap is too
+         * short or the finalize failed. */
         int (*md_now)(void * ctx, uint8_t * out, size_t cap);
 
         /** @brief Copy of a live context.
@@ -674,15 +688,17 @@ extern "C"
                               const uint8_t sig[64]);
 
         /** @brief RSA PKCS#1 v1.5 verify over a DER RSAPublicKey.
-         * @param hash_alg TORMIN_HASH_SHA1 or TORMIN_HASH_SHA256
-         *                 (docs/torspec/spec/tor-spec/preliminaries.md#rsa-digest).
+         * @param hash_alg Which digest was signed: TORMIN_HASH_SHA1 or
+         *                 TORMIN_HASH_SHA256 (in).
          * @param der Public key (in).
          * @param dlen Its size (in).
          * @param msg Message (in).
          * @param n Its size (in).
          * @param sig Signature (in).
          * @param slen Its size (in).
-         * @return 0 valid; -1 rejected or malformed. */
+         * @return 0 valid; -1 rejected or malformed.
+         * @par Spec
+         * - docs/torspec/spec/tor-spec/preliminaries.md#rsa-digest */
         int (*rsa_verify)(int hash_alg, const uint8_t * der, size_t dlen,
                           const void * msg, size_t n, const uint8_t * sig,
                           size_t slen);
@@ -753,18 +769,27 @@ extern "C"
          * @return Static text, or NULL before the handshake completes. */
         const char * (*version)(void * tls);
 
-        /** @brief Write.
+        /** @brief Encrypt and hand n application bytes to the session, as far
+         * as the socket takes.
          * @param tls The session (in/out).
-         * @param data Bytes (in).
+         * @param data Bytes to send (in: n of them).
          * @param n Count (in).
-         * @return Bytes, 0 again, -1 error. */
+         * @return Bytes accepted (> 0; may be less than n, and the caller
+         * offers the remainder again), 0 nothing accepted for now - retry
+         * the same bytes later (the seam reports TM_TLS_AGAIN), -1 error. A
+         * pending handshake answers 0; a failed one, -1. */
         int (*write)(void * tls, const void * data, size_t n);
 
-        /** @brief Read.
+        /** @brief Decrypt into buf whatever application bytes are available, at
+         * most cap of them.
          * @param tls The session (in/out).
          * @param buf Destination (out).
          * @param cap Its size (in).
-         * @return Bytes, 0 none, -1 error. */
+         * @return Bytes delivered (> 0; a count below cap means no more
+         * plaintext is buffered now, which is how the seam stops draining),
+         * 0 none available - retry (TM_TLS_AGAIN at the seam), -1 any
+         * failure including a closed session: there is no separate
+         * end-of-file code. */
         int (*read)(void * tls, void * buf, int cap);
 
         /** @brief Peer certificate.

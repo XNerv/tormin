@@ -1,10 +1,14 @@
-/* tormin - binary Tor certificates and CERTS cells: parse, build and
- * verify certs (type 4/5 chains, ed cross-certificates) and bind a
- * channel's TLS peer to its ed25519 identity.
- * Normative home (read-only torspec clone; module map: docs/spec-map.md):
- *   docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells
- *   docs/torspec/spec/cert-spec.md
- */
+/**
+ * @file
+ * @brief Tor binary certificate parsing, signature checks and CERTS cell
+ * framing.
+ * @par Spec
+ * - docs/torspec/spec/cert-spec.md#binary-certificate-formats: the DER layout
+ *   parsed here.
+ * - docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells: the cell
+ *   that carries the certificates.
+ * Parsing is fail-closed: a length that does not fit the buffer stops the
+ * parse before any field is trusted (ADR-015). */
 #include <string.h>
 #include <stdlib.h>
 #include <time.h>
@@ -13,7 +17,9 @@
 #include "../common/util.h"
 #include "../common/proto.h"
 
+/** @brief Read a big-endian 16-bit field from a byte pointer. */
 #define GET16(p) ((uint16_t) (((uint16_t) (p)[0] << 8) | (p)[1]))
+/** @brief Read a big-endian 32-bit field from a byte pointer. */
 #define GET32(p)                                                               \
     (((uint32_t) (p)[0] << 24) | ((uint32_t) (p)[1] << 16) |                   \
      ((uint32_t) (p)[2] << 8) | (p)[3])
@@ -124,8 +130,10 @@ tm_torcert_build (tm_buf * out, uint8_t cert_type, uint8_t key_type,
     return 0;
 }
 
-/* release the already-parsed prefix of items (inout: items[0..*count)
- * freed) and zero count (out); no return */
+/** @brief Undo a partial CERTS parse: release the items already built and reset
+ * the count.
+ * @param items The array to clean (in: entries 0..*count are freed).
+ * @param count How many were built (in/out: read, then set to 0). */
 static void
 certs_fail (tm_cert_item * items, int * count)
 {
@@ -197,10 +205,19 @@ tm_certs_cell_build (tm_buf * out, const tm_cert_wire_item * items, int n)
     return 0;
 }
 
-/* the check chain itself, allocation-free so failures can return early;
- * items (in: cnt parsed CERTS entries, owned by the caller), tls_der/
- * tls_len (in), expected_id_ed (in), out_signing_pub (out, may be NULL).
- * 0 ok, -1 rejected */
+/** @brief Run the certificate chain checks, allocation-free so every failure
+ * can return early.
+ * @param items The parsed entries (in: n_certs of them, owned by the caller).
+ * @param n_certs How many entries (in).
+ * @param tls_der The TLS certificate (in: tls_len bytes).
+ * @param tls_len Its size (in).
+ * @param expected_id_ed The consensus identity (in: 32 bytes).
+ * @param out_signing_pub The signing key on success (out; may be NULL).
+ * @return 0 the chain is valid and unexpired; -1 rejected.
+ * @note Checks, in order: exactly one certificate of each required type, the
+ * key types, the presence of the Ed25519 extension, cert4's self-signature
+ * by the consensus identity, the expiry hour, cert5's signature by that
+ * signing key, and SHA-256(tls_der) against cert5's certified key. */
 static int
 chain_validate (tm_cert_item * items, int n_certs, const uint8_t * tls_der,
                 size_t tls_len, const uint8_t expected_id_ed[32],
