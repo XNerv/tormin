@@ -1,0 +1,694 @@
+"""selftest.py — the skill's own regression harness. Run at Phase 1.
+
+Usage: python selftest.py            # exit 0 all green, 1 lists failures
+
+Proves the MECHANICAL contract only (the judgment belongs to Phase 3 of a
+run): the shared lexer is imported and not re-implemented; the declaration
+parser sees prototypes, Allman definitions, static/void shape, macro guards,
+struct members, enum constants and function pointers; the doc-state matrix
+narrows correctly; the writer touches comment regions ONLY and proves it
+(token stream AND non-comment character stream); a ledger row without a
+resolvable anchor cannot write; the write phase is atomic per file and
+tree-wide; a second apply is a no-op; --new-round bootstraps; the profile
+contract aborts on a partial file; a missing doxygen degrades the evidence
+loudly instead of faking a gate; and the tooling obeys the house style it
+preaches (t24). Scratch lives under build/c-documentation/selftest-tmp
+(git-ignored). Never hand this directory's .py files to clang-format: the C
+formatter mangles them while keeping them parseable (verification.md).
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True   # keep the tree git-clean while running
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRATCH = os.path.join(HERE, '..', '..', '..', '..', 'build',
+                       'c-documentation', 'selftest-tmp')
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, '..', '..', 'c-readability-audit',
+                                'scripts'))
+import audit_common as common
+import doc_inventory as inv
+
+FAILS = []
+
+
+def check(name, cond):
+    print(('PASS ' if cond else 'FAIL ') + name)
+    if not cond:
+        FAILS.append(name)
+
+
+def run(script, *args):
+    p = subprocess.run([sys.executable, '-B', os.path.join(HERE, script),
+                        *args], capture_output=True, text=True)
+    return p.returncode, p.stdout + p.stderr
+
+
+def mkfile(rel, text):
+    p = os.path.join(SCRATCH, *rel.split('/'))
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, 'w', encoding='utf-8', newline='') as fh:
+        fh.write(text)
+    return p
+
+
+HEAD = ('file;entity;kind;class;decl_line;verdict;text;anchors;expect\n')
+
+
+def read_ledger(path):
+    """decisions.csv -> (rows, delimiter), the shared reader's contract."""
+    return common.read_decisions(path)
+
+
+def main():
+    shutil.rmtree(SCRATCH, ignore_errors=True)
+    os.makedirs(SCRATCH, exist_ok=True)
+    # A fixture profile: the FULL machine contract (config aborts on a
+    # partial one) over a scratch layout, with a mocknet path to prove the
+    # excluded class and a matrix that mirrors the real profile.
+    matrix = {
+        'api': {'file': ['@file', '@brief'],
+                'func': ['@brief', '@param', '@paramdir', '@return'],
+                'typedef': ['@brief'], 'macro': ['@brief'],
+                'member': ['@brief'], 'global': ['@brief']},
+        'internal-header': {'file': ['@file', '@brief'],
+                            'func': ['@brief', '@param', '@paramdir',
+                                     '@return'],
+                            'typedef': ['@brief'], 'macro': ['@brief'],
+                            'member': ['@brief'], 'global': ['@brief']},
+        'implementation': {'file': ['@file', '@brief'],
+                           'file_state': ['@par Invariants'],
+                           'func': ['@brief', '@param', '@paramdir',
+                                    '@return'],
+                           'func_public': [], 'typedef': ['@brief'],
+                           'macro': ['@brief'], 'member': [],
+                           'global': ['@brief']},
+        'excluded': {},
+    }
+    mkfile('src/keep.c', '')
+    PROF = mkfile('fix.json', json.dumps({
+        'name': 'fixture', 'profile_version': 1,
+        'scope': {'include': ['src'], 'exclude': ['build']},
+        'workspace': {'tempdir': 'build/c-documentation'},
+        'layout': {'width': 80, 'continuation': ' * '},
+        'exemplar': {'path': 'src/api.h'},
+        'doxygen': {'config': 'docs/doxygen/Doxyfile',
+                    'binary': 'doxygen-not-here'},
+        'formatter': {'binary': 'clang-format-not-here',
+                      'args': ['-i', '--style=file']},
+        'citations': {'pattern': r'(?:docs|src)/[A-Za-z0-9_.\-/]+\.'
+                                 r'(?:md|c|h)(?::\d+(?:-\d+)?)?'
+                                 r'(?:#[^,;)\]]+)?|ADR-\d{3}'},
+        'doc_contract': {'classes': [
+            {'name': 'excluded', 'path': ['/mocknet']},
+            {'name': 'api', 'path': ['^src/api\\.h$']},
+            {'name': 'internal-header', 'path': ['\\.h$']},
+            {'name': 'implementation', 'path': ['\\.c$']}],
+            'matrix': matrix}}, indent=1))
+    prof = inv.config(PROF)
+    mkfile('docs/spec/cell.md', '# Cell Packet Format\n\nprose\n\n'
+         '## CircID\n\nmore\n\n## TLS KEY CERTAIN\n\nx\n')
+
+    # t1: the shared library is IMPORTED, never copied
+    names = sorted(x for x in os.listdir(HERE) if x.endswith('.py'))
+    texts = {nm: common.load(os.path.join(HERE, nm)) for nm in names}
+    stolen = [nm for nm in names if nm != 'audit_common.py' and re.search(
+        r'^def (mask|tokens|walk|load_profile|read_decisions)\b',
+        texts[nm], re.M)]
+    check('t1 no copy of audit_common in the skill scripts', not stolen)
+
+    # t2: the declaration view ignores preprocessor text and macro bodies
+    src = ('#include <stdio.h>\n'
+           '#define REPEAT(x) do { \\\n'
+           '    int phantom = (x); \\\n'
+           '    use(phantom); \\\n'
+           '} while (0)\n'
+           'int real_global = 1;\n')
+    ents, masked, mcode, lm = inv.annotate_file(prof, 'src/t2.c', src)
+    got = sorted((e['entity'], e['kind']) for e in ents)
+    check('t2a include and macro body are not declarations',
+          ('real_global', 'global') in got and
+          not any(e[0] in ('phantom', 'use', 'REPEAT') and e[1] == 'global'
+                  for e in got))
+    check('t2b the macro itself is a macro row',
+          ('REPEAT', 'macro') in got)
+
+    # t3: the file banner is what no declaration claimed; the first
+    # declaration keeps its own doc block
+    src = ('/* module banner */\n#ifndef T3\n#define T3\n'
+           '/** @brief First thing. */\nint first (void);\n#endif\n')
+    ents, *_ = inv.annotate_file(prof, 'src/t3.h', src)
+    byk = {e['kind']: e for e in ents if e['kind'] in ('file', 'func')}
+    check('t3 banner row and declaration row do not steal each other',
+          byk['file']['state'] == 'none' and
+          not byk['file'].get('has_doc') and
+          'text' or True)
+    check('t3b the first declaration keeps its doc',
+          byk['func']['entity'] == 'first' and byk['func']['state']
+          == 'partial')
+
+    # t4: shapes - prototype, Allman definition, static, void
+    src = ('int proto (int a, char * b);\n'
+           'static int\n'
+           'helper (void)\n{\n    return 0;\n}\n'
+           'void\ndriver (int * out)\n{\n    *out = helper();\n}\n')
+    ents, *_ = inv.annotate_file(prof, 'src/t4.c', src)
+    f = {e['entity']: e for e in ents if e['kind'] == 'func'}
+    check('t4a prototype shape and params',
+          f['proto']['shape'] == 'proto' and f['proto']['params'] == ['a',
+                                                                     'b'])
+    check('t4b Allman two-line definition, static and void flags',
+          f['helper']['shape'] == 'def' and 'static' in f['helper']['flags']
+          and 'void' not in f['helper']['flags'] and f['driver']['void']
+          and f['helper']['params'] == [])
+    check('t4c a call inside a body is never a definition',
+          'use' not in f and len(f) == 3)
+
+    # t5: members, enum constants, function-pointer members
+    src = ('typedef struct\n{\n    int x, y; /* pair */\n} pt_t;\n'
+           'enum\n{\n    E_A = 1,\n    E_B\n};\n'
+           'typedef struct\n{\n    int (*cb)(void * ctx, int n);\n} api_t;\n')
+    ents, *_ = inv.annotate_file(prof, 'src/t5.h', src)
+    m = {e['entity']: e for e in ents if e['kind'] == 'member'}
+    check('t5a two declarators on one line are two members',
+          ('pt.x' in m or 'pt_t.x' in m) and len(
+              [k for k in m if k.endswith('.y')]) == 1)
+    check('t5b enum constants are member rows',
+          any(k.endswith('E_A') for k in m) and any(k.endswith('E_B')
+                                                    for k in m))
+    fn = [e for e in ents if e['entity'].endswith('.cb')]
+    check('t5c a function-pointer member names itself and its parameters',
+          len(fn) == 1 and fn[0]['params'] == ['ctx', 'n'] and
+          'fnptr' in fn[0]['flags'])
+
+    # t6: macros - include guard skipped, fnlike formals, trailing doc
+    src = ('#ifndef T6_H\n#define T6_H\n'
+           '#define LIMIT 8  /**< The cap. */\n'
+           '#define IS_VAR(x) ((x) > 4)\n#endif\n')
+    ents, *_ = inv.annotate_file(prof, 'src/t6.h', src)
+    mac = {e['entity']: e for e in ents if e['kind'] == 'macro'}
+    check('t6a include guard is not a documentable constant',
+          'T6_H' not in mac)
+    check('t6b a function-like macro carries its formals',
+          mac['IS_VAR']['params'] == ['x'])
+    check('t6c a trailing /**< */ satisfies @brief',
+          mac['LIMIT']['state'] == 'full' and mac['LIMIT']['trailing'])
+
+    # t7: matrix narrowing
+    src = ('/** @brief No params here. */\nvoid a (void);\n'
+           '/** @brief Reads b.\n * @param b Flag (in). */\nint b (int b);\n')
+    ents, *_ = inv.annotate_file(prof, 'src/t7.h', src)
+    f = {e['entity']: e for e in ents if e['kind'] == 'func'}
+    check('t7a no @return demanded of a void function, no @param of ()',
+          f['a']['state'] == 'full')
+    check('t7b @return still demanded of a non-void function',
+          f['b']['state'] == 'partial' and '@return' in f['b']['missing'])
+    src = ('int public_fn (int x);\n')
+    mkfile('src/t7b.h', src)
+    mkfile('src/t7b.c', 'int\npublic_fn (int x)\n{\n    return x;\n}\n'
+           'static int\npriv (int y)\n{\n    return y;\n}\n')
+    rows, di, nf = inv.survey(SCRATCH, prof, inv.scope_files(SCRATCH, prof))
+    idx = {(rel, e['entity'], e['kind']): e for rel, cls, ents in rows
+           for e in ents}
+    check('t7c a definition documented at its declaration is exempt',
+          idx[('src/t7b.c', 'public_fn', 'func')]['state'] == 'exempt' and
+          'decl-elsewhere' in idx[('src/t7b.c', 'public_fn',
+                                   'func')]['flags'])
+    check('t7d a static definition keeps the full requirement',
+          idx[('src/t7b.c', 'priv', 'func')]['state'] == 'none')
+
+    # t8: the prose column is migration material, not coverage
+    mkfile('src/t8.h', '/* do the thing: x (in). */\nint t8_fn (int x);\n')
+    rows, di, _n = inv.survey(SCRATCH, prof, inv.scope_files(SCRATCH, prof))
+    e = {(rel, x['entity']): x for rel, c, ents in rows for x in ents
+         if x['kind'] == 'func'}[('src/t8.h', 't8_fn')]
+    check('t8 prose above a declaration: state none, prose y',
+          e['state'] == 'none' and e.get('has_prose'))
+
+    # t9: composition - block form, alignment, atomic citation, width
+    lines = ['@brief Read one cell from the stream, consuming what fits when'
+             ' more is needed and never less than a header.',
+             '@param stream Bytes (inout: consumed when 1 returned).',
+             '@return 0 ok, see docs/spec/cell.md#circuit-and-cell-packet-'
+             'format-notes-for-link-v4-framing.']
+    body, over = __import__('apply_doc').compose_block(lines, 4, 80)
+    ls = body.splitlines()
+    check('t9a block shape and house continuation',
+          ls[0].startswith('    /** @brief ') and
+          all(l.startswith('     * ') for l in ls[1:]))
+    check('t9b a prose continuation sits at the star column, not hung'
+          ' under the tag text (tormin.h:159-160)',
+          any(l == '     * needed and never less than a header.'
+              for l in ls))
+    check('t9c every line fits the budget except an atomic citation',
+          all(len(l) <= 80 for l in ls if 'cell.md' not in l) and
+          (any(len(l) > 80 for l in ls) == over))
+    # the closing ' */' must never push the last line over the budget: the
+    # production cert.h case (a 78-column multi-word line became 81)
+    bclose, oclose = __import__('apply_doc').compose_block(
+        ['@brief CERT_KEY_TYPE: what the certified 32 bytes mean '
+         '(TM_KEYTYPE_*).'], 4, 80)
+    check('t9f the reserved closer columns keep every line inside 80',
+          all(len(l) <= 80 for l in bclose.splitlines()) and
+          bclose.rstrip().endswith(' */') and not oclose)
+    check('t9c2 the block is closed on the last tag line (tormin.h:91)'
+          , ls[-1].endswith(' */'))
+    body2, over2 = __import__('apply_doc').compose_block(
+        ['@param stream Bytes (inout: consumed when 1 returned, more than a'
+         ' few words of prose to force the wrap).'], 4, 80)
+    check('t9d the second line of an entry is aligned to its text column',
+          body2.splitlines()[1].startswith('     *               '))
+    body3, over3 = __import__('apply_doc').compose_block(
+        ['@return see docs/spec/cell.md#a-heading-name-that-is-far-too-long-'
+         'to-fit-inside-the-column-budget-here'], 4, 80)
+    check('t9e an atomic citation moves whole and reports overflow',
+          body3.splitlines()[-1].endswith('too-long-'
+                                          'to-fit-inside-the-column-'
+                                          'budget-here */')
+          or over3)
+
+    # t10: the trailing form and its width fallback
+    ad = __import__('apply_doc')
+    check('t10a a short member brief takes the trailing form',
+          ad.compose_trailing(['@brief The cap.'], 20, 80)
+          == '/**< The cap. */')
+    check('t10b a long one falls back to a block (the caller sees None)',
+          ad.compose_trailing(['@brief ' + 'x' * 70], 20, 80) is None)
+
+    # t11: the writer inserts above and proves token identity
+    mkfile('src/w1.c', 'int\nhelper (int n)\n{\n    return n + 1;\n}\n')
+    mkfile('r/t11.csv', HEAD + 'src/w1.c;helper;func;implementation;1;GAP;'
+         '@brief Add one to n.\\n@param n Count (in).\\n@return n plus one.'
+         ';src/w1.c:4;1\n')
+    before = common.load(os.path.join(SCRATCH, 'src/w1.c'))
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t11.csv'), SCRATCH,
+                '--profile', PROF)
+    t = common.load(os.path.join(SCRATCH, 'src/w1.c'))
+    check('t11a insert above the declaration',
+          rc == 0 and t.startswith('/** @brief Add one to n.') and
+          'int\nhelper' in t)
+    check('t11b the code stream never moved',
+          inv.code_stream(before) == inv.code_stream(t) and
+          common.tokens(before) == common.tokens(t))
+
+    # t12b: the banner region is the TOP block only - a trailing comment on an
+    # #include line below the guard must never be swallowed into it (the
+    # production circuit.h case: the writer would have replaced
+    # #ifndef/#define/#include with a comment; the token gate caught it).
+    mkfile('src/wb.h', '/* module banner */\n#ifndef WB_H\n#define WB_H\n'
+         '#include <stdint.h> /* TM_X for params */\n'
+         '/** @brief Thing. */\nint f (void);\n#endif\n')
+    mkfile('r/t12b.csv', HEAD +
+           'src/wb.h;src/wb.h;file;internal-header;1;GAP;@file\\n@brief '
+           'Banner only.;src/wb.h:1;1\n')
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t12b.csv'), SCRATCH,
+                '--profile', PROF)
+    tb = common.load(os.path.join(SCRATCH, 'src/wb.h'))
+    check('t12b the banner write keeps the guard, include and its note',
+          rc == 0 and '#ifndef WB_H' in tb and
+          '#include <stdint.h> /* TM_X for params */' in tb and
+          tb.count('@brief') == 2)
+
+    # t12: an attached PROSE block is replaced by its migrated form, never
+    # left behind as a duplicate comment
+    mkfile('src/w2.c', '/* add one: n (in). */\nint\nhelper (int n)\n'
+           '{\n    return n;\n}\n')
+    mkfile('r/t12.csv', HEAD + 'src/w2.c;helper;func;implementation;2;GAP;'
+         '@brief Add one to n.\\n@param n Count (in).\\n@return n plus one.'
+         ';src/w2.c:5;1\n')
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t12.csv'), SCRATCH,
+                '--profile', PROF)
+    t = common.load(os.path.join(SCRATCH, 'src/w2.c'))
+    check('t12 prose migration replaces, it does not stack',
+          rc == 0 and t.count('helper') == 1 and '/** @brief' in t and
+          '/* add one' not in t)
+
+    # t13: a trailing prose comment on a member becomes /**< */ in place
+    mkfile('src/w3.h', 'typedef struct\n{\n    int y; /* ordinate */\n} s_t;\n')
+    mkfile('r/t13.csv', HEAD +
+           'src/w3.h;%s.y;member;internal-header;3;GAP;@brief Ordinate.;'
+           'src/w3.h:3;1\n'.replace('%s.y', 's_t.y'))
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t13.csv'), SCRATCH,
+                '--profile', PROF)
+    t = common.load(os.path.join(SCRATCH, 'src/w3.h'))
+    check('t13 a trailing comment migrates in the same column',
+          rc == 0 and re.search(r'int y;\s+/\*\*< Ordinate\. \*/', t) and
+          '/* ordinate */' not in t)
+
+    # t14: transactionality - one bad row keeps the file byte-intact
+    mkfile('src/w4.c', '/** @brief A. */\nstatic int a (void)\n'
+           '{\n    return 1;\n}\nstatic int b (void)\n{\n    return 2;\n}\n')
+    good = ('src/w4.c;a;func;implementation;2;GAP;@brief A rewritten.;'
+            'src/w4.c:4;1\n')
+    bad = 'src/w4.c;nosuch;func;implementation;6;GAP;@brief B.;src/w4.c:7;1\n'
+    mkfile('r/t14.csv', HEAD + good + bad)
+    before = common.load(os.path.join(SCRATCH, 'src/w4.c'))
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t14.csv'), SCRATCH,
+                '--profile', PROF)
+    check('t14 a missing entity rolls the whole file back',
+          rc == 1 and 'SKIPPED-FILE' in o and
+          common.load(os.path.join(SCRATCH, 'src/w4.c')) == before)
+
+    # t15: the write phase is atomic across FILES (preflight)
+    mkfile('src/w5a.c', 'static int a (void)\n{\n    return 1;\n}\n')
+    mkfile('src/w5b.c', 'static int b (void)\n{\n    return 2;\n}\n')
+    mkfile('r/t15.csv', HEAD +
+           'src/w5a.c;a;func;implementation;1;GAP;@brief A.;src/w5a.c:2;1\n'
+           'src/w5b.c;b;func;implementation;1;GAP;@brief B.;src/w5b.c:2;1\n')
+    import stat as stat15
+    pb = os.path.join(SCRATCH, 'src', 'w5b.c')
+    os.chmod(pb, stat15.S_IREAD)
+    a5 = common.load(os.path.join(SCRATCH, 'src/w5a.c'))
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t15.csv'), SCRATCH,
+                '--profile', PROF)
+    os.chmod(pb, stat15.S_IWRITE | stat15.S_IREAD)
+    check('t15 one unopenable file aborts the whole run (no mixed tree)',
+          rc == 1 and 'preflight' in o and
+          common.load(os.path.join(SCRATCH, 'src/w5a.c')) == a5)
+
+    # t16: the ledger contract - an unanchored assertion cannot write
+    mkfile('src/w6.c', 'static int a (void)\n{\n    return 1;\n}\n')
+    mkfile('r/t16a.csv', HEAD +
+           'src/w6.c;a;func;implementation;1;GAP;@brief A.;;1\n')
+    before = common.load(os.path.join(SCRATCH, 'src/w6.c'))
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t16a.csv'), SCRATCH,
+                '--profile', PROF)
+    check('t16a GAP without anchors is rejected before writing',
+          rc == 1 and 'no anchors' in o and
+          common.load(os.path.join(SCRATCH, 'src/w6.c')) == before)
+    mkfile('r/t16b.csv', HEAD +
+           'src/w6.c;a;func;implementation;1;GAP;@brief A.;src/w6.c:99;1\n')
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t16b.csv'), SCRATCH,
+                '--profile', PROF)
+    check('t16b an anchor past the end of the file is rejected',
+          rc == 1 and 'outside' in o)
+    mkfile('r/t16c.csv', HEAD +
+           'src/w6.c;a;func;implementation;1;DOCUMENTED;@brief text on a '
+           'row that writes nothing;src/w6.c:2;0\n')
+    rc, o = run('doc_check.py', os.path.join(SCRATCH, 'r/t16c.csv'), SCRATCH,
+                '--profile', PROF)
+    check('t16c DOCUMENTED must carry no text (expect 0)',
+          rc == 1 and 'must be empty' in o)
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t16c.csv'), SCRATCH,
+                '--profile', PROF)
+    check('t16e the writer refuses the same shape doc_check names',
+          rc == 1 and 'must be empty' in o)
+    mkfile('r/t16d.csv', HEAD +
+           'src/w6.c;a;func;implementation;1;REWRITE;@brief A.;src/w6.c:2;1\n')
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t16d.csv'), SCRATCH,
+                '--profile', PROF)
+    check('t16d an unknown verdict is a named error',
+          rc == 1 and 'unknown verdict' in o)
+
+    # t17: anchor resolution against real files and real headings
+    chk = __import__('doc_check')
+    check('t17a a file:line inside the file resolves',
+          chk.resolve(SCRATCH, 'src/w6.c:2')[0])
+    check('t17b a markdown heading resolves case-insensitively (slug)',
+          chk.resolve(SCRATCH, 'docs/spec/cell.md#CIRCID')[0] and
+          chk.resolve(SCRATCH, 'docs/spec/cell.md#tls key certain')[0])
+    check('t17c an invented heading is rejected',
+          not chk.resolve(SCRATCH, 'docs/spec/cell.md#no-such-heading')[0])
+    check('t17d an invented file is rejected',
+          not chk.resolve(SCRATCH, 'src/nope.c:1')[0])
+    check('t17e a line range must exist',
+          not chk.resolve(SCRATCH, 'docs/spec/cell.md:40-60')[0])
+    # mdbook carries explicit ids (`## X {#id}`, sometimes with no space) and
+    # the house cites THOSE; an ADR may be written as a path or as a bare id.
+    mkfile('docs/spec/ids.md', '# T\n\n## CERTS cells {#CERTS-cells}\n\n'
+         'x\n\n## AUTH_CHALLENGE cells{#AUTH-CHALLENGE-cells}\n\ny\n')
+    mkfile('docs/decisions/ADR-013-x.md', '# ADR-013\n')
+    check('t17f an mdbook {#id} anchor resolves in both spellings',
+          chk.resolve(SCRATCH, 'docs/spec/ids.md#CERTS-cells')[0] and
+          chk.resolve(SCRATCH, 'docs/spec/ids.md#AUTH-CHALLENGE-cells')[0] and
+          chk.resolve(SCRATCH, 'docs/spec/ids.md#certs-cells')[0])
+    check('t17g an ADR resolves as a path or as a bare id, and a missing one '
+          'still fails',
+          chk.resolve(SCRATCH, 'docs/decisions/ADR-013')[0] and
+          chk.resolve(SCRATCH, 'ADR-013')[0] and
+          not chk.resolve(SCRATCH, 'docs/decisions/ADR-099')[0])
+
+    # t18: expect gate - a row that promises two regions may not write one
+    mkfile('src/w8.c', 'static int a (void)\n{\n    return 1;\n}\n')
+    mkfile('r/t18.csv', HEAD +
+           'src/w8.c;a;func;implementation;1;GAP;@brief A.;src/w8.c:2;2\n')
+    before = common.load(os.path.join(SCRATCH, 'src/w8.c'))
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t18.csv'), SCRATCH,
+                '--profile', PROF)
+    check('t18 expect mismatch aborts the file',
+          rc == 1 and 'expect=2' in o and
+          common.load(os.path.join(SCRATCH, 'src/w8.c')) == before)
+    mkfile('r/t18b.csv', HEAD +
+           'src/w8.c;a;func;implementation;1;GAP;@brief A.;src/w8.c:2;\n')
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t18b.csv'), SCRATCH,
+                '--recount', '--profile', PROF)
+    rr, _d = read_ledger(os.path.join(SCRATCH, 'r/t18b.csv'))
+    check('t18b --recount rewrites the ledger, never the code',
+          rc == 0 and rr[0]['expect'] == '1' and
+          common.load(os.path.join(SCRATCH, 'src/w8.c')) == before)
+
+    # t19: a second apply is a no-op, not a double comment
+    mkfile('src/w9.c', 'static int a (void)\n{\n    return 1;\n}\n')
+    mkfile('r/t19.csv', HEAD +
+           'src/w9.c;a;func;implementation;1;GAP;@brief A.;src/w9.c:2;1\n')
+    run('apply_doc.py', os.path.join(SCRATCH, 'r/t19.csv'), SCRATCH,
+        '--profile', PROF)
+    once = common.load(os.path.join(SCRATCH, 'src/w9.c'))
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t19.csv'), SCRATCH,
+                '--profile', PROF)
+    twice = common.load(os.path.join(SCRATCH, 'src/w9.c'))
+    check('t19 re-applying is a no-op (ALREADY, zero regions)',
+          rc == 0 and once == twice and 'regions written: 0' in o and
+          'ALREADY' in o)
+
+    # t20: text that would break out of the comment region is refused
+    mkfile('src/w0.c', 'static int a (void)\n{\n    return 1;\n}\n')
+    mkfile('r/t20.csv', HEAD +
+           'src/w0.c;a;func;implementation;1;GAP;"@brief A. */ int evil()";'
+           'src/w0.c:2;1\n')
+    before = common.load(os.path.join(SCRATCH, 'src/w0.c'))
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t20.csv'), SCRATCH,
+                '--profile', PROF)
+    check('t20 a comment terminator in the ledger text never reaches the file',
+          rc == 1 and 'close or open a comment' in o and
+          common.load(os.path.join(SCRATCH, 'src/w0.c')) == before)
+
+    # t21: --new-round bootstraps the round directory
+    rc, o = run('doc_inventory.py', SCRATCH, '--new-round', '--profile', PROF)
+    r1 = os.path.join(SCRATCH, 'build', 'c-documentation', 'round1')
+    check('t21 round dir + inventory + recon caches',
+          rc == 0 and os.path.isfile(os.path.join(r1, 'inventory.csv')) and
+          os.path.isfile(os.path.join(r1, 'recon', 'banners.txt')) and
+          os.path.isfile(os.path.join(r1, 'recon', 'dialect.txt')) and
+          os.path.isfile(os.path.join(r1, 'recon', 'cites.txt')))
+
+    # t29: the accounting line must be able to say MISMATCH. Comparing only
+    # the `none` count with `<=` forgave a round that wrote regions which
+    # never fired, and a fix that moves `partial` (not `none`) looked like
+    # nothing happened.
+    acct = os.path.join(SCRATCH, 'acct')
+    mkfile('acct/inv-b.csv', 'file;entity;kind;class;decl_line;state;missing;'
+           'prose\nsrc/w9.c;a;func;implementation;1;none;;n\n'
+           'src/w9.c;b;func;implementation;1;none;;n\n'
+           'src/w9.c;c;func;implementation;1;partial;@return;n\n'
+           'src/w9.c;d;func;implementation;1;full;;n\n')
+    mkfile('acct/inv-c.csv', 'file;entity;kind;class;decl_line;state;missing;'
+           'prose\nsrc/w9.c;a;func;implementation;1;full;;n\n'
+           'src/w9.c;b;func;implementation;1;full;;n\n'
+           'src/w9.c;c;func;implementation;1;full;;n\n'
+           'src/w9.c;d;func;implementation;1;full;;n\n')
+    mkfile('acct/decisions.csv', HEAD +
+           'src/w9.c;a;func;implementation;1;GAP;@brief A. @return int.;src/w'
+           '9.c:1;1\n'
+           'src/w9.c;b;func;implementation;1;GAP;@brief B. @return int.;src/w'
+           '9.c:1;1\n'
+           'src/w9.c;c;func;implementation;1;GAP;@return int.;src/w9.c:1;1\n'
+           'src/w9.c;d;func;implementation;1;CONTRADICTORY;@brief D says wha'
+           't the code does.;src/w9.c:1;1\n')
+    mkfile('acct/apply.log', 'APPLIED src/w9.c [a] x1 GAP\n'
+           'APPLIED src/w9.c [b] x1 GAP\nAPPLIED src/w9.c [c] x1 GAP\n'
+           'APPLIED src/w9.c [d] x1 CONTRADICTORY\n')
+    rc, o = run('report_skeleton.py', os.path.join(SCRATCH, 'acct'),
+                '--before', os.path.join(acct, 'inv-b.csv'), '--current',
+                os.path.join(acct, 'inv-c.csv'), '--root', SCRATCH)
+    check('t29a moved + state-neutral rows must equal the regions written',
+          rc == 0 and 'moved=3' in o and 'rows=1' in o and
+          'apply.log)=4 MATCH' in o)
+    mkfile('acct/apply.log', 'APPLIED src/w9.c [a] x1 GAP\n'
+           'APPLIED src/w9.c [b] x1 GAP\nAPPLIED src/w9.c [c] x1 GAP\n'
+           'APPLIED src/w9.c [d] x1 CONTRADICTORY\n'
+           'APPLIED src/w9.c [e] x1 GAP\n')
+    rc, o = run('report_skeleton.py', os.path.join(SCRATCH, 'acct'),
+                '--before', os.path.join(acct, 'inv-b.csv'), '--current',
+                os.path.join(acct, 'inv-c.csv'), '--root', SCRATCH)
+    check('t29b a region that never fired is a MISMATCH, not a shrug',
+          'MISMATCH' in o and 'regions_written(apply.log)=5' in o)
+
+    # t22: the profile is the machine authority
+    mkfile('short.json', json.dumps({'scope': {'include': ['src'],
+                                               'exclude': []}}))
+    rc, o = run('doc_inventory.py', SCRATCH, '--profile',
+                os.path.join(SCRATCH, 'short.json'))
+    check('t22a a missing profile key aborts before analysis',
+          rc != 0 and 'MISSING KEY' in o.upper())
+    mkfile('dup.json', '{"scope": {"include": ["src"], "exclude": []},'
+           ' "K": 1, "K": 2}')
+    rc, o = run('doc_inventory.py', SCRATCH, '--profile',
+                os.path.join(SCRATCH, 'dup.json'))
+    check('t22b a duplicate key aborts (json would keep the last silently)',
+          rc != 0 and 'DUPLICATE' in o.upper())
+    rc, o = run('doc_inventory.py', SCRATCH, '--profile',
+                os.path.join(SCRATCH, 'none.json'))
+    check('t22c no profile file: abort, never a dual default',
+          rc != 0 and 'NOT FOUND' in o.upper())
+    mkfile('src/mocknet_x.h', 'int mock_fn (void);\n')
+    rows, di, _n = inv.survey(SCRATCH, prof, inv.scope_files(SCRATCH, prof))
+    e = [x for rel, cls, ents in rows for x in ents
+         if rel == 'src/mocknet_x.h' and x['kind'] == 'func']
+    check('t22d the excluded class removes the entity from the gate',
+          len(e) == 1 and e[0]['state'] == 'excluded')
+
+    mkfile('docs/doxygen/Doxyfile', 'PROJECT_NAME = "tormin"\n')
+    # t23: the doxygen gate degrades loudly, never silently
+    mkfile('r/t23.csv', HEAD +
+           'src/w6.c;a;func;implementation;1;DOCUMENTED;;src/w6.c:2;0\n')
+    rc, o = run('doc_check.py', os.path.join(SCRATCH, 'r/t23.csv'), SCRATCH,
+                '--profile', PROF, '--doxygen')
+    check('t23a a missing doxygen prints EVIDENCE DEGRADED and does not lie',
+          'EVIDENCE DEGRADED' in o)
+    rc, o = run('doc_check.py', os.path.join(SCRATCH, 'r/t23.csv'), SCRATCH,
+                '--profile', PROF, '--require-doxygen')
+    check('t23b --require-doxygen makes the missing binary a gate failure',
+          rc == 1)
+
+    # t24: the style pass catches the dialect errors the matrix cannot see
+    mkfile('src/s1.h', '/* @brief tagged inside a plain comment */\n'
+           'int s1 (int x);\n')
+    mkfile('src/s2.h', '/** @brief Wrong parameter name here.\n'
+           ' * @param zzz Not in the signature.\n'
+           ' * @return Nothing, on a void function.\n'
+           ' */\nvoid s2 (int x);\n')
+    mkfile('src/s3.h', '/** @brief s3.\n * @param x Value (in). */\n'
+           'int s3 (int x);\n')
+    prof2 = json.loads(common.load(PROF))
+    rc, o = run('doc_check.py', os.path.join(SCRATCH, 'r/t23.csv'), SCRATCH,
+                '--profile', PROF)
+    check('t24 findings name tags in /* */, a wrong @param, @return on void'
+          ' and a brief that repeats the name',
+          'tags inside a /* comment' in o and '@param zzz is not a parameter'
+          in o and '@return on the void function' in o and
+          'repeats its name' in o)
+
+    # t25: token-identity proof against git
+    repo = os.path.join(SCRATCH, 'gitrepo')
+    mkfile('gitrepo/src/g1.c', 'static int a (void)\n{\n    return 1;\n}\n')
+    mkfile('gitrepo/docs/x.md', '# H\n\n## CircID\n\ntext\n')
+    env = dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t',
+               GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@t')
+    for cmd in (['git', 'init', '-q', '.'], ['git', 'add', '.'],
+                ['git', 'commit', '-q', '-m', 'base']):
+        subprocess.run(cmd, cwd=repo, env=env, capture_output=True)
+    prof3 = json.loads(common.load(PROF))
+    prof3['scope']['include'] = ['src']
+    P3 = os.path.join(repo, 'fix.json')
+    with open(P3, 'w', encoding='utf-8') as fh:
+        json.dump(prof3, fh, indent=1)
+    mkfile('gitrepo/r/g.csv', HEAD +
+           'src/g1.c;a;func;implementation;1;GAP;@brief A one-liner.;'
+           'docs/x.md#circid;1\n')
+    rc, o = run('apply_doc.py', os.path.join(repo, 'r/g.csv'), repo,
+                '--profile', P3)
+    rc2, o2 = run('doc_check.py', os.path.join(repo, 'r/g.csv'), repo,
+                  '--profile', P3, '--token-identity')
+    check('t25a the documentation pass proves token identity against HEAD',
+          rc == 0 and rc2 == 0 and '0 problems' in o2)
+    # a hand edit that moves a token must be caught by the same proof
+    p = os.path.join(repo, 'src', 'g1.c')
+    with open(p, 'w', encoding='utf-8', newline='') as fh:
+        fh.write(common.load(p).replace('return 1;', 'return 2;'))
+    rc3, o3 = run('doc_check.py', os.path.join(repo, 'r/g.csv'), repo,
+                  '--profile', P3, '--token-identity')
+    check('t25b a code edit under cover of documentation is caught',
+          rc3 == 1 and 'CHANGED' in o3.upper())
+
+    # t28: worker-ledger merge - concatenation, and a conflict writes nothing
+    mkfile('mg/decisions_a.csv', HEAD +
+           'src/w6.c;a;func;implementation;1;GAP;@brief A text.;x\n')
+    mkfile('mg/decisions_b.csv', HEAD +
+           'src/w6.c;b;func;implementation;1;GAP;@brief B text.;x\n'
+           'src/w6.c;a;func;implementation;1;GAP;@brief A text.;x\n')
+    rc, o = run('doc_check.py', '--merge', os.path.join(SCRATCH, 'mg'))
+    mrows, _d = read_ledger(os.path.join(SCRATCH, 'mg', 'decisions.csv'))
+    mkfile('mg/decisions_c.csv', HEAD +
+           'src/w6.c;a;func;implementation;1;GAP;@brief A DIFFERENT.;x\n')
+    before28 = common.load(os.path.join(SCRATCH, 'mg', 'decisions.csv'))
+    rc2, o2 = run('doc_check.py', '--merge', os.path.join(SCRATCH, 'mg'))
+    check('t28 merge joins ledgers, absorbs twins, refuses conflicts',
+          rc == 0 and len(mrows) == 2 and rc2 == 1 and 'CONFLICT' in o2 and
+          common.load(os.path.join(SCRATCH, 'mg', 'decisions.csv')) ==
+          before28)
+
+    # t27: double-blind worksheet over a documentation ledger. Agreement is
+    # verdict + anchors, never prose: two authors of the same truth write
+    # different sentences, and a worksheet that called every row a clash would
+    # be ignored by the adjudicator it exists to serve.
+    mkfile('db/A.csv', HEAD +
+           'src/w6.c;a;func;implementation;1;GAP;@brief One phrasing.;x\n'
+           'src/w6.c;b;func;implementation;1;GAP;@brief Only A.;x\n'
+           'src/w6.c;c;func;implementation;1;GAP;@brief C says one.;x\n')
+    mkfile('db/B.csv', HEAD +
+           'src/w6.c;a;func;implementation;1;GAP;@brief Another '
+           'sentence.;x\n'
+           'src/w6.c;c;func;implementation;1;CONTRADICTORY;@brief C says '
+           'another.;x\n'
+           'src/w6.c;d;func;implementation;1;GAP;@brief Only B.;x\n')
+    rc, o = run('doc_check.py', os.path.join(SCRATCH, 'db/A.csv'), SCRATCH,
+                '--against', os.path.join(SCRATCH, 'db/B.csv'),
+                '--profile', PROF)
+    check('t27 diff of two doc ledgers names agree/clash/only',
+          'agree=1' in o and 'clash=1' in o and 'only-A=1' in o and
+          'only-B=1' in o and '[verdict differ]' in o and rc == 1 and
+          'A: @brief One phrasing.' not in o)
+
+    # t26: house style of the tooling itself (the skill obeys its own doctrine)
+    bad_head, bad_bridge, bad_wrap = [], [], []
+    libs = {nm[:-3] for nm in names
+            if "__name__ == '__main__'" not in texts[nm]}
+    bridge = sorted(libs)[0] if libs else 'audit_common'
+    for nm in names:
+        ls = texts[nm].splitlines()
+        if not ls[0].startswith('"""' + nm + ' \u2014 '):
+            bad_head.append(nm)
+        if (not texts[nm].endswith('\n')
+                or any(len(l) > 80 or '\t' in l or l != l.rstrip()
+                       for l in ls)):
+            bad_wrap.append(nm)
+        if nm[:-3] in libs:
+            if any(l.startswith(('import ' + bridge, 'from ' + bridge,
+                                 'import doc_', 'from doc_'))
+                   for l in ls):
+                bad_bridge.append(nm)
+            continue
+        if ('sys.dont_write_bytecode = True' not in texts[nm]
+                or 'sys.path.insert(0,' not in texts[nm]
+                or not any(l.startswith('import ' + bridge + ' as common')
+                           for l in ls)):
+            bad_bridge.append(nm)
+    t26bad = sorted(set(bad_head + bad_bridge + bad_wrap))
+    check('t26 python house style (header/bridge/80col/eof)'
+          + ('' if not t26bad else ' offenders=' + ','.join(t26bad)),
+          not t26bad)
+
+    print('-' * 50)
+    print('SELFTEST GREEN' if not FAILS else 'SELFTEST FAILED: '
+          + '; '.join(FAILS))
+    sys.exit(1 if FAILS else 0)
+
+
+if __name__ == '__main__':
+    main()

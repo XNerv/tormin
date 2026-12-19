@@ -1,0 +1,419 @@
+"""apply_doc.py — transactional, decisions-driven doc-comment writer.
+
+Usage:
+  python apply_doc.py ROUND/decisions.csv ROOT [--dry] [--recount]
+                        [--format] [--profile profiles/c-documentation.json]
+
+DECISIONS.csv columns (the documentation ledger):
+
+  file;entity;kind;class;decl_line;verdict;text;anchors;expect
+
+  verdict DOCUMENTED    - the matrix is already satisfied; nothing is written.
+  verdict GAP           - required tags absent: `text` is written.
+  verdict CONTRADICTORY - the comment disagrees with the code: `text`
+                          REPLACES it. The code is never touched (decision D4).
+  verdict EXCLUDED      - outside the coverage model; nothing is written.
+  text   - the doc block, one tag per line, newlines ESCAPED as the two
+           characters backslash-n (a raw newline in a cell is a named error).
+           The engine owns /**, the ' * ' continuations, the @param padding
+           and the 80-column wrap (doc-style.md): no worker hand-aligns.
+  anchors- whitespace-separated file:line, file:line-line, path#anchor or
+           ADR-NNN references that prove every assertion in `text`
+           (traceability.md). doc_check.resolve adjudicates; an unresolved
+           anchor aborts the row before a byte is written.
+  expect - regions this row writes (1, or 0 for DOCUMENTED/EXCLUDED).
+
+Engine contract (the load-bearing promises):
+  * COMMENT-ONLY WRITE, PROVEN. Every planned file must keep an identical
+    token stream AND an identical non-comment character stream; if either
+    differs the file is left byte-intact and the error is logged. This is the
+    INVERSE of c-readability-audit's token_check: there the code changed and
+    its tokens had to move with it; here the code must not move at all.
+  * Only comment regions are touched: an attached doc block is REPLACED, an
+    attached UNTAGGED prose comment is replaced by its migrated form (the
+    ledger text must carry the prose's information - the (in)/(out)/(in/out)
+    vocabulary is house, not invention), otherwise a block is INSERTED above
+    the declaration at its own indent. A macro or a struct member whose
+    requirement is a one-line brief takes the trailing `/**< ... */` form;
+    when that line cannot fit the width the block form is used instead.
+  * Per file, ALL rows are validated (entity present at decl_line, region
+    computable, anchors resolve, expect matches, text fits) before any byte
+    is written; one mismatch keeps the whole file intact and logs ERROR.
+  * The WRITE PHASE is atomic: every planned file is opened r+b as a
+    PREFLIGHT before the first save; one unopenable target aborts the run
+    with NOTHING WRITTEN - a tree with some files documented and some
+    pristine can never exist.
+  * clang-format does NOT run by default: it reflows comment prose
+    (ReflowComments is on in the root .clang-format), which splits a spec
+    citation off its visual line (CODING_STYLE rule 4). --format opts in and
+    then re-proves token identity on the formatted bytes.
+"""
+import argparse
+import collections
+import os
+import re
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True   # keep the tree git-clean while running
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, '..', '..', 'c-readability-audit',
+                                'scripts'))
+import audit_common as common
+import doc_inventory as inv
+import doc_check as chk
+
+TAGLINE_RE = re.compile(r'^(@param)\s+([A-Za-z_]\w*)(.*)$')
+
+
+def unescape(text):
+    """Ledger cell -> list of lines. Raw newlines are an error: the cell
+    would break every line-oriented reader of the round directory."""
+    if '\n' in text or '\r' in text:
+        raise ValueError('raw newline in ledger text (use the \\n escape)')
+    return text.split('\\n')
+
+
+code_stream = inv.code_stream     # one proof, one owner (doc_inventory)
+
+
+def wrap_fill(body, p0, pk, width):
+    """Greedy fill. p0 and pk carry their own trailing space. A word that
+    does not fit moves WHOLE to the next line; a word that cannot fit even
+    alone (an atomic citation - CODING_STYLE rule 4 keeps the page on the
+    visual line) stays and is reported as an overflow, never hyphenated.
+    Returns (lines, overflowed)."""
+    words = [w for w in body.split(' ') if w]
+    out, cur, pref, over = [], '', p0, False
+    for w in words:
+        if cur and len(pref) + len(cur) + 1 + len(w) > width:
+            out.append((pref + cur).rstrip())
+            pref, cur = pk, ''
+        cur = (cur + ' ' + w) if cur else w
+        if len(pref) + len(cur) > width and ' ' not in cur:
+            over = True
+    out.append((pref + cur).rstrip())
+    return [x for x in out if x.strip()], over
+
+
+def compose_block(lines, indent, width):
+    """Ledger text -> the house doc block, no trailing newline (doc-style.md
+    owns the prose rules; this function owns their mechanics):
+
+    * the first content line rides on the /** line (tormin.h:88); a bare
+      @file opens the block on its own line (tormin.h:1-2);
+    * @param carries one space after the name - the exemplar never pads
+      (tormin.h:318-320) - and an entry's continuation aligns under its OWN
+      text column (tormin.h:343-344);
+    * every other tag, and plain prose, wraps at the ' * ' column: the
+      exemplar does not hang continuations under @brief or @return text
+      (tormin.h:159-160, 516-519);
+    * a bullet under @par wraps two columns in, under its own dash text
+      (tormin.h:507-511);
+    * the layout is derived, never supplied: two workers cannot produce two
+      shapes of the same decision.
+    """
+    star = ' ' * indent + ' * '
+    open_ = ' ' * indent + '/** '
+    out, overflow = [], False
+    for i, raw in enumerate(lines):
+        s = ' '.join(raw.split())
+        if not s:
+            out.append(star.rstrip())
+            continue
+        p0 = star
+        if i == 0 and s != '@file':
+            p0 = open_
+        elif i == 0:
+            out.append(' ' * indent + '/**')
+            p0 = star
+        tag = s.split(' ')[0]
+        rest = s[len(tag):].strip()
+        if tag == '@param' and rest:
+            pname = rest.split(' ')[0]
+            rest = rest[len(pname):].strip()
+            head = '@param %s ' % pname
+            hang = True
+        elif tag.startswith('@') or tag.startswith('-'):
+            head = tag + ' ' if tag.startswith('@') else '- '
+            hang = tag.startswith('-')
+        else:
+            head, rest = '', s
+            hang = False
+        p0 += head
+        pk = (star + ' ' * (len(p0) - len(star))) if hang else star
+        if len(pk) > width - 16:
+            pk = star
+        # the last content line carries the closer: reserve its three columns
+        # now, or a line that fit in 80 leaves the file at 81 - which is a
+        # finding doc_check names, and the writer must not need a fix-up round
+        lim = width - 3 if i == len(lines) - 1 else width
+        ls, ov = wrap_fill(rest, p0, pk, lim)
+        out.extend(ls)
+        overflow = overflow or ov
+    if out and len(out[-1]) + 3 > width:
+        overflow = True          # the closer would cross the budget
+    return '\n'.join(out) + ' */', overflow
+
+
+def compose_trailing(lines, col, width):
+    """The one-line form for a constant or a struct member (tormin.h:126).
+    No leading indent: the writer splices it where a comment already sits,
+    or after the declarator. Too wide for the budget -> None: the caller
+    falls back to a block above."""
+    body = ' '.join(x.strip() for x in lines if x.strip())
+    if body.startswith('@brief '):
+        body = body[len('@brief '):]
+    line = '/**< ' + body + ' */'
+    return None if col + 1 + len(line) > width else line
+
+
+def region_for(ent, mode):
+    """(start, end) of the comment region to REPLACE, or (None, None) when
+    the entity carries no comment and the writer must INSERT."""
+    c = ent['cmt']
+    if mode == 'trailing':
+        for key in ('trail_doc', 'trail_prose'):
+            if c[key]:
+                return c[key][0][0], c[key][0][1]
+        return None, None
+    for key in ('above_doc', 'above_prose'):
+        if c[key]:
+            return (min(x[0] for x in c[key]), max(x[1] for x in c[key]))
+    return None, None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('decisions')
+    ap.add_argument('root')
+    ap.add_argument('--dry', action='store_true')
+    ap.add_argument('--recount', action='store_true')
+    ap.add_argument('--format', action='store_true')
+    ap.add_argument('--clang-format', default=None)
+    ap.add_argument('--profile', default=inv.default_profile())
+    a = ap.parse_args()
+    prof = inv.config(a.profile)          # contract gate: bad profile, no run
+    rows = common.read_decisions(a.decisions)[0]
+    width = int(prof['layout']['width'])
+    matrix = prof['doc_contract']['matrix']
+    log, plan, written = [], {}, 0
+
+    if a.recount:
+        for r in rows:
+            r['expect'] = '0' if r.get('verdict') in (
+                'DOCUMENTED', 'EXCLUDED') else '1'
+        common.write_decisions(a.decisions, rows)
+        print('recount: expect rewritten on %d rows' % len(rows))
+        return
+    byfile = collections.defaultdict(list)
+    for r in rows:
+        if r.get('verdict') in ('DOCUMENTED', 'EXCLUDED'):
+            if (r.get('expect') or '0').strip() not in ('0', ''):
+                log.append('ERROR %s [%s]: expect must be 0 for verdict %s'
+                           % (r['file'], r['entity'], r['verdict']))
+            elif (r.get('text') or '').strip():
+                log.append('ERROR %s [%s]: nothing is written for %s, so text '
+                           'must be empty' % (r['file'], r['entity'],
+                                              r['verdict']))
+            elif (r.get('verdict') == 'DOCUMENTED'
+                  and any(not chk.resolve(a.root, x)[0]
+                          for x in (r.get('anchors') or '').split())):
+                log.append('ERROR %s [%s]: DOCUMENTED cites an anchor that '
+                           'does not resolve - the verdict is a claim too'
+                           % (r['file'], r['entity']))
+            continue
+        if r.get('verdict') not in ('GAP', 'CONTRADICTORY'):
+            log.append('ERROR %s [%s]: unknown verdict %r'
+                       % (r['file'], r['entity'], r.get('verdict')))
+            continue
+        byfile[r['file']].append(r)
+
+    for rel, rules in sorted(byfile.items()):
+        path = os.path.join(a.root, *rel.split('/'))
+        if not os.path.isfile(path):
+            log.append('ERROR %s: not found' % rel)
+            continue
+        src = common.load(path)
+        cls = inv.class_of(rel, inv.class_table(prof))
+        ents, masked, mcode, lm = inv.parse_file(rel, src, cls, {})
+        index = {(e['entity'], e['kind']): e for e in ents}
+        edits, ok = [], True
+        for r in rules:
+            ent = index.get((r['entity'], r['kind']))
+            if ent is None:
+                ok = False
+                log.append('ERROR %s [%s/%s]: entity not in the tree (stale '
+                           'ledger - re-run doc_inventory)'
+                           % (rel, r['entity'], r['kind']))
+                continue
+            if (r.get('decl_line') or str(ent['decl_line'])) != \
+                    str(ent['decl_line']):
+                if ent.get('has_doc'):
+                    log.append('ALREADY %s [%s]: a doc region is attached at '
+                               'line %d - this ledger already fired (the '
+                               'apply runs on the pristine tree)'
+                               % (rel, r['entity'], ent['decl_line']))
+                    continue
+                ok = False
+                log.append('ERROR %s [%s]: decl_line %s != tree line %d and '
+                           'no doc region is attached (stale ledger - re-run '
+                           'doc_inventory)'
+                           % (rel, r['entity'], r.get('decl_line'),
+                              ent['decl_line']))
+                continue
+            bad = chk.resolve_row(a.root, r, prof)
+            if bad:
+                ok = False
+                log.append('ERROR %s [%s]: %s' % (rel, r['entity'], bad))
+                continue
+            try:
+                lines = unescape(r.get('text', ''))
+            except ValueError as exc:
+                ok = False
+                log.append('ERROR %s [%s]: %s' % (rel, r['entity'], exc))
+                continue
+            if not ''.join(lines).strip():
+                ok = False
+                log.append('ERROR %s [%s]: verdict %s carries no text'
+                           % (rel, r['entity'], r['verdict']))
+                continue
+            for tag in ('*/', '/*'):
+                if tag in r.get('text', ''):
+                    ok = False
+                    log.append('ERROR %s [%s]: text carries %r - it would '
+                               'close or open a comment' % (rel, r['entity'],
+                                                            tag))
+                    continue
+            indent = ent_indent(ent, masked, lm)
+            one_brief = matrix.get(cls, {}).get(ent['kind']) == ['@brief']
+            mode, body = 'above', None
+            if one_brief and ent['kind'] in ('macro', 'member'):
+                col = ent['e'] - lm.ls[lm.lineno(ent['e'] - 1) - 1]
+                body = compose_trailing(lines, col, width)
+                if body is not None:
+                    mode = 'trailing'
+            if body is None:
+                body, over = compose_block(lines, indent, width)
+                if over:
+                    log.append('WARN %s [%s]: a citation wider than %d cols '
+                               'stands alone on its line (CODING_STYLE '
+                               'rule 4)' % (rel, r['entity'], width))
+            s, e = region_for(ent, mode)
+            if s is None:                    # nothing attached: INSERT
+                if mode == 'trailing':
+                    s = e = ent['e']
+                    body = ' ' + body.strip()
+                else:
+                    s = e = lm.ls[ent['decl_line'] - 1]
+                    body = body + '\n' + ' ' * indent
+            edits.append((s, e, body, r, mode))
+            exp = (r.get('expect') or '1').strip()
+            if exp.isdigit() and int(exp) != 1:
+                ok = False
+                log.append('ERROR %s [%s]: expect=%s but the row writes 1 '
+                           'region' % (rel, r['entity'], exp))
+        if not ok:
+            log.append('SKIPPED-FILE %s: all rows rolled back' % rel)
+            continue
+        edits.sort(key=lambda x: x[0], reverse=True)
+        clash = [edits[i + 1][1] for i in range(len(edits) - 1)
+                 if edits[i + 1][1] > edits[i][0]]
+        if clash:
+            log.append('ERROR %s: %d rows claim overlapping comment regions '
+                       '(ledger not disjoint)' % (rel, len(clash)))
+            continue
+        out = src
+        for s, e, body, _r, _m in edits:
+            out = out[:s] + body + out[e:]
+        if common.tokens(out) != common.tokens(src):
+            log.append('ERROR %s: TOKEN-IDENTITY FAILED (a token moved); the '
+                       'file is left byte-intact' % rel)
+            continue
+        if code_stream(out) != code_stream(src):
+            log.append('ERROR %s: CODE STREAM CHANGED (the text touched a '
+                       'preprocessor line or a code region); file intact'
+                       % rel)
+            continue
+        if not a.dry and edits:
+            plan[rel] = (path, out, common.has_bom(path), src)
+        written += len(edits)
+        for s, e, body, r, mode in edits:
+            log.append('APPLIED %s [%s/%s] x1 %s (%s, %s)'
+                       % (rel, r['entity'], r['kind'], r['verdict'], mode,
+                          'replaced' if s != e else 'inserted'))
+    if plan:
+        handles, locked = [], []
+        for rel, (path, _o, _b, _s) in sorted(plan.items()):
+            try:
+                handles.append((rel, open(path, 'r+b')))
+            except OSError as exc:
+                locked.append('%s: %s' % (rel, exc.strerror or exc))
+        if locked:
+            for _rel, fh in handles:
+                fh.close()
+            log.append('ERROR preflight: cannot open for writing: '
+                       + ' | '.join(locked))
+            log.append('NOTHING WRITTEN: the preflight aborts the whole run '
+                       '(tree byte-intact) - close the holders, rerun')
+            plan = {}
+        else:
+            for _rel, fh in handles:
+                fh.close()
+            for rel, (path, out, bom, _src) in sorted(plan.items()):
+                common.save(path, out, bom)
+            if a.format:
+                log.append(_format(a, prof, plan))
+    print('\n'.join(log) + '\nTOTAL doc-comment regions written: %d%s'
+          % (written, ' (dry-run)' if a.dry else ''))
+    sys.exit(1 if any(l.startswith(('ERROR', 'SKIPPED')) for l in log) else 0)
+
+
+def _col(text, off):
+    i = text.rfind('\n', 0, off) + 1
+    j = i
+    while j < len(text) and text[j] in ' \t':
+        j += 1
+    return j - i
+
+
+def ent_indent(ent, masked, lm):
+    """The column the declaration text starts at: the doc block inherits it,
+    so a declaration inside extern "C" gets an indented banner."""
+    ln = lm.lineno(ent['s'])
+    ls = lm.ls[ln - 1]
+    seg = masked[ls:ent['s']]
+    return len(seg) - len(seg.lstrip())
+
+
+def ent_line_start(masked, lm, off):
+    return lm.ls[lm.lineno(off) - 1]
+
+
+def _format(a, prof, plan):
+    import shutil
+    cf = a.clang_format
+    if not cf:
+        cf = shutil.which((prof.get('formatter') or {}).get('binary',
+                                                            'clang-format'))
+    if not cf or not os.path.isfile(cf):
+        return ('ERROR --format: clang-format not found (pass '
+                '--clang-format PATH); the files were written unformatted')
+    p = subprocess.run([cf, '-i', '--style=file',
+                        *[plan[rel][0] for rel in plan]],
+                       capture_output=True, text=True)
+    if p.returncode != 0:
+        return 'ERROR clang-format rc=%d %s' % (p.returncode,
+                                                (p.stderr or '')[:300])
+    drift = [rel for rel in sorted(plan)
+             if common.tokens(common.load(plan[rel][0])) !=
+             common.tokens(plan[rel][3])]
+    return ('FORMATTED and re-proved: %d files, %d token drift%s'
+            % (len(plan), len(drift),
+               '' if not drift else ' (' + ', '.join(drift[:4]) + ')'))
+
+
+if __name__ == '__main__':
+    main()
