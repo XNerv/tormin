@@ -1,28 +1,15 @@
-/**
- * @file
- * @brief Core-side crypto seam: every tm_* call here forwards to the crypto
- * table the host application installed.
- * The protocol core links no crypto library. Each entry point reads the crypto
- * member of the interface bundle the host registered (include/tormin/tormin.h,
- * ADR-013) and hands the work to it; the OpenSSL implementation of that table
- * is sources/tormin-cli/backends/crypto/openssl.c.
- * What a caller must know first: almost nothing is computed in this file.
- * The framing the spec defines and the backend hooks do not cover is the
- * only code here - the ENCAP-prefixed MAC, the one-shot CTR from a zero
- * counter, the DER digest of an RSA key. With no backend installed the
- * handle creators return NULL and the int entry points return -1 without
- * calling anything, while tm_rand aborts the process instead of handing out
- * weak bytes. */
+/* tormin — cryptographic primitives seam.
+ * Pure dispatch to the crypto interface (include/tormin/tormin.h section 2,
+ * ADR-013); only protocol-independent framing (MAC ENCAP prefixes, DER
+ * digests, one-shot compositions) lives here. The library implementations
+ * (hashes, ciphers, curve ops) belong to a backend: see
+ * sources/tormin-cli/backends/crypto/ for the OpenSSL reference. */
 #include <stdlib.h>
 #include <string.h>
 #include "crypto.h"
 #include "../common/util.h"
 #include "../common/ifaces.h"
 
-/** @brief The shared decision of every dispatcher: the crypto table the host
- * installed, or NULL when interfaces were never registered.
- * That NULL is what turns a handle creator into NULL and an int entry point
- * into -1; only tm_rand refuses it, with abort(). */
 #define CRYPTO_DISPATCH() (tm_if && tm_if->crypto ? tm_if->crypto : NULL)
 
 void

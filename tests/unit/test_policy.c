@@ -1,20 +1,12 @@
-/**
- * @file
- * @brief Exit policy engine: the published summary and the ordered exact rules.
- * Every scenario states which clause of which page it pins down; the paths
- * resolve into the vendored clone, chiefly
- * docs/torspec/spec/dir-spec/server-descriptor-format.md:312 for accept/reject
- * and docs/torspec/spec/dir-spec/computing-microdescriptors.md:168-198 for the
- * IPv4 summary, with ADR-011 for the guess-then-learn behaviour. Getting these
- * wrong silently mis-routes streams or leaks them to private space, so the
- * private, bogon and TEST-NET ranges are asserted closed rather than
- * assumed. */
+/* test_policy — exit policy engine.
+ *
+ * Every scenario states which clause of which page it pins down; paths
+ * resolve into the vendored clone (docs/torspec/spec/...). Getting these
+ * wrong silently mis-routes streams or leaks them to private space. */
 #include <string.h>
 #include "../test.h"
 #include "../../sources/tormin/protocol/dir-spec/policy.h"
 
-/** @brief Build a 4-octet IPv4 address in network order from four decimal
- * strings, so the policy tables below read as addresses rather than hex. */
 static uint32_t
 ip (const char * oct1, const char * oct2, const char * oct3, const char * oct4)
 {
@@ -22,13 +14,6 @@ ip (const char * oct1, const char * oct2, const char * oct3, const char * oct4)
            ((uint32_t) atoi(oct3) << 8) | (uint32_t) atoi(oct4);
 }
 
-/** @brief An accept-summary opens exactly the listed ports and closes
- * everything
- * else, keeps private, bogon and RFC 5737 TEST-NET space closed even when a
- * summary line names it, and still treats 192.2.0.0 as public; a reject-summary
- * closes only what it lists.
- * The published p line is a hint the client may guess with, never an authority
- * (ADR-011), which is why the exact-rule cases live separately. */
 static void
 t_summaries (void)
 {
@@ -101,12 +86,6 @@ t_summaries (void)
     tm_policy_free(&pol);
 }
 
-/** @brief The ordered exitpatterns answer by first match: host bits outside the
- * prefix are disregarded, port 0 is accepted as a literal, and 0/0 matches
- * every
- * address, so a rule list ending in 0/0 is a policy, not a fallback.
- * This is the authority the summary may only guess at
- * (docs/torspec/spec/dir-spec/server-descriptor-format.md:312). */
 static void
 t_exact_rules (void)
 {
@@ -169,10 +148,6 @@ t_exact_rules (void)
     tm_policy_free(&pol);
 }
 
-/** @brief The engine defaults to deny: an empty or unparsable policy closes
- * every port, and no rule can reopen private or loopback space, so a malformed
- * descriptor never turns a relay into an open proxy.
- * Fail-closed per ADR-015. */
 static void
 t_safety (void)
 {
@@ -212,9 +187,6 @@ t_safety (void)
     tm_policy_free(&pol);
 }
 
-/** @brief Run the three exit-policy scenarios: published summaries, ordered
- * exact
- * rules and the default-deny safety properties. */
 void
 tm_tests_run (void)
 {

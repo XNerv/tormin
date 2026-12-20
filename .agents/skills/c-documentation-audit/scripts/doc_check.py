@@ -216,6 +216,20 @@ def ledger_problems(root, rows, prof, decl_index):
         if hit is None:
             out.append('LEDGER %s [%s/%s]: entity not in the tree'
                        % (r['file'], r.get('entity'), r.get('kind')))
+        else:
+            # The house leaves a blank line between the previous line and
+            # every doc block (doc-style.md owns the prose); a ledger region
+            # welded under the code above it is a defect the engine owns,
+            # so the checker re-measures the spacing after the apply.
+            src = common.load(os.path.join(root, *r['file'].split('/')))
+            for s0, _e0 in (hit.get('cmt') or {}).get('above_doc') or []:
+                if w.needs_blank(src, s0):
+                    out.append(
+                        'LEDGER %s [%s/%s]: the doc block at line %d is '
+                        'flush under the previous line - the house leaves '
+                        'a blank line above every block (doc-style.md)'
+                        % (r['file'], r.get('entity'), r.get('kind'),
+                           src.count('\n', 0, s0) + 1))
         # decl_line is NOT compared here: it addresses the INVENTORY
         # snapshot, and a successful apply shifts the lines below it by the
         # height of the comments it wrote (apply_doc checks it against the
@@ -223,6 +237,162 @@ def ledger_problems(root, rows, prof, decl_index):
         # where an entity that is still 'none'/'partial' proves the row never
         # fired - which is what verification.md's accounting is for.
     return out
+
+
+# ---- house-dialect lint (doc-style.md): hard findings are charged through
+# the mine/prior split; house-style notes are printed but never charged.
+
+PAR_OK = ('Spec', 'Pipeline', 'Invariants')
+PAR_RE = re.compile(r'@par[ \t]+([A-Za-z]\w*)')
+SPEC_RE = re.compile(r'^[ \t]*\*[ \t]*(Spec|Pipeline):')
+CITE_RE = re.compile(r'\bCite:')
+ANCHOR_RE = re.compile(r'([A-Za-z0-9_./\\-]+\.(?:c|h|md)):(\d+)(?:-\d+)?')
+FATAL_RE = re.compile(r'abort\(\)|fail-stop|\bfatal\b', re.I)
+PT_RE = re.compile('[\xe3\xf5\xe1\xe0\xe2\xe9\xea\xed\xf3\xf4\xfa\xe7'
+                   '\xC3\xD5\xC1\xC0\xC2\xC9\xCA\xCD\xD3\xD4\xDA\xC7]')
+TAG_RE = re.compile(r'@(note|warning|par|code|endcode|brief|param'
+                    r'|paramdir|return|see|file|name|details|ingroup'
+                    r'|addtogroup)\b')
+ARCH_RE = re.compile(r'bug hunt|removed on|\bformer\b|was renamed|formerly'
+                     r'|round-\d|anteriormente', re.I)
+ARCH_OK = re.compile(r'previously (?:owned|returned|seen|read|held)', re.I)
+BANNER_RE = re.compile(r'^[ \t]*/\*[ \t]*([=\-*#~_])\1{2,}[ \t]*(.*?)'
+                       r'[ \t]*\1+[ \t]*\*/[ \t]*$')
+DOC1_RE = re.compile(r'^[ \t]*/\*\*.*\*/[ \t]*$')
+
+
+def _words(text):
+    return {w for w in re.findall(r'[a-z]{4,}', text.lower())}
+
+
+def lint_dialect(root, rel, src, ents):
+    """Format rules the coverage matrix cannot express. Returns
+    (hard, info): hard lines carry the 'DOC ' prefix so the round-charged
+    mine/prior split owns them; 'LINT ' lines are notes, never charged."""
+    hard, info = [], []
+    spans = list(inv.comment_spans(src))
+    docs = [(s, e, t) for s, e, t, d in spans if d]
+    prose = [(s, e, t) for s, e, t, d in spans if not d]
+
+    def ln_of(off):
+        return src.count('\n', 0, off) + 1
+    for s, e, text in docs:
+        base = ln_of(s)
+        tag = None
+        for i, raw in enumerate(text.splitlines()):
+            n = base + i
+            line = raw.strip()
+            mp = PAR_RE.search(line)
+            if mp and mp.group(1) not in PAR_OK:
+                hard.append('DOC %s:%d: @par %s - the house label vocabulary '
+                            'is %s (doc-style.md)'
+                            % (rel, n, mp.group(1), ', '.join(PAR_OK)))
+            ms = SPEC_RE.match(line)
+            if ms and '@par' not in line:
+                hard.append('DOC %s:%d: a bare %s: line - use @par %s or a '
+                            'parenthetical citation (doc-style.md)'
+                            % (rel, n, ms.group(1), ms.group(1)))
+            if CITE_RE.search(line):
+                hard.append('DOC %s:%d: the citation label "Cite:" - the '
+                            'house cites bare (doc-style.md)' % (rel, n))
+            mt = TAG_RE.search(line)
+            if mt:
+                tag = mt.group(1)
+            if tag not in ('note', 'warning', 'par', 'code', 'endcode') and \
+                    PT_RE.search(line):
+                hard.append('DOC %s:%d: Portuguese outside @note/@warning/'
+                            '@par - technical prose is English '
+                            '(doc-style.md)' % (rel, n))
+        if '@note' in text and '@warning' not in text and \
+                FATAL_RE.search(text):
+            hard.append('DOC %s:%d: @note carries a fatal contract - '
+                        '@warning owns that (doc-style.md)' % (rel, base))
+        for path, num in ANCHOR_RE.findall(text):
+            tgt = os.path.join(root, *path.replace('\\', '/').split('/'))
+            if not os.path.isfile(tgt):
+                continue          # the ledger TRACE gate owns path validity
+            with open(tgt, encoding='utf-8', errors='replace') as fh:
+                tl = fh.read().splitlines()
+            try:
+                hit = tl[int(num) - 1].strip()
+            except IndexError:
+                hit = ''
+            if not hit or all(c in '};){) ' for c in hit):
+                hard.append('DOC %s:%d: anchor %s:%s lands on %r - a '
+                            'citation must point at real content '
+                            '(traceability.md)'
+                            % (rel, base, path, num, hit or 'blank'))
+    # documented twice: a block and an adjacent prose comment telling the
+    # same thing (coverage-model.md: the contract lives in one comment).
+    for ds, de, dt in docs:
+        dl = ln_of(de - 1)
+        for ps, pe, pt in prose:
+            pl = ln_of(ps)
+            if ps < de or pl < dl or pl - dl > 1:
+                continue
+            a, b = _words(dt), _words(pt)
+            if len(a | b) >= 3 and len(a & b) >= 0.6 * len(a | b):
+                hard.append('DOC %s:%d: documented twice - the block and '
+                            'the prose at :%d say substantially the same '
+                            'thing (doc-style.md)' % (rel, ln_of(ds), pl))
+    # stacked one-line blocks over a multi-declarator line: the writer's
+    # binding is positional, so more blocks than declarators is a hard lie.
+    lines = src.splitlines()
+    i = 0
+    while i < len(lines):
+        if DOC1_RE.match(lines[i]) and '@brief' in lines[i]:
+            run_n, j = 0, i
+            while j < len(lines) and DOC1_RE.match(lines[j]) and \
+                    '@brief' in lines[j]:
+                run_n += 1
+                j += 1
+                while j < len(lines) and not lines[j].strip():
+                    j += 1
+            stmt = lines[j].strip() if j < len(lines) else ''
+            if run_n > 1 and stmt and ';' in stmt and '{' not in stmt and \
+                    '}' not in stmt and not stmt.startswith('#'):
+                decls = len(inv.split_top(stmt[:stmt.index(';')], ','))
+                if run_n > decls:
+                    hard.append('DOC %s:%d: %d stacked doc blocks over %d '
+                                'declarator(s) - one block is bound to '
+                                'nothing' % (rel, i + 1, run_n, decls))
+            i = j if j > i else i + 1
+            continue
+        i += 1
+    # house-style notes (never charged): legacy shapes the next content
+    # round migrates; they only prove the direction of travel.
+    hosts = {}
+    for ent in ents:
+        if ent['kind'] != 'member':
+            continue
+        host = ent['entity'].split('.')[0]
+        c = ent.get('cmt', {})
+        if c.get('trail_doc'):
+            hosts.setdefault(host, set()).add('trail')
+        if c.get('above_doc') and set(ent.get('tags', {}) or {}) <= {'@brief'}:
+            hosts.setdefault(host, set()).add('above')
+    for host in sorted(hosts):
+        if len(hosts[host]) == 2:
+            info.append('LINT %s: %s mixes /**< */ members with above-block '
+                        'members - pick one per file (doc-style.md)'
+                        % (rel, host))
+    for i, ln in enumerate(lines, 1):
+        mb = BANNER_RE.match(ln)
+        if mb:
+            ch, title = mb.group(1), mb.group(2).strip()
+            ok = (ch == '=' and ln.count('=') >= 8 and
+                  title.startswith('Section ')) or (ch == '-' and
+                                                    ln.count('-') == 4)
+            if not ok:
+                info.append('LINT %s:%d: banner family outside the house '
+                            'two (==== Section N ==== / ---- sub ----)'
+                            % (rel, i))
+    for s, e, text, _d in spans:
+        if ARCH_RE.search(text) and not ARCH_OK.search(text):
+            info.append('LINT %s:%d: archaeological comment - move it to the '
+                        'commit message or CHANGELOG, keep the current why '
+                        '(doc-style.md)' % (rel, ln_of(s)))
+    return hard, info
 
 
 def style_problems(root, rel, src, ents, width):
@@ -274,21 +444,25 @@ def style_problems(root, rel, src, ents, width):
 
 def structural(root, prof, tree=None):
     """Inventory recomputed from the tree + the style pass. Returns
-    (rows, findings, totals)."""
+    (rows, findings, totals, house-notes)."""
     rows, decl_index, _n = inv.survey(root, prof, tree)
     width = int(prof['layout']['width'])
     findings, tot = [], collections.Counter()
     worklist = []
+    info = []
     for rel, cls, ents in rows:
         src = common.load(os.path.join(root, *rel.split('/')))
         findings += style_problems(root, rel, src, ents, width)
+        hard_d, info_d = lint_dialect(root, rel, src, ents)
+        findings += hard_d
+        info += info_d
         for e in ents:
             tot[e['state']] += 1
             if e['state'] in ('none', 'partial'):
                 worklist.append(';'.join([rel, e['entity'], e['kind'], cls,
                                           str(e['decl_line']), e['state'],
                                           e['missing']]))
-    return rows, findings + worklist, tot
+    return rows, findings + worklist, tot, info
 
 
 def token_identity(root, prof, base='HEAD', tree=None):
@@ -485,13 +659,17 @@ def main():
         fails += len(led)
     else:
         print('LEDGER: no decisions.csv yet - structural pass only')
-    _f, worklist, tot = structural(a.root, prof, tree)
+    _f, worklist, tot, infos = structural(a.root, prof, tree)
     findings = [x for x in worklist if x.startswith(('STYLE ', 'DOC '))]
     gaps = [x for x in worklist if not x.startswith(('STYLE ', 'DOC '))]
     print('STRUCTURAL: files=%d none=%d partial=%d full=%d exempt=%d '
           'excluded=%d, style findings=%d'
           % (len(tree), tot['none'], tot['partial'], tot['full'],
              tot['exempt'], tot['excluded'], len(findings)))
+    print('FORMAT LINT: %d house-style note(s), not charged (schedule '
+          'with the next content round)' % len(infos))
+    for ln in infos[:12]:
+        print('  ' + ln)
     # A dialect violation in a file THIS round touched is a failure; one in a
     # file it did not is a pre-existing finding - listed for section 4, never
     # charged to the run (verification.md's red-gate protocol: reproduce on the

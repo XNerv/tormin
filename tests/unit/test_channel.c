@@ -1,13 +1,3 @@
-/**
- * @file
- * @brief Channel negotiation: VERSIONS, CERTS, AUTH_CHALLENGE, AUTHENTICATE and
- * NETINFO up to OPEN, and the cells that cross an open channel.
- * Both halves of a link-protocol-4 link run in-process against each other, so
- * the cases state what each side must send and what it must refuse
- * (docs/torspec/spec/tor-spec/negotiating-channels.md#negotiating,
- * docs/torspec/spec/tor-spec/channels.md#channels). A caller must know first
- * that reaching OPEN is not the same as trusting the peer: the identity checks
- * are separate scenarios here on purpose. NETINFO bodies follow ADR-001. */
 #include "../test.h"
 #include <stdlib.h>
 #include "../../sources/tormin/protocol/tor-spec/channel.h"
@@ -20,11 +10,6 @@
 #include <winsock2.h>
 #endif
 
-/** @brief Drive VERSIONS, CERTS, AUTH_CHALLENGE and NETINFO until both sides
- * report OPEN on link protocol 4, then send a RELAY cell through the open
- * channel and round-trip a DESTROY.
- * Also pins that the initiator allocates circuit IDs with the high bit set
- * (docs/torspec/spec/tor-spec/create-created-cells.md#choosing-circid). */
 static void
 t_channel_handshake (void)
 {
@@ -209,10 +194,6 @@ t_channel_handshake (void)
     tm_sock_close(srv.fd);
 }
 
-/** @brief A peer presenting a certificate whose identity key is not the one the
- * client expects never reaches OPEN: the handshake ends in TM_CH_ERR.
- * The refusal must land before any RELAY cell is accepted - an open channel to
- * an unknown identity is precisely the failure this case exists to prevent. */
 static void
 t_bad_identity (void)
 {
@@ -313,14 +294,6 @@ t_bad_identity (void)
     tm_sock_close(listener);
 }
 
-/** @brief The NETINFO cell is exactly its 11-byte body: 4-byte TIME zeroed on
- * the client side, one byte each for address family and length, the 4-byte
- * address and a 2-byte n_other, plus the 7-byte empty form when no address is
- * known.
- * The server-side clock is checked too, so a body the peer cannot parse is not
- * mistaken for a working clock sync.
- * Normative: docs/torspec/spec/tor-spec/negotiating-channels.md#NETINFO-cells
- * and ADR-001 for OTHER_ADDR. */
 static void
 t_netinfo_body (void)
 {
@@ -386,8 +359,6 @@ t_netinfo_body (void)
     }
 }
 
-/** @brief Run the three channel scenarios: the full handshake to OPEN, the
- * wrong-identity refusal and the NETINFO body layout. */
 static void
 tm_tests_run (void)
 {

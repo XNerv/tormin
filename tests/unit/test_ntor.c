@@ -1,22 +1,8 @@
-/**
- * @file
- * @brief The "ntor" (v2) circuit-extension handshake, client and server halves
- * in one process.
- * The happy path, the wire lengths and every documented refusal are exercised
- * against docs/torspec/spec/tor-spec/create-created-cells.md#ntor; ntor-v3 is
- * covered by test_ntor3.c and its official vectors by test_ntor3_vec.c. A
- * caller must know first that a handshake that merely completes proves nothing:
- * the cases below insist that a wrong server identity, a tampered AUTH or an
- * unknown key id all abort without leaving key material behind. */
+/* test_ntor — the "ntor" (v2) circuit-extension handshake. */
 #include "../test.h"
 #include "../../sources/tormin/protocol/tor-spec/ntor.h"
 #include "../../sources/tormin/protocol/tor-spec/crypto.h"
 
-/** @brief The v2 handshake completes with the published wire lengths, both
- * sides
- * derive the same 92 key bytes, and the forward and backward keys differ.
- * Shared Df and Db would let a hop read its own replies, so the inequality is
- * asserted, not assumed. */
 static void
 t_handshake (void)
 {
@@ -82,12 +68,6 @@ t_handshake (void)
     tm_buf_free(&resp);
 }
 
-/** @brief Every documented way to break the ntor handshake is refused: a
- * CREATE2
- * addressed to the wrong router id, a tampered AUTH created cell, a flipped
- * byte
- * in the client nonce Y, and a key id the server does not hold all abort the
- * handshake. */
 static void
 t_reject (void)
 {
@@ -175,12 +155,6 @@ t_reject (void)
     tm_buf_free(&resp);
 }
 
-/** @brief With fixed, clamped key material the handshake is deterministic:
- * client
- * and server produce the same golden 92-byte key block, byte for byte in the
- * Df,
- * Db, Kf, Kb, Kf_seed and Kb_seed partition.
- * Pins the layout the circuit layer slices, not just the total length. */
 static void
 t_keys_partition (void)
 {
@@ -259,9 +233,6 @@ t_keys_partition (void)
     tm_buf_free(&resp);
 }
 
-/** @brief Run the three ntor-v2 scenarios: the happy-path handshake, the
- * refusal
- * cases and the deterministic key partition. */
 static void
 tm_tests_run (void)
 {

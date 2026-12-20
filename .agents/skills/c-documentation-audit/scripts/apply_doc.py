@@ -185,6 +185,29 @@ def region_for(ent, mode):
     return None, None
 
 
+def needs_blank(src, s):
+    """True when an above-block spliced at offset s would land flush under
+    code.  The house leaves one blank line between the previous line and
+    every doc block (doc-style.md); flush is legal only at file start,
+    directly under an opening brace, or under a preprocessor conditional.
+    Blank lines are invisible to the token and code-stream gates, so the
+    extra newline cannot move a token."""
+    if s <= 0:
+        return False
+    ls = src.rfind('\n', 0, s) + 1
+    if ls != s:
+        return False                      # splice would land mid-line
+    prev_end = ls - 1
+    if prev_end < 0:
+        return False                      # file start
+    prev_start = src.rfind('\n', 0, prev_end) + 1
+    ps = src[prev_start:prev_end].strip()
+    if not ps or ps.endswith('{'):
+        return False
+    if re.match(r'#\s*(if|ifdef|ifndef|else|elif)\b', ps):
+        return False
+    return True
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('decisions')
@@ -292,7 +315,13 @@ def main():
             mode, body = 'above', None
             if one_brief and ent['kind'] in ('macro', 'member'):
                 col = ent['e'] - lm.ls[lm.lineno(ent['e'] - 1) - 1]
-                body = compose_trailing(lines, col, width)
+                # a #define trailing comment that touches the wall makes
+                # clang-format reflow the block comment across escaped
+                # newlines with no fixed point (proto.h TOR_CACHE_CHUNK):
+                # keep macros ten columns inside; members are stable at
+                # the wall (tormin.h aligned /**< */ runs pass the gate).
+                cap = width - 10 if ent['kind'] == 'macro' else width
+                body = compose_trailing(lines, col, cap)
                 if body is not None:
                     mode = 'trailing'
             if body is None:
@@ -302,14 +331,62 @@ def main():
                                'stands alone on its line (CODING_STYLE '
                                'rule 4)' % (rel, r['entity'], width))
             s, e = region_for(ent, mode)
+            if mode == 'trailing' and s is not None and \
+                    lm.lineno(s) != lm.lineno(max(e - 1, 0)) and \
+                    src[e:].split('\n', 1)[0].strip():
+                mode = 'above'          # never cut a multi-line trailing
+                s, e = region_for(ent, mode)   # away from its macro
+            if mode == 'above' and s is not None:
+                ls0 = lm.ls[lm.lineno(s) - 1]
+                if src[ls0:s].strip():
+                    s = e = None        # above-comment mid-line: keep the
+                    # line intact, insert over the decl
+                else:
+                    s = ls0             # a REPLACE starts at column 0: the
+                    # composed body carries its own indent, so an old block
+                    # written deeper (the pre-C3 8-col shape) must not add
+                    # its prefix to the new one (stacked 4+4 pushed 84 cols)
+
             if s is None:                    # nothing attached: INSERT
                 if mode == 'trailing':
                     s = e = ent['e']
+                    t = e
+                    while t < len(src) and src[t] in ' \t':
+                        t += 1
+                    if t < len(src) and src[t] in ';,':
+                        s = e = t + 1   # the trailing form sits AFTER the
+                                        # ';' or ',' (tormin.h has 0 pre-;)
                     body = ' ' + body.strip()
                 else:
-                    s = e = lm.ls[ent['decl_line'] - 1]
-                    body = body + '\n' + ' ' * indent
-            edits.append((s, e, body, r, mode))
+                    s = lm.ls[ent['decl_line'] - 1]
+                    if ent['kind'] != 'member':
+                        s = logical_start(src, lm, s)
+                    e = s
+                    body = body + '\n'   # column 0 splice:
+                    # the declaration line keeps its own
+                    # indent; padding it here doubled it (16-col members)
+            edits.append((s, e, body, r, mode, ent['s']))
+            if mode == 'above':
+                # the fallback to a block above must also consume the old
+                # trailing comment (the margin or the width said no to a
+                # trailing form): block + surviving prose is 'documented
+                # twice', charged by the gate (pilot proto.h x30).
+                tr = region_for(ent, 'trailing')
+                if tr[0] is not None:
+                    ds, de = tr
+                    while ds > 0 and src[ds - 1] in ' \t':
+                        ds -= 1
+                    de2 = de
+                    while de2 < len(src) and src[de2] in ' \t':
+                        de2 += 1
+                    if (de2 < len(src) and src[de2] == '\n'
+                            and (ds == 0 or src[ds - 1] == '\n')):
+                        de = de2 + 1     # comment alone on its line:
+                        # the emptied line goes whole; with code before
+                        # it the newline must stay or lines would merge
+                    else:
+                        de = de2
+                    edits.append((ds, de, '', r, 'trail-drop', ent['s']))
             exp = (r.get('expect') or '1').strip()
             if exp.isdigit() and int(exp) != 1:
                 ok = False
@@ -318,7 +395,12 @@ def main():
         if not ok:
             log.append('SKIPPED-FILE %s: all rows rolled back' % rel)
             continue
-        edits.sort(key=lambda x: x[0], reverse=True)
+        # Same-position stacked inserts keep the DECLARATOR order: the
+        # blocks above a multi-declarator line bind to the declarators
+        # positionally, so the splice must run right-to-left by entity
+        # position (pilot util.h: tm_buf blocks came out [off][len][cap]
+        # over `len, cap, off` because the ledger order drove the splice).
+        edits.sort(key=lambda x: (x[0], x[5]), reverse=True)
         clash = [edits[i + 1][1] for i in range(len(edits) - 1)
                  if edits[i + 1][1] > edits[i][0]]
         if clash:
@@ -326,8 +408,26 @@ def main():
                        '(ledger not disjoint)' % (rel, len(clash)))
             continue
         out = src
-        for s, e, body, _r, _m in edits:
-            out = out[:s] + body + out[e:]
+        for s, e, body, _r, _m, _es in edits:
+            # The house leaves a blank line above every doc block
+            # (doc-style.md).  Judge the landing from the text that will
+            # really sit before the '/**': the prefix (with any indent the
+            # region leaves behind rolled into the body) plus the newline
+            # the body may carry itself.  Trailing /**< */ forms are in-line
+            # and exempt; file start, '{' and conditionals stay flush.
+            sep = ''
+            if (body.lstrip().startswith('/**') and
+                    not body.lstrip().startswith('/**<')):
+                _lead = len(body) - len(body.lstrip('\n'))
+                _j = s
+                while _j > 0 and out[_j - 1] in ' \t':
+                    _j -= 1
+                _pre = out[:_j] + body[:_lead]
+                if _pre.endswith('\n') and needs_blank(_pre + 'x', len(_pre)):
+                    body = out[_j:s] + body.lstrip('\n')
+                    s = _j
+                    sep = '\n'
+            out = out[:s] + sep + body + out[e:]
         if common.tokens(out) != common.tokens(src):
             log.append('ERROR %s: TOKEN-IDENTITY FAILED (a token moved); the '
                        'file is left byte-intact' % rel)
@@ -340,7 +440,7 @@ def main():
         if not a.dry and edits:
             plan[rel] = (path, out, common.has_bom(path), src)
         written += len(edits)
-        for s, e, body, r, mode in edits:
+        for s, e, body, r, mode, _es in edits:
             log.append('APPLIED %s [%s/%s] x1 %s (%s, %s)'
                        % (rel, r['entity'], r['kind'], r['verdict'], mode,
                           'replaced' if s != e else 'inserted'))
@@ -377,6 +477,17 @@ def _col(text, off):
     while j < len(text) and text[j] in ' \t':
         j += 1
     return j - i
+
+
+def logical_start(src, lm, off):
+    """The first physical line of the logical line at off: a construct
+    continued with a trailing backslash takes its block above the WHOLE
+    construct, never between continuation lines (pilot rend_client.c)."""
+    ln = lm.lineno(off)
+    while ln > 1 and src[lm.ls[ln - 2]:
+                           lm.ls[ln - 1]].rstrip('\n').endswith('\\'):
+        ln -= 1
+    return lm.ls[ln - 1]
 
 
 def ent_indent(ent, masked, lm):

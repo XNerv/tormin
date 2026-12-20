@@ -8,7 +8,7 @@ the token stream must not change at all.
 
 ## Check order (canonical)
 1. `selftest.py` - the skill proves its own mechanics (Phase 1 gate; red = do
-   not touch the repo). Under 5 seconds, 60 checks in 28 blocks, needs no
+   not touch the repo). Under 5 seconds, 72 checks in 30 blocks, needs no
    repository.
 2. Per-file proof inside `apply_doc.py` - before a byte lands, the planned
    text is checked for token identity AND non-comment character identity
@@ -23,7 +23,8 @@ the token stream must not change at all.
    excluded), plus the dialect findings: tags inside a `/*` comment, a
    `@param` naming a parameter the signature does not have, `@return` on a
    void function, a `@brief` that repeats the entity name, over-width comment
-   lines, tabs, trailing blanks, CR bytes.
+   lines, tabs, trailing blanks, CR bytes, a ledger block written flush
+   under the line above (the blank-line rule, doc-style.md).
 5. Recount: `doc_inventory.py ROOT --out ROUND/inventory-again.csv`, then
    `report_skeleton.py ROUND --before ROUND/inventory.csv --current
    ROUND/inventory-again.csv` - the accounting line.

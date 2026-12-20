@@ -1,25 +1,12 @@
-/**
- * @file
- * @brief Generated table of fallback directory mirrors from tor-0.4.9.17
- * fallback_dirs.inc.
- *
- * Last-resort transport: when authorities answer nothing, the bootstrap sweep
- * GETs these ORPorts over
- * TLS (docs/torspec/spec/dir-spec/client-operation.md fallback preference; the
- * sweep lives in
- * bootstrap.c). Entry grammar dir_address SP+ orport= SP+ id= comes from
- * docs/torspec/spec/dir-list-spec.md; the published id= fingerprints are NOT
- * verified - directory trust
- * is in-protocol (ADR-010). GENERATED, DO NOT EDIT: regenerate from the tor
- * release named in the header
- * (provenance: docs/spec-map.md).
- * @par Invariants tm_fallback_dirs and tm_n_fallbacks are const: written
- * once at generation time, never at runtime, and readable from process start
- * on any thread; nothing resets them. The count is derived from the array by
- * sizeof (fallback_dirs.c:612-613), so table and count cannot disagree. */
+/* fallback_dirs.c - GENERATED, DO NOT EDIT.
+ * Origin: tor's fallback_dirs.inc, tor-0.4.9.17, generated 2026-11-13
+ * (provenance: the fallback_dirs row of docs/spec-map.md).
+ * Entry format (dir_address orport= id=): docs/torspec/spec/dir-list-spec.md
+ * Watch item: the id= digests below are published in this table but the
+ * client never verifies them; directory connections rely on in-protocol
+ * trust (ADR-010 scope). Neutral note - not a current requirement.
+ */
 #include "authcerts.h"
-/** @brief const mirror rows: IPv4 literal, HTTPS orport, unverified 20-byte
- * id= fingerprint. */
 const tm_fallback tm_fallback_dirs[] = {
     {"23.120.29.65", 9001, {0x88, 0x7e, 0xe1, 0xc6, 0xb1, 0x7e, 0xcd,
                             0x03, 0x43, 0xf6, 0xf1, 0x49, 0xd1, 0x3d,
@@ -622,7 +609,5 @@ const tm_fallback tm_fallback_dirs[] = {
                             0xd9, 0xaa, 0xc0, 0xb8, 0x7d, 0x80, 0xaa,
                             0x7e, 0xae, 0xf2, 0x3e, 0x6f, 0xe7}},
 };
-/** @brief Element count of tm_fallback_dirs, derived from sizeof at compile
- * time. */
 const int tm_n_fallbacks =
     (int) (sizeof tm_fallback_dirs / sizeof tm_fallback_dirs[0]);

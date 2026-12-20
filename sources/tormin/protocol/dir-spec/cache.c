@@ -1,14 +1,8 @@
-/**
- * @file
- * @brief Directory-document cache seam over the embedder byte-store interface.
- *
- * Same role as tor cached-* state files: survive restarts and spare the
- * rate-limited directory ports
- * (docs/torspec/spec/dir-spec/client-operation.md retry discipline). No caching
- * policy lives here - one
- * put, one get, keyed by caller convention (cache.h names). With no store
- * interface registered, both
- * verbs fail with -1 without touching the network (ADR-013). */
+/* tormin — directory-document cache seam.
+ * Same role as tor's cached-* state files: survive restarts, absorb the
+ * directory port's per-IP rate limiting
+ * (docs/torspec/spec/dir-spec/client-operation.md). Byte storage is delegated
+ * to the store interface (include/tormin/tormin.h section 2, ADR-013). */
 #include <stdlib.h>
 #include <string.h>
 #include "cache.h"

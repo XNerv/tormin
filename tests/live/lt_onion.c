@@ -1,21 +1,19 @@
-/**
- * @file
- * @brief PHASE B live acceptance on the real Tor network: reach the acceptance
- * onion service over v3 and read an HTTP page through it.
- * The client connects to the published acceptance service on port 80, sends
- * "GET / HTTP/1.0" and requires an HTTP response line plus a non-empty body;
- * the
- * pipeline contract is the onion API in include/tormin/tormin.h and the failing
- * stage (fetch, decrypt, rendezvous, intro, handshake, stream) is printed
- * verbatim. Registered with ctest only under -DTORMIN_LIVE=ON, like lt_live.
- * Two rules keep a live cycle cheap and legible: the run spends AT MOST
- * LT_PROBE_MAX HSDir attempts - the ranked ring of [WHERE-HSDESC], never the
- * fallback sweep (docs/torspec/spec/rend-spec/deriving-keys.md:151-192) - and
- * at
- * most LT_BUDGET_MS of wall clock in total; and at exit it prints the per-stage
- * table the engine accumulated, so the last thing a run says is where its
- * milliseconds went. With -v the engine also narrates every attempt stage by
- * stage on stderr, which is what tells a stall from a refusal. */
+/* lt_onion - PHASE B live acceptance on the real Tor network: connect to
+ * torchdeedp3i2jigzjdmfpn5ttjhthh5wbmda2rr3jvqjg5p77c54dqd.onion port 80,
+ * send "GET / HTTP/1.0" and require an HTTP response line plus a non-empty
+ * body. Registered with ctest only under -DTORMIN_LIVE=ON (like lt_live).
+ * Pipeline contract: include/tormin/tormin.h onion API; the failing stage
+ * (fetch/decrypt/rendezvous/intro/handshake/stream) is printed verbatim.
+ *
+ * Two rules keep a live cycle cheap and legible:
+ *   - the run spends AT MOST LT_PROBE_MAX HSDir attempts (the ranked ring of
+ *     [WHERE-HSDESC], never the fallback sweep: rend-spec/deriving-keys.md:
+ *     151-192) and at most LT_BUDGET_MS wall-clock in total;
+ *   - at exit it prints the per-stage table the engine accumulated, so the
+ *     last thing a run says is where its milliseconds went.
+ * With -v the engine also narrates every attempt stage by stage on stderr
+ * ("hsdir[N] stage=S elapsed=Ems ..."), which is what tells a stall from a
+ * refusal. */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -28,37 +26,18 @@
 #include "tormin/tormin.h"
 #include "../../sources/tormin/protocol/common/util.h" /* tm_argc via test.h */
 
-/** @brief Declare the fetch-budget setter of the library: one wall-clock
- * deadline
- * in milliseconds for every attempt of this run.
- * The definition lives in sources/tormin/protocol/rend-spec/rend_client.c;
- * these
- * fetch diagnostics are library-internal by docs/CODING_STYLE.md rule 10 and
- * their home rend_client.h is not owned by the author of this file, so the
- * prototypes are stated here instead of edited in there. Returns 0 when the
- * engine accepts the value. */
-int tm_hs_fetch_set_budget (int ms); /* one deadline for every attempt */
-/** @brief Declare the probe-cap setter of the library: how many HSDir attempts
- * a
- * run may make, ranked candidates only, never the fallback sweep.
- * See the block above for why the prototype is stated here; returns 0 when the
- * engine accepts the cap. */
-int tm_hs_fetch_set_probe_cap (int n); /* attempts per run, ranked only */
-/** @brief Declare the stats reset of the library: forget the stage counters of
- * a
- * previous run before starting a new one.
- * See the block above for why the prototype is stated here. */
-void tm_hs_fetch_stats_reset (void); /* forget a previous run */
-/** @brief Declare the stats reader of the library: row i of the per-stage
- * table,
- * name, count, total milliseconds and worst-case milliseconds, returning -1
- * past
- * the last row so the caller can iterate to exhaustion.
- * See the block above for why the prototype is stated here; this is what
- * print_stage_table() walks at exit. */
-int tm_hs_fetch_stats (int row, const char ** name, long * count,
-                       long long * total_ms,
-                       long long * max_ms); /* row i of the table, -1 past it */
+/* The descriptor-fetch diagnostics live in
+ * sources/tormin/protocol/rend-spec/rend_client.c. They are library-internal by
+ * docs/CODING_STYLE.md rule 10 and their home would be
+ * sources/tormin/protocol/rend-spec/rend_client.h, which this file's author
+ * does not own, so the prototypes are stated here instead of edited in there.
+ */
+int  tm_hs_fetch_set_budget (int ms);   /* one deadline for every attempt */
+int  tm_hs_fetch_set_probe_cap (int n); /* attempts per run, ranked only */
+void tm_hs_fetch_stats_reset (void);    /* forget a previous run */
+int  tm_hs_fetch_stats (int row, const char ** name, long * count,
+                        long long * total_ms,
+                        long long * max_ms); /* row i of the table, -1 past it */
 
 #define ONION_ADDR                                                             \
     "torchdeedp3i2jigzjdmfpn5ttjhthh5wbmda2rr3jvqjg5p77c54dqd.onion"
@@ -77,10 +56,7 @@ static size_t http_resp_cap;
 
 static int64_t g_run0; /* GetTickCount64() at the start of the run */
 
-/** @brief Milliseconds of the run budget that are still unspent, never below 1
- * so
- * a caller can hand the value to a timeout without turning a dead run into an
- * infinite one. */
+/* milliseconds of the run's budget that are still unspent (never below 1) */
 static int64_t
 lt_left_ms (void)
 {
@@ -89,11 +65,6 @@ lt_left_ms (void)
     return left < 1 ? 1 : left;
 }
 
-/** @brief A timeout to pass to one blocking call: the lesser of the cap and
- * what
- * is left of the run budget, so no phase is ever started with less time than
- * the
- * run has left. */
 static int
 lt_ms (int cap_ms)
 {
@@ -101,12 +72,8 @@ lt_ms (int cap_ms)
     return (int) (left < (int64_t) cap_ms ? left : (int64_t) cap_ms);
 }
 
-/** @brief Print the exit report: what each stage of the fetch attempts cost in
- * total, on average and at its worst, how many attempts ran against the budget
- * and probe cap, and the wall clock the run consumed.
- * This is the last thing a live cycle prints, so a stall is attributable
- * without
- * rerunning under -v. */
+/* the exit report: what each stage of the fetch attempts cost in total, on
+ * average and at its worst, plus what the attempts ended up as */
 static void
 print_stage_table (int attempts)
 {
@@ -128,17 +95,6 @@ print_stage_table (int attempts)
            (long long) (GetTickCount64() - g_run0));
 }
 
-/** @brief Live acceptance: bootstrap a consensus, then attempt the v3
- * rendezvous
- * to the acceptance service within the budget, and require an HTTP response
- * line
- * plus a non-empty body; a second scenario splits the captured response at its
- * header delimiter and requires real markup in the page.
- * Every failure path prints the stage that failed, and an unreachable network
- * or
- * blocked authorities SKIPS rather than fails. The per-stage table is printed
- * at
- * the end whatever happened. */
 static void
 tm_tests_run (void)
 {

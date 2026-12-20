@@ -1,24 +1,15 @@
-/**
- * @file
- * @brief Path selection: the bandwidth-weighted candidate draw behind
- * guard/middle/exit choice.
- * The sampling engine of pathsel.h: consensus-flag eligibility per role, the
- * optional microdescriptor ntor filter, ban lists, weighted draws and the /16
- * collision retry. Exit-port policy is NOT checked here - with the
- * microdescriptor flavor it lives in the microdescriptor and is enforced by the
- * builder (ADR-002, build.c) - and this file applies no address-family or
- * identity-digest rules either. Only the two entry points in pathsel.h reach
- * this code.
- * @par Spec
- * docs/torspec/spec/path-spec/path-selection-constraints.md (module map:
- * docs/spec-map.md) */
+/* tormin - path selection: weighted candidate sampling from the
+ * consensus under the spec's hard constraints (flags, exit ports,
+ * family, address and identity overlap between hops).
+ * Normative home (read-only torspec clone; module map: docs/spec-map.md):
+ *   docs/torspec/spec/path-spec/path-selection-constraints.md
+ */
 #include <stdlib.h>
 #include <string.h>
 #include "pathsel.h"
 #include "../tor-spec/crypto.h"
 
-/** @brief Cap on the do-not-pick-again list one role selection may
- * accumulate (3 roles x a few collision retries). */
+/* cap for "do not pick again" lists: 3 roles * a few collision retries */
 #define PATHSEL_BAN_MAX 80
 
 /* 1 if both relays share the first two octets of their dotted address.
@@ -53,13 +44,8 @@ tm_same_subnet16 (const tm_cons_relay * left, const tm_cons_relay * right)
            !memcmp(left_prefix, right_prefix, left_len);
 }
 
-/** @brief Find the row of the fetched-microdescriptor set that carries
- * consensus index idx.
- * @param mds Fetched set (in).
- * @param n Rows in mds (in).
- * @param idx Consensus index (in).
- * @return The slot in mds, or -1 when that relay's microdescriptor was never
- * fetched. */
+/* slot of the microdescriptor of consensus index idx, -1 if not fetched.
+ * mds: the fetched set (in). n: how many (in). idx: consensus index (in). */
 static int
 md_slot (const tm_mdx * mds, int n, int idx)
 {
@@ -69,20 +55,12 @@ md_slot (const tm_mdx * mds, int n, int idx)
     return -1;
 }
 
-/** @brief Decide whether consensus relay i may hold role under the flag rules.
- * Running, Valid and Fast are required and BadExit rejects; when a
- * fetched-microdescriptor cache is supplied the relay must also carry an ntor
- * key. Guard adds Guard+Stable+V2Dir, middle must be neither Guard nor Exit,
- * exit must be flagged Exit. Port policy is out of scope at this stage
- * (ADR-002).
- * @param cons Consensus (in).
- * @param i Candidate index into cons->relays (in).
- * @param role Hop role (in; 0 guard, 1 middle, 2 exit).
- * @param port Wanted port (in; unused at this stage, the builder checks
- *             policy).
- * @param mds Fetched microdescriptors (in; NULL skips the ntor check).
- * @param n_mds Count of mds (in).
- * @return 1 eligible, 0 not. */
+/* 1 if relay i of cons may hold `role` under the flag rules (exit port
+ * policies live in microdescriptors: ADR-002, checked in build.c).
+ * cons: the consensus (in). i: candidate index (in). role: 0 guard, 1
+ * middle, 2 exit (in). port: the wanted port (in; unused at this stage).
+ * mds: fetched microdescriptors (in; NULL to skip the ntor check).
+ * n_mds: how many mds (in). returns: 1 eligible, 0 not. */
 static int
 eligible (tm_consensus * cons, size_t i, int role, uint16_t port,
           const tm_mdx * mds, int n_mds)
@@ -119,22 +97,13 @@ eligible (tm_consensus * cons, size_t i, int role, uint16_t port,
     return 0;
 }
 
-/** @brief One bandwidth-weighted draw from cons for role, skipping banned
- * indexes and ineligible relays.
- * Cumulative weights follow each eligible relay's bandwidth (zero reads as 1);
- * a uniform roll picks the first prefix that clears it, retrying up to 32 times
- * while nothing is chosen. The /16 interplay belongs to the caller: n_sub_ok is
- * reserved and never read.
- * @param cons Consensus (in).
- * @param role Hop role (in; 0 guard, 1 middle, 2 exit).
- * @param port Wanted port (in; policies checked later, ADR-002).
- * @param mds Fetched microdescriptors (in; NULL/0 skips the ntor filter).
- * @param n_mds Count of mds (in).
- * @param banned Consensus indexes ruled out (in; NULL when none).
- * @param nbanned Count of banned (in).
- * @param n_sub_ok Reserved for the callers' /16 rule (in; unused here).
- * @return A consensus index, or -1 when nothing is eligible, the weight
- * total is zero, or the weight table cannot be allocated. */
+/* one weighted draw from cons for `role`.
+ * cons: the consensus (in). role: 0 guard, 1 middle, 2 exit (in).
+ * port: the wanted port (in; policies are checked later, ADR-002).
+ * mds/n_mds: fetched microdescriptors (in; NULL/0 to skip that filter).
+ * banned/nbanned: indexes already ruled out (in).
+ * n_sub_ok: reserved for the /16 rule of the callers (in; unused here).
+ * returns: a consensus index, -1 when nothing is eligible or on no memory. */
 static int
 pick_weighted (tm_consensus * cons, int role, uint16_t port, const tm_mdx * mds,
                int n_mds, const int * banned, int nbanned, int n_sub_ok)
@@ -188,10 +157,8 @@ pick_weighted (tm_consensus * cons, int role, uint16_t port, const tm_mdx * mds,
     return chosen;
 }
 
-/** @brief Tell whether the relay sits on the mock-network loopback range
- * (address begins "127.").
- * @param relay Candidate relay (in; read only).
- * @return 1 loopback (mock-mesh member), 0 otherwise. */
+/* 1 if the relay answers on 127.0.0.0/8 (the mock-network case).
+ * relay: the candidate (in; read only). */
 static int
 is_loopback (const tm_cons_relay * relay)
 {

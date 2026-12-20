@@ -1,16 +1,10 @@
-/**
- * @file
- * @brief Client session core: stream open/data/close (BEGIN, CONNECTED, DATA,
- * END), window flow control with SENDMEs, RESOLVE hostname lookup and circuit
- * teardown.
- * Implements the client side of docs/torspec/spec/tor-spec/opening-streams.md,
- * closing-streams.md, flow-control.md, remote-hostname-lookup.md and
- * tearing-down-circuits.md (module map: docs/spec-map.md); circuit construction
- * lives in build.c and shares this state through client_internal.h.
- * Caller must know: every call pumps the channel on the caller thread -- no
- * threads, no locks -- and protocol violations kill the circuit (cli->up =
- * 0): DATA on an unknown stream, a SENDME v1 whose trigger digest does not
- * match, an unknown SENDME version, or an inbound RELAY_EARLY. */
+/* tormin - client session core: stream open/data/close (BEGIN,
+ * CONNECTED, DATA, END), window flow control with SENDMEs, RESOLVE
+ * hostname lookup and circuit teardown.
+ * Normative home (read-only torspec clone; module map: docs/spec-map.md):
+ *   docs/torspec/spec/tor-spec/opening-streams.md, closing-streams.md,
+ *   flow-control.md, remote-hostname-lookup.md, tearing-down-circuits.md
+ */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -63,10 +57,6 @@ tm_client_free (tm_client * cli)
 
 static void flow_sendme_v1 (tm_client * cli);
 
-/** @brief Scan the client stream list for the stream carrying this StreamID.
- * @param cli Stream list walked (in; not modified).
- * @param sid StreamID to match (in; the circuit-level id 0 never matches).
- * @return The matching stream, or NULL when no stream on cli carries sid. */
 static tm_stream *
 find_stream (tm_client * cli, uint16_t sid)
 {
@@ -76,20 +66,6 @@ find_stream (tm_client * cli, uint16_t sid)
     return NULL;
 }
 
-/** @brief Decode one unwrapped relay body and apply it: queue DATA with
- * deliver-window accounting (sending a SENDME v1 when the window empties), mark
- * streams CONNECTED or ENDed, tear the circuit down on TRUNCATED, and capture
- * EXTENDED2 and RESOLVED payloads for the builder and the RESOLVE driver.
- * @param cli Circuit state updated (in/out; up, windows, counters and capture
- *            fields written).
- * @param plain Decrypted relay frame body (in; exactly TM_RELAY_BODY_LEN bytes
- *              as unwrapped by tm_circuit_unwrap_back).
- * @param from_hop Origin hop of the cell (in; seeds the backward trigger digest
- *                 on DATA).
- * @return 1 when the cell was consumed (including payloads silently dropped:
- * END for a foreign stream, RESOLVED of another StreamID, stream-level
- * SENDME); -1 when the circuit must be torn down: undecodable body, DATA on
- * an unknown stream, SENDME v1 trigger mismatch, or unknown SENDME version. */
 static int
 handle_relay_cell (tm_client * cli, const uint8_t * plain, int from_hop)
 {
@@ -354,10 +330,8 @@ next_stream_id (tm_client * cli)
     return id;
 }
 
-/** @brief Account one outgoing DATA cell: burn a package-window credit and
- * refresh the forward trigger digest every TM_SENDME_INCR (100th) DATA cell.
- * @param cli Windows and trigger updated (in/out; pack_window, out_data,
- *            trig_fwd). */
+/* one outgoing DATA cell accounted: cli (inout: package window and
+ * trigger digest updated). */
 static void
 flow_note_sent_data (tm_client * cli)
 {
@@ -369,10 +343,8 @@ flow_note_sent_data (tm_client * cli)
                              cli->trig_fwd);
 }
 
-/** @brief Credit the remote side: wrap a StreamID-0 SENDME v1 carrying the
- * backward trigger digest and send it to the last hop.
- * @param cli Client whose deliver window was re-armed (in/out; trig_bwd
- *            echoed, channel consumed). */
+/* credit our side: cli (inout) sends a v1 SENDME carrying the backward
+ * trigger digest to the last hop. */
 static void
 flow_sendme_v1 (tm_client * cli)
 {
@@ -629,18 +601,9 @@ tm_stream_close (tm_stream * stream)
     free(stream);
 }
 
-/** @brief Shared RESOLVE driver: send RELAY_RESOLVE for name on a fresh
- * StreamID, wait for the matching RESOLVED and check the captured answer kind.
- * @param cli Client driving the lookup (in/out; res_sid, res_done, res_type and
- *            answer captures written).
- * @param name Query string (in; NUL-terminated hostname or in-addr.arpa name;
- *             the wire NUL is appended here).
- * @param wants_type Answer kind required (in; 4 for an A record, 0 for a PTR
- *                   hostname).
- * @param timeout_ms Blocking budget (in; milliseconds).
- * @return 0 when the captured answer kind equals wants_type; -1 when the
- * circuit is down, the send fails, the wait times out, or the captured
- * answer has another kind. */
+/* shared RESOLVE driver: cli (inout), name (in: query string), wants_type
+ * in (4 = A, 0 = PTR hostname), timeout_ms (in). 0 match, -1 fail.
+   (answer types: docs/torspec/spec/tor-spec/remote-hostname-lookup.md) */
 static int
 resolve_want (tm_client * cli, const char * name, int wants_type,
               int timeout_ms)

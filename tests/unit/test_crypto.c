@@ -1,15 +1,4 @@
-/**
- * @file
- * @brief Cryptographic primitives as the Tor specs require them, checked
- * against published standard vectors.
- * Hashes, HMAC, HKDF, X25519, AES-CTR, Ed25519 and RSA PKCS#1-SHA1 are each
- * checked against a NIST, RFC or Tor vector - never against our own output - so
- * a wrong primitive is caught where it is defined rather than three layers up
- * in
- * a handshake. A caller must know first that these cases pin the algorithms and
- * digests listed in docs/torspec/spec/tor-spec/preliminaries.md#hash and
- * docs/torspec/spec/tor-spec/preliminaries.md#ciphers: substituting a stronger
- * one here is a spec violation, not an improvement. */
+/* test_crypto — cryptographic primitives as required by the Tor specs. */
 #include "../test.h"
 #include "../../sources/tormin/protocol/tor-spec/crypto.h"
 #include "../../sources/tormin/protocol/common/util.h"
@@ -19,9 +8,6 @@
 #include <openssl/rsa.h>
 #include <openssl/core_names.h>
 
-/** @brief Decode an ASCII hex literal into out, writing at most cap bytes.
- * Used only to load the golden vectors below; it stops at cap rather than
- * writing past the array the caller supplied. */
 static void
 unhex (const char * hex, uint8_t * out, size_t cap)
 {
@@ -36,10 +22,6 @@ unhex (const char * hex, uint8_t * out, size_t cap)
     }
 }
 
-/** @brief SHA-1, SHA-256 and SHA3-256 of "abc" equal the published vectors, so
- * the digests used for cell digests, fingerprints and onion-address checksums
- * are the ones the spec names.
- * Normative: docs/torspec/spec/tor-spec/preliminaries.md#hash. */
 static void
 t_hashes (void)
 {
@@ -88,8 +70,6 @@ t_hashes (void)
     }
 }
 
-/** @brief HMAC-SHA256 with the RFC 4231 case-2 key "Jefe" reproduces the
- * published tag - the construction the ntor key derivation reuses. */
 static void
 t_hmac (void)
 {
@@ -124,11 +104,6 @@ t_hmac (void)
     }
 }
 
-/** @brief Our HKDF-SHA256 Expand step, fed the PRK that OpenSSL computed for
- * RFC 5869 A.1 case 1, produces the published OKM, so the KDF that splits the
- * 92 ntor key bytes into Df, Db and the AES keys is the RFC construction.
- * Normative: docs/torspec/spec/tor-spec/setting-circuit-keys.md#kdf-rfc5869 and
- * #kdf-tor for how the output is cut up. */
 static void
 t_kdf (void)
 {
@@ -193,9 +168,6 @@ t_kdf (void)
     }
 }
 
-/** @brief X25519 on the RFC 7748 section 6.1 vector gives the published shared
- * secret, and both key orders agree, which is the property the ntor handshake
- * relies on when client and server derive the same key independently. */
 static void
 t_x25519 (void)
 {
@@ -236,9 +208,6 @@ t_x25519 (void)
     THEN("both shared secrets agree") { T_EQBIN(s1, s2, 32); }
 }
 
-/** @brief AES-CTR matches the RFC 3686 vectors and stays continuous across a
- * 4096-byte counter wrap, so a cell boundary in the middle of a keystream does
- * not desynchronize the cipher that protects relay payloads. */
 static void
 t_aesctr (void)
 {
@@ -297,10 +266,6 @@ t_aesctr (void)
     }
 }
 
-/** @brief Ed25519 produces the RFC 8032 empty-message signature and rejects
- * that
- * signature once the message is tampered with - the primitive behind every
- * identity and link key in the protocol. */
 static void
 t_ed25519 (void)
 {
@@ -335,12 +300,6 @@ t_ed25519 (void)
     }
 }
 
-/** @brief The RSA verifier accepts an EVP SHA-1 PKCS#1 signature over a PKCS#1
- * RSAPublicKey DER blob, rejects a tampered one, and reports SHA1 of those DER
- * bytes as the fingerprint.
- * That fingerprint is the identity digest that appears in consensus r-lines, so
- * an error here means trusting the wrong authority. Normative:
- * docs/torspec/spec/tor-spec/preliminaries.md#rsa-digest and ADR-004. */
 static void
 t_rsa (void)
 {
@@ -407,8 +366,6 @@ t_rsa (void)
     EVP_PKEY_free(pkey);
 }
 
-/** @brief Run the seven primitive scenarios: hashes, HMAC, HKDF, X25519,
- * AES-CTR, Ed25519 and RSA. */
 static void
 tm_tests_run (void)
 {

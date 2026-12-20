@@ -476,8 +476,9 @@ def parse_file(rel, src, cls, decl_index=None):
     ents = []
 
     def add(entity, kind, s, e, params=(), void=False, static=False,
-            shape='', extra=''):
+            shape='', extra='', name_end=0):
         ents.append({'entity': entity, 'kind': kind, 's': s, 'e': e,
+                     'name_end': name_end,
                      'params': list(params), 'void': void, 'static': static,
                      'shape': shape, 'extra': extra, 'class': cls,
                      'flags': []})
@@ -486,11 +487,23 @@ def parse_file(rel, src, cls, decl_index=None):
                          r'([ \t]*\([^()]*\))?', masked, re.M):
         eol = masked.find('\n', m.start())
         eol = n if eol < 0 else eol
+        # The preprocessor splices a #define on a line-final backslash EVEN
+        # when the backslash hides inside a comment - the masked stream blanks
+        # it - so the continuation must be measured on the raw text. A doc
+        # block must never land inside a macro's replacement list (pilot
+        # rend_client.c:43-46: a masked multi-line trailing comment hid the
+        # continuation and the next macro's block was spliced into this one).
+        while eol < n and src[m.start():eol].rstrip('\n').endswith('\\'):
+            nxt = masked.find('\n', eol + 1)
+            eol = n if nxt < 0 else nxt
         # No value + the name of this file's #ifndef guard = include guard,
         # not a documentable constant.
         guards = {g.group(1) for g in re.finditer(
             r'^[ \t]*#[ \t]*ifndef[ \t]+([A-Za-z_]\w*)', masked, re.M)}
-        value = masked[m.end():eol].strip()
+        # judged on the RAW text: the masked stream blanks string
+        # literals, so a mirror like #define X "name" (fs.c) would look
+        # valueless and be mistaken for its own #ifndef include guard.
+        value = src[m.end():eol].strip()
         if not m.group(2) and not value and m.group(1) in guards:
             continue
         trail_on_line = [c for c in comments
@@ -501,7 +514,7 @@ def parse_file(rel, src, cls, decl_index=None):
                               match_block(masked, m.start(2), '(', ')') - 1)
                   if m.group(2) else [])
         add(m.group(1), 'macro', m.start(), e, params=params,
-            extra='fnlike' if m.group(2) else '')
+            extra='fnlike' if m.group(2) else '', name_end=m.end())
 
     for m in re.finditer(r'^[ \t]*typedef\b', masked, re.M):
         se = top_semicolon(dv, m.start())
@@ -607,9 +620,25 @@ def parse_file(rel, src, cls, decl_index=None):
         above = [c for c in comments
                  if id(c) not in used and c[1] <= ent['s'] and
                  lm.lineno(max(c[1] - 1, 0)) == dl - 1]
+        def _cross_trail(c):
+            # a trailing comment that spans lines: it may only cross past
+            # the declaration's own terminator (spaces and one ';' or ','),
+            # and it must end its physical line (rend_client.h enum values).
+            if ent['kind'] == 'macro':
+                return False
+            if c[0] < ent['e'] - 1 or lm.lineno(c[0]) != el:
+                return False
+            if src[ent['e']:c[0]].strip(' \t') not in ('', ';', ','):
+                return False
+            ln2 = lm.lineno(max(c[1] - 1, 0))
+            end = lm.ls[ln2] if ln2 < len(lm.ls) else len(src)
+            return src[c[1]:end].strip(' \t\r') == ''
         trail = [c for c in comments
-                 if id(c) not in used and c[0] >= ent['e'] - 1 and
-                 lm.lineno(c[0]) == el]
+                 if id(c) not in used and
+                 ((c[0] >= ent['e'] - 1 and lm.lineno(c[0]) == el) or
+                  (ent['kind'] == 'macro' and
+                   ent.get('name_end', 0) < c[0] and c[1] <= ent['e']) or
+                  _cross_trail(c))]
         for c in above + trail:
             used.add(id(c))
         attach(ent, above, trail, lm, masked)

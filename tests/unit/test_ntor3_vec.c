@@ -1,35 +1,19 @@
-/**
- * @file
- * @brief ntor-v3 against the official Tor vectors (src/test/test_ntor_v3.c,
- * "from python implementation, confirmed with rust").
- * The hex below is official KAT data: keep it bit-exact and change only
- * comments
- * and step structure. It checks the CREATE_DATA the client puts on the wire and
- * the 92 key bytes the server derives from a replayed reply, against
- * docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3. A caller must
- * know
- * first that a failure here is a primitive bug, not a flaky expectation: the
- * golden bytes are not ours to edit. */
+/* test_ntor3_vec — validates ntor-v3 against Tor's OFFICIAL vectors
+   (src/test/test_ntor_v3.c: "from python implementation, confirmed with rust").
+   The golden material below is official KAT data — keep it bit-exact;
+   only comments and step structure may change. */
 #include <string.h>
 #include "../test.h"
 #include "../../sources/tormin/protocol/tor-spec/ntor.h"
 #include "../../sources/tormin/protocol/tor-spec/crypto.h"
 #include "../../sources/tormin/protocol/common/util.h"
 
-/** @brief Decode a hex literal into out and require that all n bytes arrived,
- * failing the case if the literal was truncated while editing. */
 static void
 load_hex (const char * hex, uint8_t * out, size_t n)
 {
     T_CHECK(tm_hex_dec(hex, strlen(hex), out, n) == (int) n);
 }
 
-/** @brief Replay the official ntor-v3 vectors: the CREATE_DATA the client
- * builds
- * equals the 139-byte golden onionskin byte for byte, and the server deriving
- * keys from the golden reply yields the golden 92-byte keystream.
- * These are golden known-answer tests - the hex is official and must not be
- * edited to make a run pass. */
 static void
 tm_tests_run (void)
 {

@@ -1,24 +1,13 @@
-/**
- * @file
- * @brief Offline forensic: run the descriptor parse chain over a captured
- * hs-descriptor.
- * Usage: hsdump <file> <onion56[.onion]> [period]. Links the tormin library
- * and drives the chain the client itself runs (rend_client.c:2213-2232) -
- * blind, parse_outer,
- * check_cert, verify_sig, decrypt (line 50-69) - printing each stage rc and
- * the fields the spec defines; see
- * docs/torspec/spec/rend-spec/hsdesc-outer.md:8-57 and
- * docs/torspec/spec/rend-spec/keyblinding-scheme.md:59-91.
- * The period falls back to 20775 when argv[3] is absent (line 49); nothing
- * is asserted here, the reader is the operator. */
+/* hsdump - offline forensic: run the outer parse chain against a captured
+ * descriptor. Usage: hsdump <file> <onion56[.onion]> [period]
+ * Links the tormin library; prints each stage rc and the fields the spec
+ * defines. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "../../sources/tormin/protocol/rend-spec/rend.h"
 #include "../../sources/tormin/protocol/rend-spec/rend_e2e.h"
 
-/** @brief Lowercase hex of the first 32 bytes, in one of eight rotating
- * slots. */
 static const char *
 to_hex (const uint8_t * bytes)
 {
@@ -29,10 +18,6 @@ to_hex (const uint8_t * bytes)
         snprintf(line + 2 * i, 3, "%02x", (unsigned) bytes[i]);
     return line;
 }
-/** @brief Read a captured descriptor, run each parse stage, print its rc and
- * fields.
- * Exits 2 when file and onion are not both given, 1 when the file cannot be
- * read or the onion56 does not decode, 0 once the chain was reported. */
 int
 main (int argc, char ** argv)
 {

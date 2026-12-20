@@ -90,6 +90,19 @@ Cite `docs/torspec/spec/<group>/<file>.md#anchor[:line]` and
 `docs/decisions/ADR-NNN` exactly as the exemplar does; the resolution rules
 belong to traceability.md.
 
+## Vertical spacing (engine-owned)
+
+The house leaves exactly one blank line between the previous line and a
+doc block; a block is never welded to the code above it (tormin.h:92-94,
+113-115). The engine enforces it (apply_doc.needs_blank) and the checker
+re-measures it (doc_check: a ledger block written flush is a finding).
+Flush is legal in exactly three places: file start, directly under an
+opening brace, and under a preprocessor conditional (#if/#ifdef/#ifndef/
+#else/#elif). A trailing /**< */ comment sits in-line and carries no rule
+of its own. Blank lines are invisible to the token-identity and
+code-stream gates, so this rule never fights the proof that code did not
+move.
+
 ## Trailing form for a constant or a member (tormin.h:126-129, 132-133,
 497-499, 801-805)
 `#define X 0  /**< One-line meaning. */` and the same form for a struct
@@ -115,3 +128,57 @@ A restatement of the identifier; a claim with no anchor; a TODO that the
 code could carry instead; a translation of the spec's normative text (cite
 it, do not paraphrase it into the header); an edit inside a spec citation
 (citations are documentation - see SKILL.md doctrine 4).
+
+## Stacked blocks bind positionally (engine-owned; pilot util.h:42-50)
+A multi-declarator line (`size_t len, cap, off;`) takes one block per
+member and the binding is POSITIONAL: the i-th block above the line
+documents the i-th declarator. The writer splices same-position edits
+right-to-left by entity position, so ledger order can never invert the
+binding; `doc_check` charges a run whose stacked blocks outnumber the
+declarators (a block bound to nothing is a lie). A ledger row whose text
+describes member X must claim X - the entity names it, the position proves it.
+
+## One comment per contract (doc_check: documented twice)
+A block above a declaration and a `/* */` on its line must not say the
+substantial same thing (word-overlap over the content words); the
+contract lives in exactly one comment and the other carries only what
+is complementary. When both are wanted the ledger's CONTRADICTORY row
+migrates the trailing comment to the complementary wording over its own
+region - never leave the copy standing.
+
+## The @par vocabulary is closed (tormin.h:303-315, 501-512)
+`@par` appears only as `@par Spec`, `@par Pipeline`, `@par Invariants`.
+A `@par` carrying a prose label is a paragraph wearing a tag: make it a
+plain prose line or an `@note`. A bare `Spec:`/`Pipeline:` line that
+lost its `@par` is the same defect seen from the other side. The label
+`Cite:` does not exist in the house - cite bare.
+
+## The Portuguese boundary is mechanical (doc_check: Portuguese outside)
+The Language split above is enforced: an accented sentence inside
+`@brief`/`@param`/`@return`/`@see` segments is charged; `@note`,
+`@warning`, `@par` and `@code` stay exempt, as the exemplar's split
+already shows.
+
+## A fatal contract lives in @warning
+`abort()`, fail-stop, fatal: in an `@note` is charged. The exemplar
+writes the fail-stop entropy contract as `@warning` (tormin.h:516-519):
+a sentence that breaks the process when ignored is not a note.
+
+## Macro doc blocks bind the whole construct (engine-owned)
+A comment inside a macro's replacement list hides its line-final
+backslash from the masked stream, so the engine measures the
+continuation on the RAW text: the block lands above the whole `#define`
+or after its last physical line, never inside the replacement list. A
+multi-line trailing comment is replaced whole only when it ends the
+macro; otherwise the block goes above and the prose stays.
+
+## Two banner families only (doc_check: LINT note, not charged)
+`/* ==== Section N - NAME ==== */` (eight or more `=`, title starting
+`Section `) and `/* ---- sub ---- */` (four `-`). Any other family is a
+house-style note, scheduled for the next content round - the direction
+of travel, not a red gate for files this round did not touch.
+
+## Archaeology is a LINT note
+'removed on', 'formerly', 'round-N', 'bug hunt': the history belongs to
+the commit message or the CHANGELOG; a comment keeps the current why.
+Ownership words ('previously owned/returned') are contract and stay.

@@ -1,10 +1,5 @@
-/**
- * @file
- * @brief TCP socket seam: pure dispatch to the transport interface.
- * Every operation looks up tm_if->transport and forwards; the file carries
- * no OS headers (ADR-013) and makes no protocol decision. With no backend
- * bound each entry point reports its error shape: -1, or TM_SOCK_BAD for
- * tm_listen. */
+/* tormin — TCP socket seam: pure dispatch to the transport interface.
+ * No OS headers belong in this file (tor code, ADR-013). */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -12,9 +7,6 @@
 #include "util.h"
 #include "ifaces.h"
 
-/** @brief Decide the table to call: the registered bundle's transport when a
- * backend is bound, NULL when none is - and every caller turns that NULL
- * into its own failure value. */
 #define TRANSPORT_DISPATCH() (tm_if ? tm_if->transport : NULL)
 
 int

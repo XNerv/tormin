@@ -1,20 +1,7 @@
-/**
- * @file
- * @brief Buffer, encoding and parsing helpers used across the whole stack.
- * Growth, big-endian putters, hex, base64, line search, port lists and unsigned
- * decimal parsing are checked here once, because every parser in
- * sources/tormin/protocol takes its answers from these and a lenient helper
- * would make every caller lenient. A caller must know first that the parsing
- * helpers fail closed - an odd hex length, a bad base64 length or a malformed
- * number is an error return, never a partial value (ADR-015) - and that the
- * buffer owns its memory until freed (ADR-014). */
+/* test_util — buffer, encoding and parsing helpers used across the stack. */
 #include "../test.h"
 #include "../../sources/tormin/protocol/common/util.h"
 
-/** @brief A tm_buf appends across its capacity without losing bytes, doubles
- * when
- * it grows, and the big-endian putters write the width they name - so a 2-byte
- * put never leaves a stray byte to shift a whole cell. */
 static void
 t_buf (void)
 {
@@ -76,10 +63,6 @@ t_buf (void)
     tm_buf_free(&buf);
 }
 
-/** @brief Hex encoding and decoding round-trip, upper case is accepted on
- * input,
- * and an odd length or an output buffer too small returns -1 instead of a
- * best-effort decode. */
 static void
 t_hex (void)
 {
@@ -117,10 +100,6 @@ t_hex (void)
     }
 }
 
-/** @brief Base64 matches the RFC 4648 vectors including padding, a length that
- * is
- * not a multiple of 4 is refused with NULL, and the decoded output is
- * NUL-terminated so it can be used as a string. */
 static void
 t_b64 (void)
 {
@@ -190,9 +169,6 @@ t_b64 (void)
     }
 }
 
-/** @brief Line search finds a keyword at the start of a line and anchors on the
- * keyword followed by its line ending, so CRLF and LF documents behave the same
- * and a keyword inside another word does not match; no match returns NULL. */
 static void
 t_findline (void)
 {
@@ -250,10 +226,6 @@ t_findline (void)
     }
 }
 
-/** @brief The port-list parser accepts single ports and ranges, rejects 0 and
- * 65536, stops at the first piece of garbage and never writes more than
- * TM_MAX_PORTS ranges, so a hostile descriptor line cannot overrun the
- * caller. */
 static void
 t_portlist (void)
 {
@@ -286,10 +258,6 @@ t_portlist (void)
     free(range);
 }
 
-/** @brief Unsigned decimal parsing is exact: it accepts only a full run of
- * digits, rejects an empty string, a sign, hex or floating-point syntax, and
- * overflow fails closed rather than saturating - the rule every consensus and
- * descriptor number goes through. */
 static void
 t_num (void)
 {
@@ -336,8 +304,6 @@ t_num (void)
     }
 }
 
-/** @brief Run the six utility scenarios: buffer growth and big-endian putters,
- * hex, base64, line search, port lists and unsigned decimal. */
 static void
 tm_tests_run (void)
 {

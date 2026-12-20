@@ -1,16 +1,8 @@
-/**
- * @file
- * @brief SOCKS5 edge service: greeting/methods, CONNECT onto a Tor stream, F0
- * RESOLVE / F1 RESOLVE_PTR and optimistic data.
- * The caller gets one SOCKS5 request per accepted connection; the shared
- * tm_client carries every CONNECT onto a Tor stream and performs both name
- * lookups. Bytes that arrive behind the CONNECT request are forwarded as
- * payload before any reply is awaited. The torspec pages here are loose docs,
- * not a book (module map: docs/spec-map.md).
- * @par Spec
- * docs/torspec/spec/socks-extensions.md
- * docs/torspec/spec/socks-extensions.md#optimistic-data
- * docs/torspec/spec/http-connect.md */
+/* tormin - SOCKS5 edge service: greeting/methods, CONNECT onto a Tor
+ * stream, F0/F1 RESOLVE/RESOLVED and optimistic data. These are loose
+ * torspec docs, not a book (module map: docs/spec-map.md):
+ *   docs/torspec/spec/socks-extensions.md, docs/torspec/spec/http-connect.md
+ */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -46,20 +38,8 @@ tm_socks_ensure_circuit (tm_socks * socks_ctx, uint16_t want_port,
     return tm_client_build(socks_ctx->owner, want_port, timeout_ms);
 }
 
-/** @brief Pull exactly n bytes off the client connection into buf, pumping the
- * non-blocking socket until they arrive.
- * Bytes already staged in rx are served from there; otherwise the loop polls
- * every POLL_STEP_MS and appends what tm_recv_nb returns. A partial arrival is
- * not a success: the pump continues. The socket is conn->fd - there is no
- * separate client-socket argument. Orderly EOF is reported as failure, never as
- * a short success.
- * @param conn Client connection (in; its fd is polled and read).
- * @param rx Staging buffer (in/out; consumed on success, grows while polling).
- * @param buf Destination for the n bytes (out).
- * @param n Byte count to deliver (in).
- * @param timeout_ms Whole-loop budget in ms measured from entry (in).
- * @return 0 when all n bytes are in buf; -1 on poll failure, receive error,
- * orderly EOF, or expired budget. */
+/* read exactly n bytes into buf, pumping the non-blocking client socket cli
+ * until they arrive, the connection breaks or timeout_ms expires. 0 / -1. */
 static int
 read_exact (tm_conn * conn, tm_buf * rx, void * buf, size_t n, int timeout_ms)
 {
@@ -84,13 +64,7 @@ read_exact (tm_conn * conn, tm_buf * rx, void * buf, size_t n, int timeout_ms)
             return -1;
     }
 }
-/** @brief Push all n bytes of buf to the client connection, retrying the
- * non-blocking send while it makes progress.
- * @param conn Client connection (in; its fd is written).
- * @param buf Bytes to send (in).
- * @param n Byte count (in).
- * @return 0 once every byte is accepted; -1 as soon as a send returns 0
- * (would-block ends the write, it is not waited out) or an error. */
+/* write all n bytes of buf to the client socket cli. 0 / -1 */
 static int
 write_all (tm_conn * conn, const void * buf, size_t n)
 {
@@ -106,10 +80,7 @@ write_all (tm_conn * conn, const void * buf, size_t n)
     return 0;
 }
 
-/** @brief Write the two-octet {5, rep} greeting/failure frame to the client.
- * @param conn Client connection (in).
- * @param rep REP octet to send (in; 0 ok, 0x04/0x05/0x07 answered failures).
- * @return 0 written, -1 on the underlying write failure. */
+/* short {VER, REP} reply: the two-octet greeting/failure writer sites */
 static int
 socks_reply (tm_conn * conn, uint8_t rep)
 {
@@ -117,16 +88,8 @@ socks_reply (tm_conn * conn, uint8_t rep)
     return write_all(conn, reply, 2);
 }
 
-/** @brief Read and validate the RFC 1928 greeting, then answer NOAUTH.
- * VER must be 5 and NMETHODS at least 1; the METHOD list is drained whole, and
- * only its first 64 octets are inspected for the NOAUTH offer. NOAUTH (meth 0)
- * is mandatory: a client offering only other methods is refused without a reply
- * frame. On success the {5, 0} NOAUTH answer is written.
- * @param conn Client connection (in; the greeting reply is written here).
- * @param rx Staging buffer (in/out; drained by the greeting).
- * @param timeout_ms Per-read budget in ms (in).
- * @return 0 when the greeting was accepted and NOAUTH answered; -1 on bad
- * version, missing NOAUTH, or a failed read or write. */
+/* greeting: VER, NMETHODS, METHODS drain; NOAUTH (meth 0) required —
+ * RFC 1928 greeting/methods + docs/torspec/spec/socks-extensions.md */
 static int
 socks_greeting (tm_conn * conn, tm_buf * rx, int timeout_ms)
 {
@@ -159,22 +122,6 @@ socks_greeting (tm_conn * conn, tm_buf * rx, int timeout_ms)
     return 0;
 }
 
-/** @brief Answer the F0 RESOLVE and F1 RESOLVE_PTR extensions on an
- * already-parsed request header.
- * F0 demands ATYP 3 (DOMAIN) and echoes the IPv4 in BND.ADDR; F1 demands ATYP 1
- * (IPv4), rewrites it as the reversed in-addr.arpa name and answers with the
- * domain in ATYP 3, BND.PORT 0. A name longer than 254 octets is truncated to
- * fit. A failed lookup is answered REP 0x05 and still counts as served. Wrong
- * ATYP or a truncated request is a protocol error.
- * @param socks_ctx Server handle (in; its owner client performs the lookup).
- * @param conn Client connection (in; the reply frame is written here).
- * @param rx Staging buffer (in/out; consumed for the target).
- * @param cmd Command octet (in; TM_SOCKS_CMD_RESOLVE or
- *            TM_SOCKS_CMD_RESOLVE_PTR).
- * @param atyp Address-type octet already read (in; 3 for F0, 1 for F1).
- * @param timeout_ms Per-read budget in ms (in).
- * @return 0 when a reply was written (success or REP 0x05); -1 protocol
- * error. */
 static int
 socks_resolve (tm_socks * socks_ctx, tm_conn * conn, tm_buf * rx, int cmd,
                int atyp, int timeout_ms)
@@ -233,21 +180,8 @@ socks_resolve (tm_socks * socks_ctx, tm_conn * conn, tm_buf * rx, int cmd,
     return write_all(conn, reply_name, 5 + name_len + 2);
 }
 
-/** @brief Read the CONNECT target after the request header: ATYP 1 dotted quad,
- * ATYP 3 domain, ATYP 2 IPv6, then BND.PORT.
- * ATYP 1 renders the four octets into host as text; ATYP 3 takes a
- * length-prefixed name (1..254 octets, must fit in host_cap with room for the
- * NUL). ATYP 2 is drained and answered REP 0x04 - IPv6 is not supported.
- * BND.PORT is read network-order and returned in host order.
- * @param conn Client connection (in).
- * @param rx Staging buffer (in/out; consumed for the target and port).
- * @param atyp Address-type octet already read (in).
- * @param host Target host as text, NUL-terminated (out; host_cap bytes).
- * @param host_cap Size of host (in).
- * @param port Destination port, host order (out; written only on 0).
- * @param timeout_ms Per-read budget in ms (in).
- * @return 0 continue with host/port; 1 unsupported ATYP answered (caller
- * stops, does not fail); -1 protocol error. */
+/* CONNECT target: ATYP 1/3/2 + BND.PORT read.
+ * returns 0 to continue; -1 protocol error; 1 unsupported answered */
 static int
 socks_target (tm_conn * conn, tm_buf * rx, int atyp, char * host,
               size_t host_cap, uint16_t * port, int timeout_ms)
@@ -290,23 +224,8 @@ socks_target (tm_conn * conn, tm_buf * rx, int atyp, char * host,
     return 0;
 }
 
-/** @brief Finish a CONNECT: ensure the circuit, open the Tor stream, send the
- * bound reply, then pump both directions.
- * A missing circuit or an unopenable stream is answered REP 0x05 and returns 0
- * - served, not a protocol break. The bound reply is the all-zero
- * BND.ADDR/BND.PORT frame. Bytes already buffered behind the request go first
- * as optimistic data, as the spec allows. The pump ends on stream EOF, either
- * side closing or erroring, or 60 s with no traffic in either direction; the
- * stream is always closed on the way out.
- * @param socks_ctx Server handle (in; its owner client carries the stream).
- * @param conn Client connection (in; both directions are relayed on its fd).
- * @param rx Staging buffer (in/out; optimistic data is consumed from it).
- * @param host Target host text (in; NUL-terminated).
- * @param port Destination port, host order (in; also the exit-policy guess for
- *             the build).
- * @param timeout_ms Budget in ms for building the circuit (in).
- * @return 0 the session ran to completion (answered errors included); -1
- * when the bound reply itself could not be written. */
+/* CONNECT tail: circuit, stream open, bound reply, optimistic data, pump.
+ * tm_stream_open/close stay ordered exactly as before the split */
 static int
 socks_relay (tm_socks * socks_ctx, tm_conn * conn, tm_buf * rx,
              const char * host, uint16_t port, int timeout_ms)
@@ -377,19 +296,6 @@ socks_relay (tm_socks * socks_ctx, tm_conn * conn, tm_buf * rx,
     return 0;
 }
 
-/** @brief Serve one SOCKS5 request on an accepted connection: greeting, request
- * header, then dispatch to resolve or relay.
- * The 4-octet header is VER CMD RSV ATYP and VER must be 5. F0/F1 go to
- * socks_resolve, CONNECT to the target/relay pair, any other command is
- * answered REP 0x07 and reported as served; a target socks_target answers
- * itself (IPv6) likewise returns 0.
- * @param socks_ctx Server handle (in).
- * @param conn Client connection (in).
- * @param timeout_ms Per-read budget in ms (in).
- * @param rx Staging buffer (in/out; survives into the relay for optimistic
- *           data).
- * @return 0 request served (answered errors included); -1 greeting, header
- * or protocol break. */
 static int
 tm_socks_serve (tm_socks * socks_ctx, tm_conn * conn, int timeout_ms,
                 tm_buf * rx)

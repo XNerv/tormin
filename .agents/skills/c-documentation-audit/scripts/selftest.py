@@ -340,6 +340,256 @@ def main():
           rc == 0 and re.search(r'int y;\s+/\*\*< Ordinate\. \*/', t) and
           '/* ordinate */' not in t)
 
+    # t30: the blank-line rule above every block (doc-style.md spacing)
+    mkfile('src/w7.h', '#ifndef W7_H\n#define W7_H\nint a (void);\n'
+           'int b (void);\n#endif\n')
+    mkfile('r/t30.csv', HEAD +
+           'src/w7.h;a;func;internal-header;3;GAP;@brief A.;src/w7.h:3;1\n'
+           'src/w7.h;b;func;internal-header;4;GAP;@brief B.;src/w7.h:4;1\n')
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t30.csv'), SCRATCH,
+                '--profile', PROF)
+    t = common.load(os.path.join(SCRATCH, 'src/w7.h'))
+    check('t30a a block under a #define leaves a blank line',
+          rc == 0 and '#define W7_H\n\n/** @brief A.' in t)
+    check('t30b a block under code leaves a blank line',
+          'int a (void);\n\n/** @brief B.' in t)
+    rc, o = run('doc_check.py', os.path.join(SCRATCH, 'r/t30.csv'), SCRATCH,
+                '--profile', PROF)
+    check('t30c spaced ledger blocks pass the checker',
+          'flush under' not in o)
+    open(os.path.join(SCRATCH, 'src/w7.h'), 'w', encoding='utf-8',
+         newline='').write(t.replace('int a (void);\n\n/**',
+                                     'int a (void);\n/**'))
+    rc, o = run('doc_check.py', os.path.join(SCRATCH, 'r/t30.csv'), SCRATCH,
+                '--profile', PROF)
+    check('t30d the checker flags a block welded under the line above',
+          rc == 1 and 'flush under' in o and 'w7.h' in o)
+    # t30e/t30f: the struct-member fallback keeps its legal flush (under
+    # the opening brace) and spaces the second member (under code).
+    mkfile('src/w8.h', 'typedef struct\n{\n    int m1;\n    int m2;\n'
+           '} s7_t;\n')
+    mkfile('r/t30b.csv', HEAD +
+           'src/w8.h;s7_t.m1;member;internal-header;3;GAP;@brief ' +
+           'w' * 75 + ';src/w8.h:3;1\n' +
+           'src/w8.h;s7_t.m2;member;internal-header;4;GAP;@brief ' +
+           'w' * 75 + ';src/w8.h:4;1\n')
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t30b.csv'), SCRATCH,
+                '--profile', PROF)
+    t8 = common.load(os.path.join(SCRATCH, 'src/w8.h'))
+    check('t30e a member block flush under the brace stays flush',
+          rc == 0 and '{\n    /** @brief ' in t8)
+    check('t30f a member block under code leaves a blank line',
+          'int m1;\n\n    /** @brief ' in t8)
+
+    # t42: a value-bearing #define that shares its name with the file's
+    # #ifndef is a real constant, not the include guard (pilot fs.c:
+    # the masked stream blanks the string literal and hid the value).
+    W20 = ('#ifndef W20_H\n#define W20_H\n'
+           '#ifndef W20_NAME\n#define W20_NAME \"tormin-cache\"\n'
+           '#endif\nint w20 (void);\n#endif\n')
+    mkfile('src/w20.h', W20)
+    mkfile('r/t42.csv', HEAD
+           + 'src/w20.h;W20_NAME;macro;internal-header;4;GAP;'
+           + '@brief cache subdir mirror.;src/w20.h:4;1\n')
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t42.csv'),
+                SCRATCH, '--profile', PROF)
+    check('t42 a mirrored #define name is documented, not guard-skipped',
+          rc == 0 and 'W20_NAME' in o and 'not in the tree' not in o
+          and 'subdir mirror' in common.load(os.path.join(
+              SCRATCH, 'src/w20.h')))
+
+    # t41: a macro whose trailing form does not fit (margin) falls back
+    # to a block above AND drops the old trailing prose: no double doc
+    # and no whitespace-only tail (pilot proto.h TOR_CACHE_CHUNK x30).
+    W19 = ('#define TOR_BIG 4096 /* staging size, in bytes, for cache '
+           'file I/O and retransmit accounting totals */\n'
+           '#define TOR_SMALL 8\n')
+    mkfile('src/w19.h', W19)
+    mkfile('r/t41.csv', HEAD
+           + 'src/w19.h;TOR_BIG;macro;internal-header;1;CONTRADICTORY;'
+           + '@brief staging size, in bytes, for cache I/O and total.'
+           + ';src/w19.h:1;1\n')
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t41.csv'),
+                SCRATCH, '--profile', PROF)
+    t = common.load(os.path.join(SCRATCH, 'src/w19.h'))
+    check('t41 a fallback above consumes the old trailing prose',
+          rc == 0 and t.count('staging size') == 1
+          and t.splitlines()[0].lstrip().startswith('/** @brief')
+          and '#define TOR_BIG 4096' in t.splitlines()
+          and '/* staging' not in t)
+
+    # t39: replacing an ABOVE block written at the wrong indent (the
+    # pre-fix 8-col shape) must not stack the old prefix on the new
+    # indent - a REPLACE starts at column 0, the body carries its own.
+    W17 = ('typedef struct\n{\n'
+           '    /** @brief Old shape at the wrong column. */\n'
+           '        int x;\n} s17_t;\n')
+    mkfile('src/w17.h', W17)
+    mkfile('r/t39.csv', HEAD
+           + 'src/w17.h;s17_t.x;member;internal-header;4;CONTRADICTORY;'
+           + '"@brief ' + 'wilbur ' * 9 + 'long.";src/w17.h:4;1\n')
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t39.csv'),
+                SCRATCH, '--profile', PROF)
+    t = common.load(os.path.join(SCRATCH, 'src/w17.h'))
+    ls = t.splitlines()
+    oi = next(i for i, l in enumerate(ls) if l.lstrip().startswith('/**'))
+    di = len(ls[oi]) - len(ls[oi].lstrip())
+    dc = len(ls[oi + 1]) - len(ls[oi + 1].lstrip())
+    check('t39 an above REPLACE re-indents from column 0 at one shape',
+          rc == 0 and di == dc - 1 and max(len(l) for l in ls) <= 80
+          and 'Old shape' not in t)
+
+    # t40: a long brief above a deeply nested member fits the 80-col
+    # wall (pilot consensus.h: the wrap budget is the absolute column).
+    W18 = ('typedef struct\n{\n    struct\n    {\n        int y;\n'
+           '    } inner;\n} s18_t;\n')
+    mkfile('src/w18.h', W18)
+    mkfile('r/t40.csv', HEAD
+           + 'src/w18.h;inner.y;member;internal-header;5;GAP;'
+           + '"@brief ' + 'waldo ' * 14 + 'tail.";src/w18.h:5;1\n')
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t40.csv'),
+                SCRATCH, '--profile', PROF)
+    t = common.load(os.path.join(SCRATCH, 'src/w18.h'))
+    check('t40 composed doc lines never pass the width wall',
+          rc == 0 and max(len(l) for l in t.splitlines()) <= 80
+          and re.search(r'^\s*/\*\* @brief waldo', t, re.M))
+
+    # t31: a macro continued with backslashes whose trailing comment hides
+    # those backslashes (the masked stream erases them): the block must
+    # never splice into the replacement list (pilot rend_client.c:43-46).
+    BS = chr(92)
+    mkfile('src/w9.h', '#ifndef W9_H\n#define W9_H\n'
+           '#define W9_OC 4   /* INTRODUCE padded, MUST NOT exceed '
+           + BS + '\n * (docs/spec/cell.md:1-2)                      '
+           + BS + '\n * cell.md:462-472) */\n'
+           'int w9 (void);\n#endif\n')
+    mkfile('r/t31.csv', HEAD +
+           'src/w9.h;W9_OC;macro;internal-header;3;GAP;@brief Introduce '
+           'body limit.;src/w9.h:3;1\n')
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t31.csv'),
+                SCRATCH, '--profile', PROF)
+    t = common.load(os.path.join(SCRATCH, 'src/w9.h'))
+    check('t31a a multi-line trailing macro comment is replaced whole',
+          rc == 0 and re.search(r'#define W9_OC 4\s+/\*\*< Introduce '
+                                r'body limit\. \*/\nint w9 \(void\);', t))
+
+    # t31b: a too-wide brief goes ABOVE the macro, prose kept (never cut
+    # into the replacement list).
+    mkfile('src/w9b.h', '#ifndef W9B_H\n#define W9B_H\n'
+           '#define W9B_B 7   /* sel */\nint w9b (void);\n#endif\n')
+    mkfile('r/t31b.csv', HEAD +
+           'src/w9b.h;W9B_B;macro;internal-header;3;GAP;@brief '
+           + 'wilbur ' * 12 + ';src/w9b.h:3;1\n')
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t31b.csv'),
+                SCRATCH, '--profile', PROF)
+    t = common.load(os.path.join(SCRATCH, 'src/w9b.h'))
+    check('t31b a too-wide block goes above the macro and the '
+          'old prose is dropped',
+          rc == 0 and re.search(r'\n/\*\* @brief wilbur', t)
+          and '#define W9B_B 7\n' in t and 'sel' not in t
+          and not re.search(r'#define W9B_B 7\s+/\*\*', t))
+
+    # t32: the trailing form sits AFTER the ';' (tormin.h has zero
+    # pre-semicolon trailing comments; the pilot spliced before it).
+    mkfile('src/w10.h', 'typedef struct\n{\n    int b;\n} s9_t;\n')
+    mkfile('r/t32.csv', HEAD +
+           'src/w10.h;s9_t.b;member;internal-header;3;GAP;@brief Replica '
+           'index.;src/w10.h:3;1\n')
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t32.csv'),
+                SCRATCH, '--profile', PROF)
+    t = common.load(os.path.join(SCRATCH, 'src/w10.h'))
+    check('t32 the trailing form lands after the semicolon',
+          rc == 0 and re.search(r'int b;\s*/\*\*< Replica index\. \*/',
+                                t) and not re.search(r'int b\s+/\*\*<', t))
+
+    # t33: blocks stacked over a multi-declarator line bind positionally
+    # to the declarators, never to the ledger order (pilot util.h).
+    mkfile('src/w11.h', 'typedef struct\n{\n    size_t len, cap, off;\n'
+           '} s10_t;\n')
+    mkfile('r/t33.csv', HEAD +
+           'src/w11.h;s10_t.cap;member;internal-header;3;GAP;@brief '
+           'Allocation size.;src/w11.h:3;1\n'
+           'src/w11.h;s10_t.len;member;internal-header;3;GAP;@brief '
+           'Total bytes written.;src/w11.h:3;1\n'
+           'src/w11.h;s10_t.off;member;internal-header;3;GAP;@brief '
+           'Prefix already consumed.;src/w11.h:3;1\n')
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t33.csv'),
+                SCRATCH, '--profile', PROF)
+    t = common.load(os.path.join(SCRATCH, 'src/w11.h'))
+    check('t33 stacked blocks bind to the declarators positionally',
+          rc == 0 and 0 < t.index('Total bytes') < t.index('Allocation')
+          < t.index('Prefix already'))
+
+    # t34-t38: the format gates (doc-style.md). The file must be touched
+    # by the ledger, so each defect rides a row of its own file.
+    mkfile('src/w12.h', '#ifndef W12_H\n#define W12_H\n'
+           '/** @brief Thing.\n * @par The block is kept verbatim.\n */\n'
+           'typedef int w12_t;\nint w12 (void);\n#endif\n')
+    mkfile('r/t34.csv', HEAD +
+           'src/w12.h;w12;func;internal-header;7;GAP;@brief W twelve.;'
+           'src/w12.h:7;1\n')
+    rc, o = run('doc_check.py', os.path.join(SCRATCH, 'r/t34.csv'),
+                SCRATCH, '--profile', PROF)
+    check('t34 @par with a prose label is charged to the round',
+          rc == 1 and '@par The' in o)
+
+    mkfile('src/w13.h', '#ifndef W13_H\n#define W13_H\n'
+           '/** @brief Rng.\n * Cite: docs/spec/cell.md:1\n'
+           ' * Spec: docs/spec/cell.md:3\n */\nint w13 (void);\n#endif\n')
+    mkfile('r/t35.csv', HEAD +
+           'src/w13.h;w13;func;internal-header;7;GAP;@brief W thirteen.;'
+           'src/w13.h:7;1\n')
+    rc, o = run('doc_check.py', os.path.join(SCRATCH, 'r/t35.csv'),
+                SCRATCH, '--profile', PROF)
+    check('t35a the Cite: label is charged', rc == 1 and 'Cite:' in o)
+    check('t35b a bare Spec: line is charged', 'bare Spec' in o)
+
+    mkfile('src/w14c.c', 'static int pad;\n' * 145 + '/* w14c */\nvoid '
+           'w14c (void)\n{\n}\n')
+    mkfile('src/w14.h', '#ifndef W14_H\n#define W14_H\n/** @brief W '
+           'fourteen.\n * See src/w14c.c:149.\n */\nint w14 (void);\n'
+           '#endif\n')
+    mkfile('r/t36.csv', HEAD +
+           'src/w14.h;w14;func;internal-header;6;GAP;@brief W fourteen.;'
+           'src/w14.h:6;1\n')
+    rc, o = run('doc_check.py', os.path.join(SCRATCH, 'r/t36.csv'),
+                SCRATCH, '--profile', PROF)
+    check('t36 an anchor landing on a brace is charged',
+          rc == 1 and 'lands on' in o)
+
+    mkfile('src/w15.h', '#ifndef W15_H\n#define W15_H\n'
+           '/** @brief Select granularity in pumps. */\n'
+           '#define W15_MS 20  /* select granularity in pumps */\n'
+           '#endif\n')
+    mkfile('r/t37.csv', HEAD +
+           'src/w15.h;W15_MS;macro;internal-header;4;DOCUMENTED;;'
+           'src/w15.h:4;0\n')
+    rc, o = run('doc_check.py', os.path.join(SCRATCH, 'r/t37.csv'),
+                SCRATCH, '--profile', PROF)
+    check('t37 block plus redundant trailing prose is charged',
+          rc == 1 and 'documented twice' in o)
+
+    mkfile('src/w16.c', '/** @brief Rng draw.\n'
+           ' * @note Fail-stop: calls abort() with no backend.\n */\n'
+           'void w16a (void)\n{\n}\n'
+           '/** @brief Funcao auxiliar de teste. (n\xe3o documentada) */\n'
+           'int w16b (void)\n{\n    return 0;\n}\n'
+           '/** @brief Spare hook.\n'
+           ' * @note Fun\xe7\xe3o opcional no teste.\n */\n'
+           'void w16d (void)\n{\n}\n'
+           '/* --- notas --- */\nint w16c;\n')
+    mkfile('r/t38.csv', HEAD +
+           'src/w16.c;w16c;global;implementation;19;GAP;@brief Counter.;'
+           'src/w16.c:19;1\n')
+    rc, o = run('doc_check.py', os.path.join(SCRATCH, 'r/t38.csv'),
+                SCRATCH, '--profile', PROF)
+    check('t38a a fatal contract in @note demands @warning',
+          rc == 1 and '@warning owns' in o)
+    check('t38b PT outside the exempt tags charged, inside exempt',
+          o.count('Portuguese outside') == 1)
+    check('t38c an off-family banner is a note, not a charge',
+          'banner family' in o)
+
     # t14: transactionality - one bad row keeps the file byte-intact
     mkfile('src/w4.c', '/** @brief A. */\nstatic int a (void)\n'
            '{\n    return 1;\n}\nstatic int b (void)\n{\n    return 2;\n}\n')

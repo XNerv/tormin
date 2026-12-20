@@ -1,22 +1,11 @@
-/**
- * @file
- * @brief The ntor-v3 handshake (HTYPE 0x0003): self-consistency and refusal of
- * tampering.
- * The spec publishes no vectors for ntor-v3, so the client and server halves
- * are
- * run as a pair and their outputs compared, and the negative cases carry the
- * weight (docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3); the
- * officially published vectors are replayed in test_ntor3_vec.c. A caller must
- * know first that v3 is mandatory here - ADR-003 - so falling back to v2 is not
- * an acceptable answer to a failed v3 handshake. */
+/* test_ntor3 — the ntor-v3 handshake (HTYPE 0x0003): self-consistency and
+   rejection of tampering. No official vectors are published for it, so the
+   client and server halves are exercised as a pair and compared. */
 #include <string.h>
 #include "../test.h"
 #include "../../sources/tormin/protocol/tor-spec/ntor.h"
 #include "../../sources/tormin/protocol/tor-spec/crypto.h"
 
-/** @brief Run the three ntor-v3 scenarios: client and server agree on the same
- * 92 key bytes, a server refusing CREATE2 with OPEN_CREATE writes nothing back,
- * and a tampered AUTH created cell aborts the handshake. */
 static void
 tm_tests_run (void)
 {
