@@ -1,7 +1,22 @@
+/**
+ * @file
+ * @brief Ed25519 cross-certificates: building, parsing and refusing them.
+ * Type 4 (link key certified by the identity key) and type 5 (TLS certificate
+ * signed by the link key) per docs/torspec/spec/cert-spec.md#ed-certs, plus the
+ * CERTS cell that carries them during channel negotiation
+ * (docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells). A caller
+ * must know first that a certificate is trusted only after it verifies against
+ * the identity key the directory already knows, so every case here also tries
+ * to
+ * break the certificate and requires the break to be caught. */
 #include "../test.h"
 #include "../../sources/tormin/protocol/tor-spec/cert.h"
 #include "../../sources/tormin/protocol/tor-spec/crypto.h"
 
+/** @brief A type-4 certificate built from an Ed25519 identity key parses back
+ * with the same fields and verifies against the signer named in its own
+ * extension; flipping one byte of the EXPIRATION_DATE makes verification fail.
+ * Pins the extension that names the signing key (cert-spec.md:115). */
 static void
 t_build_parse (void)
 {
@@ -70,6 +85,12 @@ t_build_parse (void)
     tm_buf_free(&c4);
 }
 
+/** @brief A type-4 certificate chained to a type-5 certificate yields the TLS
+ * signing key the channel authenticates with, and a chain built on a foreign
+ * TLS
+ * certificate, a foreign identity key or a tampered field is refused.
+ * This is the path that binds a channel to a relay identity, so an accepted
+ * forgery here is a transparent man-in-the-middle. */
 static void
 t_chain (void)
 {
@@ -152,6 +173,10 @@ t_chain (void)
     tm_buf_free(&certs);
 }
 
+/** @brief A CERTS cell round-trips: the certificates it was built from come
+ * back
+ * as the same type and DER bytes in order, and a cell carrying a truncated
+ * certificate is refused rather than half-parsed. */
 static void
 t_certs_parse (void)
 {
@@ -203,6 +228,8 @@ t_certs_parse (void)
     tm_buf_free(&der2);
 }
 
+/** @brief Run the three certificate scenarios: single type-4 build and parse,
+ * the type-4 to type-5 chain, and the CERTS cell round-trip. */
 static void
 tm_tests_run (void)
 {

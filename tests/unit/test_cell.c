@@ -1,6 +1,21 @@
+/**
+ * @file
+ * @brief Cell framing: how a cell is put on and taken off the wire.
+ * Fixed- and variable-length framing, the byte-at-a-time reader and the
+ * link-version-dependent CircID width, checked against
+ * docs/torspec/spec/tor-spec/cell-packet-format.md#cell-packet-format and
+ * docs/torspec/spec/tor-spec/preliminaries.md#msg-len. A caller must know first
+ * that a framing mistake is silent: a mis-padded cell still parses, it just
+ * parses as a cell of some other circuit. */
 #include "../test.h"
 #include "../../sources/tormin/protocol/tor-spec/cell.h"
 
+/** @brief Every fixed-length cell is CircID + Command + body NUL-padded to the
+ * 509-byte cell body, and the CircID is 2 bytes below link protocol 4 and 4
+ * bytes from link protocol 4 up.
+ * Round-trips both widths and requires the trailing bytes to be zero rather
+ * than
+ * whatever the allocator left there. */
 static void
 t_fixed (void)
 {
@@ -71,6 +86,11 @@ t_fixed (void)
     tm_buf_free(&buf);
 }
 
+/** @brief A command of 128 or more carries a 2-byte Length field with the body
+ * after it, while VERSIONS - the one variable-length command below 128 - is
+ * still framed with the 2-byte CircID of a link-0 cell.
+ * Rejects a declared length the buffer cannot supply and accepts the exact
+ * length, so a short read is an error rather than a truncated cell. */
 static void
 t_varlen (void)
 {
@@ -138,6 +158,10 @@ t_varlen (void)
     tm_buf_free(&buf);
 }
 
+/** @brief Feeding the reader one byte at a time consumes nothing until the last
+ * byte of the cell, then yields exactly one complete cell.
+ * The reader must report "need more" for every prefix and let no partial cell
+ * leak out, and the reassembled bytes must equal what was fed. */
 static void
 t_partial (void)
 {
@@ -183,6 +207,8 @@ t_partial (void)
     tm_buf_free(&part);
 }
 
+/** @brief Run the three cell-framing scenarios of this file in order: fixed
+ * length, variable length and the incremental reader. */
 static void
 tm_tests_run (void)
 {

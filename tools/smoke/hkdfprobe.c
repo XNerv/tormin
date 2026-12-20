@@ -1,4 +1,11 @@
-/* hkdfprobe.c — full HKDF (extract+expand) vs the RFC 5869 vectors */
+/**
+ * @file
+ * @brief Full HKDF, extract plus expand, against the RFC 5869 vectors.
+ * Feeds OpenSSL EVP_KDF HKDF the RFC 5869 test-case 1 inputs - 22 bytes of
+ * 0x0b as IKM, a 13-byte incrementing salt, ten bytes of 0xf0 upward as
+ * info (line 14-20) - and prints the 42-byte OKM (line 42-45) then the
+ * extract-only PRK (line 47-58). That KDF is the one the circuit keys use
+ * (docs/torspec/spec/tor-spec/setting-circuit-keys.md#kdf-rfc5869). */
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -8,6 +15,7 @@
 #include <openssl/core_names.h>
 #include <openssl/err.h>
 
+/** @brief Derive 42 bytes of HKDF-SHA256 OKM and print them, then the PRK. */
 int
 main (void)
 {

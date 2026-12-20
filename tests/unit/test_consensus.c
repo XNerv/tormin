@@ -1,10 +1,26 @@
-/* test_consensus — consensus and authority key-certificate parsing on the
-   captured fixtures (tm_fixture_dir()). */
+/**
+ * @file
+ * @brief Consensus and authority key-certificate parsing over the captured
+ * fixtures from tm_fixture_dir().
+ * The document is a real v3 consensus, so these cases are the conformance check
+ * for docs/torspec/spec/dir-spec/consensus-formats.md and the signature rule of
+ * ADR-004: a consensus is trusted only with a quorum of valid directory
+ * signatures over the bytes before the signature section. A caller must know
+ * that the fixtures are the specification here - editing one silently retires a
+ * requirement. */
 #include "../test.h"
 #include "../../sources/tormin/protocol/dir-spec/consensus.h"
 #include "../../sources/tormin/protocol/dir-spec/authcerts.h"
 #include "../../sources/tormin/protocol/tor-spec/crypto.h"
 
+/** @brief Parsing the captured v3 consensus yields the numbers the document
+ * states: method 38, 9500 relays, a validity window that runs forward, 8
+ * signature blocks, and the first relay as BaumiMiddleRelays with its published
+ * identity digest.
+ * The s-lines must populate the pools path selection depends on - more than 100
+ * Exit, more than 500 Guard, an ed25519 id on most relays - and the bandwidth
+ * weights must be positive, because a zero weight would quietly remove every
+ * relay from the ring. */
 static void
 t_parse (void)
 {
@@ -82,6 +98,11 @@ t_parse (void)
     free(doc);
 }
 
+/** @brief The keys/all document yields at least one entry per hardcoded
+ * authority, and every hardcoded v3ident digest is found among them.
+ * A missing authority means the quorum can never be reached, so the case fails
+ * rather than reporting a short list.
+ * Union behaviour across authorities follows ADR-005. */
 static void
 t_authkeys (void)
 {
@@ -127,6 +148,10 @@ t_authkeys (void)
     tm_authkeys_free(&auth);
 }
 
+/** @brief All 8 RSA PKCS#1-SHA1 directory signatures over the captured
+ * consensus
+ * verify against the authority keys, and the count reaches the quorum a client
+ * may accept. */
 static void
 t_verify (void)
 {
@@ -179,6 +204,11 @@ t_verify (void)
     free(keys);
 }
 
+/** @brief Flipping one byte inside the signed prefix of the consensus leaves
+ * zero
+ * valid signatures: verification is over the bytes as received, not over a
+ * repaired copy.
+ * This is the case that makes the quorum above mean something. */
 static void
 t_verify_tamper (void)
 {
@@ -228,6 +258,12 @@ t_verify_tamper (void)
     free(keys);
 }
 
+/** @brief A key-certificate document cut off before its dir-key-certification
+ * is
+ * refused by the parser and leaves the authority list empty, rather than
+ * reporting the entries that did arrive.
+ * Fail-closed parsing per ADR-015: a half-read authority certificate must not
+ * count toward the quorum. */
 static void
 t_authkeys_trunc (void)
 {
@@ -262,6 +298,9 @@ t_authkeys_trunc (void)
     tm_authkeys_free(&auth);
     free(keys);
 }
+
+/** @brief Run the six consensus scenarios: parse, keys/all coverage, signature
+ * quorum, tamper rejection and truncated-certification refusal. */
 static void
 tm_tests_run (void)
 {

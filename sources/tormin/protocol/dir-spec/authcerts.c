@@ -1,11 +1,25 @@
-/* tormin - authority key certificates: the directory-authority table and
- * fetch/merge of /tor/keys/all across partial authority views into the
- * quorum key set used by consensus verification.
+/**
+ * @file
+ * @brief Authority key certificates: the built-in directory-authority table
+ * and the union of the partial /tor/keys/all views that yields the quorum
+ * key set consensus verification trusts.
  * Normative home (read-only torspec clone; module map: docs/spec-map.md):
- *   docs/torspec/spec/dir-spec/creating-key-certificates.md
- *   docs/torspec/spec/dir-spec/general-use-http-urls.md
- * Decision: docs/decisions/ADR-005-keys-all-union.md.
- */
+ * docs/torspec/spec/dir-spec/creating-key-certificates.md for the
+ * certificate grammar and docs/torspec/spec/dir-spec/general-use-http-urls.md
+ * for the fetch URL. Decision: docs/decisions/ADR-005-keys-all-union.md.
+ * A caller must know before any prototype below that no key is trusted on
+ * sight: a tm_authkey only enters a set once its own dir-key-certification
+ * signature verified inside tm_authkeys_parse, and nothing here rejects an
+ * expired certificate.
+ * @par Invariants
+ * The only file-scope state is the read-only table tm_authorities and its
+ * count tm_n_authorities: both are initialisers, never written at run time,
+ * so any thread may read them at any point. All mutable state is the
+ * caller-owned tm_authkeys set - tm_authkeys_init empties it,
+ * tm_authkeys_parse and tm_authkeys_merge extend it, and tm_authkeys_fetch
+ * is the only function that clears it, on the calling thread. The directory
+ * overrides read at the head of tm_authkeys_fetch may be read before
+ * tm_dir_set_overrides installs them: unset means the built-in table. */
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -15,9 +29,11 @@
 #include "../common/proto.h"
 #include "dirhttp.h"
 
-/* Directory authority list V3 (source: tor 0.4.9.17 auth_dirs.inc,
- * generated 2026-11-13). Refresh alongside tor releases.
- * Same-list rule: docs/torspec/spec/dir-spec/client-operation.md */
+/** @brief The eight V3 directory authorities this client trusts, each with
+ * nickname, IPv4 address, directory port and identity fingerprint.
+ * Source: tor 0.4.9.17 auth_dirs.inc, generated 2026-11-13; refresh the
+ * table alongside tor releases.
+ * Same-list rule: docs/torspec/spec/dir-spec/client-operation.md. */
 const tm_authority tm_authorities[] = {
     {"tor26", "217.196.147.77", 80, {0x2F, 0x3D, 0xF9, 0xCA, 0x0E, 0x5D, 0x36,
                                      0xF2, 0x68, 0x5A, 0x2D, 0xA6, 0x71, 0x84,
@@ -48,6 +64,9 @@ const tm_authority tm_authorities[] = {
                                      0x26, 0x78, 0x57, 0xC9, 0x9B, 0x2F, 0x47,
                                      0x1A, 0xDF, 0x24, 0x9F, 0xA2, 0x32}},
 };
+
+/** @brief Row count of tm_authorities; also the denominator of the majority
+ * a fetched key set must reach to be usable. */
 const int tm_n_authorities =
     (int) (sizeof tm_authorities / sizeof tm_authorities[0]);
 
@@ -67,11 +86,18 @@ tm_authkeys_free (tm_authkeys * auth)
     memset(auth, 0, sizeof *auth);
 }
 
-/* extract a PEM-like object: base64-decode from pos (after the BEGIN
- * header) until the END line. pos in/out walk, end in: buffer bound,
- * end_marker unused, out out: appended bytes. Returns the position
- * after the block.
- * netdoc Objects: docs/torspec/spec/dir-spec/netdoc.md */
+/** @brief Decode one netdoc Object: base64-decode each line from pos and
+ * append the bytes to out until the END armor line is reached.
+ * @param pos First line after the BEGIN armor (in/out; on return it sits
+ * past the END line, or at end when the buffer ran out first).
+ * @param end End of the document buffer (in).
+ * @param end_marker Reserved and unused: the END line is recognised by the
+ * armor prefix instead (in; never read).
+ * @param out Buffer the decoded bytes are appended to (in/out; caller owns
+ * init and free).
+ * @return Position just past the END armor line, or end itself when no END
+ * line was present - a truncated object is not an error to this function,
+ * so every caller gates on the length it decoded. */
 static const char *
 get_object (const char * pos, const char * end, const char * end_marker,
             tm_buf * out)

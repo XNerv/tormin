@@ -1,5 +1,20 @@
-/* it_mocknet — integration: bootstrap on the mock network, a 3-hop ntor
-   circuit, DATA/END streams via SOCKS and the direct API, RESOLVE. */
+/**
+ * @file
+ * @brief Integration on the mock network: bootstrap, a 3-hop ntor circuit,
+ * DATA/END streams over SOCKS and the direct API, and RESOLVE.
+ * Three in-process relays plus a directory make the whole run deterministic and
+ * offline, so a failure here is a protocol bug and never a network fault.
+ * Normative: docs/torspec/spec/dir-spec/general-use-http-urls.md for the
+ * directory HTTP surface,
+ * docs/torspec/spec/tor-spec/create-created-cells.md#EXTEND
+ * and docs/torspec/spec/tor-spec/relay-early.md#handling-relay-early-cells for
+ * EXTEND2 and RELAY_EARLY (ADR-006),
+ * docs/torspec/spec/tor-spec/opening-streams.md
+ * and docs/torspec/spec/tor-spec/closing-streams.md for the stream shapes
+ * (ADR-009), and docs/torspec/spec/socks-extensions.md over RFC 1928 for the
+ * proxy. A caller must know first that the scenarios share one circuit: they
+ * run
+ * in order and each depends on the state the previous one built. */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -26,6 +41,10 @@ typedef struct
     volatile int done;
 } socks_arg;
 
+/** @brief Serve the local SOCKS proxy on its own thread: one request at a time,
+ * at most 2000 rounds of 5 ms each, stopping as soon as the expected request
+ * has
+ * been answered so the scenario cannot hang on a proxy nobody is talking to. */
 static DWORD WINAPI
 socks_thread (void * arg)
 {
@@ -39,6 +58,19 @@ socks_thread (void * arg)
     return 0;
 }
 
+/** @brief The mock network integration scenarios, in order: three relays plus a
+ * directory override; bootstrap through the mock directory with a valid
+ * signature; a guard/middle/exit circuit chained from CREATE2 and two
+ * RELAY_EARLY EXTEND2 cells with an ntor handshake per hop; an echo stream
+ * whose
+ * payload returns byte for byte; RESOLVE returning the exit answer correlated
+ * to
+ * the requesting stream, with a synthetic IPv6 record skipped on the way; the
+ * guess-then-learn exit-policy refusal answering end-reason 4; the exact BEGIN
+ * and END cell bodies; and a SOCKS5 CONNECT that tunnels an HTTP request end to
+ * end.
+ * The shared state is deliberate - the circuit built early is the one every
+ * later scenario uses. */
 static void
 tm_tests_run (void)
 {

@@ -1,4 +1,12 @@
-/* tormin - CLI front-end. Uses ONLY the public API (tormin/tormin.h). */
+/**
+ * @file
+ * @brief tormin command line: SOCKS5 server, page fetch, name resolve, circuit
+ * probe.
+ * An embedder view of the library: it includes only tormin/tormin.h and
+ * registers the reference bundle before creating the client (line 103,
+ * docs/decisions/ADR-013). With no mode flag it serves SOCKS5 on 127.0.0.1:9150
+ * (line 150-151); every mode shares one client and the one exit path
+ * that frees it (line 334-335). */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -10,8 +18,16 @@
 #include <errno.h>
 #include "tormin/tormin.h"
 
-/* strict unsigned decimal for argv knobs: digits only, no sign, bounded.
- * The core's tm_parse_num is not visible here (public-API-only consumer). */
+/** @brief Strict unsigned decimal for argv knobs: digits only, no sign,
+ * bounded.
+ * The core parser is not visible to a public-API-only consumer
+ * (line 13-14, docs/decisions/ADR-013), so the CLI keeps its own.
+ * @param text The token to read (in; must begin with a digit).
+ * @param max Largest value accepted, such as 65535 for a port (in).
+ * @param out The value (out; written only on success).
+ * @return 0 when out holds a value in range; -1 on a non-digit first
+ * character, a strtol overflow, trailing characters, a negative value,
+ * or anything above max (line 20-25). */
 static int
 cli_num (const char * text, long max, long * out)
 {
@@ -27,9 +43,22 @@ cli_num (const char * text, long max, long * out)
     return 0;
 }
 
-/* split http://host[:port][/path]; port defaults to 80, empty path -> "/".
- * Returns 0 on ok. (ADR-013: the CLI parses its own arguments; the public
- * surface is the stream/onion calls below.) */
+/** @brief Split an http://host[:port][/path] URL into its parts.
+ * The rules the file already stated, unchanged: the scheme must be exactly
+ * http://, the port defaults to 80, and a missing path becomes the root
+ * (line 37-57).
+ * @param url The URL as typed (in; anything not starting with http:// fails).
+ * @param host Host portion (out; NUL-terminated, a .onion suffix left for
+ * the caller to notice).
+ * @param host_cap Size of the host buffer (in; a host of host_cap
+ * characters or longer is refused).
+ * @param port Port (out; 80 when the URL carries none, never 0).
+ * @param path Path with its leading slash (out; the root when absent).
+ * @param path_cap Size of the path buffer (in; a longer path is truncated
+ * by snprintf, never reported).
+ * @return 0 on success; -1 when the scheme is missing, the host is empty or
+ * too long, or an explicit port is not a decimal between 1 and 65535
+ * (line 37-55). */
 static int
 url_split (const char * url, char * host, size_t host_cap, uint16_t * port,
            char * path, size_t path_cap)
@@ -58,9 +87,14 @@ url_split (const char * url, char * host, size_t host_cap, uint16_t * port,
     return 0;
 }
 
-/* drop the HTTP header block: terminated CRLF CRLF, bare LF LF tolerated
- * (docs/torspec/spec/dir-spec/standards-compliance.md; same rule the facade
- * applies to clearnet GETs) */
+/** @brief Drop the HTTP header block from a response, in place.
+ * The block ends at the first bare LF LF or at CRLF CRLF, whichever comes
+ * first (line 67-74); the body is moved over it and the length shrinks by
+ * what was dropped (line 77-78). With no terminator at all the buffer is
+ * left exactly as read. The facade applies the same rule to its own
+ * clearnet GETs.
+ * @param buf Response buffer (in/out; body moved to its start).
+ * @param len Buffer length (in/out; shortened by the bytes dropped). */
 static void
 strip_headers (char * buf, size_t * len)
 {
@@ -81,6 +115,10 @@ strip_headers (char * buf, size_t * len)
     }
 }
 
+/** @brief Print the flag summary to stderr.
+ * Names only options main() actually parses, including the onion form of
+ * - and the 120000 ms default (line 88-97 against line 106-149);
+ * called for an unknown flag or a bad --trace word (line 136, 146). */
 static void
 usage (void)
 {
@@ -97,6 +135,19 @@ usage (void)
             "  -q / -v           quiet / verbose\n");
 }
 
+/** @brief Entry point: parse the flags, bootstrap, run exactly one mode,
+ * report.
+ * Registers the reference bundle (line 103), parses the flags above (line
+ * 106-149), defaults to SOCKS5 when no mode was named (line 150-151), then
+ * bootstraps and runs --fetch - the .onion branch at line 194-258, the
+ * clearnet one at line 259-275 - --resolve (line 276-289), --build-only,
+ * which never returns (line 297-299), or the SOCKS5 server (line 301-332);
+ * every path that gets there frees the client (line 334).
+ * @param argc Count of arguments (in).
+ * @param argv Arguments (in; each flag consumes its value from the next slot).
+ * @return 0 when the chosen mode finished cleanly; 1 when init, bootstrap,
+ * the transport or memory failed; 2 for a malformed flag, --fetch URL or
+ * - port (line 122, 147, 156, 189, 318). */
 int
 main (int argc, char ** argv)
 {

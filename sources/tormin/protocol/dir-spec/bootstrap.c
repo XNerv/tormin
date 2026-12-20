@@ -1,11 +1,19 @@
-/* tormin - bootstrap: the cold-start fetch order - authority key
- * certificates (keys/all union, ADR-005), live consensus with
- * signature quorum, then microdescriptor batches; fallback dirs are
- * the last-resort transport.
- * Normative home (read-only torspec clone; module map: docs/spec-map.md):
- *   docs/torspec/spec/dir-spec/client-operation.md
- * Decisions: docs/decisions/ADR-005-keys-all-union.md; scope: ADR-010.
- */
+/**
+ * @file
+ * @brief Cold-start fetch order: authority key union, live consensus with
+ * signature quorum, microdesc batches.
+ *
+ * Implements the client download order of
+ * docs/torspec/spec/dir-spec/client-operation.md: authority key
+ * certificates first (union of every cached /tor/keys/all view, ADR-005), then
+ * a live consensus gated on
+ * the validity window and a majority of authority signatures, then
+ * microdescriptors on demand. Fallback
+ * dirs (HTTPS on ORPorts) are the last-resort transport. Before reading a
+ * single prototype: installing
+ * tm_dir_set_overrides (dirhttp.h) redirects every fetch to a mock directory
+ * and bypasses the cache, the
+ * key union and the fallback sweep alike. */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -48,13 +56,17 @@ tm_boot_init (tm_bootstrap * boot)
     return tm_authkeys_fetch(&boot->keys);
 }
 
-/* sequential fetch with a global budget: rate-limited authorities often
-   answer 0 bytes until timeout - round 1 over all of them, round 2 over
-   the ones that failed, then fallback dirs over TLS. dst out: receives
-   the first good 2xx body (untouched on failure); path in: request URL;
-   budget_ms in: whole-fetch deadline; returns 0 on a body, -1 when the
-   budget is spent.
-   docs/torspec/spec/dir-spec/client-operation.md */
+/** @brief Fetch a document from the authorities under one global deadline, then
+ * sweep fallback dirs over TLS.
+ * @param dst Body (out; receives the first qualifying 200 body; its length
+ *            stays 0 on failure).
+ * @param path Request URL (in; issued unchanged to every authority and
+ *             fallback).
+ * @param budget_ms Global deadline (in; milliseconds; per-attempt slices are
+ *                  capped at DIR_ATTEMPT_MAX_MS).
+ * @return 0 on the first 200 whose body exceeds DIR_BODY_MIN_OK (a 200 with
+ * an empty body is an error, standards-compliance); -1 when both full
+ * authority rounds and the 24-entry fallback sweep come up empty. */
 static int
 fetch_parallel (tm_buf * dst, const char * path, int budget_ms)
 {
@@ -125,10 +137,13 @@ fetch_parallel (tm_buf * dst, const char * path, int budget_ms)
     return -1;
 }
 
-/* consensus GET: with test overrides, any override answering 200 wins
- * (no validity-window retry); otherwise the authority/fallback schedule.
- * dst out: receives the document; budget_ms in: deadline, unused when
- * overridden. Returns 0 on a body, -1 on failure. */
+/** @brief GET the live consensus: test overrides when installed, else the
+ * authority/fallback schedule.
+ * @param dst Document (out; first 200 body wins; untouched on failure).
+ * @param budget_ms Schedule deadline (in; milliseconds; unused on the override
+ *                  path, which budgets each try with DIRECT_FETCH_MS).
+ * @return 0 when some directory answered 200; -1 when every try failed
+ * (window and signature gates live in tm_boot_load_consensus). */
 static int
 fetch_consensus (tm_buf * dst, int budget_ms)
 {

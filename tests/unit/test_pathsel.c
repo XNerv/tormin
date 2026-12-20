@@ -1,4 +1,12 @@
-/* test_pathsel — path selection over the real consensus (fixtures). */
+/**
+ * @file
+ * @brief Path selection over the real consensus fixture, repeated until the
+ * constraints are shown to hold rather than to have held once.
+ * Guards, middles and exits are picked from the captured consensus and every
+ * role, flag and /16-spacing rule of
+ * docs/torspec/spec/path-spec/path-selection-constraints.md is asserted on each
+ * trial. A caller must know first that one successful path proves nothing: the
+ * file-scope consensus is parsed once and 25 trials re-pick against it. */
 #include "../test.h"
 #include "../../sources/tormin/protocol/path-spec/pathsel.h"
 #include "../../sources/tormin/protocol/common/util.h"
@@ -9,6 +17,15 @@ static tm_consensus g_cons;
 static char *       doc;
 static size_t       dlen;
 
+/** @brief Parse the fixture consensus (n over 1000), require the guard and exit
+ * pools to be large enough to choose from, then run 25 trials over the three
+ * roles and assert each path is usable: the guard carries Guard, Stable and
+ * V2Dir, the middle is neither Guard nor Exit, the exit carries Exit, all three
+ * are Running, Valid and Fast, and no two hops share a /16.
+ * The /16 rule is the one that stops an exit from correlating a guard and a
+ * middle in one hosting subnet
+ * (docs/torspec/spec/path-spec/detecting-route-manipulation.md#pathbias,
+ * ADR-011). */
 static void
 tm_tests_run (void)
 {

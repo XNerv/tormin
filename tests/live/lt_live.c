@@ -1,6 +1,14 @@
-/* lt_live — validation on the real Tor network: bootstrap a consensus,
-   build a guard/middle/exit circuit, fetch the public IP over HTTP through
-   Tor and compare it with the direct one. A difference proves the tunnel. */
+/**
+ * @file
+ * @brief Validation on the real Tor network: bootstrap, a live three-hop
+ * circuit, and the public address seen through Tor versus the direct one.
+ * A difference proves the tunnel hides the origin from the destination; the
+ * directory fetch is docs/torspec/spec/dir-spec/client-operation.md:10 and the
+ * circuit and stream shapes are the tor-spec pages cited in it_mocknet.c. The
+ * whole run is environment-dependent: an unreachable network, a rate-limiting
+ * authority or blocked orports SKIPS the case, it never fails it, and ctest
+ * only
+ * registers this binary under -DTORMIN_LIVE=ON. */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -17,6 +25,9 @@
 #include "../../sources/tormin/protocol/common/net.h"
 #include "../../sources/tormin/protocol/common/util.h"
 
+/** @brief Strip leading and trailing spaces, CR and LF from a string in place,
+ * so
+ * an address echoed by an HTTP service can be compared exactly. */
 static void
 trim (char * text)
 {
@@ -31,7 +42,11 @@ trim (char * text)
         memmove(text, text + i, strlen(text + i) + 1);
 }
 
-/* HTTP body after \r\n\r\n */
+/** @brief Copy the HTTP body after the CRLFCRLF delimiter into out,
+ * NUL-terminated
+ * and trimmed; when no delimiter is present the first 60 bytes of the response
+ * are copied instead, so a malformed reply is still visible in the log rather
+ * than silently empty. */
 static void
 body_of (char * resp, size_t len, char * out, size_t cap)
 {
@@ -49,6 +64,9 @@ body_of (char * resp, size_t len, char * out, size_t cap)
     trim(out);
 }
 
+/** @brief Resolve a hostname through the system resolver and format the first
+ * address as dotted-quad into ip; returns -1 when the name does not resolve, so
+ * the caller skips rather than compares against nothing. */
 static int
 resolve_first (const char * host, char * ip, size_t cap)
 {
@@ -60,6 +78,14 @@ resolve_first (const char * host, char * ip, size_t cap)
     return 0;
 }
 
+/** @brief End-to-end on the real network: bootstrap a consensus with at least a
+ * quorum of valid signatures, build a live three-hop circuit, then read the
+ * public address of this host twice - once over Tor, once direct - and require
+ * the two to differ, with the Tor-side answer a bare dotted address rather than
+ * HTML or JSON.
+ * Environment-dependent: no authority access, rate limiting or no usable path
+ * SKIPS the scenario, and a missing direct answer degrades to the Tor-side
+ * format check only. */
 static void
 tm_tests_run (void)
 {

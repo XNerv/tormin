@@ -1,8 +1,16 @@
-/* tormin - exit policy evaluation. See policy.h for the spec anchors.
+/**
+ * @file
+ * @brief Exit-policy engine: exitpattern parsing, ordered first-match rules,
+ * compact-summary defaults.
  *
- * Fail-closed by design: a malformed pattern yields -1 and the caller must
- * treat the exit as allowing nothing (choosing another exit beats sending a
- * stream a relay will reject with REASON_EXITPOLICY). */
+ * Matches destinations against the p summary
+ * (docs/torspec/spec/dir-spec/computing-microdescriptors.md)
+ * and the descriptor-form accept/reject exitpatterns
+ * (docs/torspec/spec/dir-spec/server-descriptor-format.md). Fail-closed by
+ * design: a malformed pattern
+ * returns -1 and the caller must treat the exit as allowing nothing - choosing
+ * another exit beats
+ * sending a stream to a relay that will reject it. */
 
 #include <stdlib.h>
 #include <string.h>
@@ -27,8 +35,11 @@ tm_policy_free (tm_policy * pol)
     pol->n = pol->cap = 0;
 }
 
-/* append a copy of rule to pol's ordered table (pol in/out: growing
- * array; rule in: value-copied). Returns 0, -1 on OOM */
+/** @brief Append a value copy of one rule, growing the ordered table
+ * geometrically.
+ * @param pol Policy (in/out; rules array grown to 16 then doubled).
+ * @param rule Rule (in; value-copied; caller keeps its own).
+ * @return 0 when appended; -1 on allocation failure, table left usable. */
 static int
 rule_push (tm_policy * pol, tm_pol_rule * rule)
 {
@@ -46,9 +57,13 @@ rule_push (tm_policy * pol, tm_pol_rule * rule)
     return 0;
 }
 
-/* dotted-quad -> big-endian-valued uint32 (host bits kept; caller masks).
- * text in: len bytes (no NUL required), out out: parsed address.
- * Returns 0 on four complete octets, -1 otherwise */
+/** @brief Parse a dotted-quad without requiring NUL termination.
+ * @param text Text (in; len bytes; digits and dots only).
+ * @param len Byte count (in).
+ * @param out Parsed address (out; big-endian-valued uint32 with host bits kept;
+ *            caller masks).
+ * @return 0 on four complete octets of at most 255; -1 on a stray character,
+ * empty octet, too many dots or an oversized octet. */
 static int
 parse_ip4 (const char * text, size_t len, uint32_t * out)
 {
@@ -79,7 +94,11 @@ parse_ip4 (const char * text, size_t len, uint32_t * out)
     return 0;
 }
 
-/* 1 if text[0..n) is non-empty and all ASCII digits (n in: count) */
+/** @brief Test that a byte slice is non-empty ASCII digits only.
+ * @param text Text (in; first n bytes inspected; no NUL required).
+ * @param n Byte count (in; 0 is not digits).
+ * @return 1 when n is positive and every byte is 0-9; 0 otherwise - strict
+ * digits, so a /bits suffix cannot be silently misread. */
 static int
 all_digits (const char * text, size_t n)
 {
@@ -91,10 +110,15 @@ all_digits (const char * text, size_t n)
     return 1;
 }
 
-/* one exitpattern: [addspec:]portspec (server-descriptor-format.md#item:accept
- * grammar). Port 0 is accepted but never generated (that page's note).
- * pattern in: sl bytes of one list item; allow in: 1 accept, 0 reject;
- * rule out: zeroed then filled. Returns 0, -1 malformed (fail closed) */
+/** @brief Parse one exitpattern, optional addrspec colon portspec, into a rule.
+ * @param pattern Pattern text (in; pattern_len bytes of one comma-split list
+ *                item; no NUL required).
+ * @param pattern_len Byte count (in).
+ * @param allow Rule kind (in; 1 accept, 0 reject; stamped into the rule).
+ * @param rule Output rule (out; zeroed then filled; a bare or star addrspec
+ *             leaves has_net 0, matching only public IPv4).
+ * @return 0 on a well-formed pattern (inclusive port range; star means any
+ * port); -1 on malformed input - the caller must fail closed. */
 static int
 parse_pattern (const char * pattern, size_t pattern_len, int allow,
                tm_pol_rule * rule)
@@ -286,9 +310,14 @@ tm_policy_bogon4 (uint32_t ip_be)
     return 0;
 }
 
-/* 1 if rule matches the destination (rule in: one parsed pattern;
- * ip_be in: big-endian-valued IPv4; port in: destination port). Bare
- * addrspec means "every public IPv4" (item:p:public-ipv4) */
+/** @brief Test one rule against a destination address and port.
+ * @param rule Parsed rule (in; port range plus optional net and mask).
+ * @param ip_be Destination (in; big-endian-valued IPv4).
+ * @param port Destination port (in).
+ * @return 1 when the rule matches - port inside the range (port_hi 0 means
+ * star) and, for an explicit addrspec, the address inside net and mask; a
+ * bare addrspec matches every public IPv4 but never private space. 0
+ * otherwise. */
 static int
 rule_match (const tm_pol_rule * rule, uint32_t ip_be, uint16_t port)
 {
