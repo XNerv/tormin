@@ -1,77 +1,101 @@
 ---
 name: c-documentation-audit
-description: Document C code in the repository's Doxygen dialect - standard,
+description: Document C code in the project's Doxygen dialect - standard,
   readable, organised - across every declaration surface (public API, internal
   headers, implementation, tests, tools); derive the contract from the code
-  with a file:line or spec anchor per assertion, migrate the prose comments the
-  house already writes to tags, emit report + machine decisions CSV, prove the
-  code never moved, verify mechanically.
+  with a file:line or normative anchor per assertion, migrate the prose
+  comments the project already writes to tags, emit report + machine
+  decisions CSV, prove the code never moved, verify mechanically.
 whenToUse: When C code must be documented, re-documented after a rename or
   behaviour pass, or brought under a documentation gate - including audits that
   must show which claims are proven and which are not - without editing a
   single token of code.
 ---
 
-# C documentation audit (Doxygen, house dialect)
+# C documentation audit (Doxygen, project dialect)
 
-You are the senior C developer of this repo: a reader who opens a header must
+This file is the PROCEDURE and the OUTPUT CONTRACT for a documentation audit
+of a C project that uses Doxygen. It is project-neutral: no file, path,
+decision record, tool name or count is cited here; every rule argues for
+itself and names a ROLE, not a product. The project's exemplar (profile
+`exemplar.path`) is normative for the dialect and an ordinary audit target.
+
+| Role | Typical implementation | What it does |
+| :--- | :--- | :--- |
+| engine | the splice/wrapping script | lands comment text in the file, never touching the token stream |
+| checker | the validation script | measures the rules and emits findings |
+| inventory | the enumerator | classifies entities by doc state (none/partial/full) |
+| selftest | the skill's own gate | proves the mechanics before the repo is touched |
+
+The skill's owners table maps each role to its script (`report_skeleton.py`
+is the reporter); this file speaks only of roles.
+
+You are the senior C developer of the project: a reader who opens a header must
 learn the contract there, and a reader who opens a `.c` must learn what the
 file implements and what its state means. This is a FIXING audit (the engine
 writes comments), so every judgment is mechanically verified and reversible
-only by git. Counterpart of `c-security-audit` (SAFE) and
-`c-readability-audit` (READS): this one decides DOCUMENTED or not. Same
-five-phase shape, same evidence bar, different object - there the engine
-moved identifiers and proved the comments did not; here the engine moves
-comments and proves the identifiers did not.
+only by git. Counterpart of the sister skills (there: `SAFE` and `READS`):
+this one decides DOCUMENTED or not. Same five-phase shape, same evidence bar,
+different object - there the engine moved identifiers and proved the comments
+did not; here the engine moves comments and proves the identifiers did not.
 
 Doctrine (never negotiable):
 
 1. **The skill writes comments only.** The code's token stream is immutable,
    and Phase 4 proves it twice (token stream and non-comment characters) per
-   file, then again against git. Reversal is `git checkout`, never an
-   "un-document" mode.
+   file, then again against git. Reversal is `git checkout`, never a reverse
+   un-document mode: prose proven additive cannot be subtracted safely.
 2. **Truth over decoration.** Behaviour is read from the code with an anchor,
    never inferred from a function's name; a sentence without an anchor does
-   not enter the file (traceability.md). A `@brief` that repeats the
-   identifier is a finding, not a documentation.
-3. **`include/tormin/tormin.h` is normative for the DIALECT and is an
-   ordinary audit target.** Its conventions define the matrix (where a
-   *convention* disagrees with the matrix, the matrix is wrong and gets
-   corrected); its individual lines are not above the gate - a stale
-   `@param`, a missing `@return` or a brief that repeats the name there is
-   the same GAP/CONTRADICTORY row as anywhere else, written by the same
-   engine. Because it is the public surface, edits there go through
-   double-blind (two independent authors + the worksheet) and every changed
-   line is listed in report section 4.
-4. **Spec citations are documentation.** `docs/torspec/**` is the normative
-   vendored spec (docs/decisions/ADR-016); touching a citation is vandalism -
-   the same doctrine as the sister skill.
+   not enter the file (traceability.md). A reader cannot re-derive behaviour
+   from a name, so a `@brief` that repeats the identifier is a finding, not a
+   documentation.
+3. **The project's exemplar (profile `exemplar.path`) is normative for the
+   DIALECT and is an ordinary audit target.** Its conventions define the
+   matrix (where a *convention* disagrees with the matrix, the matrix is wrong
+   and gets corrected); its individual lines are not above the gate - a stale
+   `@param`, a missing `@return` or a brief that repeats the name there is the
+   same GAP/CONTRADICTORY row as anywhere else, written by the same engine;
+   exempting the exemplar would teach the dialect from a file the audit never
+   checks. Where the exemplar sits on the public surface (profile class `api`),
+   edits there go through double-blind (two independent authors + the
+   worksheet) and every changed line is listed in report section 4.
+4. **Citations are documentation.** The project's normative documents carry the
+   contract; touching a citation is vandalism - the same doctrine as the sister
+   skill. A reader who cannot reach the cited passage cannot audit the claim,
+   so every citation must survive every pass.
 
 ## Where each rule lives (owners; do not restate them elsewhere)
 
 | Concern | Owner |
 | :--- | :--- |
-| Machine parameters (scope, tempdir, width, classes, matrix, anchor/doxygen/formatter) | `profiles/c-documentation.json` (scripts enforce presence at load; partial profile = abort) |
+| Machine parameters (scope, tempdir, width, classes, matrix, anchor/doxygen/formatter) | the profile (scripts enforce presence at load; partial profile = abort) |
 | The Doxygen dialect: what a comment must contain and how it reads | `references/detections/doc-style.md` |
 | Depth per surface, exclusions, the four matrix-narrowing rules | `references/detections/coverage-model.md` |
 | Anchor grammar, rejection policy, ambiguity handling | `references/detections/traceability.md` |
 | Check order, accounting, evidence bar, degraded gates, red-gate protocol | `references/detections/verification.md` |
-| Declaration parsing, doc-state verdict, the shared scope gate | `scripts/doc_inventory.py` docstrings |
-| decisions.csv column semantics + the writer's guarantees | `scripts/apply_doc.py` docstring |
-| Anchor adjudication, structural/style findings, token-identity proof, doxygen gate, double-blind worksheet, worker merge | `scripts/doc_check.py` docstrings |
-| Report numbers | `scripts/report_skeleton.py` |
-| Shared lexer/token/CSV machinery | `../c-readability-audit/scripts/audit_common.py` - imported, never copied (selftest t1) |
+| Declaration parsing, doc-state verdict, the shared scope gate | the inventory (its docstrings) |
+| decisions.csv column semantics + the writer's guarantees | the engine (its docstring) |
+| Anchor adjudication, structural/style findings, token-identity proof, doxygen gate, double-blind worksheet, worker merge | the checker (its docstrings) |
+| Report numbers | the reporter |
+| Shared lexer/token/CSV machinery | the sister skill's shared library - imported, never copied (selftest t1) |
 
 This file owns only the PROCEDURE and the OUTPUT CONTRACT. A rule found in
 two places is a bug: point to the owner instead.
 
-## Terminology (house vocabulary; the owners above define the rules)
+Read the families in application order: **coverage-model** (what the
+surface owes) -> **doc-style** (what the comment says and reads like) ->
+**traceability** (what proves each claim) -> **verification** (what closes
+the round). Read a rule through its owner, never through a paraphrase.
+
+## Terminology (the skill's vocabulary; the owners above define the rules)
 
 - **DOCUMENTED / GAP / CONTRADICTORY / EXCLUDED** - the four verdicts
   (`verdict` column). CONTRADICTORY means the comment and the code disagree:
   fix the text, never the code (decision D4).
-- **anchor** - a `file:line`, `file:line-line`, `path#heading` or `ADR-NNN`
-  reference that proves an assertion; unresolvable means rejected.
+- **anchor** - a `file:line`, `file:line-line`, `path#heading` or
+  decision-record id (the project's ADR numbering) that proves an assertion;
+  unresolvable means rejected.
 - **gate** - a check that must pass before the next step runs (selftest, the
   in-writer proofs, token identity: not reports).
 - **evidence** - verbatim command output with exit codes in §5; any other
@@ -80,48 +104,67 @@ two places is a bug: point to the owner instead.
   it is named in §4, never counted as passed.
 - **accounting** - `none_before - none_after == regions_written`, plus or
   minus the documented exemptions (verification.md).
-- **tN** - selftest block ids (t1..t28): numbered contracts, not a test
-  framework.
+- **tN** - selftest block ids: numbered contracts, not a test framework.
+- **worker / checker / engine / inventory** - the actors: the author of
+  ledger rows; the checker; the engine (the only writer of comments); the
+  inventory. A role is named bare as the actor and by its script when the file
+  itself is meant (the checker charges the row).
+- **owner / (owner)** - a doc marked owner decides its dimension; every
+  other doc and script points to it instead of restating the rule.
+- **ledger** - `decisions.csv` and the per-group `decisions_<group>.csv`:
+  machine truth for this round and the input of the next.
+- **round / run** - one pass of the five phases under the round directory
+  (the profile's workspace tempdir, `roundN/`); a run is the same pass, not an
+  object of its own.
+- **exemplar** - the file the dialect is read from (profile `exemplar.path`),
+  still an ordinary audit target.
+- **pilot** - the file where a defect first appeared; the citation that
+  follows the word is the reproduction, not a metaphor.
 
 ## Quick start
 
-Run from the repository root; `scripts/` is
-`.agents/skills/c-documentation-audit/scripts/`.
+Run from the project root; the role scripts live under the skill's `scripts/`
+directory.
 
-    python scripts/selftest.py                            # gate, <5 s, no repo
-    python scripts/doc_inventory.py . --new-round         # ROUND + recon/
+    selftest                                   # gate, seconds, no repo
+    inventory . --new-round                    # ROUND + recon/
     # classify ROUND/inventory.csv -> ROUND/decisions_<group>.csv   (Phase 3)
-    python scripts/doc_check.py --merge ROUND             # workers -> decisions.csv
-    python scripts/doc_check.py A.csv . --against B.csv   # double-blind
-    python scripts/apply_doc.py ROUND/decisions.csv . --recount   # ledger truth
-    python scripts/apply_doc.py ROUND/decisions.csv . --dry
-    python scripts/apply_doc.py ROUND/decisions.csv . > ROUND/apply.log 2>&1
+    checker --merge ROUND                      # workers -> decisions.csv
+    checker A.csv ROOT --against B.csv         # double-blind
+    engine ROUND/decisions.csv ROOT --recount  # ledger truth
+    engine ROUND/decisions.csv ROOT --dry
+    engine ROUND/decisions.csv ROOT > ROUND/apply.log 2>&1
     # format the files the apply wrote (the CI format gate owns the tree):
-    clang-format -i --style=file <the paths apply.log names>
-    python scripts/doc_check.py ROUND/decisions.csv . --token-identity
-    python scripts/doc_check.py ROUND/decisions.csv . --out ROUND/worklist.csv
-    python scripts/doc_check.py ROUND/decisions.csv . --doxygen
-    python scripts/doc_inventory.py . --out ROUND/inventory-again.csv
-    python scripts/report_skeleton.py ROUND --before ROUND/inventory.csv \
+    formatter -i <the paths apply.log names>   # the project's formatter, its own config
+    checker ROUND/decisions.csv ROOT --token-identity
+    # ONE FILE and its dependents (--deps grows --only to the #include
+    # closure, both directions; LEDGER and STRUCTURAL narrow together):
+    checker ROUND/decisions.csv ROOT --only f1[,f2] --deps
+    engine ROUND/decisions.csv ROOT --only f1[,f2] --deps
+    checker ROUND/decisions.csv ROOT --out ROUND/worklist.csv
+    checker ROUND/decisions.csv ROOT --doxygen
+    # --require-doxygen turns a missing doxygen binary from degraded into red
+    inventory . --out ROUND/inventory-again.csv
+    reporter ROUND --before ROUND/inventory.csv \
            --current ROUND/inventory-again.csv > ROUND/report.txt
 
 The real apply's stdout+stderr IS `apply.log` (input of §3 and of the
 accounting line). `--recount` and `--merge` rewrite the LEDGER, never code,
-and run before the apply. The round directory is `build/c-documentation/
-roundN/` - pass it as `ROUND`.
+and run before the apply. The round directory is the profile's workspace
+tempdir, `roundN/` - pass it as `ROUND`.
 
-Artifacts live ONLY under `build/c-documentation/roundN/` (profile workspace
-tempdir; git-ignored): `recon/` caches, `inventory.csv`, `decisions*.csv`,
-`apply.log`, `worklist.csv`, `report.txt`. Never scatter temp files into the
-source tree; nothing of this skill is ever committed.
+Artifacts live ONLY under the round directory (git-ignored): `recon/` caches,
+`inventory.csv`, `decisions*.csv`, `apply.log`, `worklist.csv`, `report.txt`.
+Never scatter temp files into the source tree; nothing of this skill is ever
+committed.
 
 ## Phase 1 - Recon (read-only, cached once)
 
-`selftest.py` FIRST: it proves the skill's own mechanics in under 5 seconds
-(mask and shared-lib integrity, parser shapes, matrix narrowing, composition,
-the comment-only proofs, transactionality, atomic preflight, anchor
-resolution, degradation, house style); red means stop before touching the
-repo. Then `doc_inventory.py . --new-round` bootstraps `roundN/` with
+The selftest FIRST: it proves the skill's own mechanics in seconds (mask and
+shared-lib integrity, parser shapes, matrix narrowing, composition, the
+comment-only proofs, transactionality, atomic preflight, anchor resolution,
+degradation, the project's dialect conventions); red means stop before
+touching the repo. Then `inventory . --new-round` bootstraps `roundN/` with
 `recon/dialect.txt` (the exemplar's tag census), `recon/banners.txt` (every
 file's leading comment, raw), `recon/cites.txt` (every citation the tree
 already carries - the anchor pool) and `recon/state.txt` (modules with
@@ -130,12 +173,14 @@ and `decisions-previous.csv` from the last round. A previous round IS input:
 re-audit its rows mechanically by joining inventories, not by memory. Record
 `git rev-parse --short HEAD` and `git status` in §0. Read the printed summary,
 not the CSV dumps. Fix the four open decisions now and record each in §4:
-**D1** Doxyfile `FILE_PATTERNS`/`INPUT` (a product config change - one line in
-the report, approved by the maintainer, plus `EXTRACT_STATIC` if `.c` joins);
-**D2** doxygen in CI (out of scope here - open an item in docs/COMPLIANCE.md);
-**D3** depth in tests/ and tools/ (the matrix's floor: banner + one line per
-case); **D4** CONTRADICTORY means fix the text, and where the doubt is about
-behaviour, file it and write nothing.
+**D1** the project's Doxyfile `FILE_PATTERNS`/`INPUT` (a product config change
+- one line in the report, approved by the maintainer, plus `EXTRACT_STATIC` if
+`.c` joins; until then the gate measures only the surface the Doxyfile
+actually reads); **D2** doxygen in the project's CI configuration (out of
+scope here - file it where the project tracks pending conformance work);
+**D3** depth in the test and tool surfaces (the matrix's floor: banner + one
+line per case); **D4** CONTRADICTORY means fix the text, and where the doubt
+is about behaviour, file it and write nothing.
 
 ## Phase 2 - Inventory (one script pass, zero manual counting)
 
@@ -144,12 +189,11 @@ behaviour, file it and write nothing.
 excluded), `prose` (migration material), `missing` (the exact tags, with the
 offending parameter names), `params`, `flags`. Analysis reads ONLY the CSV
 aggregates; raw source never enters the reasoning context except at the cited
-lines. Re-run `doc_inventory.py . --out ROUND/inventory.csv` only if the tree
-changed since. The printed `none=...` total is the §0 baseline (first round on
-this repo: 1268 of 1998 entities, 56 full - the exemplar - 480 exempt,
-194 excluded). If the run prints a `SCOPE WARNING`, the profile excludes a
-real source file by name: fix the profile before counting anything (see
-verification.md).
+lines. Re-run `inventory . --out ROUND/inventory.csv` only if the tree
+changed since. The printed `none=` total IS the §0 baseline; the numbers live
+in the round directory, never in this file. If the run prints a
+`SCOPE WARNING`, the profile excludes a real source file by name: fix the
+profile before counting anything (see verification.md).
 
 ## Phase 3 - Classify/Author (parallel fan-out over disjoint files)
 
@@ -162,23 +206,24 @@ rows: verdict + the comment text (one tag per line, `\n`-escaped - the engine
 owns layout) + one anchor per assertion. Rules:
 
 - Read the code at the anchor before writing the sentence. The function's own
-  body, its callee's prototype, the test that pins it, or the spec passage its
-  banner cites - in that order of preference.
+  body, its callee's prototype, the test that pins it, or the passage of the
+  project's normative documentation its banner cites - in that order of
+  preference.
 - `prose=y` rows are migrations: the existing words (the `(in)`/`(out)`
-  vocabulary, the "ownership transfers" note) move into tags; nothing is
+  vocabulary, the ownership-transfers note) move into tags; nothing is
   dropped, and a `CONTRADICTORY` row says what the old text got wrong.
 - A tag is never written to satisfy a checker. No `@return` on void, no
   `@param` for a name the signature lacks, no `@brief` that repeats the
   identifier.
-- Public surface and anything in `include/tormin/tormin.h`: TWO independent
-  workers, then `doc_check.py A.csv . --against B.csv`; adjudicate every
+- Public surface - every file the profile classes `api`: TWO independent
+  workers, then `checker A.csv ROOT --against B.csv`; adjudicate every
   clash/only row against the code, not by majority.
-- Merge with `doc_check.py --merge ROUND`: it refuses to write when two rows
+- Merge with `checker --merge ROUND`: it refuses to write when two rows
   claim one entity differently.
 
 ## Phase 4 - Apply (transactional, per file)
 
-`apply_doc.py ROUND/decisions.csv . --dry` first, then for real. The engine
+`engine ROUND/decisions.csv ROOT --dry` first, then for real. The engine
 contract is in its docstring; the load-bearing promises: comment regions only
 (an attached doc block or untagged prose is REPLACED, otherwise a block is
 inserted above the declaration at its own indent, or appended in `/**< */`
@@ -189,31 +234,31 @@ every planned file is opened in a preflight first, so a mixed
 documented/pristine tree cannot exist. The output gate is the **token-identity
 proof**: with the comments removed, the file is byte-identical to what it was
 (both the token stream and the non-comment character stream). That is the
-inverse of readability's `token_check`. A file that fails any validation is
+inverse of the sister skill's token proof. A file that fails any validation is
 left intact and the reason goes to `apply.log` + §4.
 
-Then FORMAT the round's files (`apply_doc.py --format --clang-format PATH`, or
-`clang-format -i` over the paths `apply.log` names). This is not cosmetic:
-a trailing comment joins or splits an `AlignConsecutiveDeclarations` group, so
-the CODE whitespace around it changes and `scripts/ci.ps1`'s format gate fails
-on an unformatted round - round 1 measured 31 drift lines on 8 files before
-the formatter ran, 0 after. The engine wraps at 80 and clang-format may
-re-wrap;
-the token proof re-runs after formatting and must still say 0 problems, and
-`doc_check` re-checks the width and the anchors on the formatted bytes. Where a
-citation would be reflowed off its visual line (docs/CODING_STYLE.md rule 4),
-shorten the entry so the page stays whole — never let the formatter carry a
-spec link away from the claim it cites.
+Then FORMAT the round's files (the engine's format hook, or the project's
+formatter over the paths `apply.log` names). This is not cosmetic: a trailing
+comment joins or splits an `AlignConsecutiveDeclarations` group, so the CODE
+whitespace around it changes and the project's CI format gate fails on an
+unformatted round. The engine wraps at the profile's width and the formatter
+may re-wrap; the token proof re-runs after formatting and must still say 0
+problems, and the checker re-checks the width and the anchors on the formatted
+bytes. Where a citation would be reflowed off its visual line, shorten the
+entry so the page stays whole - never let the formatter carry a citation away
+from the claim it cites (the project's style guide: the formatter owns prose,
+not citations). The formatter owns the tree; never feed the skill's own
+scripts to it.
 
 ## Phase 5 - Verify (cheap first, evidence pasted; order in verification.md)
 
-Token identity → `doc_check` structural → inventory recount (`none` and
+Token identity -> checker structural -> inventory recount (`none` and
 `partial` must be 0 outside the exclusion matrix; the `exempt` count is
-printed, not hidden) → doxygen with `WARN_AS_ERROR` if the binary exists,
-otherwise an `EVIDENCE DEGRADED` line in §4 → ONE cycle of
-`scripts/ci.ps1` (build + unit + integ + format/naming gates). Numbers come
-from `report_skeleton.py`, never from memory. "It is green" in prose is not
-evidence.
+printed, not hidden) -> doxygen with `WARN_AS_ERROR` if the binary exists
+(`--require-doxygen` makes the missing binary red instead of degraded),
+otherwise an `EVIDENCE DEGRADED` line in §4 -> ONE cycle of the project's CI
+configuration (build + unit + integ + format/naming gates). Numbers come from
+the reporter, never from memory. A green claim in prose is not evidence.
 
 ## Output contract (every run ends with both)
 
@@ -230,8 +275,8 @@ evidence.
 - Fan-out: DSH `subagent`/workflow, Claude Code Task tool, sequential loop
   otherwise - the merge step exists so a fan-out never hand-concatenates two
   ledgers.
-- Deterministic passes: the five scripts, any harness or bare CI (POSIX-
-  independent, run with the project Python; `selftest.py` needs no repo and no
-  doxygen).
+- Deterministic passes: the role scripts, any harness or bare CI
+  (self-contained, run with the project's scripting runtime; the selftest
+  needs no repo and no doxygen).
 - Loading: DSH scans `.agents/skills` roots; Claude Code reads the same
   SKILL.md format under `.claude/skills`; elsewhere point `AGENTS.md` here.

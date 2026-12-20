@@ -11,9 +11,9 @@ narrows correctly; the writer touches comment regions ONLY and proves it
 resolvable anchor cannot write; the write phase is atomic per file and
 tree-wide; a second apply is a no-op; --new-round bootstraps; the profile
 contract aborts on a partial file; a missing doxygen degrades the evidence
-loudly instead of faking a gate; and the tooling obeys the house style it
-preaches (t24). Scratch lives under build/c-documentation/selftest-tmp
-(git-ignored). Never hand this directory's .py files to clang-format: the C
+loudly instead of faking a gate; and the tooling obeys the repo style it
+preaches (t26). Scratch lives under build/c-documentation/selftest-tmp
+(git-ignored). Never hand this directory's .py files to the formatter: the C
 formatter mangles them while keeping them parseable (verification.md).
 """
 import json
@@ -33,6 +33,7 @@ sys.path.insert(0, os.path.join(HERE, '..', '..', 'c-readability-audit',
                                 'scripts'))
 import audit_common as common
 import doc_inventory as inv
+import doc_check as chk
 
 FAILS = []
 
@@ -104,6 +105,13 @@ def main():
         'citations': {'pattern': r'(?:docs|src)/[A-Za-z0-9_.\-/]+\.'
                                  r'(?:md|c|h)(?::\d+(?:-\d+)?)?'
                                  r'(?:#[^,;)\]]+)?|ADR-\d{3}'},
+        'dialect': {
+            'par_labels': ['Spec', 'Pipeline', 'Invariants'],
+            'second_language': {
+                'name': 'Portuguese',
+                'pattern': '[\xe3\xf5\xe1\xe0\xe2\xe9\xea\xed\xf3\xf4\xfa\xe7'
+                           '\xC3\xD5\xC1\xC0\xC2\xC9\xCA\xCD\xD3\xD4\xDA\xC7]'},
+            'archaeology_extra': ['anteriormente']},
         'doc_contract': {'classes': [
             {'name': 'excluded', 'path': ['/mocknet']},
             {'name': 'api', 'path': ['^src/api\\.h$']},
@@ -111,8 +119,8 @@ def main():
             {'name': 'implementation', 'path': ['\\.c$']}],
             'matrix': matrix}}, indent=1))
     prof = inv.config(PROF)
-    mkfile('docs/spec/cell.md', '# Cell Packet Format\n\nprose\n\n'
-         '## CircID\n\nmore\n\n## TLS KEY CERTAIN\n\nx\n')
+    mkfile('docs/spec/packet.md', '# Packet Frame Format\n\nprose\n\n'
+         '## FrameID\n\nmore\n\n## SESSION KEY READY\n\nx\n')
 
     # t1: the shared library is IMPORTED, never copied
     names = sorted(x for x in os.listdir(HERE) if x.endswith('.py'))
@@ -146,8 +154,9 @@ def main():
     byk = {e['kind']: e for e in ents if e['kind'] in ('file', 'func')}
     check('t3 banner row and declaration row do not steal each other',
           byk['file']['state'] == 'none' and
-          not byk['file'].get('has_doc') and
-          'text' or True)
+          byk['file'].get('has_doc') is False and
+          byk['func'].get('has_doc') is True and
+          byk['func']['entity'] == 'first')
     check('t3b the first declaration keeps its doc',
           byk['func']['entity'] == 'first' and byk['func']['state']
           == 'partial')
@@ -231,32 +240,32 @@ def main():
           e['state'] == 'none' and e.get('has_prose'))
 
     # t9: composition - block form, alignment, atomic citation, width
-    lines = ['@brief Read one cell from the stream, consuming what fits when'
+    lines = ['@brief Read one packet from the stream, consuming what fits when'
              ' more is needed and never less than a header.',
              '@param stream Bytes (inout: consumed when 1 returned).',
-             '@return 0 ok, see docs/spec/cell.md#circuit-and-cell-packet-'
+             '@return 0 ok, see docs/spec/packet.md#frame-and-packet-'
              'format-notes-for-link-v4-framing.']
     body, over = __import__('apply_doc').compose_block(lines, 4, 80)
     ls = body.splitlines()
-    check('t9a block shape and house continuation',
+    check('t9a block shape and repo continuation',
           ls[0].startswith('    /** @brief ') and
           all(l.startswith('     * ') for l in ls[1:]))
     check('t9b a prose continuation sits at the star column, not hung'
-          ' under the tag text (tormin.h:159-160)',
+          ' under the tag text',
           any(l == '     * needed and never less than a header.'
               for l in ls))
     check('t9c every line fits the budget except an atomic citation',
-          all(len(l) <= 80 for l in ls if 'cell.md' not in l) and
+          all(len(l) <= 80 for l in ls if 'packet.md' not in l) and
           (any(len(l) > 80 for l in ls) == over))
     # the closing ' */' must never push the last line over the budget: the
-    # production cert.h case (a 78-column multi-word line became 81)
+    # production case: a 78-column multi-word line became 81
     bclose, oclose = __import__('apply_doc').compose_block(
         ['@brief CERT_KEY_TYPE: what the certified 32 bytes mean '
          '(TM_KEYTYPE_*).'], 4, 80)
     check('t9f the reserved closer columns keep every line inside 80',
           all(len(l) <= 80 for l in bclose.splitlines()) and
           bclose.rstrip().endswith(' */') and not oclose)
-    check('t9c2 the block is closed on the last tag line (tormin.h:91)'
+    check('t9c2 the block is closed on the last tag line'
           , ls[-1].endswith(' */'))
     body2, over2 = __import__('apply_doc').compose_block(
         ['@param stream Bytes (inout: consumed when 1 returned, more than a'
@@ -264,7 +273,7 @@ def main():
     check('t9d the second line of an entry is aligned to its text column',
           body2.splitlines()[1].startswith('     *               '))
     body3, over3 = __import__('apply_doc').compose_block(
-        ['@return see docs/spec/cell.md#a-heading-name-that-is-far-too-long-'
+        ['@return see docs/spec/packet.md#a-heading-name-that-is-far-too-long-'
          'to-fit-inside-the-column-budget-here'], 4, 80)
     check('t9e an atomic citation moves whole and reports overflow',
           body3.splitlines()[-1].endswith('too-long-'
@@ -298,7 +307,7 @@ def main():
 
     # t12b: the banner region is the TOP block only - a trailing comment on an
     # #include line below the guard must never be swallowed into it (the
-    # production circuit.h case: the writer would have replaced
+    # production case: the writer would have replaced
     # #ifndef/#define/#include with a comment; the token gate caught it).
     mkfile('src/wb.h', '/* module banner */\n#ifndef WB_H\n#define WB_H\n'
          '#include <stdint.h> /* TM_X for params */\n'
@@ -385,7 +394,7 @@ def main():
     # #ifndef is a real constant, not the include guard (pilot fs.c:
     # the masked stream blanks the string literal and hid the value).
     W20 = ('#ifndef W20_H\n#define W20_H\n'
-           '#ifndef W20_NAME\n#define W20_NAME \"tormin-cache\"\n'
+           '#ifndef W20_NAME\n#define W20_NAME \"fixture-cache\"\n'
            '#endif\nint w20 (void);\n#endif\n')
     mkfile('src/w20.h', W20)
     mkfile('r/t42.csv', HEAD
@@ -440,7 +449,7 @@ def main():
           and 'Old shape' not in t)
 
     # t40: a long brief above a deeply nested member fits the 80-col
-    # wall (pilot consensus.h: the wrap budget is the absolute column).
+    # wall (pilot: the wrap budget is the absolute column).
     W18 = ('typedef struct\n{\n    struct\n    {\n        int y;\n'
            '    } inner;\n} s18_t;\n')
     mkfile('src/w18.h', W18)
@@ -456,12 +465,12 @@ def main():
 
     # t31: a macro continued with backslashes whose trailing comment hides
     # those backslashes (the masked stream erases them): the block must
-    # never splice into the replacement list (pilot rend_client.c:43-46).
+    # never splice into the replacement list (pilot round1).
     BS = chr(92)
     mkfile('src/w9.h', '#ifndef W9_H\n#define W9_H\n'
            '#define W9_OC 4   /* INTRODUCE padded, MUST NOT exceed '
-           + BS + '\n * (docs/spec/cell.md:1-2)                      '
-           + BS + '\n * cell.md:462-472) */\n'
+           + BS + '\n * (docs/spec/packet.md:1-2)                      '
+           + BS + '\n * packet.md:462-472) */\n'
            'int w9 (void);\n#endif\n')
     mkfile('r/t31.csv', HEAD +
            'src/w9.h;W9_OC;macro;internal-header;3;GAP;@brief Introduce '
@@ -489,7 +498,7 @@ def main():
           and '#define W9B_B 7\n' in t and 'sel' not in t
           and not re.search(r'#define W9B_B 7\s+/\*\*', t))
 
-    # t32: the trailing form sits AFTER the ';' (tormin.h has zero
+    # t32: the trailing form sits AFTER the ';' (the exemplar has zero
     # pre-semicolon trailing comments; the pilot spliced before it).
     mkfile('src/w10.h', 'typedef struct\n{\n    int b;\n} s9_t;\n')
     mkfile('r/t32.csv', HEAD +
@@ -534,8 +543,8 @@ def main():
           rc == 1 and '@par The' in o)
 
     mkfile('src/w13.h', '#ifndef W13_H\n#define W13_H\n'
-           '/** @brief Rng.\n * Cite: docs/spec/cell.md:1\n'
-           ' * Spec: docs/spec/cell.md:3\n */\nint w13 (void);\n#endif\n')
+           '/** @brief Rng.\n * Cite: docs/spec/packet.md:1\n'
+           ' * Spec: docs/spec/packet.md:3\n */\nint w13 (void);\n#endif\n')
     mkfile('r/t35.csv', HEAD +
            'src/w13.h;w13;func;internal-header;7;GAP;@brief W thirteen.;'
            'src/w13.h:7;1\n')
@@ -660,23 +669,23 @@ def main():
     check('t17a a file:line inside the file resolves',
           chk.resolve(SCRATCH, 'src/w6.c:2')[0])
     check('t17b a markdown heading resolves case-insensitively (slug)',
-          chk.resolve(SCRATCH, 'docs/spec/cell.md#CIRCID')[0] and
-          chk.resolve(SCRATCH, 'docs/spec/cell.md#tls key certain')[0])
+          chk.resolve(SCRATCH, 'docs/spec/packet.md#FRAMEID')[0] and
+          chk.resolve(SCRATCH, 'docs/spec/packet.md#session key ready')[0])
     check('t17c an invented heading is rejected',
-          not chk.resolve(SCRATCH, 'docs/spec/cell.md#no-such-heading')[0])
+          not chk.resolve(SCRATCH, 'docs/spec/packet.md#no-such-heading')[0])
     check('t17d an invented file is rejected',
           not chk.resolve(SCRATCH, 'src/nope.c:1')[0])
     check('t17e a line range must exist',
-          not chk.resolve(SCRATCH, 'docs/spec/cell.md:40-60')[0])
+          not chk.resolve(SCRATCH, 'docs/spec/packet.md:40-60')[0])
     # mdbook carries explicit ids (`## X {#id}`, sometimes with no space) and
-    # the house cites THOSE; an ADR may be written as a path or as a bare id.
-    mkfile('docs/spec/ids.md', '# T\n\n## CERTS cells {#CERTS-cells}\n\n'
-         'x\n\n## AUTH_CHALLENGE cells{#AUTH-CHALLENGE-cells}\n\ny\n')
+    # the repo cites THOSE; an ADR may be written as a path or as a bare id.
+    mkfile('docs/spec/ids.md', '# T\n\n## AUTH tokens {#AUTH-tokens}\n\n'
+         'x\n\n## OPEN_QUERY items{#OPEN-QUERY-items}\n\ny\n')
     mkfile('docs/decisions/ADR-013-x.md', '# ADR-013\n')
     check('t17f an mdbook {#id} anchor resolves in both spellings',
-          chk.resolve(SCRATCH, 'docs/spec/ids.md#CERTS-cells')[0] and
-          chk.resolve(SCRATCH, 'docs/spec/ids.md#AUTH-CHALLENGE-cells')[0] and
-          chk.resolve(SCRATCH, 'docs/spec/ids.md#certs-cells')[0])
+          chk.resolve(SCRATCH, 'docs/spec/ids.md#AUTH-tokens')[0] and
+          chk.resolve(SCRATCH, 'docs/spec/ids.md#OPEN-QUERY-items')[0] and
+          chk.resolve(SCRATCH, 'docs/spec/ids.md#auth-tokens')[0])
     check('t17g an ADR resolves as a path or as a bare id, and a missing one '
           'still fails',
           chk.resolve(SCRATCH, 'docs/decisions/ADR-013')[0] and
@@ -803,7 +812,7 @@ def main():
     check('t22d the excluded class removes the entity from the gate',
           len(e) == 1 and e[0]['state'] == 'excluded')
 
-    mkfile('docs/doxygen/Doxyfile', 'PROJECT_NAME = "tormin"\n')
+    mkfile('docs/doxygen/Doxyfile', 'PROJECT_NAME = "fixture"\n')
     # t23: the doxygen gate degrades loudly, never silently
     mkfile('r/t23.csv', HEAD +
            'src/w6.c;a;func;implementation;1;DOCUMENTED;;src/w6.c:2;0\n')
@@ -837,7 +846,7 @@ def main():
     # t25: token-identity proof against git
     repo = os.path.join(SCRATCH, 'gitrepo')
     mkfile('gitrepo/src/g1.c', 'static int a (void)\n{\n    return 1;\n}\n')
-    mkfile('gitrepo/docs/x.md', '# H\n\n## CircID\n\ntext\n')
+    mkfile('gitrepo/docs/x.md', '# H\n\n## FrameID\n\ntext\n')
     env = dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t',
                GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@t')
     for cmd in (['git', 'init', '-q', '.'], ['git', 'add', '.'],
@@ -850,7 +859,7 @@ def main():
         json.dump(prof3, fh, indent=1)
     mkfile('gitrepo/r/g.csv', HEAD +
            'src/g1.c;a;func;implementation;1;GAP;@brief A one-liner.;'
-           'docs/x.md#circid;1\n')
+           'docs/x.md#frameid;1\n')
     rc, o = run('apply_doc.py', os.path.join(repo, 'r/g.csv'), repo,
                 '--profile', P3)
     rc2, o2 = run('doc_check.py', os.path.join(repo, 'r/g.csv'), repo,
@@ -905,7 +914,7 @@ def main():
           'only-B=1' in o and '[verdict differ]' in o and rc == 1 and
           'A: @brief One phrasing.' not in o)
 
-    # t26: house style of the tooling itself (the skill obeys its own doctrine)
+    # t26: repo style of the tooling itself (the skill obeys its own doctrine)
     bad_head, bad_bridge, bad_wrap = [], [], []
     libs = {nm[:-3] for nm in names
             if "__name__ == '__main__'" not in texts[nm]}
@@ -930,11 +939,153 @@ def main():
                            for l in ls)):
             bad_bridge.append(nm)
     t26bad = sorted(set(bad_head + bad_bridge + bad_wrap))
-    check('t26 python house style (header/bridge/80col/eof)'
+    check('t26 python repo style (header/bridge/80col/eof)'
           + ('' if not t26bad else ' offenders=' + ','.join(t26bad)),
           not t26bad)
 
+    # t43: the content-addressed parse cache (re-execution speed). A file
+    # parsed twice in one run is parsed once; callers may annotate their
+    # entities without poisoning the cached answer; and a hit still feeds
+    # decl_index exactly like a fresh parse.
+    c0, h0 = inv.parse_stats()
+    s43 = '#define T43K 1\nint t43f(int a);\n'
+    e1 = inv.parse_file('t43.h', s43, 'header', {})
+    c1, h1 = inv.parse_stats()
+    e2 = inv.parse_file('t43.h', s43, 'header', {})
+    c2, h2 = inv.parse_stats()
+    check('t43 second parse of the same content is a cache hit',
+          h1 == h0 and h2 == h1 + 1 and c2 == c1 + 1 and
+          [x['entity'] for x in e1[0]] == [x['entity'] for x in e2[0]])
+    e1[0][0]['flags'].append('poison')
+    e3, _, _, _ = inv.parse_file('t43.h', s43, 'header', None)
+    check('t43b entities are caller-owned copies',
+          'poison' not in e3[0]['flags'])
+    i1, i2 = {}, {}
+    inv.parse_file('t43.h', s43, 'header', i1)
+    inv.parse_file('t43.h', s43, 'header', i2)
+    check('t43c a cache hit replays the decl_index feed',
+          i1 == i2 == {'t43f': ['t43.h']})
+
+    # t44: doc_check._load memoizes by (path, mtime, size) - the ledger
+    # reads each file once per row, and a rewrite must never read stale.
+    p44 = mkfile('t44/inc.h', 'int t44(void);\n')
+    a1 = chk._load(p44)
+    a2 = chk._load(p44)
+    check('t44 repeat loads are served from memory', a1 is a2)
+    mkfile('t44/inc.h', 'long t44b(void);\n')
+    check('t44b a rewrite changes the key, never a stale read',
+          't44b' in chk._load(p44) and 'int t44(' not in chk._load(p44))
+
+    # t45: scope_subset - the engine runs on one file and its dependents,
+    # and an unresolvable seed is a note, never a silent drop.
+    mkfile('t45/sources/a.c', '#include "a.h"\n#include "util.h"\n'
+           'int a(void);\n')
+    mkfile('t45/sources/a.h', '#ifndef A_H\n#define A_H\n#endif\n')
+    mkfile('t45/sources/b.c', '#include "a.h"\nint b(void);\n')
+    mkfile('t45/sources/util.h', '#define U 1\nint u(void);\n')
+    tree45 = [(os.path.join(SCRATCH, 't45', 'sources', f), 'sources/' + f)
+              for f in ('a.c', 'a.h', 'b.c', 'util.h')]
+    sub, _n45 = inv.scope_subset(tree45, ['a.c'])
+    check('t45 seeds-only selects exactly the seed',
+          [r for _p, r in sub] == ['sources/a.c'])
+    subd, _n45 = inv.scope_subset(tree45, ['a.c'], with_deps=True)
+    check('t45b --deps closes the include graph both ways',
+          sorted(r for _p, r in subd) ==
+          ['sources/a.c', 'sources/a.h', 'sources/b.c', 'sources/util.h'])
+    _s, n45b = inv.scope_subset(tree45, ['zz.c'])
+    check('t45c an unresolvable seed is a printed note, never silent',
+          len(n45b) == 1 and 'not in the audit surface' in n45b[0])
+
+    # t46: --only/--deps end to end - LEDGER rows and the STRUCTURAL walk
+    # narrow together; apply --only writes one file and names the outside.
+    mkfile('t46/src/only.c', '#include "only.h"\nint only_f(void);\n')
+    mkfile('t46/src/only.h', 'int only_f(void);\n')
+    mkfile('t46/src/other.c', 'int other_f(void);\n')
+    mkfile('t46/R/decisions.csv', HEAD +
+           'src/only.c;only_f;func;implementation;2;GAP;'
+           '@brief One.;src/only.h:1;1\n'
+           'src/other.c;other_f;func;implementation;1;GAP;'
+           '@brief Two.;src/only.h:1;1\n')
+    rc, o = run('doc_check.py', os.path.join(SCRATCH, 't46/R/decisions.csv'),
+                os.path.join(SCRATCH, 't46'), '--only', 'only.c',
+                '--deps', '--profile', PROF)
+    check('t46 --only --deps narrows LEDGER and STRUCTURAL together',
+          rc == 0 and 'SCOPE: --only selected 2 file(s)' in o and
+          'kept 1 ledger row' in o)
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 't46/R/decisions.csv'),
+                os.path.join(SCRATCH, 't46'), '--dry', '--only', 'only.c',
+                '--profile', PROF)
+    check('t46b apply --only writes one file, reports the outside row',
+          rc == 0 and 'keeps 1 row(s)' in o and 'src/other.c' in o)
+
+
+    # t47: the families carry their evidence as <exemplar basename>:N
+    # citations, and the exemplar moves with every content round - when it
+    # does, the docs start lying. The guard checks bounds and blank ranges
+    # over a fixture (selftest stays repo-free), then runs over the real
+    # tree when the current directory has one: exemplar path and the
+    # load-bearing quote map come from the profile; absent = dormant.
+    def cite_guard(fam_dir, exemplar_path):
+        if not (os.path.isdir(fam_dir) and os.path.isfile(exemplar_path)):
+            return None
+        import re as _re
+        src = open(exemplar_path, encoding='utf-8',
+                   errors='replace').read().split('\n')
+        bad = []
+        rx = _re.compile(_re.escape(os.path.basename(exemplar_path))
+                         + r':(\d+)(?:-(\d+))?')
+        for f in sorted(os.listdir(fam_dir)):
+            if not f.endswith('.md'):
+                continue
+            doc = open(os.path.join(fam_dir, f), encoding='utf-8').read()
+            for m in rx.finditer(doc):
+                lo = int(m.group(1))
+                hi = int(m.group(2) or m.group(1))
+                if (lo < 1 or hi < lo or hi > len(src)
+                        or not any(src[i - 1].strip()
+                                   for i in range(lo, hi + 1))):
+                    bad.append('%s cites %s' % (f, m.group(0)))
+        return bad
+
+    mkfile('t47/references/x.md', 'evidence proj.h:2 and proj.h:4-6\n')
+    mkfile('t47/include/proj/proj.h', 'a\nb\n\n\n')
+    g47 = cite_guard(os.path.join(SCRATCH, 't47', 'references'),
+                     os.path.join(SCRATCH, 't47', 'include', 'proj',
+                                  'proj.h'))
+    check('t47 citation guard catches a blank/over-range cite',
+          g47 == ['x.md cites proj.h:4-6'])
+    g47n = cite_guard(os.path.join(SCRATCH, 't47', 'nope'),
+                      os.path.join(SCRATCH, 't47', 'nope'))
+    check('t47b the guard skips when there is no exemplar', g47n is None)
+    cwd47 = os.getcwd()
+    fam47 = os.path.join(cwd47, '.agents', 'skills',
+                         'c-documentation-audit', 'references',
+                         'detections')
+    pf47 = os.path.join(cwd47, '.agents', 'skills',
+                        'c-documentation-audit', 'profiles',
+                        'c-documentation.json')
+    prof47 = (json.load(open(pf47, encoding='utf-8'))
+              if os.path.isfile(pf47) else None)
+    exe47 = (os.path.join(cwd47, prof47['exemplar']['path'])
+             if prof47 and prof47.get('exemplar') else None)
+    g47r = cite_guard(fam47, exe47) if exe47 else None
+    check('t47c every family citation lands on real exemplar lines',
+          g47r is None or g47r == [])
+    want47 = ([tuple(w) for w in
+               (prof47.get('dialect') or {}).get('exemplar_quotes', [])]
+              if exe47 else [])
+    if want47:
+        src47 = open(exe47, encoding='utf-8',
+                     errors='replace').read().split('\n')
+        miss47 = [w for w in want47
+                  if w[1] not in '\n'.join(src47[w[0] - 1:w[0] + 3])]
+        check('t47d the load-bearing exemplar quotes still hold',
+              not miss47)
+    else:
+        check('t47d the load-bearing exemplar quotes still hold', True)
+
     print('-' * 50)
+
     print('SELFTEST GREEN' if not FAILS else 'SELFTEST FAILED: '
           + '; '.join(FAILS))
     sys.exit(1 if FAILS else 0)

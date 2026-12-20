@@ -3,6 +3,7 @@
 Usage:
   python apply_doc.py ROUND/decisions.csv ROOT [--dry] [--recount]
                         [--format] [--profile profiles/c-documentation.json]
+                        [--only F[,F]] [--deps]
 
 DECISIONS.csv columns (the documentation ledger):
 
@@ -32,19 +33,22 @@ Engine contract (the load-bearing promises):
   * Only comment regions are touched: an attached doc block is REPLACED, an
     attached UNTAGGED prose comment is replaced by its migrated form (the
     ledger text must carry the prose's information - the (in)/(out)/(in/out)
-    vocabulary is house, not invention), otherwise a block is INSERTED above
+    vocabulary is the repo's, not ours), otherwise a block is INSERTED above
     the declaration at its own indent. A macro or a struct member whose
     requirement is a one-line brief takes the trailing `/**< ... */` form;
     when that line cannot fit the width the block form is used instead.
   * Per file, ALL rows are validated (entity present at decl_line, region
-    computable, anchors resolve, expect matches, text fits) before any byte
-    is written; one mismatch keeps the whole file intact and logs ERROR.
+    computable, anchors resolve, expect matches) before any byte is
+    written; one mismatch keeps the whole file intact and logs ERROR.
+    Width is not in that set: an over-width composed line logs WARN and
+    stands - a citation is never broken to fit (CODING_STYLE rule 4).
   * The WRITE PHASE is atomic: every planned file is opened r+b as a
     PREFLIGHT before the first save; one unopenable target aborts the run
     with NOTHING WRITTEN - a tree with some files documented and some
     pristine can never exist.
-  * clang-format does NOT run by default: it reflows comment prose
-    (ReflowComments is on in the root .clang-format), which splits a spec
+  * the formatter does NOT run by default: it reflows comment prose
+    (ReflowComments is on in the
+     project's formatter config), which splits a spec
     citation off its visual line (CODING_STYLE rule 4). --format opts in and
     then re-proves token identity on the formatted bytes.
 """
@@ -99,19 +103,16 @@ def wrap_fill(body, p0, pk, width):
 
 
 def compose_block(lines, indent, width):
-    """Ledger text -> the house doc block, no trailing newline (doc-style.md
+    """Ledger text -> the repo doc block, no trailing newline (doc-style.md
     owns the prose rules; this function owns their mechanics):
 
-    * the first content line rides on the /** line (tormin.h:88); a bare
-      @file opens the block on its own line (tormin.h:1-2);
-    * @param carries one space after the name - the exemplar never pads
-      (tormin.h:318-320) - and an entry's continuation aligns under its OWN
-      text column (tormin.h:343-344);
+    * the first content line rides on the /** line; a bare
+      @file opens the block on its own line;
+    * @param carries one space after the name - the exemplar never pads -
+      and an entry's continuation aligns under its OWN text column;
     * every other tag, and plain prose, wraps at the ' * ' column: the
-      exemplar does not hang continuations under @brief or @return text
-      (tormin.h:159-160, 516-519);
-    * a bullet under @par wraps two columns in, under its own dash text
-      (tormin.h:507-511);
+      exemplar does not hang continuations under @brief or @return text;
+    * a bullet under @par wraps two columns in, under its own dash text;
     * the layout is derived, never supplied: two workers cannot produce two
       shapes of the same decision.
     """
@@ -159,7 +160,8 @@ def compose_block(lines, indent, width):
 
 
 def compose_trailing(lines, col, width):
-    """The one-line form for a constant or a struct member (tormin.h:126).
+    """The one-line form for a constant or a struct member - the
+    exemplar's constant table is this shape.
     No leading indent: the writer splices it where a comment already sits,
     or after the declarator. Too wide for the budget -> None: the caller
     falls back to a block above."""
@@ -187,7 +189,7 @@ def region_for(ent, mode):
 
 def needs_blank(src, s):
     """True when an above-block spliced at offset s would land flush under
-    code.  The house leaves one blank line between the previous line and
+    code.  The repo leaves one blank line between the previous line and
     every doc block (doc-style.md); flush is legal only at file start,
     directly under an opening brace, or under a preprocessor conditional.
     Blank lines are invisible to the token and code-stream gates, so the
@@ -216,6 +218,12 @@ def main():
     ap.add_argument('--recount', action='store_true')
     ap.add_argument('--format', action='store_true')
     ap.add_argument('--clang-format', default=None)
+    ap.add_argument('--only', default=None,
+                    help='write only rows of these files (comma list of '
+                         'rels or unique basenames): one file at a time')
+    ap.add_argument('--deps', action='store_true',
+                    help='with --only: grow the selection to the #include '
+                         'closure, both directions')
     ap.add_argument('--profile', default=inv.default_profile())
     a = ap.parse_args()
     prof = inv.config(a.profile)          # contract gate: bad profile, no run
@@ -231,6 +239,19 @@ def main():
         common.write_decisions(a.decisions, rows)
         print('recount: expect rewritten on %d rows' % len(rows))
         return
+
+    if a.only:
+        tree, notes = inv.scope_subset(inv.scope_files(a.root, prof),
+                                       a.only.split(','), a.deps)
+        for n in notes:
+            log.append('SCOPE ' + n)
+        kept = {rel for _p, rel in tree}
+        outside = sorted({r['file'] for r in rows
+                          if r.get('file') and r['file'] not in kept})
+        rows = [r for r in rows if r.get('file') in kept]
+        print('SCOPE: --only keeps %d row(s); %d row file(s) outside the '
+              'selection: %s' % (len(rows), len(outside),
+                                 ', '.join(outside) or '-'))
     byfile = collections.defaultdict(list)
     for r in rows:
         if r.get('verdict') in ('DOCUMENTED', 'EXCLUDED'):
@@ -316,10 +337,10 @@ def main():
             if one_brief and ent['kind'] in ('macro', 'member'):
                 col = ent['e'] - lm.ls[lm.lineno(ent['e'] - 1) - 1]
                 # a #define trailing comment that touches the wall makes
-                # clang-format reflow the block comment across escaped
-                # newlines with no fixed point (proto.h TOR_CACHE_CHUNK):
+                # the formatter can reflow the block comment across escaped
+                # newlines with no fixed point (a chunk-size macro in prod):
                 # keep macros ten columns inside; members are stable at
-                # the wall (tormin.h aligned /**< */ runs pass the gate).
+                # the wall (the exemplar's aligned /**< */ runs pass the gate).
                 cap = width - 10 if ent['kind'] == 'macro' else width
                 body = compose_trailing(lines, col, cap)
                 if body is not None:
@@ -355,7 +376,7 @@ def main():
                         t += 1
                     if t < len(src) and src[t] in ';,':
                         s = e = t + 1   # the trailing form sits AFTER the
-                                        # ';' or ',' (tormin.h has 0 pre-;)
+                                        # ';' or ',' (the exemplar has 0 pre-;)
                     body = ' ' + body.strip()
                 else:
                     s = lm.ls[ent['decl_line'] - 1]
@@ -409,7 +430,7 @@ def main():
             continue
         out = src
         for s, e, body, _r, _m, _es in edits:
-            # The house leaves a blank line above every doc block
+            # The repo leaves a blank line above every doc block
             # (doc-style.md).  Judge the landing from the text that will
             # really sit before the '/**': the prefix (with any indent the
             # region leaves behind rolled into the body) plus the newline
@@ -482,7 +503,8 @@ def _col(text, off):
 def logical_start(src, lm, off):
     """The first physical line of the logical line at off: a construct
     continued with a trailing backslash takes its block above the WHOLE
-    construct, never between continuation lines (pilot rend_client.c)."""
+    construct, never between continuation lines (pilot round: a masked
+    join)."""
     ln = lm.lineno(off)
     while ln > 1 and src[lm.ls[ln - 2]:
                            lm.ls[ln - 1]].rstrip('\n').endswith('\\'):

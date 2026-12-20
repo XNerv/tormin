@@ -28,6 +28,13 @@
     "args": ["-i", "--style=file"],
     "_note": "OFF by default: apply_doc owns 80-col wrapping. clang-format 16 reflows prose comments (ReflowComments is on in the root .clang-format, LLVM base), which can split a spec citation off its line - CODING_STYLE rule 4. --format opts in and re-proves token identity."
   },
+  "dialect": {
+    "_note": "Dialect lints enforced by doc_check; no block = these gates are dormant (declare them; name the gap in report section 4). exemplar_quotes: (line, token) pairs that selftest t47d re-proves against exemplar.path on every run.",
+    "par_labels": ["Spec", "Pipeline", "Invariants"],
+    "second_language": {"name": "Portuguese", "pattern": "[ãõáàâéêíóôúçÃÕÁÀÂÉÊÍÓÔÚÇ]"},
+    "archaeology_extra": ["anteriormente"],
+    "exemplar_quotes": [[522, "@warning"], [532, "@warning"], [577, "@warning"], [738, "@note"], [803, "KEY CERTAIN"], [845, "@name"], [513, "@par Spec"], [303, "@par Pipeline"], [306, "ADR"], [372, "ADR"], [537, "20 bytes"], [126, "/**<"], [826, "/**<"]]
+  },
   "doc_contract": {
     "classes": [
       { "name": "excluded", "path": ["/mocknet", "^build-audit/"] },

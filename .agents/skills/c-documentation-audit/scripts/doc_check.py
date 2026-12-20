@@ -4,28 +4,31 @@ Usage:
   python doc_check.py ROUND/decisions.csv ROOT [--doxygen]
                         [--token-identity] [--base HEAD] [--out LEDGER.csv]
                         [--require-doxygen] [--profile profiles/...]
+                        [--only F[,F]] [--deps]
 
 Always on, cheap first (the order is owned by verification.md):
   1. LEDGER   - the decisions file itself: verdicts in the closed set, no
                 text on a DOCUMENTED/EXCLUDED row, text AND anchors on every
-                GAP/CONTRADICTORY row, expect sane, the entity present in the
-                tree at the claimed line.
+                GAP/CONTRADICTORY row, expect sane, the entity present in
+                the tree (by entity and kind; the claimed line is the
+                writer's gate, apply_doc).
   2. TRACE    - every anchor resolves: `path:line[-line]` inside an existing
                 file, `path#anchor` matching a real heading of an .md
                 (GitHub slug, case-insensitive), `ADR-NNN` matching a file in
                 docs/decisions/. An assertion with no resolvable anchor is
                 rejected - never documented loosely (traceability.md).
-  3. STRUCT   - the coverage matrix re-derived from the tree: rows whose
+  3. TOKENS   - --token-identity proves against git that the documentation
+                pass moved NO code: for every changed in-scope file the token
+                stream AND the non-comment character stream must be identical
+                to the base. This is the Phase-4 gate, re-runnable as
+                evidence.
+  4. STRUCT   - the coverage matrix re-derived from the tree: rows whose
                 state is not full/exempt/excluded, plus the dialect rules the
                 matrix cannot express: a tag inside a non-doc comment, a
                 @param naming a parameter the declaration does not have,
                 @return on a void function, a doc comment whose @brief merely
                 repeats the entity name, a comment line over the width budget,
                 tabs, trailing blanks, CR bytes.
-  4. TOKENS   - --token-identity proves against git that the documentation
-                pass moved NO code: for every changed in-scope file the token
-                stream AND the non-comment character stream must be identical
-                to the base. This is the Phase-4 gate, re-runnable as evidence.
   5. DOXYGEN  - --doxygen runs the project Doxyfile when the binary exists;
                 its warnings become ledger lines (WARN_AS_ERROR already makes
                 doxygen's exit code a gate). No binary: `EVIDENCE DEGRADED`
@@ -40,11 +43,11 @@ Always on, cheap first (the order is owned by verification.md):
                 would flag every row as a clash until the worksheet stopped
                 being read. It decides nothing itself; a clash is adjudicated
                 by reading the code at the anchors.
-                c-readability-audit's diff_ledgers.py is NOT reused: its keys
-                are the name/new pair of a rename ledger, so against a
-                documentation ledger it would report every row as agreement -
-                a silent lie. The PROCEDURE (two workers, no merge without a
-                worksheet) is the sister skill's.
+                c-readability-audit's diff_ledgers.py is NOT reused: it
+                filters verdict == 'rename', so feeding it a documentation
+                ledger yields an empty agree=0 worksheet that reads as
+                conflict-free - a silent zero. The PROCEDURE (two workers,
+                no merge without a worksheet) is the sister skill's.
   7. MERGE    - --merge ROUND_DIR joins the per-group worker ledgers
                 (ROUND/decisions_*.csv) into ROUND/decisions.csv: a plain
                 concatenation with ONE rule - two rows claiming the same
@@ -88,10 +91,44 @@ def slug(text):
     return re.sub(r'\s+', '-', t.strip())
 
 
+_LOADS = {}
+_LOAD_HITS = [0]
+
+
+def _load(path):
+    """common.load, memoized on (path, mtime, size): the ledger reads a
+    file for every row and the structural pass reads the same files
+    again, so the repeats are served from memory; a rewrite changes the
+    key, so stale bytes are never answered (selftest t44)."""
+    st = os.stat(path)
+    key = (path, st.st_mtime_ns, st.st_size)
+    if key in _LOADS:
+        _LOAD_HITS[0] += 1
+        return _LOADS[key]
+    text = common.load(path)
+    _LOADS[key] = text
+    return text
+
+
+_HEADINGS = {}
+
+
 def _headings(path):
-    """Every addressable anchor of a markdown file. The vendored torspec
-    carries mdbook ids - `## CERTS cells {#CERTS-cells}`, sometimes without a
-    space (`## AUTH_CHALLENGE cells{#AUTH-CHALLENGE-cells}`) - and the house
+    """_headings_at, memoized on the same key: every citation of one .md
+    would re-read and re-slug it otherwise."""
+    st = os.stat(path)
+    key = (path, st.st_mtime_ns, st.st_size)
+    if key in _HEADINGS:
+        return _HEADINGS[key]
+    out = _headings_at(path)
+    _HEADINGS[key] = out
+    return out
+
+
+def _headings_at(path):
+    """Every addressable anchor of a markdown file. The vendored spec tree
+    carries mdbook ids - `## AUTH tokens {#AUTH-tokens}`, sometimes without
+    a space (`## OPEN_QUERY items{#OPEN-QUERY-items}`) - and the project
     cites those ids, so both the explicit id and the derived slug of the
     heading text address the same heading (traceability.md)."""
     out = set()
@@ -110,7 +147,7 @@ def _headings(path):
 
 
 def _adr(root, num):
-    """ADR-NNN in either form the house writes: the bare id (tormin.h:18) or
+    """ADR-NNN in either form the project writes: the bare id or
     the path docs/decisions/ADR-NNN - the file itself carries a title
     suffix, so the match is a prefix match."""
     d = os.path.join(root, 'docs', 'decisions')
@@ -209,7 +246,7 @@ def ledger_problems(root, rows, prof, decl_index):
             continue
         cls = inv.class_of(r['file'], table)
         ents, _m, _mc, _lm = inv.parse_file(
-            r['file'], common.load(os.path.join(root, *r['file'].split('/'))),
+            r['file'], _load(os.path.join(root, *r['file'].split('/'))),
             cls, decl_index)
         hit = {(e['entity'], e['kind']): e for e in ents}.get(
             (r.get('entity'), r.get('kind')))
@@ -217,16 +254,16 @@ def ledger_problems(root, rows, prof, decl_index):
             out.append('LEDGER %s [%s/%s]: entity not in the tree'
                        % (r['file'], r.get('entity'), r.get('kind')))
         else:
-            # The house leaves a blank line between the previous line and
+            # The repo leaves a blank line between the previous line and
             # every doc block (doc-style.md owns the prose); a ledger region
             # welded under the code above it is a defect the engine owns,
             # so the checker re-measures the spacing after the apply.
-            src = common.load(os.path.join(root, *r['file'].split('/')))
+            src = _load(os.path.join(root, *r['file'].split('/')))
             for s0, _e0 in (hit.get('cmt') or {}).get('above_doc') or []:
                 if w.needs_blank(src, s0):
                     out.append(
                         'LEDGER %s [%s/%s]: the doc block at line %d is '
-                        'flush under the previous line - the house leaves '
+                        'flush under the previous line - the repo leaves '
                         'a blank line above every block (doc-style.md)'
                         % (r['file'], r.get('entity'), r.get('kind'),
                            src.count('\n', 0, s0) + 1))
@@ -239,22 +276,19 @@ def ledger_problems(root, rows, prof, decl_index):
     return out
 
 
-# ---- house-dialect lint (doc-style.md): hard findings are charged through
-# the mine/prior split; house-style notes are printed but never charged.
+# ---- repo-dialect lint (doc-style.md): hard findings are charged through
+# the mine/prior split; repo-style notes are printed but never charged.
 
-PAR_OK = ('Spec', 'Pipeline', 'Invariants')
 PAR_RE = re.compile(r'@par[ \t]+([A-Za-z]\w*)')
 SPEC_RE = re.compile(r'^[ \t]*\*[ \t]*(Spec|Pipeline):')
 CITE_RE = re.compile(r'\bCite:')
 ANCHOR_RE = re.compile(r'([A-Za-z0-9_./\\-]+\.(?:c|h|md)):(\d+)(?:-\d+)?')
 FATAL_RE = re.compile(r'abort\(\)|fail-stop|\bfatal\b', re.I)
-PT_RE = re.compile('[\xe3\xf5\xe1\xe0\xe2\xe9\xea\xed\xf3\xf4\xfa\xe7'
-                   '\xC3\xD5\xC1\xC0\xC2\xC9\xCA\xCD\xD3\xD4\xDA\xC7]')
 TAG_RE = re.compile(r'@(note|warning|par|code|endcode|brief|param'
                     r'|paramdir|return|see|file|name|details|ingroup'
                     r'|addtogroup)\b')
 ARCH_RE = re.compile(r'bug hunt|removed on|\bformer\b|was renamed|formerly'
-                     r'|round-\d|anteriormente', re.I)
+                     r'|round-\d', re.I)
 ARCH_OK = re.compile(r'previously (?:owned|returned|seen|read|held)', re.I)
 BANNER_RE = re.compile(r'^[ \t]*/\*[ \t]*([=\-*#~_])\1{2,}[ \t]*(.*?)'
                        r'[ \t]*\1+[ \t]*\*/[ \t]*$')
@@ -265,11 +299,19 @@ def _words(text):
     return {w for w in re.findall(r'[a-z]{4,}', text.lower())}
 
 
-def lint_dialect(root, rel, src, ents):
+def lint_dialect(root, rel, src, ents, prof):
     """Format rules the coverage matrix cannot express. Returns
     (hard, info): hard lines carry the 'DOC ' prefix so the round-charged
     mine/prior split owns them; 'LINT ' lines are notes, never charged."""
     hard, info = [], []
+    dialect = prof.get('dialect') or {}
+    par_ok = tuple(dialect.get('par_labels') or ())
+    lang = dialect.get('second_language') or {}
+    lang_rx = re.compile(lang['pattern']) if lang.get('pattern') else None
+    arch_rx = ARCH_RE
+    if dialect.get('archaeology_extra'):
+        arch_rx = re.compile(ARCH_RE.pattern + '|' + '|'.join(
+            re.escape(w) for w in dialect['archaeology_extra']), re.I)
     spans = list(inv.comment_spans(src))
     docs = [(s, e, t) for s, e, t, d in spans if d]
     prose = [(s, e, t) for s, e, t, d in spans if not d]
@@ -283,10 +325,10 @@ def lint_dialect(root, rel, src, ents):
             n = base + i
             line = raw.strip()
             mp = PAR_RE.search(line)
-            if mp and mp.group(1) not in PAR_OK:
-                hard.append('DOC %s:%d: @par %s - the house label vocabulary '
+            if mp and par_ok and mp.group(1) not in par_ok:
+                hard.append('DOC %s:%d: @par %s - the repo label vocabulary '
                             'is %s (doc-style.md)'
-                            % (rel, n, mp.group(1), ', '.join(PAR_OK)))
+                            % (rel, n, mp.group(1), ', '.join(par_ok)))
             ms = SPEC_RE.match(line)
             if ms and '@par' not in line:
                 hard.append('DOC %s:%d: a bare %s: line - use @par %s or a '
@@ -294,15 +336,16 @@ def lint_dialect(root, rel, src, ents):
                             % (rel, n, ms.group(1), ms.group(1)))
             if CITE_RE.search(line):
                 hard.append('DOC %s:%d: the citation label "Cite:" - the '
-                            'house cites bare (doc-style.md)' % (rel, n))
+                            'repo cites bare (doc-style.md)' % (rel, n))
             mt = TAG_RE.search(line)
             if mt:
                 tag = mt.group(1)
-            if tag not in ('note', 'warning', 'par', 'code', 'endcode') and \
-                    PT_RE.search(line):
-                hard.append('DOC %s:%d: Portuguese outside @note/@warning/'
-                            '@par - technical prose is English '
-                            '(doc-style.md)' % (rel, n))
+            if (tag not in ('note', 'warning', 'par', 'code', 'endcode')
+                    and lang_rx is not None and lang_rx.search(line)):
+                hard.append('DOC %s:%d: %s outside @note/@warning/'
+                            '@par/@code/@endcode - technical prose is '
+                            'English (doc-style.md)'
+                            % (rel, n, lang.get('name', 'Non-English')))
         if '@note' in text and '@warning' not in text and \
                 FATAL_RE.search(text):
             hard.append('DOC %s:%d: @note carries a fatal contract - '
@@ -311,8 +354,7 @@ def lint_dialect(root, rel, src, ents):
             tgt = os.path.join(root, *path.replace('\\', '/').split('/'))
             if not os.path.isfile(tgt):
                 continue          # the ledger TRACE gate owns path validity
-            with open(tgt, encoding='utf-8', errors='replace') as fh:
-                tl = fh.read().splitlines()
+            tl = _load(tgt).splitlines()
             try:
                 hit = tl[int(num) - 1].strip()
             except IndexError:
@@ -359,7 +401,7 @@ def lint_dialect(root, rel, src, ents):
             i = j if j > i else i + 1
             continue
         i += 1
-    # house-style notes (never charged): legacy shapes the next content
+    # repo-style notes (never charged): legacy shapes the next content
     # round migrates; they only prove the direction of travel.
     hosts = {}
     for ent in ents:
@@ -384,11 +426,12 @@ def lint_dialect(root, rel, src, ents):
                   title.startswith('Section ')) or (ch == '-' and
                                                     ln.count('-') == 4)
             if not ok:
-                info.append('LINT %s:%d: banner family outside the house '
-                            'two (==== Section N ==== / ---- sub ----)'
+                info.append('LINT %s:%d: banner family outside '
+                            'the two families the project declares '
+                            '(major-section, sub-level)'
                             % (rel, i))
     for s, e, text, _d in spans:
-        if ARCH_RE.search(text) and not ARCH_OK.search(text):
+        if arch_rx.search(text) and not ARCH_OK.search(text):
             info.append('LINT %s:%d: archaeological comment - move it to the '
                         'commit message or CHANGELOG, keep the current why '
                         '(doc-style.md)' % (rel, ln_of(s)))
@@ -444,16 +487,17 @@ def style_problems(root, rel, src, ents, width):
 
 def structural(root, prof, tree=None):
     """Inventory recomputed from the tree + the style pass. Returns
-    (rows, findings, totals, house-notes)."""
-    rows, decl_index, _n = inv.survey(root, prof, tree)
+    (rows, findings, totals, repo-notes). Called AFTER the ledger gate:
+    cheap first, the order owned by verification.md."""
+    rows, _di, _n = inv.survey(root, prof, tree)
     width = int(prof['layout']['width'])
     findings, tot = [], collections.Counter()
     worklist = []
     info = []
     for rel, cls, ents in rows:
-        src = common.load(os.path.join(root, *rel.split('/')))
+        src = _load(os.path.join(root, *rel.split('/')))
         findings += style_problems(root, rel, src, ents, width)
-        hard_d, info_d = lint_dialect(root, rel, src, ents)
+        hard_d, info_d = lint_dialect(root, rel, src, ents, prof)
         findings += hard_d
         info += info_d
         for e in ents:
@@ -484,7 +528,7 @@ def token_identity(root, prof, base='HEAD', tree=None):
             problems += 1
             continue
         before = old.stdout.decode('utf-8', 'replace')
-        after = common.load(os.path.join(root, *rel.split('/')))
+        after = _load(os.path.join(root, *rel.split('/')))
         if common.tokens(before) != common.tokens(after):
             print('TOKENS %s: token stream CHANGED - documentation moved a '
                   'token' % rel)
@@ -635,12 +679,22 @@ def main():
     ap.add_argument('--token-identity', action='store_true')
     ap.add_argument('--base', default='HEAD')
     ap.add_argument('--out')
+    ap.add_argument('--only', default=None,
+                    help='audit only these files (comma list of rels or '
+                         'unique basenames): one file and its dependents')
+    ap.add_argument('--deps', action='store_true',
+                    help='with --only: grow the selection to the #include '
+                         'closure, both directions')
     ap.add_argument('--profile', default=inv.default_profile())
     a = ap.parse_args()
     fails = 0
     if a.merge:
         sys.exit(1 if merge(a.merge) else 0)
     prof = inv.config(a.profile)          # contract gate: bad profile, no run
+    if not prof.get('dialect'):
+        print("LINT profile: no 'dialect' block - @par vocabulary, the "
+              "second-language gate and archaeology extras are dormant "
+              "(declare them; name the gap in report section 4)")
     if a.against:
         if not (a.decisions and os.path.isfile(a.decisions)):
             raise SystemExit('ERROR: --against needs two ledgers')
@@ -650,15 +704,24 @@ def main():
     rows = common.read_decisions(a.decisions)[0] if os.path.isfile(
         a.decisions) else []
     tree = inv.scope_files(a.root, prof)
-    invrows, decl_index, _n = inv.survey(a.root, prof, tree)
+    if a.only:
+        tree, notes = inv.scope_subset(tree, a.only.split(','), a.deps)
+        for n in notes:
+            print('  ' + n)
+        kept = {rel for _p, rel in tree}
+        rows = [r for r in rows if r.get('file') in kept]
+        print('SCOPE: --only selected %d file(s), kept %d ledger row(s)'
+              % (len(tree), len(rows)))
     if rows:
-        led = ledger_problems(a.root, rows, prof, decl_index)
+        led = ledger_problems(a.root, rows, prof, {})
         print('LEDGER: %d rows, %d problems' % (len(rows), len(led)))
         for ln in led[:60]:
             print('  ' + ln)
         fails += len(led)
     else:
         print('LEDGER: no decisions.csv yet - structural pass only')
+    if a.token_identity:
+        fails += token_identity(a.root, prof, a.base, tree)
     _f, worklist, tot, infos = structural(a.root, prof, tree)
     findings = [x for x in worklist if x.startswith(('STYLE ', 'DOC '))]
     gaps = [x for x in worklist if not x.startswith(('STYLE ', 'DOC '))]
@@ -666,7 +729,7 @@ def main():
           'excluded=%d, style findings=%d'
           % (len(tree), tot['none'], tot['partial'], tot['full'],
              tot['exempt'], tot['excluded'], len(findings)))
-    print('FORMAT LINT: %d house-style note(s), not charged (schedule '
+    print('FORMAT LINT: %d repo-style note(s), not charged (schedule '
           'with the next content round)' % len(infos))
     for ln in infos[:12]:
         print('  ' + ln)
@@ -694,12 +757,13 @@ def main():
             fh.write('\n'.join(gaps) + '\n')
         print('WORKLIST: %d entity row(s) -> %s' % (len(gaps), a.out))
     fails += len(mine)
-    if a.token_identity:
-        fails += token_identity(a.root, prof, a.base, tree)
     if a.doxygen or a.require_doxygen:
         rc = run_doxygen(a.root, prof, a.require_doxygen)
         if rc:
             fails += 1
+    calls, hits = inv.parse_stats()
+    print('CACHE: parse %d/%d hit(s), loads %d repeat(s) - an unchanged '
+          'file is parsed once per run' % (hits, calls, _LOAD_HITS[0]))
     print('doc_check: %s' % ('GREEN' if not fails else
                              'PROBLEMS: %d' % fails))
     sys.exit(1 if fails else 0)

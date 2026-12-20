@@ -19,7 +19,7 @@ state:   full | partial (doc attached, required tags missing) | none (no doc
          test file, a function whose documented declaration lives elsewhere)
          | excluded (the path matches an excluded class).
 prose:   'y' when an UNTAGGED comment is attached - migration material, not
-         coverage: the house (in)/(out) vocabulary already lives there.
+         coverage: the repo (in)/(out) vocabulary already lives there.
 missing: required tags absent, with the items when enumerable:
          `@param(stream,out)`, `@paramdir(buf)`.
 flags:   static | def | proto | void | const | state | decl-elsewhere |
@@ -68,9 +68,10 @@ WS = r'(?:[ \t\n]| )*'   # ws run, spelled safely
 ARRSUF = re.compile(r'\s*\[[^\]]*\]\s*$')
 DIRRE = re.compile(r'\(\s*(in|out|in\s*/\s*out|inout)\b')
 GROUP = re.compile(r'@[{}]')
-# This skill's machine contract. The shared audit_common.config() is NOT used
-# here: its REQUIRED keys belong to c-readability-audit, and a profile of THIS
-# skill that had to satisfy them would carry a key no script reads.
+# This skill's machine contract, owned here: audit_common.config() is
+# reached only to normalize a str profile (scope_files); its REQUIRED
+# keys belong to c-readability-audit, and a profile of THIS skill that
+# had to satisfy them would carry a key no script reads.
 REQUIRED = (('scope', 'include'), ('scope', 'exclude'),
             ('workspace', 'tempdir'), ('layout', 'width'),
             ('doc_contract', 'classes'), ('doc_contract', 'matrix'),
@@ -81,7 +82,7 @@ REQUIRED = (('scope', 'include'), ('scope', 'exclude'),
 def config(path):
     """Profile load with the duplicate-key guard (shared) plus this skill's
     required keys: a partial profile aborts BEFORE any analysis touches the
-    repo (selftest t15)."""
+    repo (selftest t22a-t22c)."""
     if not (path and os.path.isfile(path)):
         raise SystemExit(f'PROFILE ERROR: profile not found: {path}')
     prof = common.load_profile(path)
@@ -126,10 +127,10 @@ def tags_of(text):
 
 def entries_of(text):
     """{param: full entry text}. An entry runs from its @param to the next
-    @tag, because the house lets a sentence wrap - and clang-format reflows
+    @tag, because the project lets a sentence wrap - and the formatter reflows
     it: the exemplar's own `@param timeout_ms Whole-call budget (in; <= 0
-    falls back to a built-in` / `60 s).` splits across two lines
-    (tormin.h:343-344). A direction marker is therefore missing only when it
+    falls back to a built-in` / `60 s).` splits across two lines.
+    A direction marker is therefore missing only when it
     is absent from the WHOLE entry, not from its first line."""
     out = {}
     for p in re.split(r'(?=@[a-zA-Z]+)', text):
@@ -269,7 +270,7 @@ def group_ranges(comments):
 def group_labels(comments, ranges):
     """[(start, end, labelled)] - labelled means the group carries its own
     @brief/@name, which is what satisfies @brief for everything it encloses
-    (the exemplar's @name group: tormin.h:820-827)."""
+    (the exemplar's labelled @name group)."""
     out = []
     for s, e in ranges:
         text = ''.join(t for cs, ce, t, _d in comments
@@ -448,16 +449,68 @@ def directive_regions(masked):
 
 
 def code_stream(src):
-    """Every non-comment, non-whitespace character in document order. Token
-    identity cannot see an edit inside an #include path or a preprocessor
-    line; this can - it is the second half of the Phase-4 gate, owned here so
-    the writer and the checker prove the same thing."""
+    """Every non-comment, non-whitespace character in document order.
+    common.tokens() skips #include directive lines WHOLE, so an edit to
+    the directive keyword is invisible there; this stream keeps it. mask()
+    blanks the <...>/"..." region for BOTH streams - an include-path edit
+    is caught by the build, not here. Second half of the Phase-4 gate,
+    owned here so the writer and the checker prove the same thing."""
     masked, mcode = common.mask(src)
     return ''.join(c for c, keep in zip(masked, mcode)
                    if keep and not c.isspace())
 
 
+# Content-addressed parse cache. doc_check parses every file once for the
+# structural survey and then once again for EVERY LEDGER row - the pilot
+# counted 1310 parses of 86 files, most of the run's wall time - so the
+# answer is memoized by (rel, class, content), not by file name: an
+# unchanged file is parsed once per process and a rewrite is a different
+# key, so a stale entity can never be served. parse_file also feeds
+# decl_index, a side effect the cache replays on a hit, and survey
+# annotates the entities it gets, so every call hands out copies.
+_PARSE_CACHE = {}
+_PARSE_STATS = [0, 0]              # [calls, hits] - the CACHE line
+
+
+def parse_stats():
+    """(calls, hits) since process start; doc_check prints them."""
+    return tuple(_PARSE_STATS)
+
+
+def _copy_ent(ent):
+    """A caller-owned copy of one cached entity: annotate and the state
+    pass mutate in place - the cached raw parse must stay pristine."""
+    e = dict(ent)
+    e['params'] = list(ent['params'])
+    e['flags'] = list(ent['flags'])
+    if ent.get('cmt'):
+        e['cmt'] = dict(ent['cmt'])
+    return e
+
+
 def parse_file(rel, src, cls, decl_index=None):
+    """The parse of (rel, content), memoized - see the cache note. A hit
+    replays the decl_index contribution, so the call is indistinguishable
+    from a fresh parse (selftest t43)."""
+    _PARSE_STATS[0] += 1
+    key = (rel, cls, len(src), hash(src), decl_index is not None)
+    hit = _PARSE_CACHE.get(key)
+    if hit is not None:
+        _PARSE_STATS[1] += 1
+        if decl_index is not None:
+            for name in hit[4]:
+                decl_index.setdefault(name, []).append(rel)
+        return [_copy_ent(e) for e in hit[0]], hit[1], hit[2], hit[3]
+    ents, masked, mcode, lm = _parse_body(rel, src, cls, decl_index)
+    adds = [e['entity'] for e in ents
+            if e['kind'] == 'func' and e['shape'] == 'proto']
+    if not (rel.endswith('.h') and cls != 'excluded'):
+        adds = []
+    _PARSE_CACHE[key] = (ents, masked, mcode, lm, adds)
+    return [_copy_ent(e) for e in ents], masked, mcode, lm
+
+
+def _parse_body(rel, src, cls, decl_index=None):
     """Every declarable entity of one file: positions, shape, and the four
     comment regions attached to it (block/trailing x doc/prose)."""
     masked, mcode = common.mask(src)
@@ -491,7 +544,7 @@ def parse_file(rel, src, cls, decl_index=None):
         # when the backslash hides inside a comment - the masked stream blanks
         # it - so the continuation must be measured on the raw text. A doc
         # block must never land inside a macro's replacement list (pilot
-        # rend_client.c:43-46: a masked multi-line trailing comment hid the
+        # (pilot round1): a masked multi-line trailing comment hid the
         # continuation and the next macro's block was spliced into this one).
         while eol < n and src[m.start():eol].rstrip('\n').endswith('\\'):
             nxt = masked.find('\n', eol + 1)
@@ -575,14 +628,14 @@ def parse_file(rel, src, cls, decl_index=None):
                     continue       # not a declarator: stray brace text
                 add(f'{tag}.{nm}', 'member', noff,
                     # the region ends with the DECLARATOR, not with the name:
-                    # clang-format can break `X = 0, /**< doc */` over two
+                    # the formatter can break `X = 0, /**< doc */` over two
                     # lines and the trailing doc must still belong to the
-                    # member (pilot round1, channel.h TM_CH_TLS)
+                    # member (pilot round1: a wire-constant enum member)
                     max(noff + len(nm), off + len(sub.rstrip())),
                     params=sig_params(sub),
                     # a void callback owes no @return - without this
                     # the gate would push a fabricated @return into
-                    # the normative header (tormin.h:451, 470, 493)
+                    # the normative header
                     void=bool(FNPTR.search(sub) and
                               re.match(WS + r'void\b', sub)),
                     extra='fnptr' if FNPTR.search(sub) else '')
@@ -623,7 +676,8 @@ def parse_file(rel, src, cls, decl_index=None):
         def _cross_trail(c):
             # a trailing comment that spans lines: it may only cross past
             # the declaration's own terminator (spaces and one ';' or ','),
-            # and it must end its physical line (rend_client.h enum values).
+            # and it must end its physical line (a production header's
+            # enum values).
             if ent['kind'] == 'macro':
                 return False
             if c[0] < ent['e'] - 1 or lm.lineno(c[0]) != el:
@@ -648,7 +702,7 @@ def parse_file(rel, src, cls, decl_index=None):
     # declaration claimed" instead would sweep in a trailing comment on an
     # #include line seven lines down and make the writer replace the whole
     # guard (selftest t3; the production case that the token-identity gate
-    # caught on circuit.h).
+    # caught on a production header).
     first_code = n
     for i, ln in enumerate(masked.splitlines()):
         if ln.strip():
@@ -664,8 +718,8 @@ def parse_file(rel, src, cls, decl_index=None):
     ents.append(banner)
     ents.sort(key=lambda x: x['s'])
     # A member of a documented table inherits the table's @return (the
-    # exemplar states the callback contract once for the whole struct:
-    # tormin.h:512, 711). It never inherits a @param: those are per-callback.
+    # exemplar states the callback contract once for the whole struct).
+    # It never inherits a @param: those are per-callback.
     for ent in ents:
         if ent['kind'] != 'member':
             continue
@@ -722,7 +776,8 @@ def required_tags(prof, ent, decl_index):
             ent['flags'].append('decl-elsewhere')
     if kind in ('member', 'typedef') and ent.get('extra') == 'fnptr':
         # the same two narrowings a function gets, for a callback: a void
-        # callback owes no @return (tormin.h:451, 470, 493), and `(*f)(void)`
+        # callback owes no @return (the exemplar's void callbacks prove
+        # it), and `(*f)(void)`
         # owes no @param
         if ent['void']:
             tags = [t for t in tags if t != '@return']
@@ -787,7 +842,8 @@ def annotate(prof, ent, decl_index):
 def scope_files(root, prof, include_flag=None):
     """In-scope files. The PROFILE is the scope authority; the shared
     walker's safety FLOOR is a directory rule that also bites a FILE named
-    build*.c (sources/tormin/protocol/tor-spec/build.c), so the scope is
+    build*.c (a build script can sit in an ordinary source dir), so the
+    scope is
     enumerated from the profile and then cross-checked against
     audit_common.walk: a divergence is printed, never swallowed (selftest
     proves the gate fires)."""
@@ -873,6 +929,63 @@ def split_top_off(text, base=0, sep=','):
         cur.append(ch)
     out.append((''.join(cur), start))
     return out
+
+
+INC_RE = re.compile(r'^[ \t]*#[ \t]*include[ \t]+"([^"]+)"', re.M)
+
+
+def scope_subset(tree, seeds, with_deps=False):
+    """The audit surface narrowed to individually named files: the engine
+    runs on ONE file and its dependents, not only the whole tree. Seeds
+    match by exact rel or by a unique basename suffix; --deps grows the
+    set to the #include closure in BOTH directions - what a seed includes
+    and what includes the seed - resolved by basename inside the tree,
+    the rule the build's -I set enforces. An unresolvable seed is a note,
+    never a silent drop (selftest t45)."""
+    by_rel = {rel: path for path, rel in tree}
+    want, notes = [], []
+    for s in seeds:
+        s = s.replace('\\', '/').strip().lstrip('./')
+        if not s:
+            continue
+        hit = [s] if s in by_rel else sorted(
+            r for r in by_rel if r.endswith('/' + s))
+        if len(hit) != 1:
+            notes.append('SEED %s: %s' % (
+                s, 'not in the audit surface' if not hit
+                else 'ambiguous: ' + ', '.join(hit[:6])))
+            continue
+        if hit[0] not in want:
+            want.append(hit[0])
+    if with_deps:
+        base_map = collections.defaultdict(list)
+        for rel in by_rel:
+            base_map[rel.split('/')[-1]].append(rel)
+        fwd, rev = {}, {}
+        for rel, path in by_rel.items():
+            for inc in INC_RE.findall(common.load(path)):
+                base = inc.replace('\\', '/').split('/')[-1]
+                cand = base_map.get(base)
+                if not cand:
+                    notes.append('INCLUDE %s: "%s" matches no in-scope '
+                                 'file (system header?)' % (rel, inc))
+                    continue
+                same = [r for r in cand
+                        if os.path.dirname(r) == os.path.dirname(rel)]
+                tgt = same[0] if same else cand[0]
+                fwd.setdefault(rel, set()).add(tgt)
+                rev.setdefault(tgt, set()).add(rel)
+        closure = set(want)
+        stack = list(want)
+        while stack:
+            r = stack.pop()
+            for nb in fwd.get(r, set()) | rev.get(r, set()):
+                if nb not in closure:
+                    closure.add(nb)
+                    stack.append(nb)
+        want = sorted(closure)
+    return [(by_rel[r], r) for r in want], notes
+
 
 
 def survey(root, prof, tree=None):
