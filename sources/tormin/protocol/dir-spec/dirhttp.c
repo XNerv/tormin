@@ -1,9 +1,21 @@
-/* tormin - directory transport: minimal HTTP/1.0 GET on dir ports and
- * HTTPS GET on ORPorts (fallback dirs), with directory overrides.
- * Normative home (read-only torspec clone; module map: docs/spec-map.md):
- *   docs/torspec/spec/dir-spec/standards-compliance.md
- *   docs/torspec/spec/dir-spec/general-use-http-urls.md
- */
+/**
+ * @file
+ * @brief Directory transport: minimal HTTP/1.0 GET on dir ports, HTTPS GET on
+ * fallback ORPorts, test overrides.
+ *
+ * Serves every dir-spec fetch. Requests are deliberately minimal (GET plus
+ * Host;
+ * docs/torspec/spec/dir-spec/standards-compliance.md requires only HTTP/1.0)
+ * and response integrity comes
+ * from the signed documents, never from the channel - the TLS path verifies no
+ * certificate chain.
+ * @par Invariants g_ovr and g_n_overrides form one pair, the installed
+ * test-directory set: written only by tm_dir_set_overrides, read by
+ * tm_dir_get_overrides and by every fetch choosing a directory. They start
+ * NULL/0 (production authorities), so every reader is safe before any setter
+ * call. n == 0 restores production for the fetch paths, yet the array
+ * pointer stays visible through get (dirhttp.h: caller owns it and must
+ * outlive the install). */
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -12,11 +24,16 @@
 #include "../tor-spec/tls.h"
 #include "../common/proto.h"
 
-/* sentinel: body length unknown, read until the connection closes */
+/** @brief Content-length sentinel: no usable Content-Length - read the body
+ * until the connection closes. */
 #define HTTP_READ_UNTIL_EOF 0x7FFFFFFF
 
+/** @brief Installed test-directory array; NULL while production authorities
+ * are used. */
 static const tm_dir * g_ovr;
-static int            g_n_overrides;
+/** @brief Element count of the installed override pair; 0 means production
+ * authorities. */
+static int g_n_overrides;
 void
 tm_dir_set_overrides (const tm_dir * dirs, int n)
 {
@@ -30,9 +47,13 @@ tm_dir_get_overrides (int * n)
     return g_ovr;
 }
 
-/* memmem for byte buffers (C99 has no memmem): returns the first
- * occurrence of the nl-byte needle in the hl-byte hay, or NULL.
- * needle in: bytes to find (may contain NUL) */
+/** @brief Find the first occurrence of a byte needle that may contain NUL (C99
+ * has no memmem).
+ * @param hay Buffer to scan (in).
+ * @param hay_len Byte count (in).
+ * @param needle Bytes to find (in; may contain NUL - no strlen).
+ * @param needle_len Byte count (in; longer than hay_len never matches).
+ * @return Pointer into hay at the first full match; NULL when absent. */
 static const uint8_t *
 dh_memmem (const uint8_t * hay, size_t hay_len, const char * needle,
            size_t needle_len)
@@ -46,9 +67,21 @@ dh_memmem (const uint8_t * hay, size_t hay_len, const char * needle,
     return NULL;
 }
 
-/* parse headers once the blank line shows up; 0 = done or not yet,
- * -1 = malformed (fail closed: a junk status line or Content-Length aborts
- * the fetch instead of guessing a length) */
+/** @brief Parse response headers once the blank line arrives and decide how the
+ * body terminates.
+ * @param raw Buffered response bytes (in; scanned for the header block).
+ * @param hdr_end Body start (out; offset just past the blank line once parsed).
+ * @param content_len Body length (in/out; caller seeds -1; set from the header,
+ *                    or to the close-delimited sentinel).
+ * @param http_status Status code (out; the three-digit code of the status
+ *                    line).
+ * @param header_done Parse latch (in/out; 1 means already consumed, later calls
+ *                    are no-ops).
+ * @param assume_close_delimited TLS-mode hint (in; 1 treats a missing
+ *                               Content-Length as close-delimited).
+ * @return 0 when done or still incomplete; -1 on a junk status line or an
+ * unparseable/oversized Content-Length - the caller aborts the fetch instead
+ * of guessing a length (fail closed). */
 static int
 http_headers (tm_buf * raw, size_t * hdr_end, int * content_len,
               int * http_status, int * header_done, int assume_close_delimited)

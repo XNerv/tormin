@@ -1,22 +1,18 @@
-/* tormin — tiny BDD-style test harness (no dependencies).
- *
- * Scenarios read as sentences:
- *      SCENARIO("circuit seal crosses hops 1..2 without touching digests")
- *      GIVEN("a 3-hop circuit with fixed keys") { ...setup... }
- *      WHEN ("a DATA cell is sealed for hop 3")  { ...action... }
- *      THEN ("hops 1 and 2 must not recognize it") { T_CHECK(...); }
- * Step macros print their text and keep executing regardless (assertions are
- * the checks); setup state lives in the enclosing block scope.
- *
- * House conventions for every test file (BDD quality contract):
- *   - each SCENARIO carries a 2-5 line comment block above it: the behavior
- *     exercised, the spec clause that makes it normative (cite
- *     https://spec.torproject.org/<book>/<page>.html or the mirrored
- *     <book>/<page>.md path) and why a regression would hurt;
- *   - scenario names are descriptive ASCII sentences stating the validated
- *     contract; step texts are English and precise (GIVEN = preconditions,
- *     WHEN = the single action under test, THEN = observable outcomes, AND =
- *     further outcome checks); no localized strings anywhere. */
+/**
+ * @file
+ * @brief BDD-style scenario harness shared by every tormin test binary.
+ * Scenarios are written as SCENARIO("name") followed by GIVEN/WHEN/THEN/AND
+ * steps, which nest as ordinary blocks thanks to the for-once trick in STEP,
+ * and
+ * are checked with T_CHECK, T_EQBIN, T_EQSTR and the T_EQINT family. A failed
+ * assertion names the file, line and scenario and marks the run failed without
+ * aborting it, so one binary reports every case; T_MAIN() supplies main(),
+ * wires
+ * the reference backend, calls tm_tests_run() and prints the verdict through
+ * T_REPORT(). A case that cannot run in this environment calls SKIPPED(), which
+ * reports PASSED(skipped) instead of failing. House convention: every SCENARIO
+ * carries a comment naming the normative clause it pins, and scenario names are
+ * plain ASCII - no localized strings. */
 #ifndef TM_TEST_H
 #define TM_TEST_H
 #include <stdio.h>
@@ -35,6 +31,10 @@ static int          tm_t_skipped = 0;
         printf("-- %s\n", name);                                               \
     } while (0)
 #define T_CASE(name) SCENARIO(name) /* legacy alias */
+/** @brief Announce one scenario step: count it as a check and print it as
+ * "kind: text", so the log reads as a Given/When/Then narrative.
+ * The step never asserts - the assertion belongs to the T_* macro inside its
+ * block, and STEP wraps this call in a for-once so the block may own locals. */
 static void
 tm_step (const char * kind, const char * text)
 {
@@ -125,7 +125,14 @@ tm_step (const char * kind, const char * text)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <crtdbg.h>
-/* never raise modal debug dialogs in automated runs */
+/** @brief Never raise a modal debug dialog in an automated run.
+ * Suppresses the Windows error box and the open-file error box, redirects the
+ * MSVC CRT assertion and error reports to stderr and drops the abort message,
+ * so
+ * a crashing test binary dies with a nonzero exit and a log line instead of
+ * blocking CI on a dialog nobody is there to dismiss. MSVC only; the POSIX
+ * build
+ * compiles TM_NOCRASHUI() away. */
 static void
 tm_nocrashui (void)
 {
@@ -144,6 +151,11 @@ tm_nocrashui (void)
 
 static int     tm_argc;
 static char ** tm_argv;
+/** @brief Directory holding the captured fixture files the tests read.
+ * Returns argv[1] when the runner was given one, otherwise "tests/fixtures";
+ * the
+ * answer is computed once into a static buffer, so every caller sees the same
+ * path and none of them owns it. */
 static const char *
 tm_fixture_dir (void)
 {
@@ -169,6 +181,13 @@ tm_fixture_dir (void)
         tm_tests_run();                                                        \
         T_REPORT();                                                            \
     }
+/** @brief Read one whole fixture file from dir/name into memory.
+ * Returns a malloc()ed NUL-terminated buffer whose length is stored in *len;
+ * the
+ * caller frees it. A missing file or a failed allocation is reported as NULL
+ * with
+ * *len set to 0, never as a partially filled buffer, so a fixture the author
+ * forgot to commit fails the case that asked for it. */
 static char *
 tm_load_file (const char * dir, const char * name, size_t * len)
 {

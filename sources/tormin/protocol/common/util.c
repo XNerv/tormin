@@ -1,10 +1,23 @@
-/* tormin - shared plumbing for every book: growable buffers, hex and
- * base64 codecs, fail-closed parsers (ADR-015), allocation discipline
- * (ADR-014), clock seams (ADR-013) and netdoc line/object helpers.
- * Normative home (read-only torspec clone; module map: docs/spec-map.md):
- *   docs/torspec/spec/dir-spec/netdoc.md
- * Decisions: docs/decisions/ADR-013..ADR-015 as cited above.
- */
+/**
+ * @file
+ * @brief Shared plumbing for every book: buffers, codecs, parsers, clocks,
+ * logging.
+ * Implements the growable byte buffer, the hex and base64 codecs, the
+ * fail-closed decimal parser (ADR-015), the allocation wrappers (ADR-014), the
+ * clock seams (ADR-013) and the netdoc line and object helpers declared in
+ * util.h. Normative home for the netdoc framing:
+ * docs/torspec/spec/dir-spec/netdoc.md (module map: docs/spec-map.md). Callers
+ * must know the three house rules: raw-grow allocation (tm_realloc leaves ptr
+ * intact on failure), fail-closed parsing, and no raw OS clocks - time comes
+ * through the clock interface.
+ * @par Invariants
+ * - tm_log_level and tm_trace are the file-scope state: defined here with their
+ *   defaults TM_LOG_N and 0, and no teardown ever resets them.
+ * - They are written only through the public setters tormin_set_log_level() and
+ *   tormin_set_trace(), on the calling thread; the library spawns no threads.
+ * - Reads may happen before any setter ran: tm_log() filters on tm_log_level
+ *   and the cell and wire trace sites test tm_trace from the calling thread,
+ *   plain int reads taking the defaults above. */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -15,8 +28,12 @@
 #include "proto.h"
 #include "ifaces.h"
 
+/** @brief Verbosity floor in force: tm_log() prints at or below it; default
+ * TM_LOG_N. */
 int tm_log_level = TM_LOG_N;
-int tm_trace     = 0;
+/** @brief Trace-stream bitmask in force (TM_TRACE_*); default 0 keeps every
+ * trace silent. */
+int tm_trace = 0;
 
 void *
 tm_malloc (size_t n)
@@ -129,8 +146,9 @@ tm_buf_get_be (tm_buf * buf, uint64_t * value, int nbytes)
     return 0;
 }
 
-/* value of one hex digit. ch: the character (in).
- * returns: 0..15, -1 if ch is not a hex digit. */
+/** @brief Decode one hexadecimal digit to its value.
+ * @param ch The character to decode (in).
+ * @return 0..15 for 0-9, a-f and A-F; -1 for anything else. */
 static int
 hexval (int ch)
 {
@@ -175,10 +193,14 @@ tm_hex_enc (const uint8_t * src, size_t n)
     return text;
 }
 
+/** @brief The standard base64 encode alphabet: A-Z a-z 0-9 then + and / (no
+ * URL-safe variant). */
 static const char b64c[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-/* value of one base64 digit (standard alphabet, no URL-safe variant).
- * ch: the character (in). returns: 0..63, -1 if not a digit. */
+/** @brief Decode one base64 digit of the standard alphabet to its 6-bit value.
+ * @param ch The character to decode (in).
+ * @return 0..63 for A-Z, a-z, 0-9, + and /; -1 for anything else -
+ * whitespace and padding belong to the callers. */
 static int
 b64v (int ch)
 {
@@ -575,12 +597,14 @@ tm_parse_num (const char * text, size_t len, uint64_t lo, uint64_t hi,
     return 0;
 }
 
-/* civil -> epoch (UTC fields): pure C99 replacement for the nonstandard
- * timegm/_mkgmtime, so protocol code keeps the no-OS-clock discipline of
- * ADR-013. Howard Hinnant's days_from_civil (public domain): the y/m/d
- * parameters are that algorithm's canonical form and stay as written.
- * y: full year, m: month 1..12, d: day of month 1..31 (in).
- * returns: days since 1970-01-01. */
+/** @brief Convert a civil UTC date to days since 1970-01-01: Howard Hinnant's
+ * public-domain algorithm, the pure-C99 half of the timegm/_mkgmtime stand-in
+ * that keeps protocol code off OS clocks (ADR-013); the y/m/d parameters are
+ * that algorithm's canonical form and stay as written.
+ * @param y The full year (in).
+ * @param m The month, 1..12 (in).
+ * @param d The day of month, 1..31 (in).
+ * @return Days since 1970-01-01, negative before the epoch. */
 static int64_t
 days_from_civil (int64_t y, int m, int d)
 {

@@ -1,8 +1,21 @@
-/* tormin - public API implementation.
- *
- * This is the only bridge between the one public header (tormin/tormin.h)
- * and the internal modules; it adapts types (size_t <-> int) and owns the
- * "on demand" convenience behaviors documented there. */
+/**
+ * @file
+ * @brief Public API implementation: the only bridge from
+ * include/tormin/tormin.h to the internal protocol modules.
+ * Adapts the public int/size_t conventions to the internal calls and owns the
+ * 'on demand' convenience behaviors documented in the public header; the
+ * product libraries ship no backend implementations -- the embedder must
+ * register them (ADR-013).
+ * @par Invariants
+ * tm_if holds the registered backend tables. Its only writer is
+ * tormin_set_interfaces(), which stores the table only after all five subtables
+ * (transport, clock, store, crypto, tls) are present; nothing ever resets it,
+ * so registration is one-shot per process.
+ * Readers dispatch through NULL-safe accessors across the protocol modules,
+ * so calling a backend-using function before registration fails cleanly
+ * instead of dereferencing NULL -- though the public header still requires
+ * registration before use. The library spawns no threads: read and write
+ * tm_if from the single thread that drives the client. */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -29,7 +42,9 @@ struct tormin
     char         err[200];
 };
 
-/* the registered backend tables (declared in protocol/common/ifaces.h) */
+/** @brief The registered backend tables bundle: written only by
+ * tormin_set_interfaces(), read through NULL-safe dispatch macros across the
+ * protocol modules. */
 const tormin_interfaces * tm_if;
 
 int
@@ -72,6 +87,11 @@ tormin_set_trace (int bits)
     tm_trace |= bits;
 }
 
+/** @brief Record the cause of the last failure on a client, for
+ * tormin_last_error() to hand back.
+ * @param client Client whose err buffer is written (in/out; NULL is ignored).
+ * @param msg Failure message (in; NUL-terminated, truncated to fit the
+ *            200-byte buffer). */
 static void
 fail (tormin * client, const char * msg)
 {

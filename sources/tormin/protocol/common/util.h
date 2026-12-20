@@ -1,174 +1,318 @@
-/* tormin — utilities */
+/**
+ * @file
+ * @brief Shared utility surface declared for every module book.
+ * Declares the growable byte buffer (tm_buf), the hex and base64 codecs,
+ * constant-time compare and substring search, the clock seams, logging, the
+ * netdoc line and object helpers and the fail-closed number and port-list
+ * parsers; everything is implemented in util.c. Three house rules apply to
+ * every prototype here: allocation follows the raw-grow discipline
+ * (tm_realloc leaves ptr intact on failure, ADR-014), every text-to-number
+ * conversion is a fail-closed parse (ADR-015), and protocol code never reads
+ * a raw OS clock - time comes through the clock interface (ADR-013). The
+ * netdoc helpers implement the line and Object framing of
+ * docs/torspec/spec/dir-spec/netdoc.md (module map: docs/spec-map.md). */
 #ifndef TORMIN_UTIL_H
 #define TORMIN_UTIL_H
+/** @brief Trace bit for cell-level I/O: relay and cell events logged to
+ * stderr at debug level. */
 #define TM_TRACE_CELLS 1 /* log relay/cell I/O (stderr, debug level) */
-#define TM_TRACE_WIRE 2  /* log raw TLS record outcomes */
-extern int tm_trace;     /* default 0; set via --trace flags in the CLI */
+/** @brief Trace bit for raw TLS record outcomes: bytes written and read
+ * logged to stderr at debug level. */
+#define TM_TRACE_WIRE 2 /* log raw TLS record outcomes */
+/** @brief Trace-stream bitmask (TM_TRACE_*): starts at 0 and only gains bits
+ * through tormin_set_trace(). */
+extern int tm_trace; /* default 0; set via --trace flags in the CLI */
 
 #include <stddef.h>
 #include <stdint.h>
 #include <time.h>
 
-/* growable byte buffer: bytes[0..len) is content (bytes[len] stays a
- * NUL sentinel), cap the allocation size, off the prefix consumed */
+/** @brief A growable byte buffer: bytes[0..len) is content with bytes[len]
+ * kept as a NUL sentinel, cap the allocation size, off the prefix already
+ * consumed. */
 typedef struct
 {
+    /** @brief The storage block: payload at bytes[off..len) with a NUL kept
+     * at bytes[len]; NULL while nothing is owned. */
     uint8_t * bytes;
-    size_t    len, cap, off;
+    /** @brief Prefix already consumed by tm_buf_consume(); the readable
+     * payload starts here. */
+    /** @brief Total bytes written, counting the consumed prefix at or before
+     * off; bytes[len] stays the NUL sentinel. */
+    /** @brief Allocation size of bytes in bytes; growth is geometric,
+     * doubling from 256. */
+    size_t len, cap, off;
 } tm_buf;
 
-/* empty buffer; no allocation owned yet. buf: buffer to reset (out). */
+/** @brief Reset the buffer to empty: no bytes, and no allocation owned yet.
+ * @param buf The buffer (out; zeroed, owns no memory). */
 void tm_buf_init (tm_buf * buf);
-/* release storage. buf: buffer (in/out; left empty). */
+/** @brief Release the buffer storage and leave it in the tm_buf_init() state.
+ * @param buf The buffer (in/out; its block freed, then reset to empty).
+ * @see tm_buf_init. */
 void tm_buf_free (tm_buf * buf);
-/* ensure room for extra more bytes past len.
- * buf: buffer (in/out). extra: headroom wanted (in).
- * returns: 0 ok, -1 allocation failed (buffer untouched). */
+/** @brief Ensure at least extra free bytes exist past len, growing the storage
+ * geometrically.
+ * @param buf The buffer (in/out; storage and cap change only on success).
+ * @param extra Headroom wanted in bytes (in).
+ * @return 0 when the room is there; -1 when growth failed - the buffer stays
+ * untouched. */
 int tm_buf_reserve (tm_buf * buf, size_t extra);
-/* append n bytes from src, growing as needed.
- * buf: buffer (in/out). src: bytes to copy (in). n: count (in).
- * returns: 0 ok, -1 allocation failed. */
+/** @brief Append n bytes from src, growing as needed; the NUL sentinel follows
+ * the payload.
+ * @param buf The buffer (in/out).
+ * @param src The bytes to copy (in).
+ * @param n Count of bytes (in).
+ * @return 0 ok; -1 when growth failed and nothing was appended. */
 int tm_buf_put (tm_buf * buf, const void * src, size_t n);
-/* append one byte. buf: buffer (in/out). byte: the octet (in).
- * returns: 0 ok, -1 allocation failed. */
+/** @brief Append one octet.
+ * @param buf The buffer (in/out).
+ * @param byte The octet (in).
+ * @return 0 ok; -1 when growth failed. */
 int tm_buf_putc (tm_buf * buf, uint8_t byte);
-/* append value as nbytes big-endian octets.
- * buf: buffer (in/out). value: the integer (in). nbytes: wire width, 1..8.
- * returns: 0 ok, -1 allocation failed. */
+/** @brief Append value as nbytes big-endian octets, most significant byte
+ * first.
+ * @param buf The buffer (in/out).
+ * @param value The integer to encode (in; only the low nbytes bytes reach the
+ *              payload).
+ * @param nbytes The wire width (in; 1..8 - larger overruns the staging array,
+ *               so only protocol widths are valid).
+ * @return 0 ok; -1 when growth failed. */
 int tm_buf_put_be (tm_buf * buf, uint64_t value, int nbytes);
-/* drop n prefix bytes (compacts past BUF_COMPACT_MIN when over half read).
- * buf: buffer (in/out). n: bytes to discard (in; clamped to what is left). */
+/** @brief Drop the first n payload bytes: the counters reset when the payload
+ * drains, and storage compacts once more than 4 KiB sit behind the read head
+ * and pass half the buffer.
+ * @param buf The buffer (in/out).
+ * @param n Bytes to discard (in; clamped to the remaining payload). */
 void tm_buf_consume (tm_buf * buf, size_t n);
-/* take n bytes off the front into dst; consumes.
- * buf: buffer (in/out). dst: destination (out; NULL discards). n: count (in).
- * returns: 0 ok, -1 with fewer than n bytes buffered (nothing consumed). */
+/** @brief Copy n payload bytes from the front into dst and consume them.
+ * @param buf The buffer (in/out; consumed only on success).
+ * @param dst The destination (out; NULL discards the bytes).
+ * @param n Count of bytes (in).
+ * @return 0 ok; -1 with fewer than n bytes buffered and nothing consumed. */
 int tm_buf_get (tm_buf * buf, void * dst, size_t n);
-/* read nbytes big-endian octets into *value; consumes.
- * buf: buffer (in/out). value: decoded integer (out). nbytes: wire width.
- * returns: 0 ok, -1 with fewer than nbytes bytes buffered. */
+/** @brief Decode nbytes big-endian octets from the front into *value and
+ * consume them.
+ * @param buf The buffer (in/out; consumed only on success).
+ * @param value The decoded integer (out; untouched on failure).
+ * @param nbytes The wire width (in; 1..8).
+ * @return 0 ok; -1 with fewer than nbytes bytes buffered. */
 int tm_buf_get_be (tm_buf * buf, uint64_t * value, int nbytes);
 
 /* codec */
-/* decode hex text into out.
- * hex: the digits, upper or lower (in). hexlen: bytes of text (in).
- * out: destination (out). outcap: its capacity (in).
- * returns: bytes decoded, -1 on odd length, a bad digit or short out. */
+/** @brief Decode hex text, upper or lower case, into out.
+ * @param hex The digits (in; both cases accepted).
+ * @param hexlen Bytes of text (in; must be even).
+ * @param out The destination (out).
+ * @param outcap Its capacity in bytes (in).
+ * @return Bytes decoded; -1 on an odd length, a bad digit, or an out too
+ * small for the result. */
 int tm_hex_dec (const char * hex, size_t hexlen, uint8_t * out, size_t outcap);
-/* malloc a lowercase hex rendering of n bytes; caller frees.
- * src: bytes (in). n: count (in). returns: the text, NULL if out of memory. */
+/** @brief Render n bytes as lowercase hex in a fresh allocation; the caller
+ * frees it.
+ * @param src The bytes (in).
+ * @param n Count of bytes (in).
+ * @return The NUL-terminated text of 2n digits, or NULL when the allocation
+ * fails. */
 char * tm_hex_enc (const uint8_t * src, size_t n);
-/* decode base64 into out, ignoring embedded whitespace; input without
- * padding is accepted. text: the base64 (in). textlen: bytes of text (in).
- * out: buffer to append to (in/out; caller owns init/free).
- * returns: 0 ok, -1 on a bad character or a truncated tail. */
+/** @brief Decode base64, ignoring embedded whitespace and accepting unpadded
+ * input, appending the payload to out.
+ * @param text The base64 text (in; spaces, tabs and newlines are skipped and an
+ *             equals sign ends the payload).
+ * @param textlen Bytes of text (in).
+ * @param out The buffer to append to (in/out; caller owns init/free).
+ * @return 0 ok; -1 on a bad character, a lone 6-bit remnant, or a growth
+ * failure mid-decode. */
 int tm_b64_dec (const char * text, size_t textlen, tm_buf * out);
-/* malloc a base64 rendering; caller frees. No padding, no trailing newline:
- * clean. src: bytes (in). n: count (in). returns: text, NULL if no memory. */
+/** @brief Render n bytes as base64 in a fresh allocation, with equals padding
+ * on the short tail and no trailing newline; the caller frees it.
+ * @param src The bytes (in).
+ * @param n Count of bytes (in).
+ * @return The NUL-terminated text from the standard alphabet, or NULL when
+ * the allocation fails. */
 char * tm_b64_enc (const uint8_t * src, size_t n);
-/* tm_b64_dec over a 64-col wrapped object (the codec ignores newlines, so
- * the wrapping needs no extra work). text: the base64 (in). textlen: bytes
- * of text (in). out: buffer to append to (in/out). returns: as tm_b64_dec. */
+/** @brief Decode a 64-column wrapped base64 object by handing the whole text to
+ * tm_b64_dec(): the codec skips the newlines, so wrapping needs no extra work.
+ * @param text The wrapped base64 text (in).
+ * @param textlen Bytes of text (in).
+ * @param out The buffer to append to (in/out; caller owns init/free).
+ * @return As tm_b64_dec: 0 ok, -1 on a bad character or a truncated tail. */
 int tm_b64_dec_wrapped (const char * text, size_t textlen, tm_buf * out);
 
 /* misc */
-/* constant-time equality: for keyed comparisons (SENDME digests, AUTH).
- * Both operands are compared byte for byte over n; neither is written.
- * left/right: blocks of n bytes (in). n: count (in).
- * returns: 1 equal, 0 different (never early-exits on a mismatch). */
+/** @brief Compare n bytes of two blocks without early exit, for keyed
+ * comparisons such as SENDME digests and AUTH.
+ * @param left The first block (in; n bytes, never written).
+ * @param right The second block (in; n bytes, never written).
+ * @param n Count of bytes (in).
+ * @return 1 when all n bytes match, 0 otherwise; the loop never
+ * short-circuits on a mismatch. */
 int tm_memeq (const void * left, const void * right, size_t n);
-/* first occurrence of needle in hay; NULL if absent.
- * hay/haylen: the block searched (in). needle/needlelen: the pattern (in).
- * returns: a pointer into hay, or NULL. */
+/** @brief Find the first occurrence of needle inside the haylen bytes of hay;
+ * the result points into hay, or is NULL when needle is absent or longer than
+ * hay.
+ * @param hay The block searched (in).
+ * @param haylen Its size (in).
+ * @param needle The pattern (in).
+ * @param needlelen Its size (in). */
 const void * tm_memmem (const void * hay, size_t haylen, const char * needle,
                         size_t needlelen);
-/* wall clock ms (epoch) through the clock seam (ADR-013).
- * returns: milliseconds, or seconds resolution with no backend. */
+/** @brief Wall clock in milliseconds since the epoch, read through the clock
+ * interface (ADR-013).
+ * @return Milliseconds from the registered clock; with no clock bound yet,
+ * epoch time at seconds resolution from the C clock. */
 int64_t tm_now_ms (void);
-/* wall clock seconds (epoch): tm_now_ms/1000, same clock interface
- * (ADR-013). returns: seconds. */
+/** @brief Wall clock seconds since the epoch: tm_now_ms() over 1000 through the
+ * same seam, so protocol code never reads a raw OS clock (ADR-013).
+ * @return Seconds since 1970-01-01. */
 int64_t tm_now_sec (void);
-/* monotonic clock (ADR-013): only for intervals. returns: milliseconds. */
+/** @brief Monotonic milliseconds, for measuring intervals only, through the
+ * clock interface (ADR-013).
+ * @return Milliseconds from an unspecified origin; with no clock bound, C
+ * clock ticks scaled to milliseconds - coarse but never running backwards. */
 int64_t tm_mono_ms (void);
-/* struct tm (UTC fields) -> epoch seconds: the portable C99 stand-in for
- * timegm/_mkgmtime, kept out of OS headers (ADR-013).
- * parts: broken-down UTC time (in). returns: epoch seconds. */
+/** @brief Convert broken-down UTC civil time to epoch seconds: the portable C99
+ * stand-in for timegm/_mkgmtime, kept out of OS headers (ADR-013).
+ * @param parts The broken-down UTC time (in; the tm_year, tm_mon, tm_mday,
+ *              tm_hour, tm_min and tm_sec fields are read).
+ * @return Epoch seconds for those fields. */
 int64_t tm_timegm (const struct tm * parts);
-/* yield wall time to the clock interface.
- * ms: how long to sleep (in); <= 0 does nothing. */
+/** @brief Yield wall time to the clock interface.
+ * @param ms How long to sleep in milliseconds (in; <= 0 does nothing, and
+ *           with no clock bound the call is a no-op). */
 void tm_sleep_ms (int ms);
-/* printf-style log at a TM_LOG_* level; silent above tm_log_level.
- * level: one of TM_LOG_E/W/N/D (in). fmt: format string (in), then args. */
+/** @brief Print a tagged printf-style line to stderr, silent above the
+ * tm_log_level floor.
+ * @param level One of TM_LOG_E/W/N/D (in; selects the ERROR, WARN, info or
+ *              debug tag).
+ * @param fmt The format string (in; followed by its varargs). */
 void tm_log (int level, const char * fmt, ...);
-#define TM_LOG_E 0
-#define TM_LOG_W 1
+#define TM_LOG_E 0 /**< Log level for errors: tm_log() lines tagged ERROR. */
+#define TM_LOG_W 1 /**< Log level for warnings: tm_log() lines tagged WARN. */
+/** @brief Log level for notices: tm_log() lines tagged info; the default
+ * floor. */
 #define TM_LOG_N 2
+/** @brief Log level for the debug protocol trace: tm_log() lines tagged
+ * debug. */
 #define TM_LOG_D 3
+/** @brief The verbosity floor tm_log() filters on: a line prints when its
+ * TM_LOG_* level is at or below it; default TM_LOG_N. */
 extern int tm_log_level;
 
 /* netdoc line helpers (docs/torspec/spec/dir-spec/netdoc.md) */
-/* bytes of the line starting at line, up to and excluding its LF (or to
- * end). line: line start (in). end: end of the document (in).
- * returns: length of the line body, without the LF. */
+/** @brief Bytes of the line starting at line, up to but excluding its LF - or
+ * up to end when the line has none.
+ * @param end The end of the document (in).
+ * @return The line body length without its LF; 0 for an empty line at end. */
 size_t tm_line_len (const char * line, const char * end);
-/* advance one line: *llen as above; returns the next line start (== end
- * past the last line). line: current line start (in). end: document end
- * (in). llen: length of this line without LF (out). */
+/** @brief Step past the line starting at line: *llen receives its length
+ * without the LF, and the result is the next line start - equal to end past the
+ * last line.
+ * @param end The end of the document (in).
+ * @param llen Length of this line without its LF (out).
+ * @return The next line start, or end when line was the last. */
 const char * tm_line_next (const char * line, const char * end, size_t * llen);
-/* first line of doc starting with kw; *linelen = line length, LF included.
- * doc/doclen: the document (in). kw: keyword, matched at line start (in).
- * linelen: out (may be NULL). returns: the line start, NULL if absent. */
+/** @brief Find the first line of doc whose keyword matches at line start,
+ * space-terminated as the netdoc format requires.
+ * @param doc The document (in).
+ * @param doclen Its size (in).
+ * @param keyword The keyword to match at line start (in; accepted when followed
+ *                by a space, CR, LF or the document end).
+ * @param linelen The matched line length including its LF (out; may be NULL).
+ * @return The line start, or NULL when no line matches. */
 const char * tm_find_line (const char * doc, size_t doclen,
                            const char * keyword, size_t * linelen);
-/* decode base64 into a fixed-size wire field: succeeds only when the
- * decoded length equals want (the length is the only gate).
- * text: the base64 (in). n: bytes of text (in). dst: field (out).
- * want: exact decoded size (in). returns: 0 ok, -1 mismatch. */
+/** @brief Decode base64 straight into a fixed-size wire field: the decoded
+ * length is the only gate, so a stream that still yields exactly want bytes
+ * passes even with a decode error.
+ * @param text The base64 text (in).
+ * @param n Bytes of text (in).
+ * @param dst The field (out; written only when the length matches).
+ * @param want The exact decoded size in bytes (in).
+ * @return 0 when want bytes decoded, -1 otherwise. */
 int tm_b64_exact (const char * text, size_t n, void * dst, size_t want);
-/* consume one BEGIN/END-armed base64 object of a netdoc starting at offset
- * from: decoded bytes append to out; *obj_end = offset past the END line;
- * 0 ok, -1 truncated (docs/torspec/spec/dir-spec/netdoc.md).
- * doc/dlen: the document (in). from: offset to start at (in).
- * out: buffer (in/out; caller owns init/free). obj_end: out (may be NULL). */
+/** @brief Consume one BEGIN/END-armed base64 Object of a netdoc starting at
+ * from, appending the decoded lines to out.
+ * @param doc The document (in).
+ * @param dlen Its size (in).
+ * @param from The offset to start at (in).
+ * @param out The buffer the decoded bytes append to (in/out; caller owns
+ *            init/free; decode errors inside the Object are not gated).
+ * @param obj_end Offset just past the END line (out; may be NULL).
+ * @return 0 when the full armor pair was consumed, -1 when no END line was
+ * reached (truncated). */
 int tm_netdoc_object (const char * doc, size_t dlen, size_t from, tm_buf * out,
                       size_t * obj_end);
-/* labeled PEM pair: raw (undecoded) payload between the two armor lines
- * (same netdoc Object rule; 0 ok, -1 missing armor).
- * doc/dlen: the document (in). from: first byte to search (in).
- * label: the armor keyword (in). raw/rawlen: payload (out). */
+/** @brief Locate the labeled PEM armor pair and expose the raw, undecoded
+ * payload held between the two lines.
+ * @param doc The document (in).
+ * @param dlen Its size (in).
+ * @param from The first byte to search (in; past doc plus dlen is rejected).
+ * @param label The armor keyword both lines must name (in).
+ * @param raw The payload start (out; points into doc just past the BEGIN line
+ *            and its newlines; untouched on failure).
+ * @param rawlen Its length up to the END line (out; untouched on failure).
+ * @return 0 when both armor lines were found, -1 when from runs past the end
+ * or either line is missing. */
 int tm_pem_block (const uint8_t * doc, size_t dlen, const uint8_t * from,
                   const char * label, const uint8_t ** raw, size_t * rawlen);
 
-/* port list parsing, e.g. "80,443,600-700" */
+/** @brief One item of a parsed port list: the inclusive lo..hi bounds it
+ * matches. */
 typedef struct
 {
-    uint16_t lo, hi; /* inclusive bounds of one item */
+    /** @brief The last port the item matches, inclusive (host order). */
+    uint16_t lo,
+        hi; /**< The first port the item matches, inclusive (host order). */
 } tm_port_range;
-/* split a port list into a freshly allocated range array (caller frees
- * *ranges). text: the list (in, NUL-terminated). ranges: array (out).
- * nout: number of ranges (out). returns: 0 ok, -1 malformed or no memory. */
+/** @brief Split a port list such as 80,443,600-700 into a freshly allocated
+ * range array the caller frees: commas, spaces, CR and LF delimit items, a lone
+ * star is accepted and ignored (all ports), and bounds are stored as uint16_t
+ * without a range gate.
+ * @param text The list (in; NUL-terminated, or a slice whose last item stops at
+ *             CR/LF).
+ * @param ranges The range array (out; freed by the caller, untouched on
+ *               failure).
+ * @param nout The number of ranges (out, may be 0; untouched on failure).
+ * @return 0 ok; -1 malformed or out of memory - the array is then freed and
+ * nothing is returned. */
 int tm_parse_portlist (const char * text, tm_port_range ** ranges,
                        size_t * nout);
-/* 1 if any of the n ranges covers port, else 0 (fail closed on n == 0).
- * ranges: array (in). n: count (in). port: the port tested (in). */
+/** @brief Test a port against the parsed ranges; an empty list fails closed and
+ * allows nothing.
+ * @param ranges The range array (in).
+ * @param n Its count (in).
+ * @param port The port to test, host order (in).
+ * @return 1 when some range covers port inclusively, 0 otherwise (including
+ * n == 0). */
 int tm_portlist_allows (const tm_port_range * ranges, size_t n, uint16_t port);
 
-/* strict unsigned decimal parse of a slice: optional surrounding blanks, then
- * digits only, value within [lo, hi]; sign, trailing garbage, non-digits and
- * overflow all fail closed (0=ok). Every text-to-number conversion in the core
- * goes through this (CERT INT32-C, CWE-475; ADR-015).
- * text: the slice (in). len: bytes of it (in). lo/hi: accepted range (in).
- * out: the value (out, untouched on failure). returns: 0 ok, -1 rejected. */
+/** @brief Strict unsigned-decimal parse of a slice: optional surrounding
+ * blanks, digits only, value within [lo, hi]; signs, trailing garbage,
+ * non-digits and overflow all fail closed - every text-to-number conversion in
+ * the core goes through this (CERT INT32-C, CWE-475; ADR-015).
+ * @param text The slice (in; not required to be NUL-terminated, len bounds it).
+ * @param len Bytes of text (in).
+ * @param lo Smallest accepted value (in).
+ * @param hi Largest accepted value (in).
+ * @param out The value (out; untouched on failure).
+ * @return 0 ok, -1 rejected. */
 int tm_parse_num (const char * text, size_t len, uint64_t lo, uint64_t hi,
                   uint64_t * out);
 
-/* allocation wrappers (tm_calloc: n zeroed bytes; n == 0 still allocates 1).
- * n: bytes (in). returns: the block, NULL on failure. */
+/** @brief Allocate n bytes through the house wrapper: n == 0 still allocates
+ * one byte, and NULL means out of memory.
+ * @param n Bytes wanted (in). */
 void * tm_malloc (size_t n);
+/** @brief Allocate n zeroed bytes through the house wrapper: n == 0 still
+ * allocates one byte, and NULL means out of memory.
+ * @param n Bytes wanted (in). */
 void * tm_calloc (size_t n);
-/* raw-grow discipline: on NULL the old block is intact and MUST stay owned
- * (callers keep the temp-pointer pattern; ADR-014/015).
- * ptr: block to resize or NULL (in). n: new size (in).
- * returns: the block, NULL on failure (ptr then unchanged). */
+/** @brief Grow a block under the raw-grow discipline (ADR-014): on NULL the old
+ * block is intact and MUST stay owned, so callers keep the temp-pointer
+ * pattern.
+ * @param ptr The block to resize, or NULL for a fresh one (in).
+ * @param n The new size in bytes (in). */
 void * tm_realloc (void * ptr, size_t n);
 
 #endif

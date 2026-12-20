@@ -1,16 +1,36 @@
+/**
+ * @file
+ * @brief Circuit relay cells: recognition, layered encryption and the rolling
+ * digest chain.
+ * One-hop and three-hop circuits are assembled in-process and each hop is asked
+ * to recognize or reject a cell, against
+ * docs/torspec/spec/tor-spec/relay-cells.md#relay-cells,
+ * docs/torspec/spec/tor-spec/relay-cells.md#digest-field and
+ * docs/torspec/spec/tor-spec/routing-relay-cells.md#routing-to-the-origin. A
+ * caller must know that recognition is by the forward key Df alone, which makes
+ * the cases that matter the ones where a cell must NOT be recognized. */
 #include "../test.h"
 #include "../../sources/tormin/protocol/tor-spec/circuit.h"
 #include "../../sources/tormin/protocol/tor-spec/relaymsg.h"
 #include "../../sources/tormin/protocol/tor-spec/crypto.h"
 
-/* Per-hop key material from the ntor handshake: Df = keys[0..20), Db =
- * keys[20..40), forward AES-128 key Kf = keys[40..56). */
+/** @brief Fill a 92-byte ntor key block with fresh random bytes.
+ * Callers use the handshake key layout inside it: Df = keys[0..20), Db =
+ * keys[20..40), forward AES-128 key Kf = keys[40..56)
+ * (docs/torspec/spec/tor-spec/setting-circuit-keys.md#kdf-tor). Random rather
+ * than golden because these cases compare hops against each other, not against
+ * published vectors. */
 static void
 rnd_keys (uint8_t k[92])
 {
     tm_rand(k, 92);
 }
 
+/** @brief On a one-hop circuit the hop recognizes the cell by its forward key
+ * Df, the relay envelope arrives intact, the reply is attributed to the origin
+ * by Db, and a cell whose body was corrupted is not recognized at all.
+ * The negative half is the point: a hop that accepts a damaged digest is
+ * indistinguishable from one that replays an old cell. */
 static void
 t_onehop (void)
 {
@@ -119,6 +139,10 @@ t_onehop (void)
     tm_circuit_free(r1);
 }
 
+/** @brief On a three-hop circuit only the final hop recognizes the cell,
+ * earlier
+ * hops strip one layer and forward, and only the originator stamps the backward
+ * digest - so a cell any earlier hop could have read is a bug. */
 static void
 t_threehop (void)
 {
@@ -257,6 +281,11 @@ t_threehop (void)
     tm_circuit_free(r3);
 }
 
+/** @brief The rolling keystream and the digest chain advance by exactly one
+ * cell
+ * per cell sent, so the next digest is SHA1 over the freshly updated state and
+ * two cells never share a keystream block - a replayed cell fails its
+ * digest. */
 static void
 t_rolling (void)
 {
@@ -355,6 +384,8 @@ t_rolling (void)
     tm_circuit_free(client_circ);
 }
 
+/** @brief Run the four circuit scenarios: one-hop recognition, three-hop
+ * layering and the rolling digest chain with its negative cases. */
 static void
 tm_tests_run (void)
 {

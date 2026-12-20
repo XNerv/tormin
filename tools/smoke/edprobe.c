@@ -1,9 +1,18 @@
-/* edprobe.c - debugs the correct one-shot Ed25519 signing path */
+/**
+ * @file
+ * @brief Debug the one-shot Ed25519 signing path that this OpenSSL build
+ * accepts.
+ * Prints the rc of every step instead of asserting: keygen (line 16-18),
+ * the raw key export (line 25-28), then variant A importing the 64-byte
+ * seed and public halves (line 31-47) and variant B importing the bare
+ * 32-byte seed (line 51-62). Whichever import prints sign=1 is the shape
+ * the library wants. */
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
 #include <openssl/evp.h>
 #include <openssl/err.h>
+/** @brief Keygen an Ed25519 key, then sign twice and print every rc. */
 int
 main (void)
 {

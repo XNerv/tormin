@@ -1,7 +1,17 @@
-/* tormin — circuit construction.
- * Path selection drive + channel setup + CREATE2/EXTEND2 state machine with
- * a synchronous retry loop (docs/torspec/spec/tor-spec/creating-circuits.md).
- * Session/stream machinery lives in client.c. */
+/**
+ * @file
+ * @brief Circuit construction: path-selection drive, guard channel setup and
+ * the CREATE2/EXTEND2 state machine with a synchronous retry loop.
+ * Implements the client side of creating-circuits.md: pick three weighted
+ * consensus relays (guard, middle, exit), negotiate a channel to the guard,
+ * CREATE2 the guard, then EXTEND2 through the middle and the exit, retrying the
+ * whole path under one blocking budget
+ * (docs/torspec/spec/tor-spec/creating-circuits.md:22).
+ * Caller must know: the session/stream machinery lives in client.c; this
+ * file drives it through the pump_once/wait_pred/send_relay helpers of
+ * client_internal.h, so every call runs on the caller thread and pumps the
+ * channel while waiting. Exit selection applies the full exit-policy engine
+ * when want_port is nonzero (ADR-011). */
 
 #include <stdlib.h>
 #include <string.h>
@@ -16,10 +26,17 @@
 #include "../common/proto.h"
 #include "client_internal.h"
 
-/* connect + handshake a channel to the guard: cli (inout: chan taken on
- * success), ip/port (in: OR address), ed (in: consensus identity key).
- * 0 once TM_CH_OPEN, -1 aborted.
- * docs/torspec/spec/tor-spec/negotiating-channels.md */
+/** @brief Connect the guard ORPort and bring up one channel: non-blocking
+ * connect, TLS attach, channel handshake, each under a fixed timeout budget.
+ * @param cli Owns the published channel slot (in/out; cli->chan set only once
+ *            the channel reaches TM_CH_OPEN).
+ * @param ip Guard address from the consensus (in; dotted IPv4 string).
+ * @param port Guard ORPort (in; host order).
+ * @param ed Guard ed25519 identity key (in; 32 bytes, bound to the new
+ *           channel).
+ * @return 0 once the channel reaches TM_CH_OPEN; -1 on connect failure,
+ * connect or setup timeout, or handshake abort -- the channel is freed and
+ * cli->chan left untouched. */
 static int
 open_channel (tm_client * cli, const char * ip, uint16_t port,
               const uint8_t ed[32])
@@ -77,10 +94,19 @@ open_channel (tm_client * cli, const char * ip, uint16_t port,
     return -1;
 }
 
-/* EXTEND2 to one more hop: cli (inout: circ gains the hop on success),
- * hop (in: 1-based final position), target (in: consensus relay:
- * address/digest/nick), tmd (in: its microdescriptor: onion key, ed id).
- * 0, -1 (CREATE_FAILED/TRUNCATED/timeout). */
+/** @brief EXTEND2 the circuit by one hop: pack the link specifiers and ntor
+ * honeypacket, send RELAY_EARLY to the current last hop, wait for EXTENDED2 and
+ * append the derived hop keys.
+ * @param cli Circuit extended on success (in/out; gains the hop via
+ *            tm_circuit_append_hop).
+ * @param hop Final 1-based position of the new hop (in; cells are wrapped
+ *            toward hop minus 1).
+ * @param target Consensus relay to extend to (in; address, identity digest and
+ *               nick).
+ * @param tmd Its microdescriptor (in; ntor onion key and ed25519 id; an ed-only
+ *            md selects ntor-v3).
+ * @return 0 once the hop keys are appended; -1 on CREATE_FAILED-style
+ * refusal, malformed or missing EXTENDED2, ntor finish error, or timeout. */
 static int
 extend_hop (tm_client * cli, int hop /*1-based*/, tm_cons_relay * target,
             tm_microdesc * tmd)

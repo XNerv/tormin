@@ -1,26 +1,28 @@
-/* tormin - v3 onion services PHASE B: descriptor envelope crypto, the
- * two-layer plaintext parse, the hs-ntor handshake and the rendezvous
- * end-to-end cipher. Normative home (read-only vendored torspec clone;
- * citations are file:line into docs/torspec/):
- *   rend-spec/hsdesc-encrypt.md      [HS-DESC-ENC] layers (:5-24), first
- *       layer (:15-182: SECRET_DATA/STRING_CONSTANT :29-32, NUL padding to
- *       10k :41-42, fake restricted-discovery lines :60-122, the "encrypted"
- *       MESSAGE block :124-137), second layer (:186-524: SECRET_DATA
- *       :205-209, second-layer plaintext items :216-524, [NUM_INTRO_POINT]
- *       :571-576), [HS-DESC-ENCRYPTION-KEYS] (:528-567)
- *   rend-spec/overview.md            primitives (:81-139), link-specifier
- *       block (:152-176), HS relay commands (:188-245)
- *   rend-spec/introduction-protocol.md [SEND_INTRO1] (:278-310), [FMT_INTRO1]
- *       (:314-357), [INTRO_ACK] (:361-384), [PROCESS_INTRO2] (:388-472),
- *       [NTOR-WITH-EXTRA-DATA] (:651-781)
- *   rend-spec/rendezvous-protocol.md [JOIN_REND] (:53-108), key expansion
- *       and cell layering (:94-117)
- *   rend-spec/test-vectors.md        G.1 vectors for hs-ntor (:5-98)
- *   tor-spec/relay-cells.md          relay envelope (:16-27)
- * MAC(k,m) is SHA3_256(htonll(len k)|k|m) (rend-spec/overview.md:131-132);
- * STREAM is AES-256-CTR (overview.md:117); KDF is SHAKE256_KDF
- * (overview.md:127).
- */
+/**
+ * @file
+ * @brief Implementation of the v3 onion service PHASE B crypto: descriptor
+ * envelope crypto, the two-layer plaintext parse, the hs-ntor introduction
+ * handshake and the rendezvous end-to-end cipher.
+ * Normative home (read-only vendored torspec clone; citations are file:line
+ * into docs/torspec/): rend-spec/hsdesc-encrypt.md [HS-DESC-ENC] layers
+ * (:5-24), first layer (:15-182: SECRET_DATA and STRING_CONSTANT :29-32, NUL
+ * padding to 10k :41-42, fake restricted-discovery lines :60-122, the
+ * "encrypted" MESSAGE block :124-137), second layer (:186-524: SECRET_DATA
+ * :205-209, second-layer plaintext items :216-524, [NUM_INTRO_POINT] :571-576),
+ * [HS-DESC-ENCRYPTION-KEYS] (:528-567); rend-spec/overview.md primitives
+ * (:81-139), link-specifier block (:152-176), HS relay commands (:188-245);
+ * rend-spec/introduction-protocol.md [SEND_INTRO1] (:278-310), [FMT_INTRO1]
+ * (:314-357), [INTRO_ACK] (:361-384), [PROCESS_INTRO2] (:388-472),
+ * [NTOR-WITH-EXTRA-DATA] (:651-781); rend-spec/rendezvous-protocol.md
+ * [JOIN_REND] (:53-108), key expansion and cell layering (:94-117);
+ * rend-spec/test-vectors.md G.1 vectors for hs-ntor (:5-98);
+ * tor-spec/relay-cells.md relay envelope (:16-27).
+ * MAC(k,m) is SHA3_256(htonll(len k)|k|m)
+ * (docs/torspec/spec/rend-spec/overview.md:131-132), STREAM is AES-256-CTR
+ * (docs/torspec/spec/rend-spec/overview.md:117) and KDF is SHAKE256_KDF
+ * (docs/torspec/spec/rend-spec/overview.md:127); the shared tm_mac_sha3,
+ * tm_aes256_ctr_iv and tm_shake256 are the same primitives, and every
+ * function here reports TM_HS_OK or TM_HS_ERR. */
 #ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS /* getenv: MSVC deprecation is not a behavior  \
                                  * issue for this C99 code */
@@ -35,10 +37,17 @@
 #include "../common/net.h" /* tm_ls_find */
 #include "rend.h"
 
+/** @brief Width of the one hs-ntor KDF call: S_KEY_LEN then MAC_LEN, so
+ * ENC_KEY and MAC_KEY come out of a single SHAKE256
+ * (docs/torspec/spec/rend-spec/introduction-protocol.md:694). */
 #define HS_NTOR_HSKEYS_LEN                                                     \
     64 /* S_KEY_LEN + MAC_LEN                                                  \
         * (docs/torspec/spec/rend-spec/introduction-protocol.md:694) */
 
+/** @brief Write an integer the way the wire wants it: INT_8, most significant
+ * octet first.
+ * @param out8 Destination (out: exactly 8 octets).
+ * @param value The integer (in; only its low 64 bits travel). */
 static void
 put_int8 (uint8_t out8[8], uint64_t value)
 {
@@ -48,6 +57,15 @@ put_int8 (uint8_t out8[8], uint64_t value)
         out8[i] = (uint8_t) (value >> (8 * (7 - i)));
 }
 
+/** @brief The spec MAC of a key over a message: SHA3-256 with the key length
+ * prefixed, which is exactly the shared tm_mac_sha3.
+ * @param key The MAC key (in: key_len bytes).
+ * @param key_len Its size (in; the htonll-prefixed length the construction
+ *                hashes first).
+ * @param m The message (in: ml bytes).
+ * @param ml Its size (in).
+ * @param out The tag (out: 32 bytes).
+ * @return 0 on success; -1 when the digest backend failed. */
 static int
 hs_mac (const void * key, size_t key_len, const void * m, size_t ml,
         uint8_t out[32])
@@ -57,6 +75,13 @@ hs_mac (const void * key, size_t key_len, const void * m, size_t ml,
     return tm_mac_sha3((const uint8_t *) key, key_len, m, ml, out);
 }
 
+/** @brief The spec KDF: SHAKE256 asked for a number of bytes where the page
+ * counts bits.
+ * @param m The preimage (in: ml bytes).
+ * @param ml Its size (in).
+ * @param out Destination (out: outlen bytes of key material).
+ * @param outlen How much to stretch (in).
+ * @return 0 on success; -1 when the digest backend failed. */
 static int
 shake_kdf (const uint8_t * m, size_t ml, uint8_t * out, size_t outlen)
 {
@@ -67,6 +92,20 @@ shake_kdf (const uint8_t * m, size_t ml, uint8_t * out, size_t outlen)
 
 /* --- [HS-DESC-ENCRYPTION-KEYS] ------------------------------------------- */
 
+/** @brief Derive one envelope layer key block: SECRET_DATA, the credential, the
+ * revision, the SALT and the layer constant through a single SHAKE256, exactly
+ * as the format prescribes.
+ * @param secret_data SECRET_DATA of the layer (in: sd_len bytes).
+ * @param sd_len Its size (in).
+ * @param subcred N_hs_subcred (in: 32 bytes).
+ * @param revision Descriptor revision counter, hashed as INT_8 (in).
+ * @param salt The envelope SALT (in: 16 bytes, the same octets that ship on the
+ *             wire).
+ * @param strconst STRING_CONSTANT selecting the layer (in; NUL-terminated, its
+ *                 NUL is not hashed).
+ * @param keys The key block (out: TM_HS_ENV_KEYS_LEN bytes - SECRET_KEY,
+ *             SECRET_IV, MAC_KEY in that order).
+ * @return 0 on success; -1 when the KDF failed. */
 static int
 env_derive (const uint8_t * secret_data, size_t sd_len,
             const uint8_t subcred[32], uint64_t revision,
@@ -91,6 +130,15 @@ env_derive (const uint8_t * secret_data, size_t sd_len,
     return rc;
 }
 
+/** @brief D_MAC of an envelope: the tag that authenticates the SALT and the
+ * ciphertext together.
+ * @param mac_key MAC_KEY from env_derive() (in: 32 bytes).
+ * @param salt The envelope SALT (in: 16 bytes; its length is hashed with it,
+ *             htonll-prefixed).
+ * @param enc The ciphertext (in: enc_len bytes).
+ * @param enc_len Its size (in).
+ * @param out The tag (out: 32 bytes).
+ * @return 0 on success; -1 when the MAC failed. */
 static int
 env_mac (const uint8_t mac_key[32], const uint8_t salt[16], const uint8_t * enc,
          size_t enc_len, uint8_t out[32])
@@ -197,9 +245,20 @@ tm_hs_envelope_open (const uint8_t * blob, size_t blen,
     return TM_HS_OK;
 }
 
-/* PEM/netdoc object extraction: raw = the base64 payload between the armor
- * lines (docs/torspec/spec/dir-spec/netdoc.md:105-124, the same rules the
- * outer-layer parser in rend.c applies to the descriptor objects) */
+/** @brief Peel one armored netdoc Object out of a document: the base64 payload
+ * between matching BEGIN and END armor lines, still undecoded.
+ * @param doc The document (in: len bytes).
+ * @param len Its size (in).
+ * @param label The armor keyword to look for, such as MESSAGE or ED25519 CERT
+ *              (in; NUL-terminated).
+ * @param from Where to start looking (in: a pointer into doc, so successive
+ *             objects can be walked).
+ * @param raw First payload byte (out: aliases doc; the base64 between the armor
+ *            lines).
+ * @param rawlen Its size (out).
+ * @return TM_HS_OK when the BEGIN armor is found and its END line closes the
+ * block; TM_HS_ERR when from is past the document, the armor is absent or
+ * the block is never closed. */
 static int
 pem_block (const uint8_t * doc, size_t len, const char * label,
            const uint8_t * from, const uint8_t ** raw, size_t * rawlen)
@@ -208,7 +267,16 @@ pem_block (const uint8_t * doc, size_t len, const char * label,
                                                             : TM_HS_OK;
 }
 
-/* first line starting with the keyword kw (word boundary), or NULL */
+/** @brief First line of a document that opens with a keyword, matched as a
+ * whole word.
+ * @param doc The document (in: len bytes).
+ * @param len Its size (in).
+ * @param keyword The word to match at the line start (in; NUL-terminated; only
+ *                a following space, tab, CR or end of line counts as a match).
+ * @param lineend End of the matched line (out: one past its last byte, the
+ *                newline excluded).
+ * @return The line start inside doc, or NULL when no line opens with
+ * keyword. */
 static const uint8_t *
 find_line (const uint8_t * doc, size_t len, const char * keyword,
            const uint8_t ** lineend)
@@ -233,6 +301,14 @@ find_line (const uint8_t * doc, size_t len, const char * keyword,
     return NULL;
 }
 
+/** @brief Next whitespace-delimited token of a line, taken from the offset the
+ * caller has already consumed.
+ * @param end One past the last byte of the line (in).
+ * @param skip Bytes already consumed at the line start, the keyword and its
+ *             spacing (in; measured from line).
+ * @param tok_len Token size (out: 0 when no token follows skip).
+ * @return The token start inside the line, or NULL when nothing but spacing
+ * follows skip. */
 static const uint8_t *
 line_tok (const uint8_t * line, const uint8_t * end, size_t skip,
           size_t * tok_len)
@@ -250,8 +326,16 @@ line_tok (const uint8_t * line, const uint8_t * end, size_t skip,
     return i ? pos : NULL;
 }
 
-/* move the walker past the Object that begins at *from, to the line after
- * its END armor (docs/torspec/spec/dir-spec/netdoc.md:69-71) */
+/** @brief Move the walker past an armored netdoc Object, to the first line
+ * after its END armor.
+ * @param doc The document (in: len bytes).
+ * @param len Its size (in).
+ * @param raw First payload byte of the object (in: a pointer into doc, as
+ *            pem_block returned it).
+ * @param rawlen Payload size (in: where the END armor begins).
+ * @param fallback Offset to return when the payload runs to the end of the
+ *                 document with no newline (in).
+ * @return Offset in doc of the line to parse next. */
 static size_t
 skip_object (const uint8_t * doc, size_t len, const uint8_t * raw,
              size_t rawlen, size_t fallback)
@@ -478,10 +562,11 @@ tm_hs_service_free (tm_hs_service * service)
     memset(service, 0, sizeof *service);
 }
 
-/* split the [00] IPv4+port and [03] ed25519 identity out of a link-specifier
- * block (docs/torspec/spec/rend-spec/overview.md:158-170,
- * docs/torspec/spec/tor-spec/create-created-cells.md#EXTEND); the block is
- * kept verbatim for EXTEND2 (hsdesc-encrypt.md:381-384) */
+/** @brief Split the two link specifiers a client needs out of a decoded link
+ * block: the [00] IPv4 with its port and the [03] ed25519 identity.
+ * @param intro The introduction point (in/out: link and link_len are read;
+ *              ipv4_be, ipv4_port and has_ipv4, or ed and has_ed, are set
+ *              only when the block carries that specifier). */
 static void
 link_scan (tm_hs_intro * intro)
 {
@@ -630,6 +715,11 @@ tm_hs_introduce_plaintext (const uint8_t cookie[20], const uint8_t rp_onion[32],
 
 /* --- hs-ntor -------------------------------------------------------------- */
 
+/** @brief Append one hs-ntor tweak to a preimage under construction: the
+ * PROTOID followed by the tweak suffix.
+ * @param scratch The preimage (in/out: PROTOID and suffix are appended).
+ * @param suffix The tweak label, such as :hs_key_extract (in;
+ *               NUL-terminated, its NUL is not appended). */
 static void
 tweak (tm_buf * scratch, const char * suffix)
 {

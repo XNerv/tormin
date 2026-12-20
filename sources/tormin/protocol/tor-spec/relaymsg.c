@@ -1,8 +1,21 @@
-/* tormin - the relay-cell envelope: encode/decode of the 9-byte
- * header, the digest field and relay padding.
+/**
+ * @file
+ * @brief tormin - the enveloped relay message: encode and decode of the
+ * 11-octet header, the digest field and the padding of a 509-byte body.
+ *
+ * Both directions of the envelope live here. tm_relay_encode() appends
+ * Command(1) Recognized(2) StreamID(2) Digest(4) Length(2), the payload and the
+ * padding that fills the rest of the body; tm_relay_decode() reads those five
+ * fields back. The header is 11 octets, so a shorter body is refused and the
+ * Length octets sit at offset 9.
+ *
  * Normative home (read-only torspec clone; module map: docs/spec-map.md):
- *   docs/torspec/spec/tor-spec/relay-cells.md
- */
+ * docs/torspec/spec/tor-spec/relay-cells.md.
+ *
+ * Before reading a prototype: Recognized and Digest are written as zero here
+ * and belong to the onion layer, which stamps them on the way out; the
+ * padding is four zero octets then random bytes; and a Length larger than
+ * the bytes present is clamped to them, never rejected. */
 #include <string.h>
 #include "relaymsg.h"
 #include "cell.h"

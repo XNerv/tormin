@@ -1,9 +1,16 @@
-/* tormin — TLS session seam.
- * Pure dispatch to the tls interface (include/tormin/tormin.h section 2,
- * ADR-013): the channel state machine, in-protocol handshake sequencing and
- * wire tracing are protocol (tor-spec/negotiating-channels.md) and live in
- * channel.c / here; every SSL_* call belongs to a backend
- * (sources/tormin-cli/backends/tls/openssl.c is the reference). */
+/**
+ * @file
+ * @brief TLS session seam: pure dispatch to the embedder's tls backend table.
+ * No SSL_* call happens here (ADR-013): each entry point routes to the
+ * registered tormin_tls table (include/tormin/tormin.h section 2), remaps the
+ * backend's 0-would-block to TM_TLS_AGAIN and adds the wire trace. In-protocol
+ * handshake sequencing and channel state are protocol and live in channel.c
+ * (docs/torspec/spec/tor-spec/negotiating-channels.md); the OpenSSL reference
+ * lives in sources/tormin-cli/backends/tls/openssl.c. With no tls backend
+ * registered every dispatcher fails closed: NULL for handles, TM_TLS_ERR for
+ * calls.
+ * @par Spec
+ * docs/torspec/spec/tor-spec/negotiating-channels.md */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -11,6 +18,9 @@
 #include "../common/util.h"
 #include "../common/ifaces.h"
 
+/** @brief Decide whether the tls backend is usable: its table when both the
+ * interface table and the tls slot are present, else NULL - and every
+ * dispatcher in this file then fails closed. */
 #define TLS_DISPATCH() (tm_if && tm_if->tls ? tm_if->tls : NULL)
 
 struct tm_tlsctx
