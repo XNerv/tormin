@@ -3,17 +3,19 @@
 Machine-enforceable configuration for Barr Group's Embedded C Coding
 Standard, BARR-C:2018 (https://barrgroup.com/embedded-c-coding-standard).
 
-Drop these files into your repository root:
+Upstream, drop these files into your repository root. **In this repository they
+were promoted to the root on 2026-11-20 and deleted from this directory** (see
+`PROVENANCE.md`); only the files still present here remain vendored:
 
-| File | Purpose |
+| File | Purpose | Here? |
 |---|---|
-| `.clang-format` | The formatter config for the standard's white-space, brace, and line rules (clang-format 16+). Validated against the book's own examples. |
-| `.editorconfig` | Editor-level line endings, indentation, and charset. |
-| `.clang-tidy` | Static-analysis mapping of the decidable correctness rules (clang-tidy 17+). |
-| `COMPILER_FLAGS.md` | The compiler warning gates for rules tools cannot express. |
-| `check.sh` | One-command local/CI conformance check. |
-| `ci/github-actions.yml` | Ready-made CI job. |
-| `AGENTS_BARRC.md` | Context file for AI code generators; commit at repo root. |
+| `.clang-format` | The formatter config for the standard's white-space, brace, and line rules (clang-format 16+). Validated against the book's own examples. | **Promoted to repo root 2026-11-20** |
+| `.editorconfig` | Editor-level line endings, indentation, and charset. | **Promoted to repo root 2026-11-20** |
+| `.clang-tidy` | Static-analysis mapping of the decidable correctness rules (clang-tidy 17+). | **Promoted to repo root 2026-11-20** (advisory `.clang-tidy.housestyle` still vendored here) |
+| `COMPILER_FLAGS.md` | The compiler warning gates for rules tools cannot express. | Vendored here |
+| `check.sh` | One-command local/CI conformance check. | Vendored here |
+| `ci/github-actions.yml` | Ready-made CI job. | **Adapted into `.github/workflows/barr-c-2018.yml` 2026-11-20** |
+| `AGENTS_BARRC.md` | Context file for AI code generators; commit at repo root. | Vendored here (root copy is the project's AGENTS.md guidance) |
 | `CODE_GENERATION_POLICY.md` | The 2026 edition's generated-code rules as adoptable policy. |
 | `errata_2018.html` | Errata for the printed 2018 edition. |
 | `COVERAGE_2018.md` | Per-rule map of all 167 rules to their enforcement mechanisms (or code review). |

@@ -8,7 +8,7 @@
   "gap": 4,
   "review": 100
  },
- "contradiction_verdict": "No contradictory pair exists: no kit mechanism demands what another forbids. All multi-mechanism overlaps are unions (the stricter tool subsumes the looser). Empirical backstop: tests/run_tests.sh format round-trip and cross-gate matrix.",
+ "contradiction_verdict": "No contradictory pair exists: no kit mechanism demands what another forbids. All multi-mechanism overlaps are unions (the stricter tool subsumes the looser). Upstream empirical backstop was tests/run_tests.sh (format round-trip and cross-gate matrix); that suite and gen_coverage.py are not vendored in this skill - see COVERAGE_2018.md and PROVENANCE.md.",
  "rules": [
   {
    "id": "1.1.a",

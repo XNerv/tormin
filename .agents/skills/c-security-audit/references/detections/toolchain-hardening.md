@@ -8,8 +8,11 @@ the docs, not in the CI README, in the flags that run.
 ## Patterns to look for
 - Warning gates in effect: search the real build scripts (`CMakeLists.txt`, `scripts/build*`,
   `Makefile`) for `add_compile_options|W4|Wall|Werror|Wconversion`. Absence IS the finding
-  (`mode: absence-is-finding`). Real case, still present: `scripts/build.cmd:10` configures MSVC
-  Debug with zero warning flags — default `/W3`, no `/permissive-`, no `/analyze`, no `/WX`.
+  (`mode: absence-is-finding`). Real case, still present at HEAD
+  `54d19ebafb27055d6d803b54b0f300c873ab1608` (2026-12-20): `scripts/build.cmd` (whole file,
+  15 lines) configures MSVC Debug (line 15) with zero warning flags anywhere — default `/W3`,
+  no `/W4`, no `/permissive-`, no `/analyze`, no `/WX`. (An earlier draft cited `:10`, which is
+  now `set P=%~dp0..`; the absence claim is unchanged, the line was stale.)
   The single cheapest fix in the whole audit.
 - Platform mitigations: `/guard:cf` + link `/CETCOMPAT` (Windows x64 — relevant wherever a
   hand-written parser dereferences function pointers or writes tables); `_FORTIFY_SOURCE=2` +

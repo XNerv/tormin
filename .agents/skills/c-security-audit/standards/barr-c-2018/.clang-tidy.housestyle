@@ -3,7 +3,7 @@
 # CheckOption keys dropped (two decisions — see PROVENANCE.md "Naming 2026-11-21"):
 # the _t/g_/gp_ mechanization of 5.1.a/7.1.j/7.1.k yields to the repo's tm_ module prefix
 # IN THIS ADVISORY LANE ONLY; the root .clang-tidy enforces the kit options verbatim.
-# All 14 checks are unchanged. WarningsAsErrors is relaxed from
+# All 13 checks are unchanged (13 entries in Checks: below). WarningsAsErrors is relaxed from
 # the kit's '*' to '' so this lane stays advisory in the audit pipeline (gating belongs to
 # the compiler lane and the project's CI greps); flip it back for a hard BARR gate.
 ---

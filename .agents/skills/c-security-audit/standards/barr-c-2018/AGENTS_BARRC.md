@@ -13,7 +13,10 @@ Non-negotiable practices when generating C for this project:
   or _Atomic per Section 6.4 (BARRC-1.8, BARRC-6.4).
 - static for everything not needed outside its module (BARRC-1.8.a).
 - Constants on the left of == comparisons (BARRC-8.6.a).
-- No goto/continue except as narrowly permitted (BARRC-1.7).
+- `goto` is advisory only: BARR-C 1.7.c prefers avoidance (preferred-practice,
+  never a hard gate). `abort`/`exit`/`setjmp`/`longjmp` (BARRC 8.5.b) are flagged
+  as non-blocking; the CLI `main()` seam is the documented exception
+  (`// barr-c:allow`). This is the authoritative flow rule — see SKILL.md.
 - Comment every cast with its range-safety argument (BARRC-1.6.a).
 - ISRs: named *_isr, static, never blocking (BARRC-6.5).
 - Snake_case naming; module-prefixed public symbols; no identifiers

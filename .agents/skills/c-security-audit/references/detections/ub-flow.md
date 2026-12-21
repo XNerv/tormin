@@ -16,9 +16,13 @@ attacker-driven data, and missing assertion coverage at parse boundaries.
 - Loop trip counts driven by wire fields without a max (`while (remaining) { parse(...); }`,
   `for (i = 0; i < n_hops; i++)` where `n_hops` came from a cell): Power-of-10 bounded-loop rule;
   a named protocol constant (in the TOR_* registry) must appear in or above the loop condition.
-- Recursion in protocol paths: no `goto` folklore matters here — many projects ban `goto` with a CI
-  grep and that is fine — but recursion without a static depth bound is a stack-overflow oracle for
-  a network peer. grep the function names against themselves or read the call graph of parsers.
+- Recursion in protocol paths: `goto` folklore does not matter here — but recursion without a
+  static depth bound is a stack-overflow oracle for a network peer. Manual recipe (no single-line
+  grep exists — the profile's old `own-name-call` placeholder was removed): 1) list function
+  definitions in the file (declaration line + body brace range); 2) for each function, grep its
+  body range for a call to that same name; a hit is direct recursion. Indirect (mutual)
+  recursion needs the call graph of the parsers, not a grep. `scripts/audit.sh` has no recursion
+  gate (partial pre-pass).
 - Missing assertions at parse boundaries: `_Static_assert` on struct/wire-size assumptions,
   `assert`/bail on length invariants before slicing. Absence in files that slice buffers IS the
   finding (`mode: absence-is-finding`).

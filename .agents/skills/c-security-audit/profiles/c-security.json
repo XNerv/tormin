@@ -7,10 +7,17 @@
     "Official MISRA text is paywalled: this profile does not implement or audit against it. BARR-C:2018 (free; coverage map vendored under standards/barr-c-2018/, enforcement configs promoted to the repository root on 2026-11-20) is the style/correctness spine. cppcheck's open-source addon maps MISRA ids only and covers a subset.",
     "MISRA-style 'no dynamic allocation' (Dir 4.12 literal) is replaced by the controlled-allocation policy below."
   ],
+  "severity_enum": {
+    "order": ["note", "low", "medium", "high"],
+    "exit_policy": "scripts/audit.sh exits 1 only on high or medium; note and low are non-blocking and belong in the compliance matrix. Pre-pass findings carry verdict:pending until Phase 3/4 confirms them.",
+    "low": "advisory-but-tracked: currently only BARRC-8.5.b (abort/exit/setjmp/longjmp) - flagged, never blocking, CLI main() seam excepted via // barr-c:allow.",
+    "family_defaults": "family default_severity is the starting severity for a family's rules; a rule-level severity (where present) overrides it and is what scripts/audit.sh emits for script-gated rules.",
+    "script_emitted_severities": {"CERT-MEM": "high", "CONTROLLED-ALLOC-SELFASSIGN": "high", "CERT-MEM35-C": "high", "CERT-INT32-C": "high", "CERT-STR31-C": "high", "BARRC-3.6.a": "high", "BARRC-3.6.b": "high", "BARRC-1.7.a/b": "medium", "BARRC-8.5.b": "low", "PO10-FLOW-NO-GOTO": "note", "BARRC-5.2.b": "note", "BARRC-3.5.a": "note", "BARRC-4.1.a": "note", "BARRC-4.1.b": "note", "BARRC-4.1.c": "note", "BARRC-4.1.d": "note"}
+  },
   "coverage_map": {
     "standard": "BARR-C:2018",
     "file": "standards/barr-c-2018/coverage_2018.json",
-    "phase2_use": "seed one compliance-matrix row per rule: gated=pre-wired mechanism, advisory=report-only, automatable-not-gated=fixme, code-review-only=human/LLM checklist"
+    "phase2_use": "seed one compliance-matrix row per rule: gated=pre-wired mechanism, advisory=report-only, gap=automatable but not gated (fixme), review=human/LLM checklist. These are the coverage_2018.json coverage values (61 gated / 2 advisory / 4 gap / 100 review); automatable-not-gated and code-review-only are prose equivalents only, not JSON values."
   },
   "dir4.12_policy": {
     "mode": "controlled-allocation",
@@ -28,11 +35,11 @@
       "recipe": "references/detections/alloc.md",
       "default_severity": "high",
       "rules": [
-        {"id": "CERT-MEM", "check": "raw malloc/calloc/realloc/free outside allocator whitelist", "cwe": "CWE-401/CWE-476",
-         "detect": {"grep": "\\b(malloc|calloc|realloc|free)\\s*\\(", "whitelist": "dir4.12_policy.whitelist"}},
-        {"id": "CERT-MEM35-C", "check": "allocation result used without null check", "cwe": "CWE-476",
-         "detect": {"grep": "(tm_calloc|tm_malloc|calloc|malloc)\\([^)]*\\)\\s*;\\s*\\n?\\s*(memcpy|strcpy|memset)\\s*\\("}},
-        {"id": "CONTROLLED-ALLOC-SELFASSIGN", "check": "p = realloc(p, n) loses the block on failure", "cwe": "CWE-401",
+        {"id": "CERT-MEM", "severity": "high", "check": "raw malloc/calloc/realloc outside allocator whitelist (script rule; previously emitted as CONTROLLED-ALLOC, renamed to the profile id). free() is excluded: teardown ownership, ADR-014 (docs/decisions/ADR-014-allocation-discipline.md:30).", "cwe": "CWE-401/CWE-476",
+         "detect": {"grep": "\\b(malloc|calloc|realloc)\\s*\\(", "whitelist": "dir4.12_policy.whitelist"}},
+        {"id": "CERT-MEM35-C", "severity": "high", "check": "allocation result used without null check", "cwe": "CWE-476",
+         "detect": {"two_line": true, "grep_first": "(tm_calloc|tm_malloc|calloc|malloc)\\([^)]*\\)\\s*;", "grep_next": "\\b(memcpy|memmove|strcpy|strcat|strncpy|memset)\\s*\\(", "note": "Single-line grep cannot express this (the use is on the next line). scripts/audit.sh implements it as a two-line lookahead on comment/string-stripped code; manual review remains authoritative."}},
+        {"id": "CONTROLLED-ALLOC-SELFASSIGN", "severity": "high", "check": "p = realloc(p, n) loses the block on failure", "cwe": "CWE-401",
          "detect": {"grep": "=\\s*realloc\\s*\\(\\s*([A-Za-z_][\\w.>-]*)\\s*[,)]", "same_var_as_lhs": true}},
         {"id": "Po10-static-bounds", "check": "no allocation growth loop without a named protocol cap", "cwe": "CWE-770",
          "detect": {"manual": true}}
@@ -43,11 +50,11 @@
       "recipe": "references/detections/ints-parse.md",
       "default_severity": "high",
       "rules": [
-        {"id": "CERT-INT32-C", "check": "atoi/atol/atof on untrusted input (no errno, no endptr, UB on overflow)", "cwe": "CWE-190/CWE-475",
-         "detect": {"grep": "\\b(atoi|atol|atof)\\s*\\(", "clang_tidy": ["cert-err34-c"]}},
+        {"id": "CERT-INT32-C", "severity": "high", "check": "atoi/atol/atof/strtod on untrusted input (no errno, no endptr, UB on overflow)", "cwe": "CWE-190/CWE-475",
+         "detect": {"grep": "\\b(atoi|atol|atof|strtod)\\s*\\(", "clang_tidy": ["cert-err34-c"], "note": "strtod was in scripts/audit.sh but not this profile; now aligned. As of HEAD 54d19ebafb27055d6d803b54b0f300c873ab1608 no raw atoi/atol/atof/strtod call exists in sources/ (grep-verified)."}},
         {"id": "CERT-INT36-C", "check": "strtol/strtoul without endptr/errno validation", "cwe": "CWE-252",
          "detect": {"grep": "strtol[ol]?\\s*\\([^)]*(NULL|0)\\s*,\\s*\\d?\\d?\\s*\\)"}},
-        {"id": "CERT-STR31-C", "check": "unbounded string copy/format", "cwe": "CWE-120",
+        {"id": "CERT-STR31-C", "severity": "high", "check": "unbounded string copy/format", "cwe": "CWE-120",
          "detect": {"grep": "\\b(strcpy|strcat|sprintf|vsprintf)\\s*\\("}},
         {"id": "CERT-INT-C-implicit-clamp", "check": "numeric field parsed then clamped after use (bits/CIDR/mask shifts)", "cwe": "CWE-670",
          "detect": {"manual": true}}
@@ -64,8 +71,8 @@
          "detect": {"grep": "\\b\\w+\\s+\\w+\\s*\\[\\s*[a-z_]\\w*\\s*\\]\\s*;", "compiler": ["clang -Wvla"], "false_positive_rate": "high"}},
         {"id": "Po10-bounded-loops", "check": "loops over network-driven data have a statically bounded trip count", "cwe": "CWE-835",
          "detect": {"manual": true}},
-        {"id": "Po10-no-recursion", "check": "no recursion in protocol code paths", "cwe": "CWE-674",
-         "detect": {"grep": "^[a-z].*\\b(own-name-call)\\b", "manual": true}},
+        {"id": "Po10-no-recursion", "severity": "medium", "check": "no recursion in protocol code paths", "cwe": "CWE-674",
+         "detect": {"manual": true, "recipe": "Extract each function definition (name + body range), then grep the body for a call to that same name; a hit is recursion. There is no single-line grep for this (the old own-name-call placeholder was unsearchable and is removed). Indirect recursion needs call-graph review. See references/detections/ub-flow.md."}},
         {"id": "Po10-asserts", "check": "assert/static_assert at parse boundaries", "cwe": "CWE-617",
          "detect": {"grep": "_Static_assert|\\bassert\\s*\\(", "mode": "absence-is-finding"}}
       ]

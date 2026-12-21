@@ -21,7 +21,7 @@ License statement carried by the kit's README (verbatim):
 
 | File | Role here |
 |---|---|
-| `coverage_2018.json` | Authoritative phase-2 input: seeds one compliance-matrix row per rule (gated 61 / advisory 2 / automatable-not-gated 4 / code-review 100) |
+| `coverage_2018.json` | Authoritative phase-2 input: seeds one compliance-matrix row per rule (gated 61 / advisory 2 / gap 4 / review 100) — `gap` and `review` are the JSON `coverage` values; automatable-not-gated / code-review-only are prose equivalents only |
 | `COVERAGE_2018.md` | Human-readable same map |
 | `.clang-tidy` | Promoted verbatim to the repository root 2026-11-20 (adopted as the project's hard lane: `WarningsAsErrors: '*'`) and removed from this dir. The audit lane still runs **`.clang-tidy.housestyle`** (this dir) explicitly — same checks, naming-override and advisory differences noted there |
 | `.clang-format` | Promoted verbatim to the repository root 2026-11-20 and removed from this dir: kit style (Allman, 80 col, `*` middle) now wins over house style; sources still carry the old formatting until a reformat pass runs |

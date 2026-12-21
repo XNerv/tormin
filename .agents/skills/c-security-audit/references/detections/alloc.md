@@ -7,17 +7,23 @@ network- or disk-driven structures has a named protocol cap.
 
 ## Patterns to look for
 - Raw allocator calls outside the whitelist (`*/common/util.c`, `**/backends/**`):
-  `\b(malloc|calloc|realloc|free)\s*\(`
+  `\b(malloc|calloc|realloc)\s*\(` — `free()` is excluded (teardown ownership, ADR-014).
 - Self-assign realloc — on failure the old block is lost (leak) and the destination is NULL:
   `=\s*realloc\s*\(\s*([A-Za-z_][\w.>-]*)\s*[,)]` where the first argument is also the assignment
   target. Real case (older snapshot, now fixed): `r->accept = realloc(r->accept, (old + np) * sizeof *prs);`
 - Allocation result used unchecked: `(tm_)?(malloc|calloc)\(...\);` immediately followed by
   `memcpy`/`strcpy`/`memset` into it. Real case (older snapshot): `char *h = tm_calloc(...); memcpy(h, ...);`
 - Silent line-drop on OOM inside a document parser: an `if (tmp)` after realloc whose else-path
-  continues parsing. Real case, still present: `sources/tormin/protocol/dir-spec/consensus.c:299`
-  and `:317` (accept/reject policy lines skipped when the grow fails) and the same shape in
-  `dir-spec/microdesc.c:61/78`. Security impact: a relay's exit policy is parsed more permissively
-  than the document states — fail-open.
+  continues parsing. Snapshot pin: HEAD `54d19ebafb27055d6d803b54b0f300c873ab1608` (2026-12-20).
+  Verified at that pin: the old `consensus.c:299`/`:317` and `microdesc.c:61`/`:78` citations
+  were stale. The current shape is the opposite of line-drop:
+  `consensus.c:441-448` and `:471-478` and `microdesc.c:74-83` / `:102-111` grow into a temp
+  (`tm_realloc`), `if (!tmp)` frees the scratch buffer and `return -1` — the whole document
+  fails closed (the inline comment names the fail-open hazard being avoided). Do not
+  re-report these as line-drop; a regression would be an `if (tmp) { use }` fall-through that
+  continues parsing instead of returning. Unchecked-alloc use still exists as a distinct
+  pattern (e.g. `tm_malloc` then immediate `memcpy`, CERT-MEM35-C — `scripts/audit.sh` flags
+  `microdesc.c:169` and `:327` at this pin; confirm reachability in Phase 4).
 - Growable buffers without a cap: doubling loops (`cap *= 2`) with no ceiling tied to a protocol
   maximum.
 
