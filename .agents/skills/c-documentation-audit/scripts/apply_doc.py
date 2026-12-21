@@ -1,7 +1,7 @@
 """apply_doc.py — transactional, decisions-driven doc-comment writer.
 
 Usage:
-  python apply_doc.py ROUND/decisions.csv ROOT [--dry] [--recount]
+  python -B scripts/apply_doc.py ROUND/decisions.csv ROOT [--dry] [--recount]
                         [--format] [--profile profiles/c-documentation.json]
                         [--only F[,F]] [--deps]
 
@@ -102,7 +102,7 @@ def wrap_fill(body, p0, pk, width):
     return [x for x in out if x.strip()], over
 
 
-def compose_block(lines, indent, width):
+def compose_block(lines, indent, width, continuation=' * '):
     """Ledger text -> the repo doc block, no trailing newline (doc-style.md
     owns the prose rules; this function owns their mechanics):
 
@@ -116,7 +116,9 @@ def compose_block(lines, indent, width):
     * the layout is derived, never supplied: two workers cannot produce two
       shapes of the same decision.
     """
-    star = ' ' * indent + ' * '
+    # `continuation` is the profile's layout.continuation (default ' * '):
+    # the marker between the indent and the wrapped text.
+    star = ' ' * indent + continuation
     open_ = ' ' * indent + '/** '
     out, overflow = [], False
     for i, raw in enumerate(lines):
@@ -346,7 +348,10 @@ def main():
                 if body is not None:
                     mode = 'trailing'
             if body is None:
-                body, over = compose_block(lines, indent, width)
+                body, over = compose_block(
+                    lines, indent, width,
+                    (prof.get('layout') or {}).get('continuation')
+                    or ' * ')
                 if over:
                     log.append('WARN %s [%s]: a citation wider than %d cols '
                                'stands alone on its line (CODING_STYLE '
@@ -534,18 +539,29 @@ def _format(a, prof, plan):
     if not cf or not os.path.isfile(cf):
         return ('ERROR --format: clang-format not found (pass '
                 '--clang-format PATH); the files were written unformatted')
-    p = subprocess.run([cf, '-i', '--style=file',
-                        *[plan[rel][0] for rel in plan]],
+    # The formatter's args come from the profile, not hardcoded here.
+    args = (prof.get('formatter') or {}).get('args') or ['-i',
+                                                         '--style=file']
+    cmd = [sys.executable, cf] if cf.endswith('.py') else [cf]
+    p = subprocess.run([*cmd, *args, *[plan[rel][0] for rel in plan]],
                        capture_output=True, text=True)
     if p.returncode != 0:
         return 'ERROR clang-format rc=%d %s' % (p.returncode,
                                                 (p.stderr or '')[:300])
+    # Re-prove BOTH streams: tokens() skips whole #include lines, so a
+    # drift that only moves a directive keyword is invisible there.
     drift = [rel for rel in sorted(plan)
              if common.tokens(common.load(plan[rel][0])) !=
-             common.tokens(plan[rel][3])]
-    return ('FORMATTED and re-proved: %d files, %d token drift%s'
-            % (len(plan), len(drift),
-               '' if not drift else ' (' + ', '.join(drift[:4]) + ')'))
+             common.tokens(plan[rel][3]) or
+             code_stream(common.load(plan[rel][0])) !=
+             code_stream(plan[rel][3])]
+    if drift:
+        return ('ERROR --format: drift after formatting in %s - the '
+                'formatted bytes differ from the planned write (the '
+                'files were written; do not treat the round as green)'
+                % ', '.join(drift[:4]))
+    return ('FORMATTED and re-proved: %d files, 0 token/code-stream drift'
+            % len(plan))
 
 
 if __name__ == '__main__':

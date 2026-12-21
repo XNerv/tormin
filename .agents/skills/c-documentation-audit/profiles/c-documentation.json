@@ -33,6 +33,10 @@
     "par_labels": ["Spec", "Pipeline", "Invariants"],
     "second_language": {"name": "Portuguese", "pattern": "[ãõáàâéêíóôúçÃÕÁÀÂÉÊÍÓÔÚÇ]"},
     "archaeology_extra": ["anteriormente"],
+    "banner_families": [
+      {"char": "=", "min": 8, "title_prefix": "Section "},
+      {"char": "-", "count": 4}
+    ],
     "exemplar_quotes": [[522, "@warning"], [532, "@warning"], [577, "@warning"], [738, "@note"], [803, "KEY CERTAIN"], [845, "@name"], [513, "@par Spec"], [303, "@par Pipeline"], [306, "ADR"], [372, "ADR"], [537, "20 bytes"], [126, "/**<"], [826, "/**<"]]
   },
   "doc_contract": {
@@ -77,6 +81,7 @@
       "test": {
         "file": ["@file", "@brief"],
         "func": ["@brief"],
+        "func_public": [],
         "typedef": [],
         "macro": [],
         "member": [],
@@ -85,6 +90,7 @@
       "tool": {
         "file": ["@file", "@brief"],
         "func": ["@brief"],
+        "func_public": [],
         "typedef": ["@brief"],
         "macro": [],
         "member": [],

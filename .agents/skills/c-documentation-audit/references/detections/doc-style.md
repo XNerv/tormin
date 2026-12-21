@@ -66,6 +66,18 @@ one: bytes, milliseconds, element counts, 1-based indices.
 fixed-size destination; a buffer whose size travels in another parameter
 says so (`@param cap Its size (in).`).
 
+## @paramdir carries the direction on its own line (content)
+`@paramdir name (direction).` states, for one parameter, only its
+direction - the same closed vocabulary as the `@param` form above:
+`(in)`, `(out)`, `(in/out)` (spelled `(inout)` in the short form).
+Form: `@paramdir buf (out: 20 bytes).` - the qualifier rides after the
+direction, exactly as in an `@param` entry. A standalone `@paramdir`
+line satisfies the matrix's `@paramdir` requirement on its own; a
+direction embedded in the `@param` entry satisfies it too. The
+`@param` line still carries the role - `@paramdir` never replaces it,
+it separates the direction from the prose so a reflow cannot detach
+the one fact a caller must not miss.
+
 ## @return states the success and failure contract (content)
 Every value a caller can observe, with its meaning - not \"0 on success\"
 when the function also returns 1. Where failure is reported elsewhere,

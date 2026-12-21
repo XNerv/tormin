@@ -1,7 +1,7 @@
 """doc_check.py — the structural checker and the anchor adjudicator.
 
 Usage:
-  python doc_check.py ROUND/decisions.csv ROOT [--doxygen]
+  python -B scripts/doc_check.py ROUND/decisions.csv ROOT [--doxygen]
                         [--token-identity] [--base HEAD] [--out LEDGER.csv]
                         [--require-doxygen] [--profile profiles/...]
                         [--only F[,F]] [--deps]
@@ -23,7 +23,9 @@ Always on, cheap first (the order is owned by verification.md):
                 to the base. This is the Phase-4 gate, re-runnable as
                 evidence.
   4. STRUCT   - the coverage matrix re-derived from the tree: rows whose
-                state is not full/exempt/excluded, plus the dialect rules the
+                state is not full/exempt/excluded (charged on full gate
+                runs - no --only; a --only pilot reports them uncharged),
+                plus the dialect rules the
                 matrix cannot express: a tag inside a non-doc comment, a
                 @param naming a parameter the declaration does not have,
                 @return on a void function, a doc comment whose @brief merely
@@ -51,8 +53,9 @@ Always on, cheap first (the order is owned by verification.md):
   7. MERGE    - --merge ROUND_DIR joins the per-group worker ledgers
                 (ROUND/decisions_*.csv) into ROUND/decisions.csv: a plain
                 concatenation with ONE rule - two rows claiming the same
-                (file, entity, kind) with different text are a CONFLICT, the
-                merge writes nothing and exits 1. It is not
+                (file, entity, kind) that differ in any adjudicated field
+                (class, decl_line, verdict, text, anchors, expect) are a
+                CONFLICT, the merge writes nothing and exits 1. It is not
                 c-readability-audit's merge_ledgers.py and does not reuse it:
                 that tool's lattice ranks rows by scope/range/new-name, which
                 a documentation ledger does not have.
@@ -418,13 +421,27 @@ def lint_dialect(root, rel, src, ents, prof):
             info.append('LINT %s: %s mixes /**< */ members with above-block '
                         'members - pick one per file (doc-style.md)'
                         % (rel, host))
+    # The declared banner pair comes from the profile
+    # (dialect.banner_families); the hardcoded pair is only the fallback
+    # when a profile does not declare one.
+    fams = dialect.get('banner_families')
     for i, ln in enumerate(lines, 1):
         mb = BANNER_RE.match(ln)
         if mb:
             ch, title = mb.group(1), mb.group(2).strip()
-            ok = (ch == '=' and ln.count('=') >= 8 and
-                  title.startswith('Section ')) or (ch == '-' and
-                                                    ln.count('-') == 4)
+            if fams:
+                ok = any(f.get('char') == ch and
+                         (f.get('count') is not None and
+                          ln.count(ch) == f['count'] or
+                          f.get('min') is not None and
+                          ln.count(ch) >= f['min']) and
+                         (not f.get('title_prefix') or
+                          title.startswith(f['title_prefix']))
+                         for f in fams)
+            else:
+                ok = (ch == '=' and ln.count('=') >= 8 and
+                      title.startswith('Section ')) or (ch == '-' and
+                                                        ln.count('-') == 4)
             if not ok:
                 info.append('LINT %s:%d: banner family outside '
                             'the two families the project declares '
@@ -513,9 +530,17 @@ def token_identity(root, prof, base='HEAD', tree=None):
     """The Phase-4 gate as re-runnable evidence: no in-scope file may have
     moved a code token. Needs git; compares the worktree against BASE."""
     tree = tree if tree is not None else inv.scope_files(root, prof)
-    changed = subprocess.run(['git', 'diff', '--name-only', base, '--'],
-                             capture_output=True, text=True,
-                             cwd=root).stdout.split()
+    try:
+        diff = subprocess.run(['git', 'diff', '--name-only', base, '--'],
+                              capture_output=True, text=True, cwd=root)
+    except OSError as exc:
+        print('TOKENS: git diff failed (%s) - the proof did not run' % exc)
+        return 1
+    if diff.returncode != 0:
+        print('TOKENS: git diff %s failed (rc=%d) - the proof did not run'
+              % (base, diff.returncode))
+        return 1
+    changed = diff.stdout.split()
     problems, same = 0, 0
     for _p, rel in tree:
         if rel not in changed:
@@ -640,12 +665,19 @@ def merge(round_dir):
     if not parts:
         print('MERGE: no decisions_*.csv worker ledgers in %s' % R)
         return 1
+    def claim(r):
+        # adjudicated fields: any difference is a conflict, not a
+        # first-wins merge (verdict/anchors/decl_line drift silently
+        # otherwise).
+        return (r.get('class', ''), r.get('decl_line', ''),
+                r.get('verdict', ''), r.get('text', ''),
+                r.get('anchors', ''), r.get('expect', ''))
     rows, conflicts, seen = [], [], {}
     for fn in parts:
         for r in common.read_decisions(R + fn)[0]:
             k = (r.get('file', ''), r.get('entity', ''), r.get('kind', ''))
             if k in seen:
-                if seen[k][1].get('text', '') != r.get('text', ''):
+                if claim(seen[k][1]) != claim(r):
                     conflicts.append((k, seen[k][0], fn))
                 continue           # the same claim twice is one row
             seen[k] = (fn, r)
@@ -701,8 +733,8 @@ def main():
         sys.exit(1 if compare(a.decisions, a.against) else 0)
     if not a.decisions:
         raise SystemExit('ERROR: decisions.csv required (or use --merge)')
-    rows = common.read_decisions(a.decisions)[0] if os.path.isfile(
-        a.decisions) else []
+    ledger_missing = a.decisions and not os.path.isfile(a.decisions)
+    rows = [] if ledger_missing else common.read_decisions(a.decisions)[0]
     tree = inv.scope_files(a.root, prof)
     if a.only:
         tree, notes = inv.scope_subset(tree, a.only.split(','), a.deps)
@@ -712,14 +744,20 @@ def main():
         rows = [r for r in rows if r.get('file') in kept]
         print('SCOPE: --only selected %d file(s), kept %d ledger row(s)'
               % (len(tree), len(rows)))
-    if rows:
+    if ledger_missing:
+        # A ledger path was given but cannot be read: never a green
+        # 'structural pass only' - the gate did not see this round.
+        print('LEDGER ERROR: %s not found - the given ledger is unreadable'
+              % a.decisions)
+        fails += 1
+    elif rows:
         led = ledger_problems(a.root, rows, prof, {})
         print('LEDGER: %d rows, %d problems' % (len(rows), len(led)))
         for ln in led[:60]:
             print('  ' + ln)
         fails += len(led)
     else:
-        print('LEDGER: no decisions.csv yet - structural pass only')
+        print('LEDGER: decisions.csv has 0 rows - structural pass only')
     if a.token_identity:
         fails += token_identity(a.root, prof, a.base, tree)
     _f, worklist, tot, infos = structural(a.root, prof, tree)
@@ -756,6 +794,16 @@ def main():
             fh.write('file;entity;kind;class;decl_line;state;missing\n')
             fh.write('\n'.join(gaps) + '\n')
         print('WORKLIST: %d entity row(s) -> %s' % (len(gaps), a.out))
+    # Full gate (no --only): structural gaps are failures, so GREEN
+    # means the worklist is empty. A --only run is a pilot over a
+    # narrowed surface: its gaps are reported, not charged.
+    if a.only:
+        print('STRUCTURAL GAPS: %d not charged (--only pilot)' % len(gaps))
+    else:
+        print('STRUCTURAL GAPS: %d charged to the gate' % len(gaps))
+        for ln in gaps[:60]:
+            print('  GAP ' + ln)
+        fails += len(gaps)
     fails += len(mine)
     if a.doxygen or a.require_doxygen:
         rc = run_doxygen(a.root, prof, a.require_doxygen)

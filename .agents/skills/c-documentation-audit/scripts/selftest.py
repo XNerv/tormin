@@ -1,6 +1,6 @@
 """selftest.py — the skill's own regression harness. Run at Phase 1.
 
-Usage: python selftest.py            # exit 0 all green, 1 lists failures
+Usage: python -B scripts/selftest.py  # exit 0 all green, 1 lists failures
 
 Proves the MECHANICAL contract only (the judgment belongs to Phase 3 of a
 run): the shared lexer is imported and not re-implemented; the declaration
@@ -863,7 +863,7 @@ def main():
     rc, o = run('apply_doc.py', os.path.join(repo, 'r/g.csv'), repo,
                 '--profile', P3)
     rc2, o2 = run('doc_check.py', os.path.join(repo, 'r/g.csv'), repo,
-                  '--profile', P3, '--token-identity')
+                  '--profile', P3, '--token-identity', '--only', 'g1.c')
     check('t25a the documentation pass proves token identity against HEAD',
           rc == 0 and rc2 == 0 and '0 problems' in o2)
     # a hand edit that moves a token must be caught by the same proof
@@ -871,20 +871,20 @@ def main():
     with open(p, 'w', encoding='utf-8', newline='') as fh:
         fh.write(common.load(p).replace('return 1;', 'return 2;'))
     rc3, o3 = run('doc_check.py', os.path.join(repo, 'r/g.csv'), repo,
-                  '--profile', P3, '--token-identity')
+                  '--profile', P3, '--token-identity', '--only', 'g1.c')
     check('t25b a code edit under cover of documentation is caught',
           rc3 == 1 and 'CHANGED' in o3.upper())
 
     # t28: worker-ledger merge - concatenation, and a conflict writes nothing
     mkfile('mg/decisions_a.csv', HEAD +
-           'src/w6.c;a;func;implementation;1;GAP;@brief A text.;x\n')
+           'src/w6.c;a;func;implementation;1;GAP;@brief A text.;x;1\n')
     mkfile('mg/decisions_b.csv', HEAD +
-           'src/w6.c;b;func;implementation;1;GAP;@brief B text.;x\n'
-           'src/w6.c;a;func;implementation;1;GAP;@brief A text.;x\n')
+           'src/w6.c;b;func;implementation;1;GAP;@brief B text.;x;1\n'
+           'src/w6.c;a;func;implementation;1;GAP;@brief A text.;x;1\n')
     rc, o = run('doc_check.py', '--merge', os.path.join(SCRATCH, 'mg'))
     mrows, _d = read_ledger(os.path.join(SCRATCH, 'mg', 'decisions.csv'))
     mkfile('mg/decisions_c.csv', HEAD +
-           'src/w6.c;a;func;implementation;1;GAP;@brief A DIFFERENT.;x\n')
+           'src/w6.c;a;func;implementation;1;GAP;@brief A DIFFERENT.;x;1\n')
     before28 = common.load(os.path.join(SCRATCH, 'mg', 'decisions.csv'))
     rc2, o2 = run('doc_check.py', '--merge', os.path.join(SCRATCH, 'mg'))
     check('t28 merge joins ledgers, absorbs twins, refuses conflicts',
@@ -897,15 +897,15 @@ def main():
     # different sentences, and a worksheet that called every row a clash would
     # be ignored by the adjudicator it exists to serve.
     mkfile('db/A.csv', HEAD +
-           'src/w6.c;a;func;implementation;1;GAP;@brief One phrasing.;x\n'
-           'src/w6.c;b;func;implementation;1;GAP;@brief Only A.;x\n'
-           'src/w6.c;c;func;implementation;1;GAP;@brief C says one.;x\n')
+           'src/w6.c;a;func;implementation;1;GAP;@brief One phrasing.;x;1\n'
+           'src/w6.c;b;func;implementation;1;GAP;@brief Only A.;x;1\n'
+           'src/w6.c;c;func;implementation;1;GAP;@brief C says one.;x;1\n')
     mkfile('db/B.csv', HEAD +
            'src/w6.c;a;func;implementation;1;GAP;@brief Another '
-           'sentence.;x\n'
+           'sentence.;x;1\n'
            'src/w6.c;c;func;implementation;1;CONTRADICTORY;@brief C says '
-           'another.;x\n'
-           'src/w6.c;d;func;implementation;1;GAP;@brief Only B.;x\n')
+           'another.;x;1\n'
+           'src/w6.c;d;func;implementation;1;GAP;@brief Only B.;x;1\n')
     rc, o = run('doc_check.py', os.path.join(SCRATCH, 'db/A.csv'), SCRATCH,
                 '--against', os.path.join(SCRATCH, 'db/B.csv'),
                 '--profile', PROF)
@@ -1068,12 +1068,15 @@ def main():
               if os.path.isfile(pf47) else None)
     exe47 = (os.path.join(cwd47, prof47['exemplar']['path'])
              if prof47 and prof47.get('exemplar') else None)
-    g47r = cite_guard(fam47, exe47) if exe47 else None
+    # absent exemplar = dormant: never open() a path that is not there
+    # (the comment above promised this; the want47 gate below must too).
+    have47 = bool(exe47 and os.path.isfile(exe47))
+    g47r = cite_guard(fam47, exe47) if have47 else None
     check('t47c every family citation lands on real exemplar lines',
           g47r is None or g47r == [])
     want47 = ([tuple(w) for w in
                (prof47.get('dialect') or {}).get('exemplar_quotes', [])]
-              if exe47 else [])
+              if have47 else [])
     if want47:
         src47 = open(exe47, encoding='utf-8',
                      errors='replace').read().split('\n')
@@ -1084,6 +1087,156 @@ def main():
     else:
         check('t47d the load-bearing exemplar quotes still hold', True)
 
+    # t48: a given-but-missing ledger fails - never a green structural
+    # pass over a ledger the checker never saw (DOC-3).
+    rc, o = run('doc_check.py', os.path.join(SCRATCH, 'no-such.csv'),
+                SCRATCH, '--profile', PROF)
+    check('t48 a given-but-missing ledger is an error, not green',
+          rc == 1 and 'LEDGER ERROR' in o and 'not found' in o)
+
+    # t49: structural gaps charge a full gate run; a --only pilot
+    # reports them uncharged (DOC-3).
+    mkfile('t49/src/x.h', 'int x49 (int v);\n')
+    mkfile('t49/R/x.csv', HEAD +
+           'src/x.h;x49;func;internal-header;1;GAP;@brief X.;'
+           'src/x.h:1;1\n')
+    rc, o = run('doc_check.py', os.path.join(SCRATCH, 't49/R/x.csv'),
+                os.path.join(SCRATCH, 't49'), '--profile', PROF)
+    check('t49a full gate charges structural gaps',
+          rc == 1 and 'STRUCTURAL GAPS' in o and 'charged to the gate' in o)
+    rc, o = run('doc_check.py', os.path.join(SCRATCH, 't49/R/x.csv'),
+                os.path.join(SCRATCH, 't49'), '--only', 'x.h',
+                '--profile', PROF)
+    check('t49b --only pilot reports gaps uncharged',
+          rc == 0 and 'not charged (--only pilot)' in o)
+
+    # t50: a const-only .c file is not stateful - the state check runs
+    # before annotate() sets the const flag, so it must read `extra`
+    # (DOC-4).
+    ents, *_ = inv.annotate_file(prof, 'src/constonly.c',
+                                 'const int ONLY50 = 1;\n'
+                                 'static int f50 (void)\n{\n    return 1;\n}\n')
+    fe = [e for e in ents if e['kind'] == 'file'][0]
+    check('t50 const-only module owes no @par Invariants',
+          'state' not in fe['flags'] and
+          '@par Invariants' not in fe['missing'])
+    ents, *_ = inv.annotate_file(prof, 'src/mutonly.c',
+                                 'int MUT50 = 1;\n'
+                                 'static int f50b (void)\n{\n'
+                                 '    return 1;\n}\n')
+    fe = [e for e in ents if e['kind'] == 'file'][0]
+    check('t50b a mutable global still makes the module stateful',
+          'state' in fe['flags'])
+
+    # t51: a standalone @paramdir satisfies the @paramdir requirement
+    # (DOC-5); @param alone, without a direction, does not.
+    ents, *_ = inv.annotate_file(
+        prof, 'src/pd51.h',
+        '/** @brief Do it.\n * @param v Value.\n * @paramdir v (in).\n'
+        ' * @return 0 ok. */\nint pd51 (int v);\n')
+    fe = [e for e in ents if e['kind'] == 'func'][0]
+    check('t51 standalone @paramdir counts',
+          fe['state'] == 'full' and fe['missing'] == '')
+    ents, *_ = inv.annotate_file(prof, 'src/pd51b.h',
+                                 '/** @brief Do it.\n * @param v Value.\n'
+                                 ' * @return 0 ok. */\nint pd51b (int v);\n')
+    fe = [e for e in ents if e['kind'] == 'func'][0]
+    check('t51b @param without a direction still owes @paramdir',
+          '@paramdir(v)' in fe['missing'])
+
+    # t52: merge conflicts on any adjudicated field, not only text
+    # (DOC-11).
+    mkfile('mg2/decisions_a.csv', HEAD +
+           'src/w6.c;a;func;implementation;1;GAP;@brief A.;x;1\n')
+    mkfile('mg2/decisions_b.csv', HEAD +
+           'src/w6.c;a;func;implementation;2;GAP;@brief A.;x;1\n')
+    rc, o = run('doc_check.py', '--merge',
+                os.path.join(SCRATCH, 'mg2'))
+    check('t52 decl_line-only difference is a merge conflict',
+          rc == 1 and 'CONFLICT' in o and
+          not os.path.isfile(os.path.join(SCRATCH, 'mg2',
+                                           'decisions.csv')))
+    mkfile('mg3/decisions_a.csv', HEAD +
+           'src/w6.c;a;func;implementation;1;GAP;@brief A.;x;1\n')
+    mkfile('mg3/decisions_b.csv', HEAD +
+           'src/w6.c;a;func;implementation;1;GAP;@brief A.;y;1\n')
+    rc, o = run('doc_check.py', '--merge',
+                os.path.join(SCRATCH, 'mg3'))
+    check('t52b anchors-only difference is a merge conflict',
+          rc == 1 and 'CONFLICT' in o)
+
+    # t53: token_identity fails when git itself fails (DOC-12).
+    check('t53 token_identity fails on an unknown git base',
+          chk.token_identity(repo, prof3, 'no-such-ref-xyz') == 1)
+    import tempfile as tf53
+    rc, o = run('report_skeleton.py', os.path.join(SCRATCH, 'acct'),
+                '--before', os.path.join(acct, 'inv-b.csv'), '--current',
+                os.path.join(acct, 'inv-c.csv'),
+                '--root', tf53.mkdtemp())
+    check('t53b report_skeleton prints head=? outside a git repo',
+          'head=?' in o)
+
+    # t54: the shipped profile declares func_public for test/tool too,
+    # so a definition documented at its declaration is exempt there
+    # exactly as in implementation (DOC-13).
+    real_prof = json.load(open(os.path.join(HERE, '..', 'profiles',
+                                     'c-documentation.json'),
+                                    encoding='utf-8'))
+    check('t54 test/tool matrices declare func_public',
+          real_prof['doc_contract']['matrix']['test'].get('func_public')
+          == [] and
+          real_prof['doc_contract']['matrix']['tool'].get('func_public')
+          == [])
+
+    # t55: --format drift is an ERROR (exit 1), and both streams are
+    # re-proved - a directive-keyword edit is invisible to tokens()
+    # alone (DOC-6, DOC-8).
+    import types as types55
+    ad55 = __import__('apply_doc')
+    p55 = mkfile('f55/src/f55.c',
+                 '#include <x.h>\nstatic int f55 (void)\n{\n'
+                 '    return 1;\n}\n')
+    src55 = common.load(p55)
+    fake55 = mkfile('f55/fake.py',
+                    'import sys\n'
+                    'p = sys.argv[-1]\n'
+                    't = open(p).read().replace('
+                    "'return 1;', 'return 2;')\nopen(p, 'w').write(t)\n")
+    r55 = ad55._format(types55.SimpleNamespace(clang_format=fake55),
+                       {'formatter': {'binary': 'fake',
+                                       'args': ['-i', '--style=file']}},
+                       {'src/f55.c': (p55, src55, False, src55)})
+    check('t55 token drift after --format is an ERROR',
+          r55.startswith('ERROR') and 'drift' in r55)
+    mkfile('f55/src/f55.c', src55)
+    fake55b = mkfile('f55/fake2.py',
+                     'import sys\n'
+                     'p = sys.argv[-1]\n'
+                     "t = open(p).read().replace('#include', '#includ')\n"
+                     "open(p, 'w').write(t)\n")
+    r55b = ad55._format(types55.SimpleNamespace(clang_format=fake55b),
+                        {'formatter': {'binary': 'fake',
+                                        'args': ['-i', '--style=file']}},
+                        {'src/f55.c': (p55, src55, False, src55)})
+    check('t55b code-stream-only drift after --format is an ERROR',
+          r55b.startswith('ERROR') and 'drift' in r55b)
+
+    # t56: the banner pair is measured from the profile, not hardcoded
+    # (DOC-17).
+    hard56, info56 = chk.lint_dialect(
+        SCRATCH, 'src/b56.h',
+        '/* ==== Nope ==== */\n/* ---- */\nint b56;\n', [],
+        {'dialect': {'banner_families': [{'char': '-', 'count': 4}]}})
+    check('t56 profile-declared banner pair is enforced',
+          len(info56) == 1 and 'banner family' in info56[0])
+
+    # t57: compose_block honours the profile continuation (DOC-18).
+    body57, _ = ad55.compose_block(
+        ['@brief A long brief that will wrap onto a second line when '
+         'composed at eighty columns wide for the fixture.'], 0, 80,
+        continuation=' | ')
+    check('t57 profile continuation drives the wrap column',
+          body57.splitlines()[1].startswith(' | '))
     print('-' * 50)
 
     print('SELFTEST GREEN' if not FAILS else 'SELFTEST FAILED: '

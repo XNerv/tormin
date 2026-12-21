@@ -12,9 +12,14 @@ It speaks only of roles; the skill's owners table maps role to script.
 
 ## Check order (canonical)
 1. The selftest - the skill proves its own mechanics (Phase 1 gate; red
-   = do not touch the repo). Runs in seconds, needs no repository; its
-   own printout is the current check count - this file does not restate
-   it. The numbers live in the round directory, not in this doc.
+   = do not touch the repo). Runs in seconds and needs no repository
+   tree, but it is NOT self-contained: it imports the sibling
+   `c-readability-audit` skill's shared library, so both skills must
+   sit side by side (see SKILL.md, Dependencies). The exemplar probes
+   (t47c/t47d) run only when the repo is present and go dormant
+   without it. Its own printout is the current check count - this file
+   does not restate it. The numbers live in the round directory, not
+   in this doc.
 2. Per-file proof inside the engine - before a byte lands, the planned
    text is checked for token identity AND non-comment character identity
    against the pristine file; a mismatch leaves the file byte-intact.
@@ -22,10 +27,16 @@ It speaks only of roles; the skill's owners table maps role to script.
 3. The checker, token-identity mode (`ROUND/decisions.csv ROOT
    --token-identity`) - the same proof over the tree against git HEAD,
    as re-runnable evidence (the Phase-4 output contract). Prints
-   `TOKEN-IDENTITY: n documented file(s) proved, 0 problems`.
+   `TOKEN-IDENTITY: <n> documented file(s) proved, <m> problems`
+   (base <ref>) - a template, not a fixed string: the counts are the
+   run's, and a green run has <m> = 0.
 4. The checker, structural mode (`ROUND/decisions.csv ROOT`) - the
-   coverage matrix re-derived from the tree (the worklist must be empty
-   for everything not excluded), plus the dialect findings: tags inside
+   coverage matrix re-derived from the tree (on a full gate run - no
+   `--only` - the worklist must be empty for everything not excluded
+   and structural gaps are charged to the gate; a `--only` run is a
+   pilot and reports its gaps uncharged; a ledger path given but
+   unreadable is an error, never a green 'structural pass only'),
+   plus the dialect findings: tags inside
    a `/*` comment, a `@param` naming a parameter the signature does not
    have, `@return` on a void function, a `@brief` that repeats the entity
    name, over-width comment lines, tabs, trailing blanks, CR bytes, a
@@ -49,12 +60,18 @@ It speaks only of roles; the skill's owners table maps role to script.
    compiler.
 
 ## Accounting (acceptance criterion)
-`entities_none_before - entities_none_after == regions_written(apply.log)`,
-plus or minus rows documented at their declaration elsewhere (`exempt` +
-flag `decl-elsewhere`) and labelled-group rows (`grouped`). Any mismatch
-is a row that did not fire or fired on the wrong entity - investigate
-before closing; the Phase-2 printout (`none=... partial=... full=...`)
-is the §0 baseline, not a number to remember.
+The reporter owns the formula (SKILL.md terminology, `report_skeleton.py`):
+`moved = (none_before - none_after) + (partial_before - partial_after)`
+and the run is `MATCH` iff `moved + state-neutral rows ==
+regions_written(apply.log)`, where a state-neutral row is a ledger row
+whose entity was already `full`/`exempt`/`excluded` before the round
+(e.g. a CONTRADICTORY rewrite on an entity the matrix already called
+`full`). So a `partial` -> `full` move counts exactly like a
+`none` -> `full` move, and a state-neutral write is not forgiven as
+`<=`. Any `MISMATCH` is a row that did not fire or fired on the wrong
+entity - investigate before closing; the Phase-2 printout
+(`none=... partial=... full=...`) is the §0 baseline, not a number to
+remember.
 
 ## Degraded evidence (report section 4, always a line)
 - **Doxygen binary absent**: the checker `--doxygen` prints

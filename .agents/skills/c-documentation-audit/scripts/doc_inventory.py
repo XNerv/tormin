@@ -2,10 +2,11 @@
 source of truth about what a file declares and how well it is documented.
 
 Usage:
-  python doc_inventory.py ROOT --new-round
-  python doc_inventory.py ROOT --out ROUND/inventory.csv
-  python doc_inventory.py ROOT --recon-only [--recon-dir DIR]
-  python doc_inventory.py ROOT [--profile profiles/c-documentation.json]
+  python -B scripts/doc_inventory.py ROOT --new-round
+  python -B scripts/doc_inventory.py ROOT --out ROUND/inventory.csv
+  python -B scripts/doc_inventory.py ROOT --recon-only [--recon-dir DIR]
+  python -B scripts/doc_inventory.py ROOT
+            [--profile profiles/c-documentation.json]
 
 ONE row per (file, entity, kind):
 
@@ -38,6 +39,7 @@ c-readability-audit/scripts/audit_common.py (copying them is forbidden).
 """
 import argparse
 import collections
+import hashlib
 import os
 import re
 import shutil
@@ -58,9 +60,9 @@ _Complex goto break continue case default inline restrict NULL define
 include ifdef ifndef endif pragma error warning line undef'''.split())
 TYPEWORD = re.compile(r'[A-Za-z_][\w \t\*\n]*')
 QUAL = re.compile(r'\b(static|extern|inline|const|volatile)\b')
-TAGRE = re.compile(r'@(brief|param|return|retval|see|note|warning|code|'
-                   r'endcode|name|file|addtogroup|ingroup|deprecated|todo|'
-                   r'bug|par|details|private|protected|public)\b([^\n]*)')
+TAGRE = re.compile(r'@(brief|param|paramdir|return|retval|see|note|warning|'
+                   r'code|endcode|name|file|addtogroup|ingroup|deprecated|'
+                   r'todo|bug|par|details|private|protected|public)\b([^\n]*)')
 FNSTART = re.compile(r'\)\s*\(')
 FNPTR = re.compile(r'\(\s*\*{1,2}\s*([A-Za-z_]\w*)\s*\)')
 CTRL = re.compile(r'\b(if|while|for|switch)\s*$')
@@ -135,6 +137,18 @@ def entries_of(text):
     out = {}
     for p in re.split(r'(?=@[a-zA-Z]+)', text):
         m = re.match(r'@param\s+([A-Za-z_]\w*)([\s\S]*)', p)
+        if m:
+            out[m.group(1)] = ' '.join(m.group(2).split())
+    return out
+
+
+def paramdir_entries(text):
+    """{param: entry text} for standalone @paramdir lines (doc-style.md).
+    A direction may also ride inside an @param entry; annotate accepts
+    either form for the @paramdir requirement."""
+    out = {}
+    for p in re.split(r'(?=@[a-zA-Z]+)', text):
+        m = re.match(r'@paramdir\s+([A-Za-z_]\w*)([\s\S]*)', p)
         if m:
             out[m.group(1)] = ' '.join(m.group(2).split())
     return out
@@ -306,33 +320,6 @@ def declarator_name(chunk):
     return declarator_named(chunk)[0]
 
 
-def declarator_named(text, base=0):
-    """(name, absolute offset). The bound name is the LAST depth-0
-    identifier before any initializer: a function pointer names inside its
-    parens, and `const char * const NAME[N]` binds NAME, not char."""
-    m = FNPTR.search(text)
-    if m:
-        return m.group(1), base + m.start(1)
-    stop = text.index('=') if '=' in text else len(text)
-    depth, i, last = 0, 0, None
-    while i < stop:
-        ch = text[i]
-        if ch in '([{':
-            depth += 1
-        elif ch in ')]}':
-            depth -= 1
-        else:
-            mm = common.IDENT.match(text, i)
-            if mm:
-                if depth == 0 and mm.group(0) not in KW:
-                    last = mm
-                i = mm.end() - 1
-        i += 1
-    if last is None:
-        return '', 0
-    return last.group(0), base + last.start()
-
-
 def sig_params(text):
     """Parameter names of the argument list of a signature or of a function
     pointer declarator: the list a `)(` introduces, else the last `(`."""
@@ -493,7 +480,10 @@ def parse_file(rel, src, cls, decl_index=None):
     replays the decl_index contribution, so the call is indistinguishable
     from a fresh parse (selftest t43)."""
     _PARSE_STATS[0] += 1
-    key = (rel, cls, len(src), hash(src), decl_index is not None)
+    # hash() is salted per process: use a stable digest so the key
+    # stays content-addressed across restarts too.
+    digest = hashlib.sha256(src.encode('utf-8', 'replace')).hexdigest()
+    key = (rel, cls, len(src), digest, decl_index is not None)
     hit = _PARSE_CACHE.get(key)
     if hit is not None:
         _PARSE_STATS[1] += 1
@@ -749,6 +739,7 @@ def attach(ent, above, trail, lm, masked):
     }
     ent['tags'] = tags_of(''.join(c[2] for c in doc))
     ent['entries'] = entries_of(''.join(c[2] for c in doc))
+    ent['dir_entries'] = paramdir_entries(''.join(c[2] for c in doc))
     ent['has_doc'] = bool(doc)
     ent['has_prose'] = bool(prose)
     ent['trailing'] = bool(trail and not above)
@@ -806,11 +797,16 @@ def annotate(prof, ent, decl_index):
     miss = []
     # entries span their wrapped continuation lines (entries_of)
     ptext = ent.get('entries', {})
+    dirtext = ent.get('dir_entries', {})
     for t in req:
-        if t in ('@param', '@paramdir'):
+        if t == '@param':
+            bad = [p for p in ent.get('params', []) if p not in ptext]
+        elif t == '@paramdir':
+            # satisfied by a standalone @paramdir line OR by a direction
+            # riding inside the @param entry (doc-style.md).
             bad = [p for p in ent.get('params', [])
-                   if p not in ptext or
-                   (t == '@paramdir' and not DIRRE.search(ptext[p]))]
+                   if p not in dirtext and
+                   (p not in ptext or not DIRRE.search(ptext[p]))]
             if bad:
                 miss.append(t + '(' + ','.join(bad) + ')')
         elif t == '@return':
@@ -1010,7 +1006,10 @@ def survey(root, prof, tree=None):
     rows = []
     for path, rel in tree:
         _p, src, cls, ents, masked, mcode, lm = cache[rel]
-        stateful = any(e['kind'] == 'global' and 'const' not in e['flags']
+        # annotate() has not run yet: 'const' lives in `extra` (set at
+        # the global add), not in flags - testing flags here flagged
+        # every const-only module as stateful.
+        stateful = any(e['kind'] == 'global' and e.get('extra') != 'const'
                        for e in ents)
         for ent in ents:
             if ent['kind'] == 'file' and stateful and cls == 'implementation':
@@ -1026,7 +1025,7 @@ def annotate_file(prof, rel, src, decl_index=None):
     cls = class_of(rel, class_table(prof))
     ents, masked, mcode, lm = parse_file(rel, src, cls, decl_index)
     stateful = (cls == 'implementation' and
-                any(e['kind'] == 'global' and 'const' not in e['flags']
+                any(e['kind'] == 'global' and e.get('extra') != 'const'
                     for e in ents))
     for ent in ents:
         if ent['kind'] == 'file' and stateful:
@@ -1133,6 +1132,10 @@ def main():
                 if m:
                     prior = max(prior, int(m.group(1)))
         rdir = os.path.join(base, f'round{prior + 1}')
+        if os.path.exists(rdir):
+            raise SystemExit('ERROR: round directory %s already exists; '
+                             'refusing to reuse it (stale files from an '
+                             'aborted run would survive)' % rdir)
         os.makedirs(os.path.join(rdir, 'recon'), exist_ok=True)
         write_recon(a.root, os.path.join(rdir, 'recon'), rows, prof)
         with open(os.path.join(rdir, 'inventory.csv'), 'w',

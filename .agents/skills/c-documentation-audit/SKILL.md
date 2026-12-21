@@ -14,6 +14,29 @@ whenToUse: When C code must be documented, re-documented after a rename or
 
 # C documentation audit (Doxygen, project dialect)
 
+> **Summary.** A five-phase, mechanically verified pass that documents C
+> code in the project's Doxygen dialect without moving a single code
+> token: inventory the declaration surface, author anchored comment
+> text in parallel, apply it with a transactional engine that proves
+> token identity, then verify with the checker, a recount and doxygen.
+> Ends with `report.txt` + `decisions.csv`; see **Quick start** to run
+> it and **Dependencies** before anything else.
+
+## Contents
+
+- Doctrine
+- Where each rule lives (owners)
+- Terminology
+- Dependencies (hard, not optional)
+- Quick start
+- Phase 1 - Recon
+- Phase 2 - Inventory
+- Phase 3 - Classify/Author
+- Phase 4 - Apply
+- Phase 5 - Verify
+- Output contract
+- Harness adapters
+
 This file is the PROCEDURE and the OUTPUT CONTRACT for a documentation audit
 of a C project that uses Doxygen. It is project-neutral: no file, path,
 decision record, tool name or count is cited here; every rule argues for
@@ -27,8 +50,36 @@ itself and names a ROLE, not a product. The project's exemplar (profile
 | inventory | the enumerator | classifies entities by doc state (none/partial/full) |
 | selftest | the skill's own gate | proves the mechanics before the repo is touched |
 
-The skill's owners table maps each role to its script (`report_skeleton.py`
-is the reporter); this file speaks only of roles.
+## Dependencies (hard, not optional)
+
+This skill is **not self-contained** and does not vendor its shared code:
+
+- **Sibling skill:** every script imports
+  `../c-readability-audit/scripts/audit_common.py` (the shared lexer/CSV
+  library, imported never copied - selftest t1). The two skills must sit
+  side by side under the same `.agents/skills/` (or equivalent) root;
+  run this skill alone and every script fails at import with
+  `ModuleNotFoundError: No module named 'audit_common'`.
+- **Repo-root working directory:** all paths in the Quick start are
+  relative to the project root, and `scripts/` paths assume you are
+  there. The selftest needs the sibling but no repo tree; only its
+  exemplar probes (t47c/t47d) need the repo, and they go dormant
+  without it.
+- **Profile + exemplar:** the default profile
+  `profiles/c-documentation.json` names the exemplar
+  (`exemplar.path`), the Doxyfile and the formatter; a missing profile
+  or exemplar aborts or degrades loudly, never silently.
+
+Role -> filename (all under this skill's `scripts/`, run as
+`python -B scripts/<file> ...` from the repo root):
+
+| Role | Script |
+| :--- | :--- |
+| selftest | `selftest.py` |
+| inventory | `doc_inventory.py` |
+| checker | `doc_check.py` |
+| engine | `apply_doc.py` |
+| reporter | `report_skeleton.py` |
 
 You are the senior C developer of the project: a reader who opens a header must
 learn the contract there, and a reader who opens a `.c` must learn what the
@@ -69,7 +120,7 @@ Doctrine (never negotiable):
 
 | Concern | Owner |
 | :--- | :--- |
-| Machine parameters (scope, tempdir, width, classes, matrix, anchor/doxygen/formatter) | the profile (scripts enforce presence at load; partial profile = abort) |
+| Machine parameters (scope, tempdir, width, classes, matrix, anchor/doxygen) | the profile (scripts enforce the REQUIRED keys at load; a missing REQUIRED key = abort; `formatter`, `dialect` and `layout.continuation` are optional-with-dormant-gates, not REQUIRED) |
 | The Doxygen dialect: what a comment must contain and how it reads | `references/detections/doc-style.md` |
 | Depth per surface, exclusions, the four matrix-narrowing rules | `references/detections/coverage-model.md` |
 | Anchor grammar, rejection policy, ambiguity handling | `references/detections/traceability.md` |
@@ -102,8 +153,11 @@ the round). Read a rule through its owner, never through a paraphrase.
   claim about a green pipeline is prose, not proof.
 - **degraded** - a gate that could not run (no doxygen binary, no formatter):
   it is named in §4, never counted as passed.
-- **accounting** - `none_before - none_after == regions_written`, plus or
-  minus the documented exemptions (verification.md).
+- **accounting** - the reporter's formula: `moved = (none_before -
+  none_after) + (partial_before - partial_after)`, and `MATCH` iff
+  `moved + state-neutral rows == regions_written(apply.log)`
+  (state-neutral = a ledger row whose entity was already
+  `full`/`exempt`/`excluded` before; verification.md owns the detail).
 - **tN** - selftest block ids: numbered contracts, not a test framework.
 - **worker / checker / engine / inventory** - the actors: the author of
   ledger rows; the checker; the engine (the only writer of comments); the
@@ -123,29 +177,35 @@ the round). Read a rule through its owner, never through a paraphrase.
 
 ## Quick start
 
-Run from the project root; the role scripts live under the skill's `scripts/`
-directory.
+Run from the project root, with the sibling `c-readability-audit` skill
+in place (see **Dependencies**). Roles map to files in the table above;
+every command below is the full `python -B scripts/<file>` invocation.
 
-    selftest                                   # gate, seconds, no repo
-    inventory . --new-round                    # ROUND + recon/
+    python -B scripts/selftest.py              # gate, seconds, no repo tree
+    python -B scripts/doc_inventory.py . --new-round
+                                               # ROUND + recon/
     # classify ROUND/inventory.csv -> ROUND/decisions_<group>.csv   (Phase 3)
-    checker --merge ROUND                      # workers -> decisions.csv
-    checker A.csv ROOT --against B.csv         # double-blind
-    engine ROUND/decisions.csv ROOT --recount  # ledger truth
-    engine ROUND/decisions.csv ROOT --dry
-    engine ROUND/decisions.csv ROOT > ROUND/apply.log 2>&1
+    python -B scripts/doc_check.py --merge ROUND
+                                               # workers -> decisions.csv
+    python -B scripts/doc_check.py A.csv ROOT --against B.csv
+                                               # double-blind
+    python -B scripts/apply_doc.py ROUND/decisions.csv ROOT --recount
+                                               # ledger truth
+    python -B scripts/apply_doc.py ROUND/decisions.csv ROOT --dry
+    python -B scripts/apply_doc.py ROUND/decisions.csv ROOT > ROUND/apply.log 2>&1
     # format the files the apply wrote (the CI format gate owns the tree):
-    formatter -i <the paths apply.log names>   # the project's formatter, its own config
-    checker ROUND/decisions.csv ROOT --token-identity
+    clang-format -i <the paths apply.log names>
+                                               # the project's formatter, its own config
+    python -B scripts/doc_check.py ROUND/decisions.csv ROOT --token-identity
     # ONE FILE and its dependents (--deps grows --only to the #include
     # closure, both directions; LEDGER and STRUCTURAL narrow together):
-    checker ROUND/decisions.csv ROOT --only f1[,f2] --deps
-    engine ROUND/decisions.csv ROOT --only f1[,f2] --deps
-    checker ROUND/decisions.csv ROOT --out ROUND/worklist.csv
-    checker ROUND/decisions.csv ROOT --doxygen
+    python -B scripts/doc_check.py ROUND/decisions.csv ROOT --only f1[,f2] --deps
+    python -B scripts/apply_doc.py ROUND/decisions.csv ROOT --only f1[,f2] --deps
+    python -B scripts/doc_check.py ROUND/decisions.csv ROOT --out ROUND/worklist.csv
+    python -B scripts/doc_check.py ROUND/decisions.csv ROOT --doxygen
     # --require-doxygen turns a missing doxygen binary from degraded into red
-    inventory . --out ROUND/inventory-again.csv
-    reporter ROUND --before ROUND/inventory.csv \
+    python -B scripts/doc_inventory.py . --out ROUND/inventory-again.csv
+    python -B scripts/report_skeleton.py ROUND --before ROUND/inventory.csv \
            --current ROUND/inventory-again.csv > ROUND/report.txt
 
 The real apply's stdout+stderr IS `apply.log` (input of §3 and of the
@@ -169,7 +229,9 @@ touching the repo. Then `inventory . --new-round` bootstraps `roundN/` with
 file's leading comment, raw), `recon/cites.txt` (every citation the tree
 already carries - the anchor pool) and `recon/state.txt` (modules with
 file-scope state, so the invariant rule has a worklist), plus the inventory
-and `decisions-previous.csv` from the last round. A previous round IS input:
+and, only when the previous round wrote a `decisions.csv`,
+`decisions-previous.csv` copied from it (the printed `# joined prior
+decisions` line is the proof; no prior `decisions.csv`, no copy). A previous round IS input:
 re-audit its rows mechanically by joining inventories, not by memory. Record
 `git rev-parse --short HEAD` and `git status` in §0. Read the printed summary,
 not the CSV dumps. Fix the four open decisions now and record each in §4:
@@ -237,8 +299,10 @@ proof**: with the comments removed, the file is byte-identical to what it was
 inverse of the sister skill's token proof. A file that fails any validation is
 left intact and the reason goes to `apply.log` + §4.
 
-Then FORMAT the round's files (the engine's format hook, or the project's
-formatter over the paths `apply.log` names). This is not cosmetic: a trailing
+Then FORMAT the round's files (the engine's format hook - `--format`,
+which runs the profile's `formatter.binary` with the profile's
+`formatter.args` and re-proves both token and code streams - or the
+project's formatter over the paths `apply.log` names). This is not cosmetic: a trailing
 comment joins or splits an `AlignConsecutiveDeclarations` group, so the CODE
 whitespace around it changes and the project's CI format gate fails on an
 unformatted round. The engine wraps at the profile's width and the formatter
@@ -276,7 +340,8 @@ the reporter, never from memory. A green claim in prose is not evidence.
   otherwise - the merge step exists so a fan-out never hand-concatenates two
   ledgers.
 - Deterministic passes: the role scripts, any harness or bare CI
-  (self-contained, run with the project's scripting runtime; the selftest
-  needs no repo and no doxygen).
+  (not self-contained - the sibling `c-readability-audit` skill must be
+  present, see Dependencies; the selftest needs no repo tree and no
+  doxygen, only the sibling).
 - Loading: DSH scans `.agents/skills` roots; Claude Code reads the same
   SKILL.md format under `.claude/skills`; elsewhere point `AGENTS.md` here.
