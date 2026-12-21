@@ -69,7 +69,27 @@ import audit_common as common
 B = common.WORD          # the shared plain-identifier boundary pattern
 MEM = r'(?:\.|->)\s*%s\b'                              # member access
 DECL = r'[\w_]\s*\*?\s*\b%s\b\s*(?:=|;|\[|,|\))'      # declaration-ish site
-STRUCT = re.compile(r'struct\s+\w*\s*\{([^}]*)\}')
+
+
+def composite_bodies(masked, kinds=('struct', 'union')):
+    """(start, end) of every struct/union body: start just after '{',
+    end at the MATCHING '}' (brace-counted, so nested bodies are
+    complete - the old [^}]* regex truncated at the first nested '}'
+    and saw 'struct' only, never 'union'). Enum bodies are excluded:
+    enumerators are constants, not members."""
+    bodies = []
+    pat = re.compile(r'\b(?:' + '|'.join(kinds) +
+                     r')\s+\w*\s*\{|\b(?:' + '|'.join(kinds) +
+                     r')\s*\{')
+    for m in pat.finditer(masked):
+        depth, i = 1, m.end()
+        while i < len(masked) and depth:
+            depth += 1 if masked[i] == '{' else (-1 if masked[i] == '}'
+                                                  else 0)
+            i += 1
+        if depth == 0:
+            bodies.append((m.end(), i - 1))
+    return bodies
 
 
 def func_spans(masked):
@@ -106,12 +126,12 @@ def member_sites(masked, mcode, name):
     pos = [mm.end() - len(name) for mm in
            re.finditer(MEM % re.escape(name), masked)
            if mcode[mm.end() - len(name)]]
-    for m in STRUCT.finditer(masked):
-        for d in re.finditer(B % re.escape(name), m.group(1)):
-            p = m.start(1) + d.start()
+    for s, e in composite_bodies(masked):
+        for d in re.finditer(B % re.escape(name), masked[s:e]):
+            p = s + d.start()
             if mcode[p]:
                 pos.append(p)
-    return pos
+    return sorted(set(pos))  # nested bodies contain inner ones
 
 
 def final_hits(masked, mcode, lm, spans, r):
@@ -129,7 +149,7 @@ def final_hits(masked, mcode, lm, spans, r):
     # belongs to the member domain only. A plain row renaming it while
     # '.name' consumers stay breaks compilation (production round1:
     # tm_hsstream.rx decl renamed, its ->rx users left behind).
-    bodies = [(m.start(1), m.end(1)) for m in STRUCT.finditer(masked)]
+    bodies = composite_bodies(masked)
     hits = [h for h in hits if not any(a <= h < b for a, b in bodies)]
     if r.get('range'):
         lo, hi = (int(x) for x in r['range'].split('-'))
@@ -142,6 +162,46 @@ def final_hits(masked, mcode, lm, spans, r):
                  if any(hs <= dh < he for dh in decl)] if decl
                 else [h for h, _, _ in keep])
     return hits
+
+
+VERDICTS = ('rename', 'keep', 'follow')
+
+
+def _validate_rows(path, rows):
+    """Named ledger errors, before any mode touches code or the ledger:
+    an unknown verdict is never silently ignored (exit 0 with the row
+    dropped) and a rename row missing 'new'/'name'/'file' is never a
+    bare KeyError. Row numbers count the header as line 1."""
+    for i, r in enumerate(rows, start=2):
+        v = r.get('verdict', '')
+        if v not in VERDICTS:
+            raise SystemExit(
+                f'LEDGER ERROR {path} line {i}: unknown verdict '
+                f'{v!r} (expected one of: {"|".join(VERDICTS)})')
+        for field in ('file', 'name'):
+            if not (r.get(field) or '').strip():
+                raise SystemExit(
+                    f'LEDGER ERROR {path} line {i}: {v} row missing '
+                    f'required field {field!r}')
+        if v == 'rename' and not (r.get('new') or '').strip():
+            raise SystemExit(
+                f'LEDGER ERROR {path} line {i}: rename row '
+                f"{r.get('name')!r} missing required field 'new'")
+
+
+def _owning_ids(masked, mcode, old):
+    """Identifiers of the struct/union body (or bodies) that actually
+    DECLARE `old` - the member collision domain. Members of other
+    composite types in the same file are a different namespace and
+    never block (docstring: 'same struct', not 'any struct').
+    No declaring body in this file (access-only): empty - the
+    declaring file is checked when it is processed."""
+    ids = set()
+    for s, e in composite_bodies(masked):
+        if any(mcode[s + d.start()] for d in re.finditer(
+                B % re.escape(old), masked[s:e])):
+            ids.update(common.IDENT.findall(masked[s:e]))
+    return ids
 
 
 def main():
@@ -157,6 +217,7 @@ def main():
     a = ap.parse_args()
     prof = common.config(a.profile)         # contract gate: bad profile, no run
     rows = common.read_decisions(a.decisions)[0]
+    _validate_rows(a.decisions, rows)
     if a.recount or a.close_residue:
         if a.recount:
             n = _recount(a, rows, prof)
@@ -253,9 +314,6 @@ def main():
         file_scope = {mm.group(0) for mm in common.IDENT.finditer(masked)
                       if dmap[mm.start()] == 0 and mm.group(0)
                       not in sig_names}
-        struct_ids = set()
-        for m in STRUCT.finditer(masked):
-            struct_ids.update(common.IDENT.findall(m.group(1)))
 
         plan, ok = [], True
         for r in rules:
@@ -263,7 +321,7 @@ def main():
             mem = r.get('kind') == 'member'
             hits = final_hits(masked, mcode, lm, spans, r)
             if mem:
-                clash = struct_ids
+                clash = _owning_ids(masked, mcode, old)
             elif r.get('range'):
                 lo, hi = (int(x) for x in r['range'].split('-'))
                 clash = (set(file_scope) | set(common.IDENT.findall(
@@ -333,11 +391,20 @@ def main():
                        ' (tree byte-intact) - close holders, fix '
                        'attributes, rerun')
             writes = {}
+        elif a.format and not _resolve_clang_format(a):
+            # Preflight the formatter BEFORE the first byte is written:
+            # a missing/broken formatter must abort the whole run
+            # byte-intact, not leave a written-but-unformatted tree.
+            log.append('ERROR --format: clang-format not found '
+                       '(pass --clang-format PATH)')
+            log.append('NOTHING WRITTEN: --format preflight aborts '
+                        'the whole run (tree byte-intact)')
+            writes = {}
         else:
             for rel, (path, out, bom) in sorted(writes.items()):
                 common.save(path, out, bom)
             if a.format:
-                cf = a.clang_format or shutil.which('clang-format')
+                cf = _resolve_clang_format(a)
                 if not cf:
                     log.append('ERROR --format: clang-format not found '
                                '(pass --clang-format PATH)')
@@ -368,6 +435,15 @@ def main():
     print('\n'.join(log) + f'\nTOTAL renamed occurrences: {total}'
           f'{" (dry-run)" if a.dry else ""}')
     sys.exit(1 if any(l.startswith(('ERROR', 'SKIPPED')) for l in log) else 0)
+
+
+def _resolve_clang_format(a):
+    """Usable clang-format path or None: an explicit --clang-format
+    must be an executable file; otherwise PATH lookup."""
+    if a.clang_format:
+        return (a.clang_format if os.path.isfile(a.clang_format)
+                and os.access(a.clang_format, os.X_OK) else None)
+    return shutil.which('clang-format')
 
 
 def _mask(root, rel):

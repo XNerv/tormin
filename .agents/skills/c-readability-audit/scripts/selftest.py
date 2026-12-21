@@ -10,7 +10,10 @@ diffs (git scratch), comment/string byte-identity, member renames (decl +
 accesses, member-domain collisions), comma-delimited ledgers, new-round
 bootstrap, profile contract (keys, regex ownership, exclude authority), BOM
 round-trip, python house style (the tooling checks itself: t18). Scratch
-lives under build/c-readability/selftest-tmp (git-ignored). NOTE: never
+lives under <skill>/build/c-readability/selftest-tmp - ONE level
+up from scripts/ (the script's own directory), never a fixed 4x
+'..' to a presumed repo root: a copied skill writes inside its own
+copy, whatever depth it sits at (git-ignored). NOTE: never
 hand this directory's files to a C formatter — clang-format on .py
 mangles it (see verification.md pitfall list).
 """
@@ -22,8 +25,8 @@ import sys
 sys.dont_write_bytecode = True   # keep the tree git-clean while running
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRATCH = os.path.join(HERE, '..', '..', '..', '..', 'build',
-                       'c-readability', 'selftest-tmp')
+SCRATCH = os.path.normpath(os.path.join(
+    HERE, '..', 'build', 'c-readability', 'selftest-tmp'))
 sys.path.insert(0, HERE)
 import audit_common as common
 
@@ -97,8 +100,8 @@ def main():
     before = common.load(fa), common.load(fb)
     mkfile('r/collide.csv',
            'file;name;kind;verdict;new;citation;scope\n'
-           'src/a.c;p;use;rename;pos;c\n'
-           'src/b.c;cur;use;rename;foo;taken elsewhere\n')
+           'src/a.c;p;use;rename;pos;c;func\n'
+           'src/b.c;cur;use;rename;foo;taken elsewhere;func\n')
     rc, o = run('apply_renames.py', os.path.join(SCRATCH, 'r/collide.csv'),
                 SCRATCH)
     check('t3a exit != 0', rc != 0)
@@ -110,7 +113,7 @@ def main():
            'int other (void) { int cur = 2; return cur; }\n')
     mkfile('r/scope.csv',
            'file;name;kind;verdict;new;citation;scope\n'
-           'src/q.c;q;use;rename;cur;no clash in this func\n')
+           'src/q.c;q;use;rename;cur;no clash in this func;func\n')
     rc, o = run('apply_renames.py', os.path.join(SCRATCH, 'r/scope.csv'),
                 SCRATCH)
     check('t4a cross-function name does not block',
@@ -119,7 +122,7 @@ def main():
     mkfile('src/q.c', 'int fn (void) { int q2 = 0, cur = 1; return cur+q2; }\n')
     mkfile('r/scope2.csv',
            'file;name;kind;verdict;new;citation;scope\n'
-           'src/q.c;cur;use;rename;q2;clash q2 is alive in fn\n')
+           'src/q.c;cur;use;rename;q2;clash q2 is alive in fn;func\n')
     rc, o = run('apply_renames.py', os.path.join(SCRATCH, 'r/scope2.csv'),
                 SCRATCH)
     check('t4b same-function clash blocks', rc != 0 and 'collision' in o)
@@ -498,7 +501,7 @@ def main():
     mkfile('mr/decisionsW.csv',
            'file;name;kind;verdict;new;citation;scope\n'
            'src/w.c;ww;local;rename;xx;worker;func\n'
-           'src/w.c;ww;use;follow;xx;sibling\n')
+           'src/w.c;ww;use;follow;xx;sibling;func\n')
     mkfile('mr/decisions_fix_z.csv',
            'file;name;kind;verdict;new;citation;scope\n'
            'src/w.c;ww;local;rename;yy;ROOT repair;func\n')
@@ -524,6 +527,160 @@ def main():
                 os.path.join(SCRATCH, 'db', 'B.csv'))
     check('t28 diff_ledgers classifies agree/clash/only',
           'clash=1' in o and 'only-A=1' in o and 'only-B=1' in o)
+
+
+    # t29 scratch stays inside this skill's own copy (READ-8): one
+    # level up from scripts/, never a fixed 4x '..' to a repo root.
+    check('t29 scratch is inside the skill directory',
+          os.path.abspath(SCRATCH).startswith(
+              os.path.dirname(HERE) + os.sep))
+
+    # t30 CRLF survives load() (READ-2): universal newlines used to
+    # silently convert CRLF -> LF, then save() wrote LF back.
+    p30 = mkfile('src/crlf.c', 'int f (void) { int zz = 1;\r\n'
+                 '    return zz;\r\n}\n')
+    check('t30 load preserves CRLF byte-for-byte',
+          common.load(p30).count('\r\n') == 2)
+
+    # t31 short rows are named errors, not zip-truncation (READ-3).
+    mkfile('r/shortrow.csv', 'file;name;kind;verdict\n'
+           'src/crlf.c;zz;use\n')
+    rc, o = run('apply_renames.py', os.path.join(SCRATCH, 'r/shortrow.csv'),
+                SCRATCH, '--dry', '--profile', PROF)
+    check('t31 short ledger row aborts with LEDGER ERROR',
+          rc != 0 and 'LEDGER ERROR' in o and 'line 2' in o)
+
+    # t32 merge refuses an empty input set (READ-4): neither a bare
+    # empty dir nor a decisions-previous.csv-only dir may produce a
+    # 1-byte decisions.csv with exit 0.
+    os.makedirs(os.path.join(SCRATCH, 'empty_merge'), exist_ok=True)
+    rc, o = run('merge_ledgers.py', os.path.join(SCRATCH, 'empty_merge'))
+    mkfile('mrprev/decisions-previous.csv',
+           'file;name;kind;verdict;new;citation\n'
+           'src/w.c;ww;local;rename;xx;prior\n')
+    rc2, o2 = run('merge_ledgers.py', os.path.join(SCRATCH, 'mrprev'))
+    check('t32 merge with no inputs writes nothing and exits non-zero',
+          rc != 0 and rc2 != 0 and not os.path.exists(
+              os.path.join(SCRATCH, 'empty_merge', 'decisions.csv'))
+          and not os.path.exists(os.path.join(SCRATCH, 'mrprev',
+              'decisions.csv')))
+
+    # t33 unknown verdicts / missing 'new' are named errors (READ-5),
+    # never silent exit-0 or a bare KeyError.
+    mkfile('src/badverdict.c', 'int f (void) { int zz = 1; return zz; }\n')
+    mkfile('r/badverdict.csv',
+           'file;name;kind;verdict;new;citation;scope\n'
+           'src/badverdict.c;zz;use;renmae;qq;typo;func\n')
+    before33 = common.load(os.path.join(SCRATCH, 'src', 'badverdict.c'))
+    rc, o = run('apply_renames.py',
+                os.path.join(SCRATCH, 'r/badverdict.csv'), SCRATCH,
+                '--dry', '--profile', PROF)
+    mkfile('r/noname.csv',
+           'file;name;kind;verdict;new;citation;scope\n'
+           'src/badverdict.c;zz;use;rename;;no new;func\n')
+    rc2, o2 = run('apply_renames.py', os.path.join(SCRATCH, 'r/noname.csv'),
+                  SCRATCH, '--dry', '--profile', PROF)
+    check('t33 verdict and missing new abort by name, file intact',
+          rc != 0 and 'unknown verdict' in o
+          and rc2 != 0 and "missing required field 'new'" in o2
+          and common.load(os.path.join(SCRATCH, 'src', 'badverdict.c'))
+          == before33)
+
+    # t34 accounting is equality on 1-char hits only (READ-7).
+    def _rs(name, before, cur, log):
+        mkfile(name + '/before.csv',
+               'file;name;kind;count;decl_lines;flags\n' + before)
+        mkfile(name + '/inventory.csv',
+               'file;name;kind;count;decl_lines;flags\n' + cur)
+        mkfile(name + '/apply.log', log)
+        return run('report_skeleton.py', os.path.join(SCRATCH, name),
+                   '--before', os.path.join(SCRATCH, name, 'before.csv'))
+    _rc, _o = _rs('rs_ok', 'src/x.c;a;use;2;1;\n',
+                  'src/x.c;a;use;1;1;\n',
+                  'APPLIED src/x.c [a->alpha] x2\n'
+                  'APPLIED src/x.c [longname->newname] x9\n')
+    _rc2, _o2 = _rs('rs_bad', 'src/x.c;a;use;2;1;\n',
+                    'src/x.c;a;use;2;1;\n',
+                    'APPLIED src/x.c [a->alpha] x10\n')
+    check('t34 accounting equality, 1-char only',
+          'delta=1' in _o and 'MATCH' in _o and 'MISMATCH' in _o2)
+
+    # t35 union + nested struct bodies, owning-struct collision
+    # (READ-9, READ-11): union members rename; a name that exists
+    # only in ANOTHER struct does not block.
+    mkfile('u/u.c', 'union U { int x; int y; };\n'
+           'struct Outer { struct Inner { int z; }; int w; };\n'
+           'int f (void) { union U u; struct Outer o; u.x = 1;\n'
+           '    return u.x; }\n')
+    mkfile('r/u.csv', 'file;name;kind;verdict;new;citation;scope\n'
+           'u/u.c;x;member;rename;xx;union;file\n')
+    rc, o = run('apply_renames.py', os.path.join(SCRATCH, 'r/u.csv'),
+                SCRATCH, '--profile', PROF)
+    tu = common.load(os.path.join(SCRATCH, 'u', 'u.c'))
+    mkfile('u/u2.c', 'struct A { int x; int a; };\n'
+           'struct B { int y; int xx; };\n'
+           'int g (void) { struct A a; a.x = 1; return a.x; }\n')
+    mkfile('r/u2.csv', 'file;name;kind;verdict;new;citation;scope\n'
+           'u/u2.c;x;member;rename;xx;only in B;file\n')
+    rc2, o2 = run('apply_renames.py', os.path.join(SCRATCH, 'r/u2.csv'),
+                  SCRATCH, '--profile', PROF)
+    mkfile('u/u3.c', 'struct O { struct I { int z; }; int w; };\n'
+           'int h (void) { struct O o; o.z = 1; return o.z; }\n')
+    mkfile('r/u3.csv', 'file;name;kind;verdict;new;citation;scope\n'
+           'u/u3.c;z;member;rename;zz;nested;file\n')
+    rc3, o3 = run('apply_renames.py', os.path.join(SCRATCH, 'r/u3.csv'),
+                  SCRATCH, '--profile', PROF)
+    check('t35 union/nested members rename; other-struct name free',
+          rc == 0 and 'int xx;' in tu and 'u.xx = 1;' in tu
+          and rc2 == 0 and 'a.xx = 1;' in common.load(
+              os.path.join(SCRATCH, 'u', 'u2.c'))
+          and rc3 == 0 and 'int zz;' in common.load(
+              os.path.join(SCRATCH, 'u', 'u3.c')))
+
+    # t36 --format preflights clang-format BEFORE writing (READ-10).
+    mkfile('fmt/f.c', 'int f (void) { int zz = 1; return zz; }\n')
+    mkfile('r/fmt.csv', 'file;name;kind;verdict;new;citation;scope\n'
+           'fmt/f.c;zz;use;rename;qq;format preflight;func\n')
+    before36 = common.load(os.path.join(SCRATCH, 'fmt', 'f.c'))
+    rc, o = run('apply_renames.py', os.path.join(SCRATCH, 'r/fmt.csv'),
+                SCRATCH, '--format', '--clang-format',
+                os.path.join(SCRATCH, 'no-such-clang-format'),
+                '--profile', PROF)
+    check('t36 missing clang-format aborts before any write',
+          rc != 0 and 'ERROR --format' in o
+          and common.load(os.path.join(SCRATCH, 'fmt', 'f.c')) == before36)
+
+    # t37 git failure / empty diff is an abort, never green (READ-1).
+    for cmd in (['git', 'add', '.'], ['git', 'commit', '-q', '-m', 'clean']):
+        subprocess.run(cmd, cwd=os.path.join(SCRATCH, 'gitrepo'),
+                       env=dict(os.environ, GIT_AUTHOR_NAME='t',
+                                GIT_AUTHOR_EMAIL='t@t',
+                                GIT_COMMITTER_NAME='t',
+                                GIT_COMMITTER_EMAIL='t@t'),
+                       capture_output=True)
+    rc, o = run('token_check.py', csv25, repo25, '--profile', PROF)
+    rc2, o2 = run('token_check.py', csv25, repo25, '--base', 'nope',
+                  '--profile', PROF)
+    check('t37 clean-tree and bad-base token_check abort',
+          rc != 0 and 'GIT ERROR' in o and 'no changed files' in o
+          and rc2 != 0 and 'GIT ERROR' in o2)
+
+    # t38 the real profile placeholder regex flags value / tmp1x
+    # (READ-15); t39 docs no longer claim profile enforcement or
+    # a nonexistent --profile where there is none (READ-6/12/14).
+    import re as re38
+    _prof38 = common.load_profile(os.path.join(HERE, '..', 'profiles',
+                                               'c-readability.json'))
+    _re38 = re38.compile(_prof38['placeholder_flags']['regex'])
+    _merge_doc = common.load(os.path.join(HERE, 'merge_ledgers.py'))
+    _ver = common.load(os.path.join(HERE, '..', 'references',
+                                    'detections', 'verification.md'))
+    check('t38 placeholder regex flags value and tmp1x',
+          _re38.match('value') and _re38.match('tmp1x')
+          and not _re38.match('recognized'))
+    check('t39 doc claims qualified (no merge --profile; positional)',
+          '[--profile' not in _merge_doc.split('"""')[1]
+          and '--positional' in _ver and 'diff_ledgers.py' in _ver)
 
 
     # t18 python_house_style: the tooling obeys its own doctrine —

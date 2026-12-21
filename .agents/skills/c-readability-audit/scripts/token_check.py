@@ -12,6 +12,13 @@ verdict=follow, for same-entity companions like r2->resp2). Anything else —
 token count drift, unmapped substitution, literal divergence — is a problem.
 
 Exit 0 = every difference explained; exit 1 = problems listed.
+
+Uncommitted-only by default: with --base HEAD the proof covers the
+working tree against HEAD, i.e. UNCOMMITTED changes. Committed renames
+produce an empty diff against HEAD - an empty diff is NOT proof and
+this tool aborts (non-zero) instead of reporting files:0 problems:0.
+To prove committed changes, pass --base <pre-rename commit>. Any git
+failure (not a repo, bad base, unreadable blob) also aborts non-zero.
 """
 import argparse
 import collections
@@ -25,6 +32,45 @@ sys.dont_write_bytecode = True   # keep the tree git-clean while running
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import audit_common as common
+
+
+def _git_run(args, cwd, what):
+    try:
+        p = subprocess.run(args, capture_output=True, text=True, cwd=cwd)
+    except OSError as exc:
+        raise SystemExit(f'GIT ERROR: {what} could not run: {exc}')
+    if p.returncode != 0:
+        raise SystemExit(f'GIT ERROR: {what} failed (rc={p.returncode}): '
+                         f'{(p.stderr or "").strip()[:300]}')
+    return p
+
+
+def _git_changed(root, base):
+    p = _git_run(['git', 'diff', '--name-only', base, '--'], root,
+                 f'git diff --name-only {base} --')
+    names = p.stdout.split()
+    if not names:
+        raise SystemExit(
+            f'GIT ERROR: git diff --name-only {base} -- returned no '
+            'changed files (empty diff is not proof: renames are '
+            'committed, base is wrong, or the tree is clean). Run '
+            'token_check on UNCOMMITTED changes, or pass --base '
+            '<pre-rename commit> to prove committed changes.')
+    return names
+
+
+def _git_show(root, base, rel):
+    try:
+        p = subprocess.run(['git', 'show', f'{base}:{rel}'],
+                           capture_output=True, cwd=root)
+    except OSError as exc:
+        raise SystemExit(f'GIT ERROR: git show {base}:{rel} '
+                         f'could not run: {exc}')
+    if p.returncode != 0:
+        err = (p.stderr or b'').decode('utf-8', 'replace')
+        raise SystemExit(f'GIT ERROR: git show {base}:{rel} failed '
+                         f'(rc={p.returncode}): {err.strip()[:300]}')
+    return p.stdout.decode('utf-8', 'replace')
 
 
 def ident_stream(src):
@@ -49,9 +95,7 @@ def positional(a, prof, rename_rows):
     tree = [rel for _p, rel in common.walk(a.root, inc, excl_re)]
     claims = collections.defaultdict(dict)
     cache = {}
-    changed = subprocess.run(
-        ['git', 'diff', '--name-only', a.base, '--'],
-        capture_output=True, text=True, cwd=a.root).stdout.split()
+    changed = _git_changed(a.root, a.base)
     for r in rename_rows:
         files = tree if r['file'] == '*' else [r['file']]
         for rel in files:
@@ -60,10 +104,7 @@ def positional(a, prof, rename_rows):
                 if not os.path.isfile(p):
                     cache[rel] = None
                     continue
-                base_src = subprocess.run(
-                    ['git', 'show', a.base + ':' + rel],
-                    capture_output=True,
-                    cwd=a.root).stdout.decode('utf-8', 'replace')
+                base_src = _git_show(a.root, a.base, rel)
                 masked, mcode = common.mask(base_src)
                 cache[rel] = (masked, mcode,
                                 common.line_starts(masked),
@@ -87,9 +128,7 @@ def positional(a, prof, rename_rows):
         if not f.lower().endswith(('.c', '.h')):
             continue
         p = os.path.join(a.root, *f.split('/'))
-        old = subprocess.run(['git', 'show', a.base + ':' + f],
-            capture_output=True,
-            cwd=a.root).stdout.decode('utf-8', 'replace')
+        old = _git_show(a.root, a.base, f)
         new = common.load(p)
         ia, ib = ident_stream(old), ident_stream(new)
         ops = difflib.SequenceMatcher(None, [x for x, _n in ia],
@@ -211,16 +250,12 @@ def main():
                     print(f'RESIDUE {rel}: {old} x{n}')
         print(f'residue problems: {res}')
         sys.exit(1 if res else 0)
-    changed = subprocess.run(
-        ['git', 'diff', '--name-only', a.base, '--'],
-        capture_output=True, text=True, cwd=a.root).stdout.split()
+    changed = _git_changed(a.root, a.base)
     for f in changed:
         p = os.path.join(a.root, *f.split('/'))
         if not p.lower().endswith(('.c', '.h')):
             continue
-        old = subprocess.run(['git', 'show', f'{a.base}:{f}'],
-                             capture_output=True,
-                             cwd=a.root).stdout.decode('utf-8', 'replace')
+        old = _git_show(a.root, a.base, f)
         new = common.load(p)
         ta, tb = common.tokens(old), common.tokens(new)
         for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(

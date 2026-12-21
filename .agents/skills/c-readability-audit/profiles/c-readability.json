@@ -1,14 +1,14 @@
 {
   "name": "c-readability-audit",
   "profile_version": 3,
-  "_note": "Machine inputs ONLY - scripts enforce these keys at load (audit_common.config); anything not read by a script belongs to the reference owner table in SKILL.md. scope: adapt to the repo, record the diff in report section 4. docs/ holds spec snapshots: evidence, never edit targets.",
+  "_note": "Machine inputs ONLY - the profile-loading scripts (inventory.py, apply_renames.py, token_check.py) enforce these keys at load (audit_common.config); merge_ledgers.py, diff_ledgers.py and report_skeleton.py take no --profile. Anything not read by a script belongs to the reference owner table in SKILL.md. scope: adapt to the repo, record the diff in report section 4. docs/ holds spec snapshots: evidence, never edit targets.",
   "scope": {
     "include": ["sources", "include", "tests", "tools"],
     "exclude": ["third_party", "vendor", "build*", ".git", ".tmp", "docs", "node-cache"]
   },
   "workspace": { "tempdir": "build/c-readability" },
   "placeholder_flags": {
-    "regex": "^(tmp\\d?|val\\w?|obj|item|elem|aux|dummy|ret\\w?|buf\\d?|data\\d?|temp|res|result|flag|foo|bar|xyz)$",
+    "regex": "^(tmp\\w*|val\\w*|obj\\w*|item\\w*|elem\\w*|aux\\w*|dummy\\w*|ret\\w*|buf\\w*|data\\w*|temp\\w*|res\\w*|result\\w*|flag\\w*|foo\\w*|bar\\w*|xyz\\w*)$",
     "_note": "inventory.csv flags column: a POINTER for Phase 3 review, never a verdict"
   }
 }

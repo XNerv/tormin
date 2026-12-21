@@ -26,7 +26,7 @@ a criterion (decision table: identifier-classes.md).
 
 | Concern | Owner |
 | :--- | :--- |
-| Machine parameters (scope, tempdir, placeholder regex) | `profiles/c-readability.json` (scripts enforce presence at load; partial profile = abort) |
+| Machine parameters (scope, tempdir, placeholder regex) | `profiles/c-readability.json` (only `inventory.py`, `apply_renames.py` and `token_check.py` load/enforce it via `audit_common.config` - partial profile = abort there; `merge_ledgers.py`, `diff_ledgers.py` and `report_skeleton.py` take no `--profile` and never read it) |
 | KEEP table K1..K5, rename test, naming sources, identifier patterns | `references/detections/identifier-classes.md` |
 | Spec survey + notation catalog | `references/detections/protocol-notation.md` |
 | Glossary discipline + member/type fidelity | `references/detections/glossary-members.md` |
@@ -48,8 +48,11 @@ two places is a bug: point to the owner instead.
 - **accounting** - the hits-before minus hits-after ledger (verification.md).
 - **final_hits** - `apply_renames.py`'s single count of the positions a rule
   renames; the only legitimate `expect` number.
-- **tN** - selftest block ids (t1..t28): one numbered group per guarded
-  contract, house numbering by convention - not a test framework.
+- **tN** - selftest block ids (t1..t28, plus later t29+): one numbered
+  group per guarded contract, house numbering by convention - not a
+  test framework. t18 is numbered by topic but runs LAST, after
+  t1..t28: it scans every `.py` file in `scripts/`, so it is the
+  closing house-style gate, not the second test.
 
 ## Quick start
 
@@ -66,21 +69,32 @@ two places is a bug: point to the owner instead.
     python scripts/token_check.py ROUND/decisions.csv <ROOT> --residue
     python scripts/diff_ledgers.py A.csv B.csv --out ROUND/doubleblind.md
     python scripts/report_skeleton.py ROUND --before <prev>/inventory.csv \
-                                           --current ROUND/inventory-again.csv
+                                           --current ROUND/inventory-again.csv \
+                                           > ROUND/report-skeleton.txt
 
-Run everything from the repository root (example paths are relative to
-it; `report_skeleton` takes `--root` only if you cannot). The real apply's
+`<prev>` is the PREVIOUS round's directory (e.g. `build/c-readability/roundN-1`)
+whose `inventory.csv` was written by its `--new-round` bootstrap;
+`--current` is the re-inventory after the apply (`inventory.py <ROOT>
+--out ROUND/inventory-again.csv`); both default sensibly if omitted
+(`--current` defaults to `ROUND/inventory.csv`). Run everything from
+the repository root (example paths are relative to it);
+`report_skeleton --root` defaults to `.` (the CWD) and is used ONLY
+for the `git rev-parse HEAD` lookup in §0, so pass `--root <repo>`
+only when invoking from a different CWD. The real apply's
 stdout+stderr IS `apply.log` (input of report §3); the token diff proof
 and §0 need git, `--residue` does not.
 
 Artifacts live ONLY under `build/c-readability/roundN/` (profile workspace
 tempdir; git-ignored): `recon/` caches, `inventory.csv`, `decisions.csv`,
-`apply.log`, `report.txt`. Never scatter temp files into the source tree;
+`apply.log`, `report-skeleton.txt` (generated §0/§2-§3 intermediate,
+assembled into the final `report.txt` by hand with §1/§4/§5).
+Never scatter temp files into the source tree;
 nothing from this skill may ever be committed.
 
 ## Phase 1 - Recon (read-only, cached once)
 
-`selftest.py` FIRST: it proves the skill's own mechanics in <5s (mask,
+`selftest.py` FIRST: it proves the skill's own mechanics in a
+few seconds (mask,
 transactionality, scope collisions, fan-out, residue, profile contract,
 house style t18); red means stop before touching the repo. Then
 `inventory.py <ROOT> --new-round`

@@ -74,11 +74,18 @@ def main():
     if a.before:
         _r, hits_b, cites_b = load_inv(a.before)
         one_b = sum(c for (_f, n), c in hits_b.items() if len(n) == 1)
+        # 1-char accounting only (verification.md: 2+ char companions
+        # are excluded from the 1-char histogram and counted separately).
+        # APPLIED lines look like 'APPLIED <rel> [<old>-><new>] xN':
+        # count xN only when <old> is exactly one character.
         applied = 0
         if os.path.isfile(logf):
-            applied = sum(int(x) for x in re.findall(
-                r'\] x(\d+)', read_text(logf)))
-        verdict = ('MATCH' if one_b - one_now <= applied
+            for ln in read_text(logf).splitlines():
+                m = re.match(r'APPLIED \S+ \[(.)->[^\]]+\] x(\d+)$',
+                             ln.strip())
+                if m:
+                    applied += int(m.group(2))
+        verdict = ('MATCH' if one_b - one_now == applied
                    else 'MISMATCH — INVESTIGATE (documented delta?)')
         out.append(f'accounting: 1c before={one_b} after={one_now} '
                    f'delta={one_b - one_now} applied(from apply.log)'

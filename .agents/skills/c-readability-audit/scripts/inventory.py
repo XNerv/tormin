@@ -9,8 +9,9 @@ Emits ONE aggregated row per (file, name, kind):
   file;name;kind;count;decl_lines;flags
 Kinds (lexical heuristics — the audit re-checks per occurrence): macro,
 typedef, type (struct/enum/union tag), func (definition OR prototype at
-file scope), call, param, global, local, member (.x/->x uses AND in-struct
-declarations), use (read of unknown role — a use is not an entity kind;
+file scope), call, param, global, local, member (.x/->x uses AND
+struct/union-body declarations, nested bodies included), use
+(read of unknown role — a use is not an entity kind;
 decisions.rows address the ENTITY via its decl site, kind is a review hint).
 flags: 'placeholder' for the role-test pre-pointer — the regex lives ONLY
 in the profile (placeholder_flags.regex); a flag is a POINTER for Phase 3,
@@ -104,9 +105,20 @@ def collect(root, inc, excl_re, want_rows=True, want_recon=False):
         if not want_rows:
             continue
         in_sig = set()
-        struct_rng = [(m.start(1), m.end(1))
-                      for m in re.finditer(r'struct\s+\w*\s*\{([^}]*)\}',
-                                           src_m)]
+        # struct/union bodies, brace-counted so nested bodies are
+        # complete (the old [^}]* regex stopped at the first nested '}'
+        # and saw 'struct' only). Enum bodies are not members.
+        struct_rng = []
+        for _m in re.finditer(
+                r'\b(?:struct|union)\s+\w*\s*\{|'
+                r'\b(?:struct|union)\s*\{', src_m):
+            _depth, _i = 1, _m.end()
+            while _i < len(src_m) and _depth:
+                _depth += 1 if src_m[_i] == '{' else (
+                    -1 if src_m[_i] == '}' else 0)
+                _i += 1
+            if _depth == 0:
+                struct_rng.append((_m.end(), _i - 1))
         for names in sig_params(src_m):
             for nm, s, e in names:
                 rows[(rel, nm, 'param')][0] += 1

@@ -218,7 +218,10 @@ def walk(root, include, exclude_re=None, exts=('.c', '.h')):
 
 
 def load(path):
-    with open(path, encoding='utf-8-sig') as fh:
+    # newline='': preserve CRLF exactly (universal-newline mode would
+    # silently convert CRLF -> LF, then save(newline='') would write the
+    # converted text back - a byte change the token proof cannot see).
+    with open(path, encoding='utf-8-sig', newline='') as fh:
         return fh.read()
 
 
@@ -254,12 +257,14 @@ def line_starts(masked):
 
 def read_decisions(path):
     """decisions.csv -> (rows, delimiter); delimiter needed by re-writers.
-    Schema authority: SKILL.md output contract; column semantics: the
-    apply_renames.py docstring. Rows: dict keyed by the header columns.
+    Column semantics authority: the apply_renames.py docstring (the
+    SKILL.md owner table points there); this function only parses. Rows:
+    dict keyed by the header columns.
     RFC-4180 parsing (csv module): quoted fields may contain the delimiter,
     so citations with ';' are legal (round1 doctrine said never - the old
     split-nu parser silently mis-split them; a short/long row is now a
-    NAMED error with its line number, never a silent zip-truncation)."""
+    NAMED error with its line number, never a silent zip-truncation:
+    len(row) != len(cols), short rows as invalid as long ones)."""
     import csv
     rows = []
     with open(path, encoding='utf-8-sig', newline='') as fh:
@@ -275,7 +280,7 @@ def read_decisions(path):
                 continue
             if row == cols:          # mid-file header repeat (concat
                 continue             # artifact): phantom, drop loudly
-            if len(row) > len(cols) and any(row[len(cols):]):
+            if len(row) != len(cols):
                 raise SystemExit(
                     f'LEDGER ERROR {path} line {i}: {len(row)} fields, '
                     f'header has {len(cols)} (quote your citations: '

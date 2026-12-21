@@ -1,8 +1,9 @@
 """merge_ledgers.py — official multi-worker ledger merge (round1 v2).
 
-Usage: python merge_ledgers.py ROUND_DIR [--profile profiles/...]
+Usage: python merge_ledgers.py ROUND_DIR
 
-Reads every ROUND_DIR/decisions*.csv except the output decisions.csv.
+Reads every ROUND_DIR/decisions*.csv except the output decisions.csv
+and decisions-previous.csv (the prior round's ledger, never an input).
 Files named decisions_fix* are REPAIR ledgers: their (file,name,kind)
 keys supersede worker rows (the old rows become keep annotations).
 Lattice per (file, name, member-domain): scope=file row > scope=func
@@ -34,7 +35,14 @@ def main():
     R = a.round_dir.rstrip('/\\') + os.sep
     names = sorted(os.path.basename(x) for x in glob.glob(
         R + 'decisions*.csv'))
-    names = [n for n in names if n != 'decisions.csv']
+    names = [n for n in names
+             if n not in ('decisions.csv', 'decisions-previous.csv')]
+    if not names:
+        raise SystemExit(
+            'ERROR: no input ledgers in ' + a.round_dir +
+            ' (expected decisions*.csv other than decisions.csv / '
+            'decisions-previous.csv); refusing to write an empty '
+            'decisions.csv')
     names.sort(key=lambda n: (not n.startswith('decisions_fix'), n))
     rows = []
     for fn in names:
