@@ -586,7 +586,7 @@ def main():
            '/** @brief Spare hook.\n'
            ' * @note Fun\xe7\xe3o opcional no teste.\n */\n'
            'void w16d (void)\n{\n}\n'
-           '/* --- notas --- */\nint w16c;\n')
+           '/* ~~~ notas ~~~ */\nint w16c;\n')
     mkfile('r/t38.csv', HEAD +
            'src/w16.c;w16c;global;implementation;19;GAP;@brief Counter.;'
            'src/w16.c:19;1\n')
@@ -1229,6 +1229,53 @@ def main():
         {'dialect': {'banner_families': [{'char': '-', 'count': 4}]}})
     check('t56 profile-declared banner pair is enforced',
           len(info56) == 1 and 'banner family' in info56[0])
+    # t56b: the run is measured on the LEADING dashes only - a trailing
+    # run padded to the column must not double-count and flag a
+    # legitimate two-sided banner (round5: every sub-banner in the tree).
+    _h56b, info56b = chk.lint_dialect(
+        SCRATCH, 'src/b56b.h',
+        '/* --- addresses ' + '-' * 57 + ' */\n'
+        '/* ---- opaque handles ---- */\n'
+        '/* ---------- relay side ---------- */\n'
+        'int b56b;\n',
+        [], {'dialect': {'banner_families': [{'char': '-', 'min': 3}]}})
+    check('t56b leading-run banner with padded trailing run passes',
+          info56b == [])
+    # t56c: an exact 'count' still means the leading run, not the total.
+    _h56c, info56c = chk.lint_dialect(
+        SCRATCH, 'src/b56c.h',
+        '/* ---- */\n/* ----- title ----- */\nint b56c;\n', [],
+        {'dialect': {'banner_families': [{'char': '-', 'count': 4}]}})
+    check('t56c count matches the leading run exactly',
+          len(info56c) == 1 and 'banner family' in info56c[0])
+    # t56d: an over-width doc continuation line without '@' is charged
+    # too (the old check only measured lines carrying a tag).
+    sp56d = chk.style_problems(
+        SCRATCH, 'src/w56d.h',
+        '/** @brief Short.\n * a continuation line with no tag that runs '
+        'well past the eighty column budget for this fixture.\n */\n'
+        'int w56d;\n', [], 80)
+    check('t56d over-width doc continuation without a tag is charged',
+          any('over 80 cols' in s for s in sp56d))
+    # t64: a list continuation starting with '-1' is prose, not a bullet:
+    # the dash is content (round6: the engine ate the -1 of the return
+    # convention from the tormin.h banner).
+    b64, _o64 = __import__('apply_doc').compose_block(
+        ['- A call that can fail returns 0 on success and',
+         '  -1 (or NULL) on failure; consult last_error().'], 0, 80)
+    check('t64 a continuation starting -1 keeps its value',
+          '-1 (or NULL)' in b64)
+    # t65: @code content is verbatim and a literal backslash-n in a C
+    # string survives the ledger escape round-trip (round6: "%s\n" was
+    # split into two lines and the example body was dedented).
+    cell65 = ('@brief Example.\\n@code\\n    fprintf(stderr, "%s\\\\n", '
+              'err());\\n    return 1;\\n@endcode')
+    lines65 = __import__('apply_doc').unescape(cell65)
+    check('t65a doubled backslash-n restores one literal backslash-n',
+          lines65[2] == '    fprintf(stderr, "%s\\n", err());')
+    b65, _o65 = __import__('apply_doc').compose_block(lines65, 0, 80)
+    check('t65b @code body keeps indentation and the string literal',
+          ' *     fprintf(stderr, "%s\\n", err());' in b65)
 
     # t57: compose_block honours the profile continuation (DOC-18).
     body57, _ = ad55.compose_block(
@@ -1343,6 +1390,67 @@ def main():
           rc == 1 and common.load(os.path.join(
               SCRATCH, 'src/w63b.h')) ==
           'typedef struct\n{\n    int a, b;\n} s63b_t;\n')
+
+    # t67: spacing_offsets charges a welded prototype block but keeps
+    # the two densities that are the point - stacked blocks and a
+    # constant table (pilot: channel.h vs cell.h).
+    src67 = ('#ifndef T67_H\n#define T67_H\n'
+             '/** @brief First. */\nint t67_first (void);\n'
+             '/** @brief Second. */\nint t67_second (void);\n\n'
+             '/** @brief Command 0. */\n#define T67_CMD0 0\n'
+             '/** @brief Command 1. */\n#define T67_CMD1 1\n'
+             'typedef struct\n{\n'
+             '    /** @brief Field. */\n    int f;\n} t67_t;\n#endif\n')
+    ents67, *_ = inv.annotate_file(prof, 'src/t67.h', src67)
+    offs67 = __import__('apply_doc').spacing_offsets(src67, ents67)
+    check('t67 welded prototypes charged, table run and brace flush kept',
+          len(offs67) == 2
+          and [src67[:o].count('\n') for o in offs67] == [2, 4])
+    # t68: the checker charges a weld on a structural run, not only
+    # for files a ledger row touches.
+    hard68, _i68 = chk.lint_dialect(
+        SCRATCH, 'src/t67.h', src67, ents67, prof)
+    check('t68 lint_dialect charges the welded block',
+          any('welded' in h for h in hard68))
+    # t69: --spacing inserts exactly one blank line, proves both
+    # streams, and is idempotent on a second run.
+    mkfile('src/w69.h', '#ifndef W69_H\n#define W69_H\n'
+                        '/** @brief First. */\nint w69_first (void);\n'
+                        '/** @brief Second. */\nint w69_second (void);\n'
+                        '#endif\n')
+    rc, o = run('apply_doc.py', '--spacing', SCRATCH, '--only', 'w69.h',
+                '--profile', PROF)
+    t69 = common.load(os.path.join(SCRATCH, 'src/w69.h'))
+    check('t69 --spacing inserts one blank and re-proves',
+          rc == 0 and 'int w69_first (void);\n\n/** @brief Second.' in t69)
+    rc, o = run('apply_doc.py', '--spacing', SCRATCH, '--only', 'w69.h',
+                '--profile', PROF)
+    check('t69b second --spacing run is a no-op',
+          rc == 0 and 'TOTAL blank lines inserted: 0' in o
+          and common.load(os.path.join(SCRATCH, 'src/w69.h')) == t69)
+    # t70: a function after a chain of multi-line string #defines is
+    # still a declaration (pilot: test_rend.c load_hex vanished behind
+    # the KAT_BLIND_* defines - macro_regions tested the whole
+    # accumulated text instead of the last line).
+    src70 = ('#define T70_A "aaa" \\\n    "bbb"\n'
+             '#define T70_B "ccc" \\\n    "ddd"\n\n'
+             'static void\nt70_helper (void)\n{\n}\n')
+    ents70, *_ = inv.annotate_file(prof, 'src/t70.c', src70)
+    check('t70 function after multi-line string defines is parsed',
+          any(e['entity'] == 't70_helper' and e['kind'] == 'func'
+              and e['shape'] == 'def' for e in ents70))
+    # t71: a parameter named `line` is a parameter (KW drop hid it),
+    # and a `void *` return is not a void function (pilot: tm_line_len
+    # and tm_malloc were both misclassified, hiding real GAPs).
+    src71 = ('size_t t71_len (const char * line, const char * end);\n'
+             'void * t71_alloc (size_t n);\n'
+             'void t71_void (void);\n')
+    ents71, *_ = inv.annotate_file(prof, 'src/t71.h', src71)
+    m71 = {e['entity']: e for e in ents71}
+    check('t71 param named line and void* return classify correctly',
+          'line' in m71['t71_len']['params']
+          and not m71['t71_alloc']['void']
+          and m71['t71_void']['void'])
     print('-' * 50)
 
     print('SELFTEST GREEN' if not FAILS else 'SELFTEST FAILED: '

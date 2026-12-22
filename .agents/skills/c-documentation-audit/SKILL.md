@@ -193,6 +193,10 @@ every command below is the full `python -B scripts/<file>` invocation.
                                                # ledger truth
     python -B scripts/apply_doc.py ROUND/decisions.csv ROOT --dry
     python -B scripts/apply_doc.py ROUND/decisions.csv ROOT > ROUND/apply.log 2>&1
+    # spacing pass: one blank line above every welded doc block
+    # (whitespace only, no prose rewritten; pilot with --only first):
+    python -B scripts/apply_doc.py --spacing ROOT --only f1 --dry
+    python -B scripts/apply_doc.py --spacing ROOT > ROUND/spacing.log 2>&1
     # format the files the apply wrote (the CI format gate owns the tree):
     clang-format -i <the paths apply.log names>
                                                # the project's formatter, its own config
@@ -255,7 +259,10 @@ lines. Re-run `inventory . --out ROUND/inventory.csv` only if the tree
 changed since. The printed `none=` total IS the §0 baseline; the numbers live
 in the round directory, never in this file. If the run prints a
 `SCOPE WARNING`, the profile excludes a real source file by name: fix the
-profile before counting anything (see verification.md).
+profile before counting anything (see verification.md). A `NOTE: shared
+walk dropped ...` line is different: the sibling walker's safety floor
+bites a `build*.c` file, but the profile enumeration already recovered
+it - the file IS in the inventory, and no profile change is needed.
 
 ## Phase 3 - Classify/Author (parallel fan-out over disjoint files)
 
@@ -299,7 +306,12 @@ proof**: with the comments removed, the file is byte-identical to what it was
 inverse of the sister skill's token proof. A file that fails any validation is
 left intact and the reason goes to `apply.log` + §4.
 
-Then FORMAT the round's files (the engine's format hook - `--format`,
+Then run the SPACING pass (`--spacing ROOT`, pilot `--only f1 --dry`
+first and read the diff): it inserts one blank line above every doc
+block welded to code, nothing else - stacked blocks and constant
+tables stay dense (doc-style.md owns the exemptions). A spacing diff
+that reflows or regroups anything else is a wrong repair: revert and
+narrow. Then FORMAT the round's files (the engine's format hook - `--format`,
 which runs the profile's `formatter.binary` with the profile's
 `formatter.args` and re-proves both token and code streams - or the
 project's formatter over the paths `apply.log` names). This is not cosmetic: a trailing

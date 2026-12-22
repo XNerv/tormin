@@ -16,8 +16,12 @@ DECISIONS.csv columns (the documentation ledger):
   verdict EXCLUDED      - outside the coverage model; nothing is written.
   text   - the doc block, one tag per line, newlines ESCAPED as the two
            characters backslash-n (a raw newline in a cell is a named error).
-           The engine owns /**, the ' * ' continuations, the @param padding
-           and the 80-column wrap (doc-style.md): no worker hand-aligns.
+            A literal backslash-n inside the content (e.g. a C string
+            in an @code block) is written as backslash-backslash-n and is
+            restored to a single backslash-n; an unescaped backslash-n is
+            always a line break.
+            The engine owns /**, the ' * ' continuations, the @param padding
+            and the 80-column wrap (doc-style.md): no worker hand-aligns.
   anchors- whitespace-separated file:line, file:line-line, path#anchor or
            ADR-NNN references that prove every assertion in `text`
            (traceability.md). doc_check.resolve adjudicates; an unresolved
@@ -77,7 +81,12 @@ def unescape(text):
     would break every line-oriented reader of the round directory."""
     if '\n' in text or '\r' in text:
         raise ValueError('raw newline in ledger text (use the \\n escape)')
-    return text.split('\\n')
+    # Split only on an UNESCAPED backslash-n, then collapse the doubled
+    # backslash a literal backslash-n was written with. Splitting on every
+    # backslash-n shredded a C string inside an @code block (round6: the
+    # tormin.h banner's "%s\n" became two lines).
+    return [part.replace('\\\\', '\\')
+            for part in re.split(r'(?<!\\)\\n', text)]
 
 
 code_stream = inv.code_stream     # one proof, one owner (doc_inventory)
@@ -121,7 +130,15 @@ def compose_block(lines, indent, width, continuation=' * '):
     star = ' ' * indent + continuation
     open_ = ' ' * indent + '/** '
     out, overflow = [], False
+    in_code = False
     for i, raw in enumerate(lines):
+        # @code content is verbatim: indentation is the code, and a line
+        # starting with '-' is code, not a bullet. Reflowing it destroys
+        # the example (round6: the banner's @code body was dedented and
+        # its string literals split).
+        if in_code and (not raw.split() or raw.split()[0] != '@endcode'):
+            out.append((star + raw.rstrip()).rstrip())
+            continue
         s = ' '.join(raw.split())
         if not s:
             out.append(star.rstrip())
@@ -139,9 +156,13 @@ def compose_block(lines, indent, width, continuation=' * '):
             rest = rest[len(pname):].strip()
             head = '@param %s ' % pname
             hang = True
-        elif tag.startswith('@') or tag.startswith('-'):
+        elif tag.startswith('@') or tag == '-':
             head = tag + ' ' if tag.startswith('@') else '- '
-            hang = tag.startswith('-')
+            hang = tag == '-'
+            if tag == '@code':
+                in_code = True
+            elif tag == '@endcode':
+                in_code = False
         else:
             head, rest = '', s
             hang = False
@@ -212,13 +233,58 @@ def needs_blank(src, s):
         return False
     return True
 
+
+def spacing_offsets(src, ents):
+    """Line-start offsets where one blank line must be inserted above a
+    welded doc block (doc-style.md owns the rule; this function owns the
+    exemptions).  A weld is worth fixing only when the block is welded
+    to CODE, not when the density is the point:
+    * previous line is another comment line (stacked blocks bound
+      positionally to one declaration line, or a group) - keep flush;
+    * a single-line block over a `#define` (a constant table - the
+      one-line-per-entry scan is the organization, not a defect).
+    File start, '{' and preprocessor conditionals stay flush via
+    needs_blank.  The checker charges what this returns; the spacing
+    pass inserts exactly one newline per offset and re-proves both
+    streams, so the repair never rewrites a word of prose."""
+    lines = src.splitlines()
+    out = set()
+    for ent in ents:
+        for s0, _e0 in (ent.get('cmt') or {}).get('above_doc') or []:
+            if not needs_blank(src, s0):
+                continue
+            ls = src.rfind('\n', 0, s0) + 1
+            if ls <= 1:
+                continue
+            prev = src[src.rfind('\n', 0, ls - 1) + 1:ls - 1].strip()
+            if prev.startswith(('/*', '*')):
+                continue                  # stacked / grouped blocks
+            # Constant table: a block over a #define whose previous
+            # declaration is also a #define is one entry of a run -
+            # the scan density is the organization, multi-line entries
+            # included (a single-line-only exemption split cert.h's
+            # table in half).
+            if ent.get('kind') == 'macro' and ls > 0:
+                decl_ln = src.find('\n', _e0) + 1
+                decl = src[decl_ln:].split('\n', 1)[0].strip() \
+                    if decl_ln < len(src) else ''
+                if decl.startswith('#define') and \
+                        re.match(r'#\s*define\b', prev):
+                    continue
+            out.add(ls)
+    return sorted(out)
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('decisions')
+    ap.add_argument('decisions', nargs='?')
     ap.add_argument('root')
     ap.add_argument('--dry', action='store_true')
     ap.add_argument('--recount', action='store_true')
     ap.add_argument('--format', action='store_true')
+    ap.add_argument('--spacing', action='store_true',
+                    help='whitespace-only pass: insert one blank line above '
+                         'every welded doc block (no decisions file, no '
+                         'prose rewritten); pairs with --only/--dry')
     ap.add_argument('--clang-format', default=None)
     ap.add_argument('--only', default=None,
                     help='write only rows of these files (comma list of '
@@ -229,6 +295,16 @@ def main():
     ap.add_argument('--profile', default=inv.default_profile())
     a = ap.parse_args()
     prof = inv.config(a.profile)          # contract gate: bad profile, no run
+    if a.spacing:
+        # In spacing mode the single positional is the ROOT (there is
+        # no ledger): apply_doc.py --spacing ROOT [--only f] [--dry].
+        # argparse fills the required 'root' first, so the single
+        # positional already sits there; accept it in either slot.
+        a.root = a.root or a.decisions
+        a.decisions = None
+        return _spacing_pass(a, prof)
+    if not a.decisions:
+        ap.error('decisions.csv is required (or use --spacing)')
     rows = common.read_decisions(a.decisions)[0]
     width = int(prof['layout']['width'])
     matrix = prof['doc_contract']['matrix']
@@ -379,6 +455,7 @@ def main():
                     continue
                 body, mode = _tb, 'trailing'
             s, e = region_for(ent, mode)
+            had_trail = region_for(ent, 'trailing')[0] is not None
             if mode == 'trailing' and s is not None and \
                     lm.lineno(s) != lm.lineno(max(e - 1, 0)) and \
                     src[e:].split('\n', 1)[0].strip():
@@ -414,6 +491,23 @@ def main():
                     # the declaration line keeps its own
                     # indent; padding it here doubled it (16-col members)
             edits.append((s, e, body, r, mode, ent['s']))
+            if mode == 'trailing' and not had_trail and \
+                    (ent.get('cmt') or {}).get('above_doc'):
+                # Form conversion above -> trailing: the old block must
+                # go with the new gloss, or the member is documented
+                # twice.  Symmetric to the trail-drop below; a drop is
+                # part of the row's one region, never a second one.
+                ds = min(x[0] for x in ent['cmt']['above_doc'])
+                de = max(x[1] for x in ent['cmt']['above_doc'])
+                while ds > 0 and src[ds - 1] in ' \t':
+                    ds -= 1
+                while de < len(src) and src[de] in ' \t':
+                    de += 1
+                if de < len(src) and src[de] == '\n' and \
+                        (ds == 0 or src[ds - 1] == '\n'):
+                    de += 1             # block alone on its lines: the
+                                        # emptied lines go whole
+                edits.append((ds, de, '', r, 'above-drop', ent['s']))
             if mode == 'above':
                 # the fallback to a block above must also consume the old
                 # trailing comment (the margin or the width said no to a
@@ -487,36 +581,88 @@ def main():
             continue
         if not a.dry and edits:
             plan[rel] = (path, out, common.has_bom(path), src)
-        written += len(edits)
+        written += sum(1 for _s, _e, _b, _r, _m, _x in edits
+                       if _m not in ('trail-drop', 'above-drop'))
         for s, e, body, r, mode, _es in edits:
+            if mode in ('trail-drop', 'above-drop'):
+                log.append('DROPPED %s [%s/%s] %s (%s)'
+                           % (rel, r['entity'], r['kind'],
+                              r['verdict'], mode))
+                continue
             log.append('APPLIED %s [%s/%s] x1 %s (%s, %s)'
                        % (rel, r['entity'], r['kind'], r['verdict'], mode,
                           'replaced' if s != e else 'inserted'))
-    if plan:
-        handles, locked = [], []
-        for rel, (path, _o, _b, _s) in sorted(plan.items()):
-            try:
-                handles.append((rel, open(path, 'r+b')))
-            except OSError as exc:
-                locked.append('%s: %s' % (rel, exc.strerror or exc))
-        if locked:
-            for _rel, fh in handles:
-                fh.close()
-            log.append('ERROR preflight: cannot open for writing: '
-                       + ' | '.join(locked))
-            log.append('NOTHING WRITTEN: the preflight aborts the whole run '
-                       '(tree byte-intact) - close the holders, rerun')
-            plan = {}
-        else:
-            for _rel, fh in handles:
-                fh.close()
-            for rel, (path, out, bom, _src) in sorted(plan.items()):
-                common.save(path, out, bom)
-            if a.format:
-                log.append(_format(a, prof, plan))
+    _write_plan(a, prof, plan, log)
     print('\n'.join(log) + '\nTOTAL doc-comment regions written: %d%s'
           % (written, ' (dry-run)' if a.dry else ''))
     sys.exit(1 if any(l.startswith(('ERROR', 'SKIPPED')) for l in log) else 0)
+
+
+def _write_plan(a, prof, plan, log):
+    """Atomic write phase shared by the ledger apply and the spacing
+    pass: every planned file is opened r+b as a PREFLIGHT before the
+    first save, so a mixed tree can never exist (both callers)."""
+    if not plan:
+        return
+    handles, locked = [], []
+    for rel, (path, _o, _b, _s) in sorted(plan.items()):
+        try:
+            handles.append((rel, open(path, 'r+b')))
+        except OSError as exc:
+            locked.append('%s: %s' % (rel, exc.strerror or exc))
+    if locked:
+        for _rel, fh in handles:
+            fh.close()
+        log.append('ERROR preflight: cannot open for writing: '
+                   + ' | '.join(locked))
+        log.append('NOTHING WRITTEN: the preflight aborts the whole run '
+                   '(tree byte-intact) - close the holders, rerun')
+        return
+    for _rel, fh in handles:
+        fh.close()
+    for rel, (path, out, bom, _src) in sorted(plan.items()):
+        common.save(path, out, bom)
+    if a.format:
+        log.append(_format(a, prof, plan))
+
+
+def _spacing_pass(a, prof):
+    """--spacing: insert one blank line above every welded doc block
+    (spacing_offsets owns the worth-it exemptions).  No ledger, no
+    prose touched: each planned file is re-proved on both streams
+    before it joins the atomic write plan, and a file whose proof
+    fails is left intact and logged.  Pilot on --only first: the
+    diff is the adjudication."""
+    tree = inv.scope_files(a.root, prof)
+    if a.only:
+        tree, notes = inv.scope_subset(tree, a.only.split(','), a.deps)
+        for n in notes:
+            print('  ' + n)
+    log, plan, written = [], {}, 0
+    for path, rel in tree:
+        src = common.load(path)
+        cls = inv.class_of(rel, inv.class_table(prof))
+        ents, _m, _mc, _lm = inv.parse_file(rel, src, cls, {})
+        offs = spacing_offsets(src, ents)
+        if not offs:
+            continue
+        out = src
+        for s in sorted(offs, reverse=True):
+            out = out[:s] + '\n' + out[s:]
+        if common.tokens(out) != common.tokens(src) or \
+                code_stream(out) != code_stream(src):
+            log.append('ERROR %s: spacing insert moved a token/code '
+                       'stream; file left intact' % rel)
+            continue
+        if not a.dry:
+            plan[rel] = (path, out, common.has_bom(path), src)
+        written += len(offs)
+        log.append('SPACING %s: %d blank line(s) inserted above welded '
+                   'doc block(s)' % (rel, len(offs)))
+    _write_plan(a, prof, plan, log)
+    print('\n'.join(log) + '\nTOTAL blank lines inserted: %d%s'
+          % (written, ' (dry-run)' if a.dry else ''))
+    return 1 if any(l.startswith('ERROR') for l in log) else 0
 
 
 def _col(text, off):
@@ -587,4 +733,4 @@ def _format(a, prof, plan):
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

@@ -35,9 +35,9 @@
     "archaeology_extra": ["anteriormente"],
     "banner_families": [
       {"char": "=", "min": 8, "title_prefix": "Section "},
-      {"char": "-", "count": 4}
+      {"char": "-", "min": 3}
     ],
-    "exemplar_quotes": [[522, "@warning"], [532, "@warning"], [577, "@warning"], [738, "@note"], [803, "KEY CERTAIN"], [845, "@name"], [513, "@par Spec"], [303, "@par Pipeline"], [306, "ADR"], [372, "ADR"], [537, "20 bytes"], [126, "/**<"], [826, "/**<"]]
+    "exemplar_quotes": [[530, "@warning"], [540, "@warning"], [585, "@warning"], [754, "@note"], [823, "RFC5705"], [867, "@name"], [521, "@par Spec"], [311, "@par Pipeline"], [314, "ADR"], [378, "ADR"], [545, "20 bytes"], [133, "/**<"], [848, "/**<"]]
   },
   "doc_contract": {
     "classes": [

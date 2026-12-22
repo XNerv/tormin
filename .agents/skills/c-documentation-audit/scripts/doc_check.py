@@ -321,6 +321,15 @@ def lint_dialect(root, rel, src, ents, prof):
 
     def ln_of(off):
         return src.count('\n', 0, off) + 1
+    # Welded doc blocks: a doc block welded directly under code reads
+    # as one cramped run (doc-style.md owns the rule; apply_doc owns
+    # the exemptions - stacked blocks and constant tables stay dense).
+    # The ledger gate alone never saw the tree, so this is measured
+    # here, on every structural run, not only for files a row touches.
+    for off in w.spacing_offsets(src, ents):
+        hard.append('DOC %s:%d: doc block welded under the previous line '
+                    '- one blank line separates documented declarations '
+                    '(doc-style.md)' % (rel, ln_of(off)))
     for s, e, text in docs:
         base = ln_of(s)
         tag = None
@@ -429,19 +438,25 @@ def lint_dialect(root, rel, src, ents, prof):
         mb = BANNER_RE.match(ln)
         if mb:
             ch, title = mb.group(1), mb.group(2).strip()
+            # Measure the LEADING run only: a banner carries a trailing
+            # run too (often padded to the column), so counting every
+            # occurrence of the character on the line double-counts it
+            # and flags every legitimate two-sided banner.
+            lead = re.match(r'^[ \t]*/\*[ \t]*([=\-*#~_])(\1*)', ln)
+            run = len(lead.group(1)) + len(lead.group(2)) if lead else 0
             if fams:
                 ok = any(f.get('char') == ch and
-                         (f.get('count') is not None and
-                          ln.count(ch) == f['count'] or
-                          f.get('min') is not None and
-                          ln.count(ch) >= f['min']) and
+                         ((f.get('count') is not None and
+                           run == f['count']) or
+                          (f.get('min') is not None and
+                           run >= f['min'])) and
                          (not f.get('title_prefix') or
                           title.startswith(f['title_prefix']))
                          for f in fams)
             else:
-                ok = (ch == '=' and ln.count('=') >= 8 and
+                ok = (ch == '=' and run >= 8 and
                       title.startswith('Section ')) or (ch == '-' and
-                                                        ln.count('-') == 4)
+                                                         run >= 3)
             if not ok:
                 info.append('LINT %s:%d: banner family outside '
                             'the two families the project declares '
@@ -469,10 +484,17 @@ def style_problems(root, rel, src, ents, width):
         if '\r' in ln:
             out.append('STYLE %s:%d: CR byte (BARR-C 3.6.a is LF-only)'
                        % (rel, i))
-        if ('@' in ln and ln.lstrip().startswith(('*', '//', '/*'))
-                and len(ln.rstrip()) > width):
-            out.append('STYLE %s:%d: doc line over %d cols (%d)'
-                       % (rel, i, width, len(ln.rstrip())))
+    # Over-width is a property of a doc-comment line, not of a line that
+    # happens to carry a tag: a continuation line without '@' is still
+    # comment prose, and the old '@' heuristic never measured it.
+    for s, e, text, isdoc in inv.comment_spans(src):
+        if not isdoc:
+            continue
+        base = src.count('\n', 0, s) + 1
+        for j, ln in enumerate(text.splitlines()):
+            if len(ln.rstrip()) > width:
+                out.append('STYLE %s:%d: doc line over %d cols (%d)'
+                           % (rel, base + j, width, len(ln.rstrip())))
     for s, e, text, isdoc in inv.comment_spans(src):
         tagged = bool(re.search(r'@(brief|param|return|file|see|note|warning'
                                 r'|par|name)\b', text))
@@ -769,7 +791,7 @@ def main():
              tot['exempt'], tot['excluded'], len(findings)))
     print('FORMAT LINT: %d repo-style note(s), not charged (schedule '
           'with the next content round)' % len(infos))
-    for ln in infos[:12]:
+    for ln in infos:
         print('  ' + ln)
     # A dialect violation in a file THIS round touched is a failure; one in a
     # file it did not is a pre-existing finding - listed for section 4, never

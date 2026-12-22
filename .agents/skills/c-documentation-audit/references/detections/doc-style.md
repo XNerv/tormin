@@ -127,6 +127,22 @@ carries no rule of its own. Blank lines are invisible to the
 token-identity and code-stream gates, so this rule never fights the
 proof that the code did not move.
 
+Separation between documented declarations is the same rule seen from
+the other side: the blank line belongs ABOVE the next block, so a wall
+of prototypes whose doc blocks weld onto the previous `;` reads as
+one cramped run. The checker charges a welded block on every
+structural run (not only for files a ledger row touches), and the
+engine's `--spacing` pass repairs it by inserting exactly one blank
+line - never by rewriting prose. Two densities are the point, not
+defects, and stay exempt: stacked blocks bound positionally to one
+declaration line (a blank between them would only invite a miscount),
+and a run of blocks over consecutive `#define`s (a constant table -
+its scan density is the organization, multi-line entries included).
+A weld that
+is neither is worth one blank line and no more: the pass is piloted
+on one file and the diff is the adjudication, because a spacing
+change that reflows or regroups anything else is a wrong repair.
+
 ## Trailing form for a constant or a member (content)
 `#define X 0  /**< One-line meaning. */` and the same form for a struct
 member, aligned with its neighbours (`/**< Timeout, ms. */`). The

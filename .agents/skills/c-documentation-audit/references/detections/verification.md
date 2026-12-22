@@ -23,7 +23,11 @@ It speaks only of roles; the skill's owners table maps role to script.
 2. Per-file proof inside the engine - before a byte lands, the planned
    text is checked for token identity AND non-comment character identity
    against the pristine file; a mismatch leaves the file byte-intact.
-   This gate is inside the writer, so it cannot be forgotten.
+   This gate is inside the writer, so it cannot be forgotten. The
+   `--spacing` pass is the same gate with a narrower promise: it
+   inserts one blank line above a welded block and re-proves both
+   streams per file; a spacing insert that moves a token is an
+   error, never a write.
 3. The checker, token-identity mode (`ROUND/decisions.csv ROOT
    --token-identity`) - the same proof over the tree against git HEAD,
    as re-runnable evidence (the Phase-4 output contract). Prints

@@ -57,7 +57,7 @@ KW = set('''if else for while do switch return sizeof typedef struct union
 enum const static extern volatile void int char short long unsigned signed
 float double size_t uint8_t uint16_t uint32_t uint64_t bool _Bool _Atomic
 _Complex goto break continue case default inline restrict NULL define
-include ifdef ifndef endif pragma error warning line undef'''.split())
+include ifdef ifndef endif pragma error warning undef'''.split())
 TYPEWORD = re.compile(r'[A-Za-z_][\w \t\*\n]*')
 QUAL = re.compile(r'\b(static|extern|inline|const|volatile)\b')
 TAGRE = re.compile(r'@(brief|param|paramdir|return|retval|see|note|warning|'
@@ -377,7 +377,13 @@ def macro_regions(masked):
         eol = n if eol < 0 else eol
         if re.match(r'[ \t]*#[ \t]*define\b', masked[i:eol]):
             s, e = i, eol
-            while e < n and masked[s:e].rstrip().endswith('\\'):
+            # Test only the LAST line of the accumulated range: testing
+            # the whole text re-tests an earlier continuation line and
+            # the region runs through every following #define, swallowing
+            # the function that follows (pilot: test_rend.c load_hex
+            # vanished behind the KAT_BLIND_* define chain).
+            while e < n and masked[masked.rfind('\n', s, e) + 1:e] \
+                    .rstrip().endswith('\\'):
                 nxt = masked.find('\n', e + 1)
                 e = n if nxt < 0 else nxt
             out.append((s, e))
@@ -425,7 +431,12 @@ def directive_regions(masked):
         eol = n if eol < 0 else eol
         if re.match(r'[ \t]*#', masked[i:eol]):
             j = eol
-            while j < n and masked[i:j].rstrip().endswith('\\'):
+            # Same last-line rule as macro_regions: testing the whole
+            # accumulated text re-tests an earlier continuation line
+            # and the region runs through following directives,
+            # swallowing the declaration after them.
+            while j < n and masked[masked.rfind('\n', i, j) + 1:j] \
+                    .rstrip().endswith('\\'):
                 j = masked.find('\n', j + 1)
                 j = n if j < 0 else j
             out.append((i, j))
@@ -607,7 +618,11 @@ def _parse_body(rel, src, cls, decl_index=None):
         core = QUAL.sub(' ', pre)
         add(nm, 'func', st, e,
             params=param_names(dv, iopen + 1, close - 1),
-            void=bool(re.fullmatch(r'[ \t\*\n]*void[ \t\*\n]*', core)),
+            # `void *` is a pointer return, not a void function: the
+            # star must not be allowed around the word (pilot: tm_malloc
+            # and tm_memmem were classified void and their @return
+            # flagged, hiding the real GAPs).
+            void=bool(re.fullmatch(r'[ \t\n]*void[ \t\n]*', core)),
             static=bool(re.search(r'\bstatic\b', pre)),
             shape='def' if is_def else 'proto')
 
@@ -999,7 +1014,13 @@ def scope_files(root, prof, include_flag=None):
     shared = {rel: p for p, rel in common.walk(root, inc, excl_re)}
     lost = sorted(set(out) - set(shared))
     if lost:
-        print('# SCOPE WARNING: shared walk dropped %d in-scope file(s): %s'
+        # The profile enumeration above is the authority and already
+        # recovered these files (the shared walker's safety FLOOR is a
+        # directory rule that also bites a FILE named build*.c); this is
+        # a note about the sibling, not a profile defect - unlike the
+        # exclude warning above, which the profile must fix.
+        print('# NOTE: shared walk dropped %d in-scope file(s) - '
+              'recovered by profile enumeration: %s'
               % (len(lost), ', '.join(lost)), file=sys.stderr)
     extra = sorted(set(shared) - set(out))
     for rel in extra:
