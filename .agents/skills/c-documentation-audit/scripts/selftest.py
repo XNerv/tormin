@@ -1237,6 +1237,112 @@ def main():
         continuation=' | ')
     check('t57 profile continuation drives the wrap column',
           body57.splitlines()[1].startswith(' | '))
+
+    # t58: stacked declarators - above-blocks distribute positionally
+    # (round4: the first declarator claimed every block above the line).
+    src58 = ('typedef struct\n{\n'
+             '    /** @brief First. */\n\n'
+             '    /** @brief Second. */\n\n'
+             '    /** @brief Third. */\n'
+             '    int a, b, c;\n} s58_t;\n')
+    ents, *_ = inv.annotate_file(prof, 'src/t58.h', src58)
+    m58 = {e['entity']: e for e in ents if e['kind'] == 'member'}
+    check('t58 stacked above-blocks credit every declarator in order',
+          all(m58[k]['state'] == 'full' for k in m58
+              if k.endswith(('.a', '.b', '.c'))))
+    src58b = ('typedef struct\n{\n'
+              '    /** @brief Only first. */\n'
+              '    int a, b, c;\n} s58b_t;\n')
+    ents, *_ = inv.annotate_file(prof, 'src/t58b.h', src58b)
+    m58b = {e['entity']: e for e in ents if e['kind'] == 'member'}
+    check('t58b one block above a stacked line credits only the first',
+          sum(1 for k, v in m58b.items() if v['state'] == 'full'
+              and k.endswith(('.a', '.b', '.c'))) == 1)
+
+    # t59: a wrapped declarator list writes the trailing gloss on the
+    # NEXT declarator's line (ntor.h shape): it belongs to the
+    # declarator that precedes it, not to the next one.
+    src59 = ('typedef struct\n{\n'
+             '    uint8_t x[32], /**< Ephemeral secret. */ X[32],\n'
+             '        /**< Ephemeral public key. */ B[32], id_digest[20];\n'
+             '} s59_t;\n')
+    ents, *_ = inv.annotate_file(prof, 'src/t59.h', src59)
+    m59 = {e['entity']: e for e in ents if e['kind'] == 'member'}
+    check('t59 wrapped trailing glosses credit their preceding declarator',
+          m59['s59_t.x']['state'] == 'full'
+          and m59['s59_t.X']['state'] == 'full'
+          and m59['s59_t.B']['state'] == 'none')
+
+    # t60: a prototype folds onto a fully documented definition in the
+    # same file (round4: 31 folded prototypes counted as gaps forever).
+    src60 = ('static int helper (int a);\n'
+             '/** @brief Helper.\n'
+             ' * @param a Input (in).\n'
+             ' * @return 0 on success. */\n'
+             'static int\nhelper (int a)\n{\n    return a;\n}\n')
+    ents, *_ = inv.annotate_file(prof, 'src/t60.c', src60)
+    f60 = {e['shape']: e for e in ents
+           if e['kind'] == 'func' and e['entity'] == 'helper'}
+    check('t60 prototype folds onto a documented definition',
+          f60['proto']['state'] == 'full' and 'folded' in f60['proto']['flags'])
+    src60b = ('static int helper2 (int a);\n'
+              'static int\nhelper2 (int a)\n{\n    return a;\n}\n')
+    ents, *_ = inv.annotate_file(prof, 'src/t60b.c', src60b)
+    f60b = {e['shape']: e for e in ents
+            if e['kind'] == 'func' and e['entity'] == 'helper2'}
+    check('t60b undocumented definition leaves the prototype a gap',
+          f60b['proto']['state'] == 'none')
+
+    # t61: a valueless #define that reuses a guard name mid-file is a
+    # real macro (round4 _CRT_SECURE_NO_WARNINGS vanished after its
+    # trailing comment was migrated to a block above).
+    src61 = ('#ifndef W61_H\n#define W61_H\n'
+             '#ifndef _CRT_SECURE_NO_WARNINGS\n'
+             '/** @brief Suppress deprecation warnings. */\n'
+             '#define _CRT_SECURE_NO_WARNINGS\n#endif\n'
+             'int w61 (void);\n#endif\n')
+    ents, *_ = inv.annotate_file(prof, 'src/t61.h', src61)
+    mac61 = {e['entity']: e for e in ents if e['kind'] == 'macro'}
+    check('t61 documented guard-named macro stays in the inventory',
+          '_CRT_SECURE_NO_WARNINGS' in mac61
+          and mac61['_CRT_SECURE_NO_WARNINGS']['state'] == 'full'
+          and 'W61_H' not in mac61)
+
+    # t62: an above-block between two declarators of one statement
+    # documents the LATER declarator (rend_e2e.h X shape).
+    src62 = ('typedef struct\n{\n'
+             '    uint8_t x[32],\n'
+             '        /** @brief Public half of x. */\n'
+             '        X[32];\n} s62_t;\n')
+    ents, *_ = inv.annotate_file(prof, 'src/t62.h', src62)
+    m62 = {e['entity']: e for e in ents if e['kind'] == 'member'}
+    check('t62 inter-declarator block credits the later declarator',
+          m62['s62_t.X']['state'] == 'full')
+
+    # t63: the engine never splits a stacked declaration: a short gloss
+    # lands as a trailing form, a long one refuses the row and keeps
+    # the file byte-intact (round4 ntor.h damage).
+    mkfile('src/w63.h', 'typedef struct\n{\n    int a, b;\n} s63_t;\n')
+    mkfile('r/t63.csv', HEAD
+           + 'src/w63.h;s63_t.b;member;internal-header;3;GAP;'
+           + '@brief Second.;src/w63.h:3;1\n')
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t63.csv'),
+                SCRATCH, '--profile', PROF)
+    t63 = common.load(os.path.join(SCRATCH, 'src/w63.h'))
+    check('t63a a short stacked gloss lands trailing',
+          rc == 0 and 'int a, b; /**< Second. */' in t63.replace('\n', ' ')
+          or rc == 0 and '/**< Second. */' in t63
+          and 'int a, b;' in t63)
+    mkfile('src/w63b.h', 'typedef struct\n{\n    int a, b;\n} s63b_t;\n')
+    mkfile('r/t63b.csv', HEAD
+           + 'src/w63b.h;s63b_t.b;member;internal-header;3;GAP;@brief '
+           + 'wilbur ' * 10 + 'long.;src/w63b.h:3;1\n')
+    rc, o = run('apply_doc.py', os.path.join(SCRATCH, 'r/t63b.csv'),
+                SCRATCH, '--profile', PROF)
+    check('t63b a long stacked gloss refuses instead of splitting',
+          rc == 1 and common.load(os.path.join(
+              SCRATCH, 'src/w63b.h')) ==
+          'typedef struct\n{\n    int a, b;\n} s63b_t;\n')
     print('-' * 50)
 
     print('SELFTEST GREEN' if not FAILS else 'SELFTEST FAILED: '

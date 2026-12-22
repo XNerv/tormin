@@ -540,14 +540,24 @@ def _parse_body(rel, src, cls, decl_index=None):
             nxt = masked.find('\n', eol + 1)
             eol = n if nxt < 0 else nxt
         # No value + the name of this file's #ifndef guard = include guard,
-        # not a documentable constant.
+        # not a documentable constant - unless a doc comment sits
+        # directly above the #define (whitespace only between them):
+        # a migrated macro such as _CRT_SECURE_NO_WARNINGS then stays
+        # in the inventory instead of vanishing once its trailing
+        # comment moves to a block (round4). Include guards never
+        # carry a doc block above the #define (the banner sits above
+        # the #ifndef, with code between).
         guards = {g.group(1) for g in re.finditer(
             r'^[ \t]*#[ \t]*ifndef[ \t]+([A-Za-z_]\w*)', masked, re.M)}
         # judged on the RAW text: the masked stream blanks string
         # literals, so a mirror like #define X "name" (fs.c) would look
         # valueless and be mistaken for its own #ifndef include guard.
         value = src[m.end():eol].strip()
-        if not m.group(2) and not value and m.group(1) in guards:
+        _above_doc = any(c[1] <= m.start() and
+                         not src[c[1]:m.start()].strip()
+                         for c in comments)
+        if (not m.group(2) and not value and m.group(1) in guards
+                and not _above_doc):
             continue
         trail_on_line = [c for c in comments
                          if c[0] > m.end() and lm.lineno(c[0]) ==
@@ -656,34 +666,124 @@ def _parse_body(rel, src, cls, decl_index=None):
         prev = sep + 1
 
     ents.sort(key=lambda x: x['s'])
+    # Stacked declarators (several entities on one physical line) bind
+    # above-blocks POSITIONALLY (doc-style.md): the k-th block above the
+    # line documents the k-th declarator. Claiming every above comment
+    # for the first declarator left 2nd+ declarators `none` forever
+    # (round4: 32 rows). Count declarators per line so the loop below
+    # hands out one above comment per entity, in source order.
+    # Group by DECLARATION STATEMENT, not physical line: a wrapped
+    # declaration (`x[32],` / `B[32], id_digest[20];`) is one statement
+    # whose above-blocks may describe its last declarators while its
+    # first ones carry trailing glosses (ntor.h). Consecutive
+    # entities belong to one statement when only a comma separates
+    # them (no semicolon or brace in between).
+    _stmt_id = []
+    for _ei, _e in enumerate(ents):
+        # Test on the MASKED stream: a comma in prose of an intervening
+        # doc comment must not fuse two declarations into one statement.
+        _gap = masked[ents[_ei - 1]['e']:_e['s']] if _ei else ''
+        # Enum constants are independent declarations despite the
+        # commas: each carries its own above-block (channel.h).
+        _is_enum = (_ei and (ents[_ei - 1]['entity'].startswith('enum.')
+                             or _e['entity'].startswith('enum.')))
+        if _ei and not _is_enum and ',' in _gap and not any(
+                ch in _gap for ch in ';{}'):
+            _stmt_id.append(_stmt_id[-1])
+        else:
+            _stmt_id.append(len(set(_stmt_id)))
+    _line_counts = collections.Counter(_stmt_id)
+    _line_seen = collections.Counter()
+    def _above_run(first_s):
+        # The run of comment blocks directly above first_s, separated
+        # only by whitespace (blank lines between stacked blocks are
+        # part of the run; a block ending two lines up with a blank
+        # line between it and the next block is still above the line).
+        _ls = lm.ls[lm.lineno(first_s) - 1]
+        cand = [c for c in comments if c[1] <= _ls]
+        if not cand:
+            return []
+        run = [cand[-1]]
+        if src[run[0][1]:_ls].strip():
+            return []
+        while True:
+            prevs = [c for c in comments if c[1] <= run[0][0]]
+            if not prevs:
+                break
+            prev = prevs[-1]
+            if src[prev[1]:run[0][0]].strip():
+                break
+            run.insert(0, prev)
+        return run
     used = set()
-    for ent in ents:
-        dl = lm.lineno(ent['s'])
+    _runs = {}
+    # Trail first: a declarator already carrying a trailing gloss does
+    # not also take an above-block from a stacked line's run - the
+    # blocks above a wrapped declaration belong to the declarators
+    # WITHOUT trailing glosses (ntor.h: blocks for B/id_digest sit
+    # above a line whose first declarators x/X have trailing glosses).
+    _trail_by_idx = {}
+    for _ei, _ent in enumerate(ents):
+        _el = lm.lineno(max(_ent['e'] - 1, 0))
+        def _ct(c, _ent=_ent, _el=_el):
+            if _ent['kind'] == 'macro':
+                return False
+            if c[0] < _ent['e'] - 1 or lm.lineno(c[0]) != _el:
+                return False
+            if src[_ent['e']:c[0]].strip(' \t') not in ('', ';', ','):
+                return False
+            _ln2 = lm.lineno(max(c[1] - 1, 0))
+            _end = lm.ls[_ln2] if _ln2 < len(lm.ls) else len(src)
+            return src[c[1]:_end].strip(' \t\r') == ''
+        _ns = (ents[_ei + 1]['s'] if _ei + 1 < len(ents) else None)
+        def _nlt(c, _ent=_ent, _ns=_ns):
+            if (_ns is None or c[0] < _ent['e'] or c[0] >= _ns
+                    or lm.lineno(c[0]) != lm.lineno(_ns)):
+                return False
+            return src[_ent['e']:c[0]].strip(' \t\r\n') == ','
+        _trail_by_idx[_ei] = [c for c in comments
+                              if id(c) not in used and
+                              ((c[0] >= _ent['e'] - 1
+                                and lm.lineno(c[0]) == _el) or
+                               (_ent['kind'] == 'macro' and
+                                _ent.get('name_end', 0) < c[0]
+                                and c[1] <= _ent['e']) or
+                               _ct(c) or _nlt(c))]
+        for _c in _trail_by_idx[_ei]:
+            used.add(id(_c))
+    for _ei, ent in enumerate(ents):
+        dl = _stmt_id[_ei]
         el = lm.lineno(max(ent['e'] - 1, 0))
-        above = [c for c in comments
-                 if id(c) not in used and c[1] <= ent['s'] and
-                 lm.lineno(max(c[1] - 1, 0)) == dl - 1]
-        def _cross_trail(c):
-            # a trailing comment that spans lines: it may only cross past
-            # the declaration's own terminator (spaces and one ';' or ','),
-            # and it must end its physical line (a production header's
-            # enum values).
-            if ent['kind'] == 'macro':
-                return False
-            if c[0] < ent['e'] - 1 or lm.lineno(c[0]) != el:
-                return False
-            if src[ent['e']:c[0]].strip(' \t') not in ('', ';', ','):
-                return False
-            ln2 = lm.lineno(max(c[1] - 1, 0))
-            end = lm.ls[ln2] if ln2 < len(lm.ls) else len(src)
-            return src[c[1]:end].strip(' \t\r') == ''
-        trail = [c for c in comments
-                 if id(c) not in used and
-                 ((c[0] >= ent['e'] - 1 and lm.lineno(c[0]) == el) or
-                  (ent['kind'] == 'macro' and
-                   ent.get('name_end', 0) < c[0] and c[1] <= ent['e']) or
-                  _cross_trail(c))]
-        for c in above + trail:
+        if _line_counts[dl] > 1:
+            _pos = _line_seen[dl]
+            _line_seen[dl] += 1
+            if dl not in _runs:
+                _first = ent['s']
+                _last = ent['s']
+                for _j in range(_ei + 1, len(ents)):
+                    if _stmt_id[_j] == dl:
+                        _last = ents[_j]['s']
+                    else:
+                        break
+                _inter = [c for c in comments
+                          if _first < c[0] < _last and c[3]]
+                _runs[dl] = _above_run(_first) + _inter
+            # A comment can only document a declarator that follows it:
+            # an inter-declarator block belongs to the NEXT declarator,
+            # never to the one that precedes it (rend_e2e.h X).
+            _run = [c for c in _runs[dl] if id(c) not in used
+                    and c[1] <= ent['s']]
+            # Above-blocks go to declarators WITHOUT a trailing doc,
+            # in source order; a declarator with a trailing gloss
+            # leaves its run block for the next bare declarator.
+            _has_trail_doc = any(c[3] for c in _trail_by_idx[_ei])
+            above = _run[:1] if not _has_trail_doc else []
+            if _has_trail_doc and _pos == 0:
+                _line_seen[dl] -= 1  # do not consume a run slot
+        else:
+            above = [c for c in _above_run(ent['s']) if id(c) not in used]
+        trail = _trail_by_idx[_ei]
+        for c in above:
             used.add(id(c))
         attach(ent, above, trail, lm, masked)
         ent['grouped'] = bool(in_group[ent['s']])
@@ -833,6 +933,26 @@ def annotate(prof, ent, decl_index):
     if ent.get('extra') == 'fnptr':
         ent['flags'].append('fnptr')
     return ent
+
+
+def _fold_protos(ents):
+    """A prototype whose definition in the same file is fully documented
+    is folded onto it: the contract lives at the definition (the engine
+    already reports ALREADY for such rows), so counting the proto
+    occurrence as a gap could never reach none=0 (round4: 31 rows).
+    Only a def that is itself full folds; an undocumented def leaves
+    the proto as the only place the contract can live."""
+    defs = {e['entity']: e for e in ents
+            if e['kind'] == 'func' and e.get('shape') == 'def'}
+    for e in ents:
+        if e['kind'] == 'func' and e.get('shape') == 'proto':
+            d = defs.get(e['entity'])
+            if d is not None and d.get('state') == 'full':
+                e['state'] = 'full'
+                e['missing'] = ''
+                if 'folded' not in e['flags']:
+                    e['flags'].append('folded')
+    return ents
 
 
 def scope_files(root, prof, include_flag=None):
@@ -1015,6 +1135,7 @@ def survey(root, prof, tree=None):
             if ent['kind'] == 'file' and stateful and cls == 'implementation':
                 ent['flags'].append('state')
             annotate(prof, ent, decl_index)
+        _fold_protos(ents)
         rows.append((rel, cls, ents))
     return rows, decl_index, len(tree)
 
@@ -1031,6 +1152,7 @@ def annotate_file(prof, rel, src, decl_index=None):
         if ent['kind'] == 'file' and stateful:
             ent['flags'].append('state')
         annotate(prof, ent, decl_index or {})
+    _fold_protos(ents)
     return ents, masked, mcode, lm
 
 

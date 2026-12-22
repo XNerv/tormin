@@ -356,6 +356,28 @@ def main():
                     log.append('WARN %s [%s]: a citation wider than %d cols '
                                'stands alone on its line (CODING_STYLE '
                                'rule 4)' % (rel, r['entity'], width))
+            # A non-first declarator on a stacked line must take the
+            # trailing form (after its own declarator). An above-block
+            # would land at the line start, between declarators, at the
+            # continuation indent - splitting the declaration (round4
+            # ntor.h). If the trailing form does not fit, refuse the
+            # row and keep the file intact instead of mangling it.
+            _ls0 = lm.ls[ent['decl_line'] - 1]
+            _stacked = (ent['kind'] in ('member', 'global')
+                        and ',' in src[_ls0:ent['s']])
+            if _stacked and mode != 'trailing':
+                _tb = compose_trailing(
+                    lines,
+                    ent['e'] - lm.ls[lm.lineno(ent['e'] - 1) - 1],
+                    width - 10 if ent['kind'] == 'macro' else width)
+                if _tb is None:
+                    ok = False
+                    log.append('ERROR %s [%s]: stacked declarator - trailing '
+                               'form does not fit and an above-block would '
+                               'split the declaration; row held'
+                               % (rel, r['entity']))
+                    continue
+                body, mode = _tb, 'trailing'
             s, e = region_for(ent, mode)
             if mode == 'trailing' and s is not None and \
                     lm.lineno(s) != lm.lineno(max(e - 1, 0)) and \

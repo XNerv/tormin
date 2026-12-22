@@ -98,6 +98,17 @@ decide which of them a given entity actually owes)
    is the brief for the set, and repeating it per member only hands authors
    near-identical lines to drift apart; the group comment carries it, the
    members do not repeat it.
+5. A prototype whose definition in the same file is fully documented is
+   folded onto it: the contract lives at the definition (the engine
+   reports ALREADY for such rows), and the proto occurrence is not a
+   separate gap. An undocumented definition leaves the prototype as the
+   only place the contract can live, so it stays a gap.
+6. Stacked declarators bind above-blocks positionally, one block per
+   declarator in source order, skipping declarators that already carry
+   a trailing gloss; a trailing gloss belongs to the declarator that
+   precedes it, even when it sits on the next declarator's line. The
+   inventory distributes comments this way and the engine must never
+   insert an above-block mid-declaration (trailing form, or refuse).
 Plus the surface rule from implementation above (`func_public`, flagged
 `decl-elsewhere`).
 
