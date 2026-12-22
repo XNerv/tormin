@@ -209,10 +209,8 @@ t_channel_handshake (void)
     tm_sock_close(srv.fd);
 }
 
-/** @brief A peer presenting a certificate whose identity key is not the one the
- * client expects never reaches OPEN: the handshake ends in TM_CH_ERR.
- * The refusal must land before any RELAY cell is accepted - an open channel to
- * an unknown identity is precisely the failure this case exists to prevent. */
+/** @brief A peer presenting a certificate whose identity key is not the one
+ * the client expects never reaches OPEN: the handshake ends in TM_CH_ERR. */
 static void
 t_bad_identity (void)
 {

@@ -63,6 +63,7 @@ enum
  * @return The new channel in TM_CH_TLS, or NULL if the allocation failed.
  * @see tm_chan_new_responder(), tm_chan_free(). */
 tm_chan * tm_chan_new_client (tm_tls * tls, const uint8_t expected_ed25519[32]);
+
 /** @brief Open the responder side of a channel over an already-wrapped TLS
  * session.
  * @param tls The session to carry (in: ownership transfers to the channel,
@@ -87,10 +88,12 @@ tm_chan * tm_chan_new_responder (tm_tls * tls, const uint8_t * certs_body,
  * TM_CH_ERR on any handshake, framing or write failure - and a faulted
  * channel answers TM_CH_ERR without touching the socket again. */
 int tm_chan_pump (tm_chan * ch);
+
 /** @brief Read the handshake state without advancing anything.
  * @param ch The channel (in).
  * @return The current state, one of the enum values above. */
 int tm_chan_state (tm_chan * ch);
+
 /** @brief Record the peer address that our NETINFO will advertise as
  * other_addr.
  * Setting 0 marks the address as unknown, and send_netinfo then emits the
@@ -101,6 +104,7 @@ int tm_chan_state (tm_chan * ch);
  *             unknown). */
 void tm_chan_set_peer_ipv4 (tm_chan * ch,
                             uint32_t  addr); /* tm_ip4_parse-style value */
+
 /** @brief Build a NETINFO cell body in an 11-byte buffer.
  * The buffer is zeroed first, then TIME(4) | ATYPE(1) | ALEN(1) | ADDRESS(ALEN)
  * | N_OTHER(1) is laid out, so the unused tail is already 0. Pure - it reads no
@@ -111,8 +115,8 @@ void tm_chan_set_peer_ipv4 (tm_chan * ch,
  *   (docs/torspec/spec/tor-spec/negotiating-channels.md#NETINFO-cells).
  * - ATYPE 4 with ALEN 4 carries the peer address, which ADR-001 requires live
  *   relays to see nonzero.
- * @param out Destination (out: 11 bytes, the last 4 untouched when the return
- *            is 7).
+ * @param out Destination (out: 11 bytes; zeroed first, so the tail past the
+ *            returned length is 0, not untouched).
  * @param is_server Role (in: nonzero writes now_sec into TIME, zero leaves TIME
  *                  zeroed).
  * @param now_sec Epoch seconds (in: only used when is_server).
@@ -122,13 +126,15 @@ void tm_chan_set_peer_ipv4 (tm_chan * ch,
  * ALEN both zero. */
 int tm_netinfo_body (uint8_t out[11], int is_server, uint32_t now_sec,
                      uint32_t peer_addr);
+
 /** @brief Read the negotiated link protocol version.
  * @param ch The channel (in).
  * @return 3 or 4 once the VERSIONS exchange is done, 0 before negotiation. */
 int tm_chan_link_ver (tm_chan * ch);
+
 /** @brief Read the socket the channel's TLS session runs on.
- * The descriptor stays owned by the session - do not close it here,
- * tm_chan_free() closes it with the session.
+ * The descriptor stays owned by the session - do not close it here;
+ * tm_chan_free() frees the session but does not close the socket either.
  * @param ch The channel (in).
  * @return The underlying socket, valid for the life of the channel. */
 tm_sock tm_chan_fd (tm_chan * ch);
@@ -144,13 +150,15 @@ tm_sock tm_chan_fd (tm_chan * ch);
  * next pump. -1 if the channel is not OPEN or the framing refused the cell. */
 int tm_chan_send_cell (tm_chan * ch, uint32_t circid, uint8_t cmd,
                        const void * body, size_t blen);
+
 /** @brief Pop one received cell from an established channel.
  * @param ch The channel (in/out: the bytes of a complete cell are consumed from
  *           its receive buffer).
  * @param out The cell to fill (out: filled only when the return is 1, its body
  *            is heap memory the caller frees with tm_cell_free()).
  * @return 1 a cell was popped, 0 nothing complete is buffered yet, -1 the
- * channel is not OPEN or the stream failed to frame. */
+ * channel is not OPEN. tm_cell_read returns only 0 or 1, so a framing
+ * failure does not surface as -1 here. */
 int tm_chan_next_cell (tm_chan * ch, tm_cell * out);
 
 /** @brief Close the socket and release the channel together with everything it
@@ -162,6 +170,7 @@ int tm_chan_next_cell (tm_chan * ch, tm_cell * out);
  * depois - tm_chan_free() ja a liberou.
  * @see tm_chan_new_client(), tm_chan_new_responder(). */
 void tm_chan_free (tm_chan * ch);
+
 /** @brief Draw a fresh circuit id with the initiator bit set.
  * Both widths set the high bit, not only link4: a channel on link 4 (and a link
  * 3 draw whose random value is above 0xffff) returns a 32-bit id with bit 31

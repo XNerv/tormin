@@ -81,6 +81,7 @@ typedef struct
 /** @brief Prepare an empty cell.
  * @param cell The cell to prepare (out; zeroed, owns no memory yet). */
 void tm_cell_init (tm_cell * cell);
+
 /** @brief Release the body buffer.
  * @param cell The cell to release (in/out; body freed, do not reuse). */
 void tm_cell_free (tm_cell * cell);

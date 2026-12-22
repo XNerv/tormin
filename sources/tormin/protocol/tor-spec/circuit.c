@@ -201,8 +201,8 @@ stamp_digest (tm_md * md, uint8_t * body509)
  * @param md The digest state (inout: advanced to the clone only on a match).
  * @param body509 The cell body (in: the 4 digest bytes are read, never
  *                written).
- * @return 1 matched (and advanced), 0 mismatch (state untouched), -1 the
- * clone or hash failed. */
+ * @return 1 matched (and advanced), 0 mismatch or a hash failure (state
+ * untouched, the clone discarded), -1 only when the clone itself fails. */
 static int
 check_digest (tm_md ** md, const uint8_t * body509)
 {

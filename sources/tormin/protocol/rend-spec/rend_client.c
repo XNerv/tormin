@@ -28,19 +28,21 @@
  * (tests/live/lt_onion.c:35-38).
  * @par Invariants
  * File-scope mutable state, all written on the calling thread - the library
- * spawns no threads (include/tormin/tormin.h:30-31). The hs_row_* tallies,
- * g_probe_seq and g_probes_done are reset only by tm_hs_fetch_stats_reset;
+ * spawns no threads (include/tormin/tormin.h:25-26). The hs_row_* tallies
+ * and g_probe_seq are reset only by tm_hs_fetch_stats_reset. g_probes_done
+ * is reset by tm_hs_fetch_stats_reset and by tm_hs_fetch_set_budget.
  * g_fetch_deadline and g_fetch_budget_ms are set only by
- * tm_hs_fetch_set_budget (deadline 0 = no run budget); g_probe_cap and
+ * tm_hs_fetch_set_budget (deadline 0 = no run budget). g_probe_cap and
  * g_ranked_only only by tm_hs_fetch_set_probe_cap (cap 0 = the library
- * sweep); g_eds* is published once by the first hs_build_eds pass and every
- * read goes through hs_eds_usable; g_all_streams is linked by
+ * sweep). g_eds* is published once by the first hs_build_eds pass and every
+ * read goes through hs_eds_usable. g_all_streams is linked by
  * tm_hsclient_connect and unlinked by tm_hsstream_close and oc_destroy, and
  * tm_hsstream_is may read it at any time. */
 
 #ifndef _CRT_SECURE_NO_WARNINGS
-#define _CRT_SECURE_NO_WARNINGS /* sscanf/getenv: MSVC deprecation is not a    \
-                                 * behavior issue for this C99 code */
+/** @brief Suppress MSVC secure-function deprecation warnings for
+ * sscanf/getenv: MSVC deprecation is not a behavior issue for this C99 code. */
+#define _CRT_SECURE_NO_WARNINGS
 #endif
 #include <stdarg.h>
 #include <stdio.h>
@@ -941,18 +943,19 @@ oc_destroy (tm_oc * oc)
 /** @brief send one relay message on a slot circuit, wrapped through the circuit
  * keys, or sealed through the end-to-end layer first when it is for the
  * service.
- * @param oc The circuit slot (in; a DATA send spends a packing window and
- *           mirrors the prop289 trigger).
+ * @param oc The circuit slot (in: a DATA send spends a packing window. The
+ *           prop289 trigger digest is mirrored only on non-joined sends, not on
+ *           end-to-end sends to nops+1).
  * @param cmd The relay command (in).
- * @param dest_hop The hop that must terminate the cell (in; nops+1 means the
- *                 service beyond the last hop and needs joined keys; a stale
+ * @param dest_hop The hop that must terminate the cell (in: nops+1 means the
+ *                 service beyond the last hop and needs joined keys, a stale
  *                 count is clamped to the circuit and narrated as dest_fixed).
  * @param sid The StreamID (in).
  * @param payload The relay payload (in).
  * @param payload_len The payload size (in).
- * @param early Send as RELAY_EARLY while the circuit is under construction (in;
+ * @param early Send as RELAY_EARLY while the circuit is under construction (in,
  *              docs/torspec/spec/tor-spec/relay-early.md).
- * @return 0 sent; -1 for a dead or keyless circuit, an end-to-end send
+ * @return 0 sent. -1 for a dead or keyless circuit, an end-to-end send
  * before the join, or an encode, seal or send failure. */
 static int
 oc_send (tm_oc * oc, uint8_t cmd, int dest_hop, uint16_t sid,

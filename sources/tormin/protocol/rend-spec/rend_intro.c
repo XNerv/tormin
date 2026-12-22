@@ -24,8 +24,9 @@
  * tm_aes256_ctr_iv and tm_shake256 are the same primitives, and every
  * function here reports TM_HS_OK or TM_HS_ERR. */
 #ifndef _CRT_SECURE_NO_WARNINGS
-#define _CRT_SECURE_NO_WARNINGS /* getenv: MSVC deprecation is not a behavior  \
-                                 * issue for this C99 code */
+/** @brief Suppress MSVC secure-function deprecation warnings for getenv:
+ * MSVC deprecation is not a behavior issue for this C99 code. */
+#define _CRT_SECURE_NO_WARNINGS
 #endif
 #include <string.h>
 #include <stdlib.h>
@@ -303,10 +304,11 @@ find_line (const uint8_t * doc, size_t len, const char * keyword,
  * caller has already consumed.
  * @param end One past the last byte of the line (in).
  * @param skip Bytes already consumed at the line start, the keyword and its
- *             spacing (in; measured from line).
+ * spacing (in; measured from line).
  * @param tok_len Token size (out: 0 when no token follows skip).
  * @return The token start inside the line, or NULL when nothing but spacing
- * follows skip. */
+ * follows skip.
+ * @paramdir line (in). */
 static const uint8_t *
 line_tok (const uint8_t * line, const uint8_t * end, size_t skip,
           size_t * tok_len)

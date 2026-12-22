@@ -9,9 +9,9 @@
  *   and key type lists.
  * - docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells: the CERTS
  *   cell framing, built and split by the functions below.
- * A certificate is parsed but never rebuilt: the signature is checked over
- * the caller's own bytes, so the DER buffer must outlive the tm_torcert that
- * points into it. */
+ * A certificate is parsed and, on the test and mock path only, rebuilt by
+ * tm_torcert_build: the signature is checked over the caller's own bytes, so
+ * the DER buffer must outlive the tm_torcert that points into it. */
 #ifndef TORMIN_CERT_H
 #define TORMIN_CERT_H
 #include <stdint.h>
@@ -81,6 +81,7 @@ typedef struct
  * of that type whose length is not 32 is skipped and the certificate still
  * parses. */
 int tm_torcert_parse (const uint8_t * der, size_t n, tm_torcert * cert);
+
 /** @brief Verify a certificate's signature over its own DER bytes.
  * @param der The certificate bytes (in; the signed part is everything but the
  *            last 64).
@@ -91,6 +92,7 @@ int tm_torcert_parse (const uint8_t * der, size_t n, tm_torcert * cert);
  * verify with. */
 int tm_torcert_verify (const uint8_t * der, size_t n,
                        const uint8_t * signer_pub /*32*/);
+
 /** @brief Build a signed certificate (test and mock path only: production never
  * mints one).
  * @param out The DER to append (inout: bytes are appended even when signing
@@ -120,20 +122,26 @@ typedef struct
      * by tm_cert_item_free(). */
     tm_buf der;
 } tm_cert_item;
+
 /** @brief Split a CERTS cell payload into its items.
  * @param body The cell body (in: n bytes).
  * @param n Its size (in).
  * @param items Caller-owned array to fill (out: at most max entries).
  * @param max Capacity of items (in; more certificates than this are rejected).
- * @param count How many were parsed (out).
- * @return 0 parsed; -1 malformed, over capacity, or out of memory - in which
- * case every item already written is freed and count is reset to 0. */
+ * @param count How many were parsed (out; untouched when n is below 1, reset to
+ *              0 on a malformed or over-capacity parse).
+ * @return 0 parsed; -1 when n is below 1, or when the payload is malformed
+ * or over capacity - in the latter cases every item already written is freed
+ * and count is reset to 0. A tm_buf_put failure inside the loop is not
+ * checked and is not reported as -1. */
 int tm_certs_cell_parse (const uint8_t * body, size_t n, tm_cert_item * items,
                          int max, int * count);
+
 /** @brief Release the DER buffer of one item.
  * @param item The item (inout: buffer freed, zeroed, do not reuse; NULL is
- *             ignored). */
+ *             not ignored - the item is dereferenced). */
 void tm_cert_item_free (tm_cert_item * item);
+
 /** @brief One certificate as input to tm_certs_cell_build(): a type and
  * borrowed DER bytes. */
 typedef struct
@@ -144,13 +152,15 @@ typedef struct
     const uint8_t * der;
     size_t          len /**< Size of der in bytes. */;
 } tm_cert_wire_item;
+
 /** @brief Serialize a CERTS cell into a stream.
- * @param out The stream to append to (inout: a complete cell is appended, or
- *            nothing at all).
+ * @param out The stream to append to (inout: a complete cell is appended on
+ *            success; on a mid-loop allocation failure the partial cell already
+ *            appended is left in out).
  * @param items The certificates (in: n entries, caller-owned).
  * @param n How many entries (in).
- * @return 0 the cell was built; -1 an allocation failed and out is left
- * untouched. */
+ * @return 0 the cell was built; -1 an allocation failed, with out holding
+ * whatever was already appended. */
 int tm_certs_cell_build (tm_buf * out, const tm_cert_wire_item * items, int n);
 
 /** @brief Validate a channel's authentication chain: type 04 (identity signs

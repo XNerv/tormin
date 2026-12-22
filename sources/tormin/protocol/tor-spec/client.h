@@ -40,14 +40,16 @@ void tm_client_free (tm_client * cli);
 
 /** @brief Build a guard/middle/exit circuit: select three relays by role, open
  * the guard channel, CREATE2 the guard and EXTEND2 through the middle and the
- * exit, retrying the whole path until the deadline.
+ * exit, retrying the whole path for up to BUILD_MAX_ATTEMPTS attempts.
  * @param cli Client that receives channel, circuit, hop and microdescriptor
  *            tables (in/out; any previous circuit is dropped per attempt).
  * @param want_port Exit-policy port to guess (in; 0 = build only, no exit
  *                  filter).
  * @param timeout_ms Whole-call blocking budget (in; milliseconds).
  * @return 0 once the 3-hop circuit is up and the flow windows are armed; -1
- * when no path, channel or handshake succeeds before the deadline. */
+ * when no attempt succeeds. The deadline is consulted only after a
+ * path-selection failure, so an attempt started before it can run past it
+ * and the attempt count, not the deadline alone, bounds the retries. */
 int tm_client_build (tm_client * cli, uint16_t want_port, int timeout_ms);
 
 /** @brief Report circuit liveness, pumping the channel once first so the answer
@@ -82,8 +84,9 @@ tm_stream * tm_stream_open (tm_client * cli, const char * host, uint16_t port,
  * @param stream Stream drained (in/out; rx consumed, state polled).
  * @param dst Destination buffer (out; up to cap bytes copied).
  * @param cap Space at dst (in; bytes).
- * @param n Bytes stored (out; *n == 0 means remote EOF -- END or close seen
- *          with rx drained).
+ * @param n Bytes stored (out; 0 initially and left 0 on -1, so *n == 0 alone
+ *          does not mean EOF - only a 0 return with *n == 0 is the remote-EOF
+ *          read, END or close seen with rx drained).
  * @param timeout_ms Blocking budget (in; milliseconds).
  * @return 0 on a successful read, including the zero-byte EOF read; -1 when
  * the pump fails or the timeout expires with nothing buffered. */

@@ -176,11 +176,8 @@ t_reject (void)
 }
 
 /** @brief With fixed, clamped key material the handshake is deterministic:
- * client
- * and server produce the same golden 92-byte key block, byte for byte in the
- * Df,
- * Db, Kf, Kb, Kf_seed and Kb_seed partition.
- * Pins the layout the circuit layer slices, not just the total length. */
+ * client and server produce the same 92-byte key block, whose hex form is
+ * 184 characters. No golden key values or partition fields are compared. */
 static void
 t_keys_partition (void)
 {

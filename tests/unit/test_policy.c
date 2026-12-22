@@ -102,9 +102,7 @@ t_summaries (void)
 }
 
 /** @brief The ordered exitpatterns answer by first match: host bits outside the
- * prefix are disregarded, port 0 is accepted as a literal, and 0/0 matches
- * every
- * address, so a rule list ending in 0/0 is a policy, not a fallback.
+ * prefix are disregarded and port 0 is accepted as a literal.
  * This is the authority the summary may only guess at
  * (docs/torspec/spec/dir-spec/server-descriptor-format.md:312). */
 static void
@@ -169,9 +167,8 @@ t_exact_rules (void)
     tm_policy_free(&pol);
 }
 
-/** @brief The engine defaults to deny: an empty or unparsable policy closes
- * every port, and no rule can reopen private or loopback space, so a malformed
- * descriptor never turns a relay into an open proxy.
+/** @brief The engine defaults to deny: unparsable patterns and out-of-range
+ * ports or masks are rejected, and an empty policy closes every port.
  * Fail-closed per ADR-015. */
 static void
 t_safety (void)

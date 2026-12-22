@@ -174,9 +174,7 @@ t_chain (void)
 }
 
 /** @brief A CERTS cell round-trips: the certificates it was built from come
- * back
- * as the same type and DER bytes in order, and a cell carrying a truncated
- * certificate is refused rather than half-parsed. */
+ * back as the same type and DER bytes in order. */
 static void
 t_certs_parse (void)
 {

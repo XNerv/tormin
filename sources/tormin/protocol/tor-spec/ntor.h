@@ -174,8 +174,8 @@ int tm_ntor3_client_create (tm_ntor3_cstate * state, const uint8_t B[32],
  * vectors drive: builds the CREATE2 HDATA.
  * @param state State refilled from scratch by this call (out: x, X, B, ID, Bx
  *              and msg_mac).
- * @param x The ephemeral secret to use (in: 32 bytes; not stored beyond this
- *          call).
+ * @param x The ephemeral secret to use (in: 32 bytes; copied into state->x and
+ *          replayed by finish).
  * @param X The matching public value (in: 32 bytes; sent as CLIENT_KP).
  * @param B The relay onion public key (in: 32 bytes).
  * @param ID The relay ed25519 identity (in: 32 bytes).
@@ -228,8 +228,9 @@ int tm_ntor3_client_finish_x (tm_ntor3_cstate * state, const uint8_t * hdata,
  *              encrypted MSG1).
  * @param hlen Its length (in: below 64 is refused).
  * @param keys Where the keys blob goes (out: TM_NTOR_KEYS_LEN bytes).
- * @return 0 when the reply authenticates; -1 for a short HDATA, a degenerate
- * shared secret, a backend failure, or an AUTH that does not match.
+ * @return 0 when the reply authenticates; -1 for a short HDATA, an all-zero Y,
+ * a degenerate shared secret, a backend failure, or an AUTH that does not
+ * match.
  * @note The normal client call: it delegates to tm_ntor3_client_finish_x
  * with T3_VER. Call the _x form only to drive test vectors with another VER. */
 int tm_ntor3_client_finish (tm_ntor3_cstate * state, const uint8_t * hdata,

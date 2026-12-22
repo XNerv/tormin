@@ -152,17 +152,17 @@ int tm_hmac_sha256 (const uint8_t * key, size_t klen, const void * msg,
 /** @brief Derives outlen bytes from key_seed with the backend HKDF-SHA256: the
  * KDF-RFC5869 of the ntor key expansion.
  * @param key_seed The seed to expand (in: klen bytes; ntor hands in a
- *                 tag-derived KEY_SEED).
+ * tag-derived KEY_SEED).
  * @param klen Seed length (in: bytes).
  * @param info The context string (in: ilen bytes; ntor passes M_EXPAND and its
- *             strlen).
+ * strlen).
  * @param ilen Info length (in: bytes).
  * @param out Where the key material goes (out: outlen bytes).
  * @param outlen How many bytes to derive (in).
  * @return 0 on success; -1 when no backend is installed or the backend KDF
  * fails.
  * @note Which HKDF step runs, and with what salt, is the public hook
- * contract (include/tormin/tormin.h:567-579); ntor gives it an
+ * contract (include/tormin/tormin.h:577-590); ntor gives it an
  * already-extracted seed and the expand tag as info. */
 int tm_kdf_rfc5869 (const uint8_t * key_seed, size_t klen, const uint8_t * info,
                     size_t ilen, uint8_t * out, size_t outlen);

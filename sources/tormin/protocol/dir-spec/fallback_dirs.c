@@ -2,21 +2,18 @@
  * @file
  * @brief Generated table of fallback directory mirrors from tor-0.4.9.17
  * fallback_dirs.inc.
- *
  * Last-resort transport: when authorities answer nothing, the bootstrap sweep
- * GETs these ORPorts over
- * TLS (docs/torspec/spec/dir-spec/client-operation.md fallback preference; the
- * sweep lives in
- * bootstrap.c). Entry grammar dir_address SP+ orport= SP+ id= comes from
+ * GETs these ORPorts over TLS (docs/torspec/spec/dir-spec/client-operation.md
+ * fallback preference; the sweep lives in bootstrap.c). Entry grammar
+ * dir_address SP+ orport= SP+ id= comes from
  * docs/torspec/spec/dir-list-spec.md; the published id= fingerprints are NOT
- * verified - directory trust
- * is in-protocol (ADR-010). GENERATED, DO NOT EDIT: regenerate from the tor
- * release named in the header
- * (provenance: docs/spec-map.md).
+ * verified - directory trust is in-protocol (ADR-010). GENERATED, DO NOT EDIT:
+ * regenerate from the tor release named in the header (provenance:
+ * docs/spec-map.md).
  * @par Invariants tm_fallback_dirs and tm_n_fallbacks are const: written
  * once at generation time, never at runtime, and readable from process start
  * on any thread; nothing resets them. The count is derived from the array by
- * sizeof (fallback_dirs.c:612-613), so table and count cannot disagree. */
+ * sizeof (fallback_dirs.c:629-630), so table and count cannot disagree. */
 #include "authcerts.h"
 
 /** @brief const mirror rows: IPv4 literal, HTTPS orport, unverified 20-byte

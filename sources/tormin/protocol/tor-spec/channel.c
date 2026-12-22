@@ -4,14 +4,14 @@
  * Implements docs/torspec/spec/tor-spec/negotiating-channels.md (VERSIONS,
  * CERTS, AUTH_CHALLENGE, NETINFO) and writes its cells through the framing of
  * docs/torspec/spec/tor-spec/cell-packet-format.md.
- * @par State machine
+ * State machine:
  * TLS, VERSIONS, CERTS, AUTH_CHALLENGE, NETINFO, OPEN. The client walks that
  * chain one cell at a time, the responder skips CERTS and CHALLENGE and queues
  * VERSIONS, CERTS, AUTH_CHALLENGE and NETINFO together as soon as it reads the
  * initiator VERSIONS. Either role then waits in NETINFO_WAIT for the initiator
  * NETINFO. A fault in any step lands in TM_CH_ERR, which the pump reports
  * without touching the socket again.
- * @par Ownership
+ * Ownership:
  * All mutable state of a channel lives inside struct tm_chan, there is no
  * file-scope variable in this module: the TLS session is owned from the
  * constructor call onward and freed by tm_chan_free(), the caller's CERTS

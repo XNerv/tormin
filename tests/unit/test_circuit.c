@@ -282,10 +282,8 @@ t_threehop (void)
 }
 
 /** @brief The rolling keystream and the digest chain advance by exactly one
- * cell
- * per cell sent, so the next digest is SHA1 over the freshly updated state and
- * two cells never share a keystream block - a replayed cell fails its
- * digest. */
+ * cell per cell sent, so the next digest is SHA1 over the freshly updated
+ * state and two cells never share a keystream block. */
 static void
 t_rolling (void)
 {
@@ -384,8 +382,8 @@ t_rolling (void)
     tm_circuit_free(client_circ);
 }
 
-/** @brief Run the four circuit scenarios: one-hop recognition, three-hop
- * layering and the rolling digest chain with its negative cases. */
+/** @brief Run the three circuit scenarios: one-hop recognition, three-hop
+ * layering and the rolling digest chain. */
 static void
 tm_tests_run (void)
 {

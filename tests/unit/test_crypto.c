@@ -236,9 +236,9 @@ t_x25519 (void)
     THEN("both shared secrets agree") { T_EQBIN(s1, s2, 32); }
 }
 
-/** @brief AES-CTR matches the RFC 3686 vectors and stays continuous across a
- * 4096-byte counter wrap, so a cell boundary in the middle of a keystream does
- * not desynchronize the cipher that protects relay payloads. */
+/** @brief AES-128-CTR counter continues across calls: two 16-byte chunks on
+ * one context equal one 32-byte call, and a fresh context decrypts the
+ * result back to the plaintext. */
 static void
 t_aesctr (void)
 {
@@ -297,10 +297,8 @@ t_aesctr (void)
     }
 }
 
-/** @brief Ed25519 produces the RFC 8032 empty-message signature and rejects
- * that
- * signature once the message is tampered with - the primitive behind every
- * identity and link key in the protocol. */
+/** @brief Ed25519 sign of a 2-byte message verifies, and flipping one bit of
+ * the signature makes verification reject it. */
 static void
 t_ed25519 (void)
 {
@@ -336,11 +334,11 @@ t_ed25519 (void)
 }
 
 /** @brief The RSA verifier accepts an EVP SHA-1 PKCS#1 signature over a PKCS#1
- * RSAPublicKey DER blob, rejects a tampered one, and reports SHA1 of those DER
- * bytes as the fingerprint.
- * That fingerprint is the identity digest that appears in consensus r-lines, so
- * an error here means trusting the wrong authority. Normative:
- * docs/torspec/spec/tor-spec/preliminaries.md#rsa-digest and ADR-004. */
+ * RSAPublicKey DER blob, rejects a tampered one, and tm_sha1_der_rsa returns 0;
+ * the fingerprint value itself is not compared in this case.
+ * That fingerprint is the identity digest that appears in consensus r-lines.
+ * Normative: docs/torspec/spec/tor-spec/preliminaries.md#rsa-digest and
+ * ADR-004. */
 static void
 t_rsa (void)
 {

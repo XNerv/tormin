@@ -29,8 +29,8 @@ typedef struct
      * on. */
     const char * ip;
 
-    /** @brief TCP port of that directory: 80 for seven authorities, 9231 for
-     * moria1. */
+    /** @brief TCP port of that directory: 80 for six authorities, 443 for
+     * maatuska, 9231 for moria1. */
     uint16_t dirport;
 
     /** @brief Authority identity fingerprint: the 20-byte v3 ident, the SHA1 of
@@ -131,16 +131,16 @@ void tm_authkeys_free (tm_authkeys * auth);
 
 /** @brief Walk a /tor/keys/all document and append every dir-key-certificate
  * whose own dir-key-certification signature verifies.
- * @param auth Destination set (in/out; accepted keys are appended after
- * those already held, and a rejected certificate leaves the earlier ones
- * in place).
- * @param doc Document bytes (in; owned by the caller, referenced only
- * during the call).
+ * @param auth Destination set (in/out; accepted keys are appended after those
+ *             already held, and a rejected certificate leaves the earlier ones
+ *             in place).
+ * @param doc Document bytes (in; owned by the caller, referenced only during
+ *            the call).
  * @param len Byte count of doc (in).
  * @return 0 when the walk finished, including a document that held no
- * certificate at all; -1 on the first certificate that is truncated, that
- * lacks fingerprint or dir-key-certification, whose certification signature
- * does not verify, or once 24 keys are already held. */
+ * certificate at all; -1 on the first certificate that is truncated, whose
+ * fingerprint line does not decode, that lacks dir-key-certification, whose
+ * certification signature does not verify, or once 24 keys are already held. */
 int tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len);
 /* (tm_authkey_validate was declared with no definition anywhere - removed
  * as dead declaration 2026-12-11; the internal certification (RSA
@@ -157,11 +157,15 @@ int tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len);
  * or -1 when no row does. */
 int tm_authkeys_find (const tm_authkeys * auth, const uint8_t identity[20]);
 
-/** @brief Build the key set from the directory: query the configured
- * overrides, else union the partial /tor/keys/all views across the built-in
- * authorities until a quorum of keys is present.
- * @param auth Set to rebuild (in/out; emptied first, then filled with the
- * union; on -1 it still holds whatever partial union was collected).
+/** @brief Build the key set from the directory: query the configured overrides,
+ * else union the partial /tor/keys/all views across the built-in authorities
+ * until a quorum of keys is present.
+ * @param auth Set to rebuild (in/out; the production path empties it first,
+ *             then fills it with the union; the override path empties it only
+ *             after an override HTTP request returns 0, before parsing that
+ *             body, so on HTTP failure for every override it is left as passed
+ *             in; on -1 it holds whatever partial union or parsed view was
+ *             collected).
  * @return 0 once a majority of tm_n_authorities keys is held, being
  * tm_n_authorities / 2 + 1; -1 below that. With overrides configured the
  * answer is 0 as soon as one override yields a single key. */

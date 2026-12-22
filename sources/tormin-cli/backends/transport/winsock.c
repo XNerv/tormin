@@ -81,15 +81,14 @@ tr_init (void)
 }
 
 /** @brief Open a TCP socket and start a nonblocking connect to ip:port.
- * Startup, address parsing and socket creation all fail before a handle
- * exists (line 55-61); a hard connect error closes the socket again
- * (line 74-77).
+ * Startup, address parsing and socket creation all fail before a handle exists
+ * (line 97-103); a hard connect error closes the socket again (line 116-119).
  * @param out The new handle (out; written on the 1 and 0 paths only).
  * @param ip Dotted-quad to reach (in; NULL or malformed fails the call).
- * @param port Peer port in host order (in; converted at line 66).
- * @return 1 when connect() completed at once (line 68-71), 0 when it is
- * still running under WSAEWOULDBLOCK or WSAEINPROGRESS (line 73-80),
- * - on startup, parse, socket or hard connect failure. */
+ * @param port Peer port in host order (in; converted at line 108).
+ * @return 1 when connect() completed at once (line 110-113), 0 when it is
+ * still running under WSAEWOULDBLOCK or WSAEINPROGRESS (line 115-122), -1 on
+ * startup, parse, socket or hard connect failure. */
 static int
 tr_dial (tormin_handle * out, const char * ip, uint16_t port)
 {
@@ -234,10 +233,10 @@ tr_accept (tormin_handle listener, tormin_handle * out, uint32_t * peer_ip_be,
 /** @brief Wait for the socket to have data.
  * @param sock The handle (in).
  * @param timeout_ms Wait budget (in; a negative value leaves the select()
- * timeout NULL, line 172-178, which waits until data arrives instead of
- * returning at once).
- * @return select own count: 1 readable, 0 when the timeout expired,
- * - on a Winsock error (line 180). */
+ *                   timeout NULL, line 248-253, which waits until data arrives
+ *                   instead of returning at once).
+ * @return select's own count: 1 readable, 0 when the timeout expired, -1 on
+ * a Winsock error (line 255). */
 static int
 tr_readable (tormin_handle sock, int timeout_ms)
 {

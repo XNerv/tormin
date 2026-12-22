@@ -2,18 +2,15 @@
  * @file
  * @brief Microdesc netdoc parsing and batched /tor/micro/d/ fetch with
  * per-document digest verification.
- *
  * Implements the microdescriptor items of
- * docs/torspec/spec/dir-spec/computing-microdescriptors.md and
- * ADR-008: a batch digests ascending, one URL per batch, responses are
- * concatenated documents split at
- * the onion-key invariant (microdesc.c:286-291), and every candidate is
- * re-hashed - SHA-256 over bytes
- * normalized to exactly one trailing newline - and matched by value; a document
- * matching no requested
- * digest is freed, never adopted. Callers must know: parse ADOPTS its document
- * buffer, and out arrays
- * are released slot by slot with tm_microdesc_free. */
+ * docs/torspec/spec/dir-spec/computing-microdescriptors.md and ADR-008: a
+ * batch digests ascending, one URL per batch, responses are concatenated
+ * documents split at the onion-key invariant (microdesc.c:309-336), and
+ * every candidate is re-hashed - SHA-256 over bytes normalized to exactly
+ * one trailing newline - and matched by value; a document matching no
+ * requested digest is freed, never adopted. Callers must know: parse ADOPTS
+ * its document buffer, and out arrays are released slot by slot with
+ * tm_microdesc_free. */
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>

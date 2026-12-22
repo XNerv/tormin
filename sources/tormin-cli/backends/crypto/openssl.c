@@ -40,7 +40,9 @@
  * it.
  * @param n Bytes to allocate (in).
  * NULL when calloc cannot supply the block; the callers treat that as the
- * failure of their own handle. */
+ * failure of their own handle.
+ * @return Non-NULL pointer to a zeroed block of n bytes; NULL when calloc
+ * cannot supply the block. */
 static void *
 x_calloc (size_t n)
 {
@@ -151,9 +153,11 @@ struct md_h
 /** @brief Start an incremental digest: allocate the md_h handle and init its
  * EVP context.
  * @param algo Digest selector (in): TORMIN_HASH_SHA1 gives SHA-1 with a 20-byte
- *             output, any other value SHA3-256 with 32 bytes.
+ * output, any other value SHA3-256 with 32 bytes.
  * NULL when the handle, the EVP context or the init fails; the handle is
- * released by cr_md_free. */
+ * released by cr_md_free.
+ * @return Non-NULL digest handle on success; NULL when the handle, the EVP
+ * context or the init fails. */
 static void *
 cr_md_new (int algo)
 {
@@ -236,7 +240,9 @@ cr_md_now (void * mdh, uint8_t * out, size_t cap)
 /** @brief Copy a live digest context so a caller can finalize the copy instead.
  * @param mdh The context to copy (in: left exactly as it was).
  * NULL when the clone, its EVP context or EVP_MD_CTX_copy_ex fails; free the
- * clone with cr_md_free. */
+ * clone with cr_md_free.
+ * @return Non-NULL clone of the digest context on success; NULL when the
+ * clone, its EVP context or EVP_MD_CTX_copy_ex fails. */
 static void *
 cr_md_clone (const void * mdh)
 {
@@ -335,10 +341,12 @@ struct aes_h
 /** @brief Open a rolling AES-CTR keystream from a zero counter block.
  * @param key Key (in: keylen bytes).
  * @param keylen Key size (in): 32 selects AES-256-CTR, any other value
- *               AES-128-CTR with a 16-byte key.
+ * AES-128-CTR with a 16-byte key.
  * The counter keeps counting across cr_aes_crypt calls, so the same handle
  * must never be used for two independent streams. NULL when the handle, the
- * EVP context or the init fails. */
+ * EVP context or the init fails.
+ * @return Non-NULL AES-CTR stream handle on success; NULL when the handle,
+ * the EVP context or the init fails. */
 static void *
 cr_aes_new (const uint8_t * key, int keylen)
 {
@@ -419,10 +427,13 @@ cr_aes256_ctr_iv (const uint8_t key[32], const uint8_t iv[16], uint8_t * out,
 }
 
 /** @brief Generate an X25519 key pair through OpenSSL.
- * @param priv Private key (out: 32 bytes; zeroed when the call fails).
- * @param pub Public key (out: 32 bytes; zeroed when the call fails).
- * @return 0 both halves written; -1 keygen or either raw-key export failed
- * (the buffers are then scrubbed). */
+ * @param priv Private key (out: 32 bytes; zeroed only when the raw-key export
+ *             fails).
+ * @param pub Public key (out: 32 bytes; zeroed only when the raw-key export
+ *            fails).
+ * @return 0 both halves written; -1 keygen or either raw-key export failed -
+ * the early keygen failure at line 431-437 returns without touching the
+ * buffers, so on that path priv and pub keep their previous contents. */
 static int
 cr_x25519_keygen (uint8_t priv[32], uint8_t pub[32])
 {

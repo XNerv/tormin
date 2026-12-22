@@ -132,7 +132,7 @@ tm_torcert_build (tm_buf * out, uint8_t cert_type, uint8_t key_type,
 
 /** @brief Undo a partial CERTS parse: release the items already built and reset
  * the count.
- * @param items The array to clean (in: entries 0..*count are freed).
+ * @param items The array to clean (in: entries 0 through *count - 1 are freed).
  * @param count How many were built (in/out: read, then set to 0). */
 static void
 certs_fail (tm_cert_item * items, int * count)

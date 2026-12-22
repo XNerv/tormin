@@ -22,6 +22,7 @@
 #include "../common/util.h" /* tm_timegm: C99 civil->epoch, no OS clock calls */
 
 /** @brief Convert a netdoc YYYY-MM-DD hh:mm:ss timestamp into epoch seconds.
+ * @param line The timestamp text (in).
  * @param out Epoch seconds on success (out; untouched when the parse fails).
  * @return 0 when all six numeric fields parsed, -1 otherwise; the field
  * values go straight to tm_timegm, so an out-of-range month, day or hour is
@@ -70,11 +71,13 @@ tm_consensus_free (tm_consensus * cons)
     memset(cons, 0, sizeof *cons);
 }
 
-/** @brief Decode the value of a shared-rand-*-value preamble item, skipping
- * its NUM_REVEALS field.
+/** @brief Decode the value of a shared-rand-*-value preamble item, skipping its
+ * NUM_REVEALS field.
+ * @param line The preamble item text (in; NUM_REVEALS field first, then the
+ *             base64 payload).
  * @param llen Byte count of line (in).
  * @param out The 256-bit value (out; 32 bytes, written only when the whole
- * payload decoded).
+ *            payload decoded).
  * @return 0 when the base64 payload decoded to exactly 32 bytes, -1 on any
  * other length or a decode failure, which leaves out untouched. */
 static int
@@ -170,11 +173,12 @@ tm_cons_flag (tm_consensus * cons, const tm_cons_relay * relay,
 }
 
 /** @brief Split the known-flags payload into the heap-owned flag table of a
- * consensus: n_flags restarts at 0 and flag_names slots are freshly
- * allocated, later released by tm_consensus_free.
+ * consensus: n_flags restarts at 0 and flag_names slots are freshly allocated,
+ * later released by tm_consensus_free.
  * The walk stops at TOR_ND_KNOWN_FLAGS_MAX names or at the first allocation
  * failure, whichever comes first.
  * @param cons Consensus being parsed (out).
+ * @param line The known-flags payload (in).
  * @param llen Byte count of line (in). */
 static void
 split_flags (tm_consensus * cons, const char * line, size_t llen)
@@ -204,17 +208,19 @@ split_flags (tm_consensus * cons, const char * line, size_t llen)
 
 /** @brief Line-walk a consensus netdoc into the preamble fields, the
  * known-flags vocabulary, the relay table and the signature rows.
- * @param cons Table to fill (out; initialised here, and tm_consensus_parse
- * is what frees it back to empty when this returns -1).
+ * @param cons Table to fill (out; initialised here, and tm_consensus_parse is
+ *             what frees it back to empty when this returns -1).
  * @param doc Document bytes (in; owned by the caller, retained through
- * cons->doc for the life of the table).
+ *            cons->doc for the life of the table).
  * @param len Byte count of doc (in).
- * @return 0 once every mandatory item was read; -1 when the version,
- * vote-status or known-flags item is absent or malformed, when
- * consensus-method, valid-after or valid-until carries an unparsable value,
- * when a directory-signature key field is not hex, or when a port-policy
- * line cannot allocate. A malformed r line or a full relay table simply
- * ends the walk with the rows collected so far. */
+ * @return 0 once the version, vote-status and known-flags items were read
+ * and any present consensus-method, valid-after and valid-until values
+ * parsed; -1 when version, vote-status or known-flags is absent or
+ * malformed, when a present consensus-method, valid-after or valid-until
+ * value is unparsable, when a directory-signature key field is not hex, or
+ * when a port-policy range growth fails. A malformed r line with fewer than
+ * six fields is skipped and the walk continues; a bad identity digest or a
+ * full relay table ends the walk with the rows collected so far. */
 static int
 consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
 {

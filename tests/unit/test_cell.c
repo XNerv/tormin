@@ -158,10 +158,9 @@ t_varlen (void)
     tm_buf_free(&buf);
 }
 
-/** @brief Feeding the reader one byte at a time consumes nothing until the last
- * byte of the cell, then yields exactly one complete cell.
- * The reader must report "need more" for every prefix and let no partial cell
- * leak out, and the reassembled bytes must equal what was fed. */
+/** @brief Feeding the reader one byte at a time consumes nothing until the
+ * last byte of the cell, then yields exactly one complete cell, and no bytes
+ * remain unconsumed. */
 static void
 t_partial (void)
 {

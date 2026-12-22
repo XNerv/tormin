@@ -287,13 +287,13 @@ int tm_hs_url (const uint8_t blinded[32], char * url, size_t cap);
 
 /** @brief Parse and validate the [DESC-OUTER] cleartext layer of a served
  * descriptor.
- * Version must be 3; lifetime inside 30..720; cert, revision-counter,
- * superencrypted and signature each exactly once; the superencrypted blob is
- * extracted, not decrypted.
+ * Version must be 3 and lifetime inside 30..720. The cert, superencrypted and
+ * signature items must each appear exactly once. A revision-counter may repeat,
+ * and the last one wins. The superencrypted blob is extracted, not decrypted.
  * @param doc Whole served document (in: must outlive out).
  * @param len Document length in bytes (in).
  * @param out Parsed cleartext layer (out: aliases doc except cert_der).
- * @return TM_HS_OK when the layer validates; TM_HS_ERR on any malformed or
+ * @return TM_HS_OK when the layer validates. TM_HS_ERR on any malformed or
  * missing item. */
 int tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out);
 
@@ -302,11 +302,13 @@ int tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out);
 void tm_hs_desc_free (tm_hs_desc * desc);
 
 /** @brief Check the descriptor certificate: type [08], verified against the
- * blinded key, carrying it as the signing-key extension.
+ * blinded key.
+ * The signing-key extension is checked only when present, and a missing
+ * extension does not fail.
  * @param desc Parsed outer layer (in).
  * @param blinded32 KP_hs_blind_id of the descriptor period (in: 32 bytes).
- * @return TM_HS_OK when cert type, signature and extension all check;
- * TM_HS_ERR otherwise. */
+ * @return TM_HS_OK when cert type and signature check and the extension,
+ * when present, matches blinded32. TM_HS_ERR otherwise. */
 int tm_hs_desc_check_cert (const tm_hs_desc * desc,
                            const uint8_t      blinded32[32]);
 

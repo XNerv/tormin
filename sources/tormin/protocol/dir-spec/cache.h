@@ -31,7 +31,8 @@ int tm_cache_put (const char * name, const void * src, size_t n);
  * caller buffer.
  * @param name File key (in; caller-convention name).
  * @param out Document buffer (in/out; bytes appended; caller-owned buffer).
- * @return 0 on a hit carrying bytes; -1 on miss, empty payload, or no store
- * interface. */
+ * @return 0 when out->len is nonzero after appending; -1 on miss, no store
+ * interface, or when out stays empty (for example an empty payload appended
+ * to an empty buffer). */
 int tm_cache_get (const char * name, tm_buf * out);
 #endif

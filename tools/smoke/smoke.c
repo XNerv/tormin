@@ -1,13 +1,11 @@
 /**
  * @file
- * @brief Toolchain sanity: OpenSSL 3.2.3 headers, libs and runtime DLLs via
- * MSVC.
+ * @brief Toolchain sanity: OpenSSL headers, libs and runtime DLLs via MSVC.
  * Not a unit test: it prints what the toolchain produced, so a build that
  * links against the wrong DLLs is visible in the first lines - the
- * compiled-against and runtime versions (line 29-30), a SHA3-256 digest
- * (line 35-36), an X25519 agreement (line 60-61), an Ed25519 sign and
- * verify (line 82-83) and a live TLS exporter against github.com:443 (line
- * 104-111), whose label is the one the tls interface preserves (see
+ * compiled-against and runtime versions, a SHA3-256 digest, an X25519
+ * agreement, an Ed25519 sign and verify and a live TLS exporter against
+ * github.com:443, whose label is the one the tls interface preserves (see
  * docs/torspec/spec/tor-spec/negotiating-channels.md:441). */
 #include <stdio.h>
 #include <string.h>
@@ -36,10 +34,9 @@ hexdump (const char * tag, const unsigned char * bytes, int n)
 
 /** @brief Print the OpenSSL version pair, then the result of each crypto and
  * TLS probe.
- * The verdict is in the output, not the exit status: x25519 and ed25519
- * print OK or FAILED (line 60-61, 82-83), the tls line carries the
- * negotiated version and the exporter rc (line 111), and 0 is returned
- * whatever happened (line 124). */
+ * The verdict is in the output, not the exit status: x25519 prints OK or
+ * FAILED, ed25519 prints OK or FALHOU, the tls line carries the negotiated
+ * version and the exporter rc, and 0 is returned whatever happened. */
 int
 main (void)
 {

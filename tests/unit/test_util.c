@@ -11,10 +11,9 @@
 #include "../test.h"
 #include "../../sources/tormin/protocol/common/util.h"
 
-/** @brief A tm_buf appends across its capacity without losing bytes, doubles
- * when
- * it grows, and the big-endian putters write the width they name - so a 2-byte
- * put never leaves a stray byte to shift a whole cell. */
+/** @brief A tm_buf appends across its capacity without losing bytes, the
+ * big-endian putters write the width they name, and consumed bytes compact
+ * so the live length stays small. */
 static void
 t_buf (void)
 {
@@ -77,9 +76,7 @@ t_buf (void)
 }
 
 /** @brief Hex encoding and decoding round-trip, upper case is accepted on
- * input,
- * and an odd length or an output buffer too small returns -1 instead of a
- * best-effort decode. */
+ * input, and an invalid or odd-length input returns -1. */
 static void
 t_hex (void)
 {
@@ -117,10 +114,9 @@ t_hex (void)
     }
 }
 
-/** @brief Base64 matches the RFC 4648 vectors including padding, a length that
- * is
- * not a multiple of 4 is refused with NULL, and the decoded output is
- * NUL-terminated so it can be used as a string. */
+/** @brief Base64 matches the RFC 4648 vectors including padding, unpadded
+ * input also decodes, wrapped lines decode too, and the wrapped-case decoded
+ * output can be used as a string. */
 static void
 t_b64 (void)
 {
@@ -190,9 +186,8 @@ t_b64 (void)
     }
 }
 
-/** @brief Line search finds a keyword at the start of a line and anchors on the
- * keyword followed by its line ending, so CRLF and LF documents behave the same
- * and a keyword inside another word does not match; no match returns NULL. */
+/** @brief Line search finds a keyword at the start of a line, so a keyword
+ * inside another word does not match; no match returns NULL. */
 static void
 t_findline (void)
 {
@@ -250,10 +245,9 @@ t_findline (void)
     }
 }
 
-/** @brief The port-list parser accepts single ports and ranges, rejects 0 and
- * 65536, stops at the first piece of garbage and never writes more than
- * TM_MAX_PORTS ranges, so a hostile descriptor line cannot overrun the
- * caller. */
+/** @brief The port-list parser accepts single ports and ranges, and the
+ * parsed list admits listed ports and range members and refuses unlisted
+ * ports. */
 static void
 t_portlist (void)
 {

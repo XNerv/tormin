@@ -40,10 +40,9 @@
 int tm_hs_fetch_set_budget (int ms);
 
 /** @brief Declare the probe-cap setter of the library: how many HSDir attempts
- * a
- * run may make, ranked candidates only, never the fallback sweep.
- * See the block above for why the prototype is stated here; returns 0 when the
- * engine accepts the cap. */
+ * a run may make, ranked candidates only, never the fallback sweep.
+ * See the block above for why the prototype is stated here; it returns the
+ * cap now in force (0 = uncapped), not 0 on success. */
 int tm_hs_fetch_set_probe_cap (int n);
 
 /** @brief Declare the stats reset of the library: forget the stage counters of
@@ -131,16 +130,12 @@ print_stage_table (int attempts)
 }
 
 /** @brief Live acceptance: bootstrap a consensus, then attempt the v3
- * rendezvous
- * to the acceptance service within the budget, and require an HTTP response
- * line
- * plus a non-empty body; a second scenario splits the captured response at its
- * header delimiter and requires real markup in the page.
- * Every failure path prints the stage that failed, and an unreachable network
- * or
- * blocked authorities SKIPS rather than fails. The per-stage table is printed
- * at
- * the end whatever happened. */
+ * rendezvous to the acceptance service within the budget, and require an HTTP
+ * response line plus a non-empty body; a second scenario splits the captured
+ * response at its header delimiter and requires real markup in the page.
+ * A bootstrap failure SKIPS, while onion attempts that fail print the stage
+ * that failed and the final T_CHECK(ok) fails if no attempt succeeded. The
+ * per-stage table is printed at the end whatever happened. */
 static void
 tm_tests_run (void)
 {

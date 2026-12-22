@@ -68,7 +68,9 @@ base_ctx (int is_server)
  * Shares base_ctx and turns certificate verification off: relay identity is
  * proven in-protocol by CERTS/AUTH cells, never by the chain, so an untrusted
  * peer certificate is the normal case here.
- * NULL when the wrapper or the underlying SSL_CTX cannot be made. */
+ * NULL when the wrapper or the underlying SSL_CTX cannot be made.
+ * @return Non-NULL client context on success; NULL when the wrapper or the
+ * underlying SSL_CTX cannot be made. */
 static void *
 tl_ctx_client (void)
 {
@@ -92,13 +94,15 @@ tl_ctx_client (void)
  * self-signed with SHA-256 and valid for a year - it exists so a mock relay can
  * complete a handshake, and no peer is meant to trust it.
  * @param der_out Where to store the certificate (out: caller-owned, and
- *                allocated on the OpenSSL heap by i2d_X509, so release it with
- *                OPENSSL_free, not free; may be NULL, which skips the export
- *                entirely).
+ * allocated on the OpenSSL heap by i2d_X509, so release it with
+ * OPENSSL_free, not free; may be NULL, which skips the export
+ * entirely).
  * @param len_out Where to store its size (out: written only when der_out is not
- *                NULL and the export succeeded).
+ * NULL and the export succeeded).
  * NULL when the key, the certificate or the context cannot be built; a
- * context that came back is usable even when der_out was NULL. */
+ * context that came back is usable even when der_out was NULL.
+ * @return Non-NULL server context on success; NULL when the key, the
+ * certificate or the context cannot be built. */
 static void *
 tl_ctx_server_selfsigned (uint8_t ** der_out, size_t * len_out)
 {
@@ -187,15 +191,17 @@ tl_ctx_free (void * self)
 /** @brief Wrap an established transport handle as a TLS session, client or
  * server side.
  * @param ctx A context from ctx_client or ctx_server_selfsigned (in: kept by
- *            the session and released with it).
+ * the session and released with it).
  * @param sock The transport handle (in: taken as a descriptor straight into
- *             SSL_set_fd).
+ * SSL_set_fd).
  * @param is_server 1 waits for a client Hello, 0 sends one (in).
  * @param sni TLS SNI name (in: may be NULL or empty, which sends no extension;
- *            ignored on the server side).
+ * ignored on the server side).
  * The session is born in state 1, so tl_handshake must run before any read
  * or write. NULL only when the session allocation failed: a failed SSL_new
- * is not detected here. */
+ * is not detected here.
+ * @return Non-NULL session handle on success; NULL only when the session
+ * allocation failed; a failed SSL_new is not detected here. */
 static void *
 tl_session (void * ctx, tormin_handle sock, int is_server, const char * sni)
 {
@@ -271,11 +277,11 @@ tl_state (void * self)
     return sess->state;
 }
 
-/** @brief Name of the TLS protocol in use, e.g. "TLSv1.3".
+/** @brief Name of the TLS protocol in use, e.g. \"TLSv1.3\".
  * @param self The session (in).
- * @return OpenSSL's static string for this session handle: after a handshake
- * the negotiated protocol, before one the method's own name (the negotiated
- * protocol, or NULL when the handshake has not completed). */
+ * @return The static string SSL_get_version() returns for this session: the
+ * negotiated protocol name after a handshake completes, the method's version
+ * name before one; never freed by the caller. */
 static const char *
 tl_version (void * self)
 {

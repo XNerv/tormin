@@ -103,6 +103,11 @@ static const char G1_SEED[65] =
     "00000000000000000000000000000000000000000000000000000000000000"           \
     "00000000000000000000000000000000000000000000000000000000000000"           \
     "00000000"
+
+/** @brief The hs-ntor client reproduces the G.1 INTRODUCE1 body byte for
+ * byte, AUTH verifies and NTOR_KEY_SEED equals the vector value, the key
+ * expansion is deterministic, and a tampered AUTH is rejected without
+ * touching the seed. */
 static void
 t_g1 (void)
 {
@@ -758,11 +763,11 @@ hs_blinded_sign (const hs_service * svc, const uint8_t * m, size_t n,
 }
 
 /** @brief Seal a plaintext with the second implementation of [HS-DESC-ENC]:
- * keys = SHAKE256(secret_input | salt | STRING_CONSTANT, 80),
- * ENCRYPTED = STREAM(SECRET_IV, SECRET_KEY) XOR plain and
+ * keys = SHAKE256(secret_input | subcred | INT_8(revision) | salt |
+ * STRING_CONSTANT, 80), ENCRYPTED = STREAM(SECRET_IV, SECRET_KEY) XOR plain and
  * blob = SALT | ENCRYPTED | D_MAC (hsdesc-encrypt.md:541-566).
- * Returns 0 on success, -1 on failure; the blob is handed to the library opener
- * in the cross-validation case. */
+ * Returns 0 on success, -1 on failure; the blob is handed to the library
+ * opener in the cross-validation case. */
 static int
 hs_env_seal (const uint8_t * plain, size_t plen, const uint8_t * secret_input,
              size_t secret_input_len, const uint8_t subcred[32], uint64_t rev,

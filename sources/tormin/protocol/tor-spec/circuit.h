@@ -44,12 +44,14 @@ typedef struct tm_circuit tm_circuit;
  * handshake, no hop state, nothing on the wire. The hop count starts at 0.\
  * @return The circuit, or NULL when the allocation fails. */
 tm_circuit * tm_circuit_new_client (void);
+
 /** @brief Release a circuit: every hop's cipher streams and digest chains, then
  * the circuit itself.\
  * Only the hops in use are visited, so a hop whose derivation failed is not
  * touched here.\
  * @param circ The circuit (in/out: freed; NULL is ignored). */
 void tm_circuit_free (tm_circuit * circ);
+
 /** @brief Append one hop layer to a client circuit, derived from a finished
  * handshake.\
  * The blob fills the new hop's two ciphers and seeds its four digest chains; Df
@@ -66,11 +68,13 @@ void tm_circuit_free (tm_circuit * circ);
 int tm_circuit_append_hop (tm_circuit *  circ,
                            const uint8_t keys[TM_NTOR_KEYS_LEN],
                            const uint8_t id20[20]);
+
 /** @brief How many hop layers the circuit carries right now.\
  * @param circ The circuit (in).\
  * @return The hop count: 0 on a fresh client circuit, 1 on a relay-side one,
  * never more than TM_MAX_HOPS. */
 int tm_circuit_nops (const tm_circuit * circ);
+
 /** @brief Read the current 20-byte running digest of one hop's chain, for an
  * authenticated RELAY_SENDME.\
  * The value is the rolling digest of the cells that started or ended at that
@@ -158,26 +162,28 @@ int tm_circuit_unwrap_back (tm_circuit * circ, const uint8_t * body, size_t len,
  * nothing; -1 on the first cipher failure - the layers already applied
  * advanced their streams and left the body half-ciphered. */
 int tm_circuit_layer_forward (tm_circuit * circ, uint8_t * body509);
+
 /** @brief tm_circuit_unwrap_back that always delivers the stripped body,
- * recognized or not.\
+ * recognized or not.
  * A cell sealed end-to-end by a service on a joined circuit carries no hop's Db
  * stamp, so no layer here will claim it; its bytes must still reach the
  * end-to-end layer once every circuit stream has advanced
- * (docs/torspec/spec/rend-spec/rendezvous-protocol.md:114-116).\
+ * (docs/torspec/spec/rend-spec/rendezvous-protocol.md:114-116).
  * @param circ The circuit (in/out: as tm_circuit_unwrap_back - every Kb stream
- *             peeled advances, a Db chain only on a match).\
- * @param body The cell body (in: len bytes).\
+ *             peeled advances, a Db chain only on a match).
+ * @param body The cell body (in: len bytes).
  * @param len The body size (in; anything but 509 is refused before anything is
- *            touched).\
+ *            touched).
  * @param from_hop The originating hop, 1-based (out: the matching hop on the 1
- *                 return, 0 on the 0 return, untouched on -1).\
+ *                 return, 0 on the 0 return, and 0 on a cipher-failure -1 once
+ *                 the loop has started; untouched only when len is not 509).
  * @param plain_out The fully stripped body (out: 509 bytes; written on the 1
- *                  and on the 0 return, untouched on -1).\
+ *                  and on the 0 return, untouched on -1).
  * @return 1 recognized, from_hop set; 0 stripped but unrecognized, with
  * from_hop 0 and the body in plain_out; -1 when len is not 509 or a cipher step
- * failed.\
- * @warning No retorno 0 escreve em plain_out: quem receber 0 não pode tratar o
- * conteúdo como lixo, nem assumir que o buffer anterior ainda vale.\
+ * failed.
+ * @warning No retorno 0 escreve em plain_out: quem receber 0 nao pode tratar o
+ * conteudo como lixo, nem assumir que o buffer anterior ainda vale.
  * @see tm_circuit_unwrap_back(). */
 int tm_circuit_unwrap_back_ex (tm_circuit * circ, const uint8_t * body,
                                size_t len, int * from_hop, uint8_t * plain_out);
@@ -188,6 +194,7 @@ int tm_circuit_unwrap_back_ex (tm_circuit * circ, const uint8_t * body,
  * @note Used by the mock relay in the integration tests; a single hop
  * carries this circuit. */
 tm_circuit * tm_circuit_new_relay_side (const uint8_t keys[TM_NTOR_KEYS_LEN]);
+
 /** @brief Peel this relay's forward layer off a received cell.
  * @param circ The circuit (inout: its forward stream advances).
  * @param body The cell body (inout: 509 bytes; a pass-through leaves the peeled
@@ -198,6 +205,7 @@ tm_circuit * tm_circuit_new_relay_side (const uint8_t keys[TM_NTOR_KEYS_LEN]);
  * @return 1 recognised, 0 pass-through, -1 on error. */
 int tm_circuit_relay_recv_fwd (tm_circuit * circ, uint8_t * body, size_t len,
                                uint8_t * plain_out, int * recognized);
+
 /** @brief Apply the backward layer to a cell originated here or below.
  * @param circ The circuit (inout: its backward stream advances).
  * @param body The cell body (inout: 509 bytes, ciphered in place).

@@ -1,7 +1,7 @@
 /**
  * @file
  * @brief Reference store backend: one plain file per cached document.
- * Implements the tormin_store table (include/tormin/tormin.h:479-500): named
+ * Implements the tormin_store table (include/tormin/tormin.h:487-508): named
  * documents under a cache root, the role the cached-* state files play
  * for a tor client (docs/torspec/spec/dir-spec/client-operation.md:159-163).
  * With no root set, that root is GetTempPathA plus the TOR_CACHE_SUBDIR
@@ -37,11 +37,11 @@
 static char g_dir[MAX_PATH * 2];
 
 /** @brief Point the store at a different cache root.
- * A NULL or empty string is dropped rather than clearing the root, so
- * the first successful call wins and later empty calls change nothing
- * (line 27-28).
- * @param dir Directory to use from now on (in; NULL or empty string
- * keeps the current root). */
+ * A NULL or empty string is dropped rather than clearing the root, so an empty
+ * call changes nothing; a later non-empty call overwrites the earlier root
+ * (line 48-49).
+ * @param dir Directory to use from now on (in; NULL or empty string keeps
+ *            the current root). */
 static void
 fs_set_dir (const char * dir)
 {

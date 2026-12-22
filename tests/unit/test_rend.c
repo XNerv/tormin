@@ -53,6 +53,8 @@
 #define KAT_BLIND_1                                                            \
     "f251afd5e4544800d96ee364a7d960b37bf2828c05f75096c8b89cde888e9669"
 
+/** @brief Decode a hex literal into out and require that all n bytes
+ * arrived. */
 static void
 load_hex (const char * hex, uint8_t * out, size_t n)
 {

@@ -721,20 +721,21 @@ hs_ring_sweep_unranked (const tm_consensus * cons, const uint8_t (*eds)[32],
 /** @brief Rank the HSDir candidate set for one (period, blinded key, SRV)
  * triple.
  * Zeroes out, derives the disaster value when sr32 is NULL, indexes and sorts
- * the ring, picks the replicas, then sweeps the fallback; the unranked sweep
+ * the ring, picks the replicas, then sweeps the fallback. The unranked sweep
  * runs only with an eds table.
  * @param cons Parsed consensus (in).
  * @param period Time period (in).
  * @param blinded Blinded service key (in: 32 bytes).
- * @param sr32 Shared-random value (in; may be NULL for the [client-disaster]
+ * @param sr32 Shared-random value (in, may be NULL for the [client-disaster]
  *             value).
- * @param anon Anonymous-route flag (in; 0 filters the fallback by DirPort).
- * @param eds Consensus-indexed identity rows (in; may be NULL: keep the
+ * @param anon Anonymous-route flag (in, 0 filters the fallback by DirPort).
+ * @param eds Consensus-indexed identity rows (in, may be NULL: keep the
  *            consensus has_ed rule).
- * @param out Candidate set (out: zeroed on entry, then filled).
+ * @param out Candidate set (out: zeroed on entry when cons, blinded and out are
+ *            non-NULL, then filled).
  * @return TM_HS_OK when the set was built (out->n may be 0 when no HSDir
- * qualifies); TM_HS_ERR on NULL cons, blinded or out, digest or allocation
- * failure (out stays zeroed). */
+ * qualifies). TM_HS_ERR on NULL cons, blinded or out, digest or allocation
+ * failure. On a NULL cons or blinded, out is left untouched. */
 static int
 hsdirs_rank (const tm_consensus * cons, uint64_t period,
              const uint8_t blinded[32], const uint8_t * sr32, int anon,
@@ -925,9 +926,10 @@ pem_object (const uint8_t * doc, size_t len, const uint8_t * from,
  * @param line_step Total span of the line in bytes, terminator included (in).
  * @param skip Bytes of keyword to step over before the argument (in).
  * @param arg_len Argument length in bytes (out: always written, 0 when NULL is
- *                returned).
+ * returned).
  * @return Pointer to the first argument byte inside line, or NULL when the
- * line holds no argument. */
+ * line holds no argument.
+ * @paramdir line (in). */
 static const uint8_t *
 line_arg (const uint8_t * line, size_t line_step, size_t skip, size_t * arg_len)
 {

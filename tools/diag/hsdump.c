@@ -2,15 +2,13 @@
  * @file
  * @brief Offline forensic: run the descriptor parse chain over a captured
  * hs-descriptor.
- * Usage: hsdump <file> <onion56[.onion]> [period]. Links the tormin library
- * and drives the chain the client itself runs (rend_client.c:2213-2232) -
- * blind, parse_outer,
- * check_cert, verify_sig, decrypt (line 50-69) - printing each stage rc and
- * the fields the spec defines; see
- * docs/torspec/spec/rend-spec/hsdesc-outer.md:8-57 and
+ * Usage: hsdump <file> <onion56[.onion]> [period]. It runs tm_hs_blind,
+ * tm_hs_desc_parse_outer, tm_hs_desc_check_cert, tm_hs_desc_verify_sig and
+ * tm_hs_desc_decrypt, printing each stage rc and the fields the spec defines;
+ * see docs/torspec/spec/rend-spec/hsdesc-outer.md:8-57 and
  * docs/torspec/spec/rend-spec/keyblinding-scheme.md:59-91.
- * The period falls back to 20775 when argv[3] is absent (line 49); nothing
- * is asserted here, the reader is the operator. */
+ * The period falls back to 20775 when argv[3] is absent; nothing is asserted
+ * here, the reader is the operator. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

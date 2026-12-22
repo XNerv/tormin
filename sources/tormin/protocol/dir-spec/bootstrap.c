@@ -2,18 +2,21 @@
  * @file
  * @brief Cold-start fetch order: authority key union, live consensus with
  * signature quorum, microdesc batches.
- *
  * Implements the client download order of
- * docs/torspec/spec/dir-spec/client-operation.md: authority key
- * certificates first (union of every cached /tor/keys/all view, ADR-005), then
- * a live consensus gated on
- * the validity window and a majority of authority signatures, then
- * microdescriptors on demand. Fallback
- * dirs (HTTPS on ORPorts) are the last-resort transport. Before reading a
- * single prototype: installing
+ * docs/torspec/spec/dir-spec/client-operation.md: authority key certificates
+ * first (union of every cached /tor/keys/all view, ADR-005), then a live
+ * consensus gated on the validity window and a majority of authority
+ * signatures, then microdescriptors on demand. Fallback dirs (HTTPS on ORPorts)
+ * are the last-resort transport. Before reading a single prototype: installing
  * tm_dir_set_overrides (dirhttp.h) redirects every fetch to a mock directory
- * and bypasses the cache, the
- * key union and the fallback sweep alike. */
+ * and bypasses the cache, the key union and the fallback sweep alike.
+ * @par Invariants
+ * The only file-scope mutable state is the digest scratch in
+ * tm_boot_fetch_mds: static uint8_t (*digs)[32] and static int cap, holding
+ * rows for the last fetch_mds call. Only tm_boot_fetch_mds writes them,
+ * growing the array by realloc and setting cap to n when n exceeds cap; no
+ * teardown resets them and they are read only by that function, on the
+ * calling thread. */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -65,8 +68,11 @@ tm_boot_init (tm_bootstrap * boot)
  * @param budget_ms Global deadline (in; milliseconds; per-attempt slices are
  *                  capped at DIR_ATTEMPT_MAX_MS).
  * @return 0 on the first 200 whose body exceeds DIR_BODY_MIN_OK (a 200 with
- * an empty body is an error, standards-compliance); -1 when both full
- * authority rounds and the 24-entry fallback sweep come up empty. */
+ * an empty body is an error, standards-compliance); -1 when the authority
+ * rounds and the fallback sweep come up empty, including an early return
+ * after the first round when at most 1000 ms remain before the deadline. The
+ * fallback sweep tries at most 24 entries, capped by tm_n_fallbacks and by
+ * the deadline. */
 static int
 fetch_parallel (tm_buf * dst, const char * path, int budget_ms)
 {
@@ -139,7 +145,9 @@ fetch_parallel (tm_buf * dst, const char * path, int budget_ms)
 
 /** @brief GET the live consensus: test overrides when installed, else the
  * authority/fallback schedule.
- * @param dst Document (out; first 200 body wins; untouched on failure).
+ * @param dst Document (out; first 200 body wins; on failure it may hold bodies
+ *            appended by tm_http_get for non-2xx answers in the override path,
+ *            which does not reset it).
  * @param budget_ms Schedule deadline (in; milliseconds; unused on the override
  *                  path, which budgets each try with DIRECT_FETCH_MS).
  * @return 0 when some directory answered 200; -1 when every try failed

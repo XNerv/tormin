@@ -236,19 +236,20 @@ socks_resolve (tm_socks * socks_ctx, tm_conn * conn, tm_buf * rx, int cmd,
 
 /** @brief Read the CONNECT target after the request header: ATYP 1 dotted quad,
  * ATYP 3 domain, ATYP 2 IPv6, then BND.PORT.
- * ATYP 1 renders the four octets into host as text; ATYP 3 takes a
- * length-prefixed name (1..254 octets, must fit in host_cap with room for the
- * NUL). ATYP 2 is drained and answered REP 0x04 - IPv6 is not supported.
- * BND.PORT is read network-order and returned in host order.
+ * ATYP 1 renders the four octets into host as text. ATYP 3 takes a
+ * length-prefixed name (1 to host_cap-1 octets, at most 255 with the sole
+ * caller's host[256], and it must fit in host_cap with room for the NUL). ATYP
+ * 2 is drained and answered REP 0x04 - IPv6 is not supported. BND.PORT is read
+ * network-order and returned in host order.
  * @param conn Client connection (in).
- * @param rx Staging buffer (in/out; consumed for the target and port).
+ * @param rx Staging buffer (in/out: consumed for the target and port).
  * @param atyp Address-type octet already read (in).
- * @param host Target host as text, NUL-terminated (out; host_cap bytes).
+ * @param host Target host as text, NUL-terminated (out: host_cap bytes).
  * @param host_cap Size of host (in).
- * @param port Destination port, host order (out; written only on 0).
+ * @param port Destination port, host order (out: written only on 0).
  * @param timeout_ms Per-read budget in ms (in).
- * @return 0 continue with host/port; 1 unsupported ATYP answered (caller
- * stops, does not fail); -1 protocol error. */
+ * @return 0 continue with host/port. 1 unsupported ATYP answered (caller
+ * stops, does not fail). -1 protocol error. */
 static int
 socks_target (tm_conn * conn, tm_buf * rx, int atyp, char * host,
               size_t host_cap, uint16_t * port, int timeout_ms)

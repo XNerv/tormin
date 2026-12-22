@@ -62,13 +62,11 @@ socks_thread (void * arg)
  * directory override; bootstrap through the mock directory with a valid
  * signature; a guard/middle/exit circuit chained from CREATE2 and two
  * RELAY_EARLY EXTEND2 cells with an ntor handshake per hop; an echo stream
- * whose
- * payload returns byte for byte; RESOLVE returning the exit answer correlated
- * to
- * the requesting stream, with a synthetic IPv6 record skipped on the way; the
- * guess-then-learn exit-policy refusal answering end-reason 4; the exact BEGIN
- * and END cell bodies; and a SOCKS5 CONNECT that tunnels an HTTP request end to
- * end.
+ * whose payload returns byte for byte; RESOLVE returning the exit answer, with
+ * a synthetic IPv6 record skipped on the way; the guess-then-learn exit-policy
+ * refusal (the stream is NULL and the mock exit records a denial); the BEGIN
+ * body as addr:port plus one NUL and the END body as exactly one byte; and a
+ * SOCKS5 CONNECT that tunnels an HTTP request end to end.
  * The shared state is deliberate - the circuit built early is the one every
  * later scenario uses. */
 static void

@@ -175,7 +175,9 @@ int tm_memeq (const void * left, const void * right, size_t n);
  * @param hay The block searched (in).
  * @param haylen Its size (in).
  * @param needle The pattern (in).
- * @param needlelen Its size (in). */
+ * @param needlelen Its size (in).
+ * @return A pointer into hay at the first full match, or NULL when needle is
+ * absent or needlelen exceeds haylen. */
 const void * tm_memmem (const void * hay, size_t haylen, const char * needle,
                         size_t needlelen);
 
@@ -237,6 +239,7 @@ extern int tm_log_level;
 
 /** @brief Bytes of the line starting at line, up to but excluding its LF - or
  * up to end when the line has none.
+ * @param line The line start (in).
  * @param end The end of the document (in).
  * @return The line body length without its LF; 0 for an empty line at end. */
 size_t tm_line_len (const char * line, const char * end);
@@ -244,6 +247,7 @@ size_t tm_line_len (const char * line, const char * end);
 /** @brief Step past the line starting at line: *llen receives its length
  * without the LF, and the result is the next line start - equal to end past the
  * last line.
+ * @param line The line start (in).
  * @param end The end of the document (in).
  * @param llen Length of this line without its LF (out).
  * @return The next line start, or end when line was the last. */
@@ -301,15 +305,14 @@ int tm_pem_block (const uint8_t * doc, size_t dlen, const uint8_t * from,
  * matches. */
 typedef struct
 {
-    /** @brief The last port the item matches, inclusive (host order). */
-    uint16_t lo,
-        hi; /**< The first port the item matches, inclusive (host order). */
+    uint16_t lo, /**< The first port the item matches, inclusive (host order). */
+        hi; /**< The last port the item matches, inclusive (host order). */
 } tm_port_range;
 
 /** @brief Split a port list such as 80,443,600-700 into a freshly allocated
- * range array the caller frees: commas, spaces, CR and LF delimit items, a lone
- * star is accepted and ignored (all ports), and bounds are stored as uint16_t
- * without a range gate.
+ * range array the caller frees: commas and spaces delimit items, CR/LF
+ * terminates the list, a lone star is accepted and ignored (all ports), and
+ * bounds are stored as uint16_t without a range gate.
  * @param text The list (in; NUL-terminated, or a slice whose last item stops at
  *             CR/LF).
  * @param ranges The range array (out; freed by the caller, untouched on
@@ -344,19 +347,22 @@ int tm_parse_num (const char * text, size_t len, uint64_t lo, uint64_t hi,
 
 /** @brief Allocate n bytes through the house wrapper: n == 0 still allocates
  * one byte, and NULL means out of memory.
- * @param n Bytes wanted (in). */
+ * @param n Bytes wanted (in).
+ * @return The allocated block, or NULL when the allocation fails. */
 void * tm_malloc (size_t n);
 
 /** @brief Allocate n zeroed bytes through the house wrapper: n == 0 still
  * allocates one byte, and NULL means out of memory.
- * @param n Bytes wanted (in). */
+ * @param n Bytes wanted (in).
+ * @return The allocated zeroed block, or NULL when the allocation fails. */
 void * tm_calloc (size_t n);
 
 /** @brief Grow a block under the raw-grow discipline (ADR-014): on NULL the old
  * block is intact and MUST stay owned, so callers keep the temp-pointer
  * pattern.
  * @param ptr The block to resize, or NULL for a fresh one (in).
- * @param n The new size in bytes (in). */
+ * @param n The new size in bytes (in).
+ * @return The resized block, or NULL on failure, with the old block intact. */
 void * tm_realloc (void * ptr, size_t n);
 
 #endif

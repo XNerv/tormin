@@ -14,9 +14,10 @@
 #include "../../sources/tormin/protocol/tor-spec/ntor.h"
 #include "../../sources/tormin/protocol/tor-spec/crypto.h"
 
-/** @brief Run the three ntor-v3 scenarios: client and server agree on the same
- * 92 key bytes, a server refusing CREATE2 with OPEN_CREATE writes nothing back,
- * and a tampered AUTH created cell aborts the handshake. */
+/** @brief Run the three ntor-v3 scenarios: client and server agree on the
+ * same 92 key bytes, a server handling the handshake DATA under a different
+ * identity writes nothing back, and a tampered AUTH created cell aborts the
+ * handshake. */
 static void
 tm_tests_run (void)
 {

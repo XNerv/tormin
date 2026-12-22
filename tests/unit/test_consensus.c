@@ -17,10 +17,9 @@
  * states: method 38, 9500 relays, a validity window that runs forward, 8
  * signature blocks, and the first relay as BaumiMiddleRelays with its published
  * identity digest.
- * The s-lines must populate the pools path selection depends on - more than 100
- * Exit, more than 500 Guard, an ed25519 id on most relays - and the bandwidth
- * weights must be positive, because a zero weight would quietly remove every
- * relay from the ring. */
+ * The s-lines must populate the pools path selection depends on - more than
+ * 100 Exit, more than 500 Guard, an ed25519 id on most relays - and the
+ * first relay has a positive bandwidth. */
 static void
 t_parse (void)
 {
@@ -299,8 +298,8 @@ t_authkeys_trunc (void)
     free(keys);
 }
 
-/** @brief Run the six consensus scenarios: parse, keys/all coverage, signature
- * quorum, tamper rejection and truncated-certification refusal. */
+/** @brief Run the five consensus scenarios: parse, keys/all coverage,
+ * signature quorum, tamper rejection and truncated-certification refusal. */
 static void
 tm_tests_run (void)
 {

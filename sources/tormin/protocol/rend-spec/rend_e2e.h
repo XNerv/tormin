@@ -191,8 +191,9 @@ typedef struct
      * must honour the ranges. */
     int has_ports;
 
-    /** @brief Owned copy of the layer-2 plaintext; the key members above
-     * alias bytes inside it, so it must outlive them. */
+    /** @brief Owned copy of the layer-2 plaintext, released by
+     * tm_hs_service_free(). The introduction-point members hold copies, not
+     * aliases into plain. */
     uint8_t * plain;
     size_t    plain_len; /**< Octets at plain. */
 } tm_hs_service;
@@ -268,14 +269,16 @@ int tm_hs_desc_decrypt (const tm_hs_desc * desc, const uint8_t blinded[32],
 
 /** @brief Parse a layer-2 plaintext into a service: its introduction points
  * with their keys, and the optional ports line.
+ * The caller must zero out before the call, as the function does not clear it
+ * on entry or on failure.
  * @param plain The already-decrypted layer-2 text (in: len bytes).
  * @param len Its size (in).
- * @param out The service (out: zeroed then filled; released by
+ * @param out The service (out: filled on success, released by
  *            tm_hs_service_free()).
  * @return TM_HS_OK on a well-formed plaintext, which may legally carry no
- * introduction point; TM_HS_ERR on undecodable base64, a certificate that
- * will not parse, a key of the wrong length, more than TM_HS_MAX_INTROS
- * introduction points or an allocation failure. */
+ * introduction point. TM_HS_ERR on a NULL plain or out, undecodable base64,
+ * a certificate that will not parse, a key of the wrong length, more than
+ * TM_HS_MAX_INTROS introduction points or an allocation failure. */
 int tm_hs_desc_parse_inner (const uint8_t * plain, size_t len,
                             tm_hs_service * out);
 
@@ -344,15 +347,16 @@ typedef struct
  * @param auth_key AUTH_KEY, the KP_hs_ipt_sid of the introduction point
  *                 auth-key certificate (in: 32 bytes).
  * @param subcred N_hs_subcred of the descriptor period (in: 32 bytes).
- * @param plain_text The INTRODUCE1 plaintext (in: plain_text_len bytes; NULL
+ * @param plain_text The INTRODUCE1 plaintext (in: plain_text_len bytes, NULL
  *                   only when that length is 0).
  * @param plain_text_len Its size (in).
  * @param body_out Assembled body: LEGACY_KEY_ID, then [02], then AUTH_KEY_LEN,
  *                 AUTH_KEY, N_EXTENSIONS, CLIENT_PK, ENCRYPTED_DATA and MAC
- *                 (out: appended; caller frees with tm_buf_free()).
- * @return TM_HS_OK on success; TM_HS_ERR on a missing argument, a failed
- * keypair, EXP(B,x) at the point at infinity, or a failed stream, MAC or
- * allocation. */
+ *                 (out: appended, caller frees with tm_buf_free()).
+ * @return TM_HS_OK on success. TM_HS_ERR on a failed keypair, EXP(B,x) at
+ * the point at infinity, or a failed stream, MAC or allocation. ncstate, B,
+ * auth_key, subcred and body_out must be non-NULL, as they are dereferenced
+ * without a check. */
 int tm_hs_ntor_client_create (tm_hs_ntor_client * ncstate, const uint8_t B[32],
                               const uint8_t   auth_key[32],
                               const uint8_t   subcred[32],
@@ -362,20 +366,21 @@ int tm_hs_ntor_client_create (tm_hs_ntor_client * ncstate, const uint8_t B[32],
 /** @brief Same handshake with a caller-supplied private scalar, so the G.1
  * vectors reproduce octet for octet.
  * @param ncstate Handshake state (out: as in tm_hs_ntor_client_create()).
- * @param xpriv The secret scalar x (in: 32 bytes, X is derived from it; NULL
+ * @param xpriv The secret scalar x (in: 32 bytes, X is derived from it, NULL
  *              generates a fresh pair instead).
  * @param B KP_hss_ntor of the introduction point (in: 32 bytes).
  * @param auth_key AUTH_KEY, the KP_hs_ipt_sid of the introduction point
  *                 auth-key certificate (in: 32 bytes).
  * @param subcred N_hs_subcred of the descriptor period (in: 32 bytes).
- * @param plain_text The INTRODUCE1 plaintext (in: plain_text_len bytes; NULL
+ * @param plain_text The INTRODUCE1 plaintext (in: plain_text_len bytes, NULL
  *                   only when that length is 0).
  * @param plain_text_len Its size (in).
- * @param body_out Assembled INTRODUCE1 body (out: appended; caller frees with
+ * @param body_out Assembled INTRODUCE1 body (out: appended, caller frees with
  *                 tm_buf_free()).
- * @return TM_HS_OK on success; TM_HS_ERR on a missing argument, a failed
- * scalar multiplication, EXP(B,x) at the point at infinity, or a failed
- * stream, MAC or allocation. */
+ * @return TM_HS_OK on success. TM_HS_ERR on a failed scalar multiplication,
+ * EXP(B,x) at the point at infinity, or a failed stream, MAC or allocation.
+ * ncstate, B, auth_key, subcred and body_out must be non-NULL, as they are
+ * dereferenced without a check. */
 int tm_hs_ntor_client_create_x (tm_hs_ntor_client * ncstate,
                                 const uint8_t xpriv[32], const uint8_t B[32],
                                 const uint8_t   auth_key[32],
@@ -386,13 +391,15 @@ int tm_hs_ntor_client_create_x (tm_hs_ntor_client * ncstate,
 /** @brief Check the service handshake message of a joined rendezvous: recompute
  * NTOR_KEY_SEED, the verify MAC and the AUTH, and accept only a matching AUTH.
  * @param ncstate Handshake state (in/out: x, B, auth_key and subcred as create
- *                left them; seed is stored only on success).
+ *                left them. seed is written as soon as it is computed, before
+ *                the AUTH check, so a failed finish leaves the computed seed in
+ *                ncstate).
  * @param hs_info HANDSHAKE_INFO SERVER_PK|AUTH (in: hs_len bytes, at least 64).
  * @param hs_len Its size (in).
- * @return TM_HS_OK when the AUTH matches and NTOR_KEY_SEED is stored;
- * TM_HS_ERR on a missing argument, a message shorter than SERVER_PK and
- * AUTH, a failed scalar multiplication, an EXP() at the point at infinity, a
- * failed MAC or an AUTH that does not match. */
+ * @return TM_HS_OK when the AUTH matches. TM_HS_ERR on a missing argument, a
+ * message shorter than SERVER_PK and AUTH, a failed scalar multiplication,
+ * an EXP() at the point at infinity, a failed MAC or an AUTH that does not
+ * match. */
 int tm_hs_ntor_client_finish (tm_hs_ntor_client * ncstate,
                               const uint8_t * hs_info, size_t hs_len);
 

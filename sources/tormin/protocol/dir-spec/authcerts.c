@@ -1,12 +1,12 @@
 /**
  * @file
- * @brief Authority key certificates: the built-in directory-authority table
- * and the union of the partial /tor/keys/all views that yields the quorum
- * key set consensus verification trusts.
+ * @brief Authority key certificates: the built-in directory-authority table and
+ * the union of the partial /tor/keys/all views that yields the quorum key set
+ * consensus verification trusts.
  * Normative home (read-only torspec clone; module map: docs/spec-map.md):
- * docs/torspec/spec/dir-spec/creating-key-certificates.md for the
- * certificate grammar and docs/torspec/spec/dir-spec/general-use-http-urls.md
- * for the fetch URL. Decision: docs/decisions/ADR-005-keys-all-union.md.
+ * docs/torspec/spec/dir-spec/creating-key-certificates.md for the certificate
+ * grammar and docs/torspec/spec/dir-spec/general-use-http-urls.md for the fetch
+ * URL. Decision: docs/decisions/ADR-005-keys-all-union.md.
  * A caller must know before any prototype below that no key is trusted on
  * sight: a tm_authkey only enters a set once its own dir-key-certification
  * signature verified inside tm_authkeys_parse, and nothing here rejects an
@@ -15,10 +15,11 @@
  * The only file-scope state is the read-only table tm_authorities and its
  * count tm_n_authorities: both are initialisers, never written at run time,
  * so any thread may read them at any point. All mutable state is the
- * caller-owned tm_authkeys set - tm_authkeys_init empties it,
- * tm_authkeys_parse and tm_authkeys_merge extend it, and tm_authkeys_fetch
- * is the only function that clears it, on the calling thread. The directory
- * overrides read at the head of tm_authkeys_fetch may be read before
+ * caller-owned tm_authkeys set - tm_authkeys_init and tm_authkeys_free clear
+ * it, tm_authkeys_parse and tm_authkeys_merge extend it, and
+ * tm_authkeys_fetch clears it through tm_authkeys_free on the production
+ * path and after a successful override HTTP request. The directory overrides
+ * read at the head of tm_authkeys_fetch may be read before
  * tm_dir_set_overrides installs them: unset means the built-in table. */
 #include <string.h>
 #include <stdlib.h>
@@ -86,18 +87,21 @@ tm_authkeys_free (tm_authkeys * auth)
     memset(auth, 0, sizeof *auth);
 }
 
-/** @brief Decode one netdoc Object: base64-decode each line from pos and
- * append the bytes to out until the END armor line is reached.
- * @param pos First line after the BEGIN armor (in/out; on return it sits
- * past the END line, or at end when the buffer ran out first).
+/** @brief Decode one netdoc Object: base64-decode each line from pos and append
+ * the bytes to out until the END armor line is reached.
+ * @param pos First line after the BEGIN armor (in/out; on return it sits just
+ *            past the END line when one was found, or one past the last line
+ *            when the buffer ran out first - a final line without LF advances
+ *            one byte past end).
  * @param end End of the document buffer (in).
  * @param end_marker Reserved and unused: the END line is recognised by the
- * armor prefix instead (in; never read).
- * @param out Buffer the decoded bytes are appended to (in/out; caller owns
- * init and free).
- * @return Position just past the END armor line, or end itself when no END
- * line was present - a truncated object is not an error to this function,
- * so every caller gates on the length it decoded. */
+ *                   armor prefix instead (in; never read).
+ * @param out Buffer the decoded bytes are appended to (in/out; caller owns init
+ *            and free).
+ * @return Position just past the END armor line, or one past end when the
+ * last line has no LF and no END line was present - a truncated object is
+ * not an error to this function, so every caller gates on the length it
+ * decoded. */
 static const char *
 get_object (const char * pos, const char * end, const char * end_marker,
             tm_buf * out)

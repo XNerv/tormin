@@ -1,11 +1,11 @@
 /**
  * @file
  * @brief TCP socket seam: transport dispatch plus portable IPv4 helpers.
- * Every socket operation goes through tm_if->transport (tormin.h section 2);
- * no OS type or header appears here. tm_sock mirrors tormin_handle as a
- * uintptr_t and TM_SOCK_BAD marks the no-socket value. Callers must know:
- * with no backend bound every entry point takes its failure shape (-1, or
- * TM_SOCK_BAD), and a connect is two-step - tm_conn_connect_nb, then
+ * Every socket operation goes through tm_if->transport (tormin.h section 2,
+ * ADR-013); no OS type or header appears here. tm_sock mirrors tormin_handle
+ * as a uintptr_t and TM_SOCK_BAD marks the no-socket value. Callers must
+ * know: with no backend bound every entry point takes its failure shape (-1,
+ * or TM_SOCK_BAD), and a connect is two-step - tm_conn_connect_nb, then
  * tm_conn_connect_poll while it reports 0. */
 #ifndef TORMIN_NET_H
 #define TORMIN_NET_H
@@ -48,10 +48,12 @@ typedef struct
     uint16_t port;
 } tm_conn;
 
-/** @brief Zero conn, resolve dotted_ip, and start a nonblocking dial to
- * dotted_ip:port through the transport.
- * @param conn The connection to fill (out; zeroed first, fd left 0 when the
- *             dial never started).
+/** @brief Resolve dotted_ip, and start a nonblocking dial to dotted_ip:port
+ * through the transport; conn is zeroed only once a transport is bound and its
+ * init succeeds.
+ * @param conn The connection to fill (in/out; zeroed after the transport and
+ *             init checks, fd left 0 when the dial never started; untouched
+ *             when no transport is bound or init fails).
  * @param dotted_ip The a.b.c.d address (in; NULL fails like any malformed
  *                  text).
  * @param port The service port, host order (in).
@@ -61,8 +63,9 @@ typedef struct
 int tm_conn_connect_nb (tm_conn * conn, const char * dotted_ip, uint16_t port);
 
 /** @brief Finish a dial that tm_conn_connect_nb() reported as in progress.
- * @param conn The connection (in/out; connecting is cleared once the dial
- *             completes, and the seam closes the socket on failure).
+ * @param conn The connection (in/out; connecting is cleared only on a 1 result;
+ *             on a -1 result the seam closes the socket and connecting is left
+ *             set).
  * @return 0 still connecting, 1 connected, -1 failed (including a call on a
  * connection whose fd is TM_SOCK_BAD).
  * @see tm_conn_connect_nb. */

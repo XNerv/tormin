@@ -2,11 +2,10 @@
  * @file
  * @brief Debug the one-shot Ed25519 signing path that this OpenSSL build
  * accepts.
- * Prints the rc of every step instead of asserting: keygen (line 16-18),
- * the raw key export (line 25-28), then variant A importing the 64-byte
- * seed and public halves (line 31-47) and variant B importing the bare
- * 32-byte seed (line 51-62). Whichever import prints sign=1 is the shape
- * the library wants. */
+ * Prints the rc of every step instead of asserting: keygen, the raw key
+ * export, then variant A importing the 64-byte seed and public halves and
+ * variant B importing the bare 32-byte seed. Whichever import prints sign=1
+ * is the shape the library wants. */
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>

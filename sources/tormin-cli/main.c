@@ -3,10 +3,12 @@
  * @brief tormin command line: SOCKS5 server, page fetch, name resolve, circuit
  * probe.
  * An embedder view of the library: it includes only tormin/tormin.h and
- * registers the reference bundle before creating the client (line 103,
- * docs/decisions/ADR-013). With no mode flag it serves SOCKS5 on 127.0.0.1:9150
- * (line 150-151); every mode shares one client and the one exit path
- * that frees it (line 334-335). */
+ * registers the reference bundle before creating the client (line 154,
+ * ADR-013). With no mode flag it serves SOCKS5 on 127.0.0.1:9150 (line
+ * 201-202). --fetch, --resolve and --build-only are mutually exclusive;
+ * --socks is independent and runs after any of them. A successful
+ * --build-only loops forever and never frees the client; every other path
+ * that leaves the dispatch block frees it once (line 385). */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -135,19 +137,21 @@ usage (void)
             "  -q / -v           quiet / verbose\n");
 }
 
-/** @brief Entry point: parse the flags, bootstrap, run exactly one mode,
- * report.
- * Registers the reference bundle (line 103), parses the flags above (line
- * 106-149), defaults to SOCKS5 when no mode was named (line 150-151), then
- * bootstraps and runs --fetch - the .onion branch at line 194-258, the
- * clearnet one at line 259-275 - --resolve (line 276-289), --build-only,
- * which never returns (line 297-299), or the SOCKS5 server (line 301-332);
- * every path that gets there frees the client (line 334).
+/** @brief Entry point: parse the flags, bootstrap, run one mode, then an
+ * optional SOCKS5 server, report.
+ * Registers the reference bundle (line 154), parses the flags (line 157-200),
+ * defaults to SOCKS5 when no mode was named (line 201-202), bootstraps first
+ * for --fetch and --resolve (line 220-229), then runs --fetch - the .onion
+ * branch at line 230-309, the clearnet one at line 310-325 - --resolve (line
+ * 327-340), or --build-only (line 341-351), which never returns if the circuit
+ * builds, and then the SOCKS5 server (line 352-383) when --socks was given or
+ * defaulted; a path that leaves the dispatch block frees the client (line 385).
  * @param argc Count of arguments (in).
- * @param argv Arguments (in; each flag consumes its value from the next slot).
- * @return 0 when the chosen mode finished cleanly; 1 when init, bootstrap,
- * the transport or memory failed; 2 for a malformed flag, --fetch URL or
- * - port (line 122, 147, 156, 189, 318). */
+ * @param argv Arguments (in; valued flags take the next slot).
+ * @return 0 when the chosen mode finished cleanly; 1 when init, client
+ * allocation, bootstrap, or serve_socks failed; 2 for a bad --timeout or
+ * --trace value, an unknown flag, a malformed --fetch URL, or a bad --socks
+ * port (line 167-198, 236-242, 364-371). */
 int
 main (int argc, char ** argv)
 {
