@@ -242,9 +242,11 @@ typedef struct tm_oc
         middle_index; /* consensus indexes of hop 1 and hop 2, -1 while unset */
     int nops;
     int rp_flag;   /* this circuit terminates at our rendezvous point */
-    int is_dir;    /* dedicated three-hop directory circuit
-                    * (docs/torspec/spec/tor-spec/opening-streams.md#directory;
-                    * ADR-012 decision 1) */
+
+    /** @brief dedicated three-hop directory circuit
+     * docs/torspec/spec/tor-spec/opening-streams.md#opening-a-directory-stream
+     * ADR-012 decision 1 */
+    int is_dir;
     int e2e_ready; /* rendezvous joined (rendezvous-protocol.md:110-117) */
     tm_hs_e2e e2e;
     /* legacy circuit flow control (docs/torspec/spec/tor-spec/flow-control.md)
@@ -2582,7 +2584,7 @@ hs_fetch_anon (tm_hsclient * cli, int timeout_ms)
 /** @brief choose the rendezvous point at random among the eligible relays:
  * Running, Valid and Stable, not BadExit, and never a relay this client already
  * showed itself to (docs/torspec/spec/rend-spec/protocol-overview.md:25-26,
- * docs/torspec/spec/tor-spec/path-selection-constraints.md).
+ * docs/torspec/spec/path-spec/path-selection-constraints.md).
  * @param cli The engine (in; consensus, ban list and descriptor).
  * @param idx_out The chosen relay index (out; written on success).
  * @return The chosen relay, or NULL when the consensus offers none. */
