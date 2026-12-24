@@ -15,7 +15,7 @@ HS-DESC-ENCRYPTION-KEYS), and the hs-ntor introduction/rendezvous handshake.
    request"); the 3-hop route resolves this inside the spec
    (tor-spec/opening-streams.md#opening-a-directory-stream).
 2. HANDSHAKE_INFO: RENDEZVOUS1/2 cells arrive with 148/168 bytes because of
-   the legacy random-padding rule (rendezvous-protocol.md:134-137:
+   the legacy random-padding rule (rendezvous-protocol.md:
    168 - 20 cookie = 148). Cell buffers use TM_RELAY_BODY_LEN; the tail is
    ignored. A 128-byte buffer silently dropped the real RENDEZVOUS2 - fixed
    and guarded by size assertions.
@@ -25,15 +25,15 @@ HS-DESC-ENCRYPTION-KEYS), and the hs-ntor introduction/rendezvous handshake.
    rationale: rendezvous-protocol.md (RP is ordinary routing) avoids
    correlation with the introduction path.
 4. Intro points outside the consensus: EXTEND2 carries the descriptor's link
-   specifier VERBATIM (overview.md:152-176). Consensus resolution is an
+   specifier VERBATIM (overview.md). Consensus resolution is an
    optimization, not a spec prerequisite.
 5. Two-layer envelope: implemented with a SECOND independent implementation
    in test_onion.c (cross-validated both directions); layer 1 pads to the
    "nearest multiple" of 10k bytes - the acceptance service's live descriptor
-   measures 20000 (not 20480): the text wins (hsdesc-encrypt.md:41-42).
+   measures 20000 (not 20480): the text wins (hsdesc-encrypt.md).
 6. EXT_FIELD of the G.1 vector (zero-length extension): an artifact of the
    vector generator (CC_FIELD_REQUEST only with flow-control=2 -
-   introduction-protocol.md:551-557); the client does NOT emit it.
+   introduction-protocol.md); the client does NOT emit it.
 7. Mass ed25519-id discovery (batched microdescriptors, ~90 s on first use):
    runs inside the GLOBAL budget, cached per consensus; per-attempt waits
    must not be burned by it (residual work: warm it during bootstrap).

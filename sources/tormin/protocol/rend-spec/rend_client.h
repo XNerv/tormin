@@ -5,15 +5,15 @@
  * and the end-to-end stream layer.
  * Descriptor fetch runs over dedicated three-hop RELAY_BEGIN_DIR circuits
  * (docs/torspec/spec/tor-spec/opening-streams.md#opening-a-directory-stream,
- * command 13 of docs/torspec/spec/tor-spec/relay-cells.md:50): these requests
+ * command 13 of docs/torspec/spec/tor-spec/relay-cells.md): these requests
  * must be made anonymously, on circuits not used for anything else
- * (docs/torspec/spec/rend-spec/deriving-keys.md:434-435), and single-hop
+ * (docs/torspec/spec/rend-spec/deriving-keys.md), and single-hop
  * requests are refused on the live network (ADR-012 decision 1). The engine
  * also owns the RP and introduction circuits
- * (docs/torspec/spec/rend-spec/rendezvous-protocol.md:24-48,
- * docs/torspec/spec/rend-spec/introduction-protocol.md:278-310), the rendezvous
+ * (docs/torspec/spec/rend-spec/rendezvous-protocol.md,
+ * docs/torspec/spec/rend-spec/introduction-protocol.md), the rendezvous
  * completion and the end-to-end stream layer
- * (docs/torspec/spec/rend-spec/managing-streams.md:4-32).
+ * (docs/torspec/spec/rend-spec/managing-streams.md).
  * Library-internal (docs/CODING_STYLE.md rule 10): the public surface is
  * include/tormin/tormin.h. Drive one engine from one thread;
  * tm_hsclient_open runs the whole pipeline and tm_hsclient_stage plus
@@ -128,7 +128,7 @@ int tm_hsstream_is (const void * handle);
  * @param cli The engine (in).
  * @return The lowercase 56-character base32 name plus the .onion suffix set
  * by tm_hsclient_open
- * (docs/torspec/spec/rend-spec/encoding-onion-addresses.md:10-17); NULL when
+ * (docs/torspec/spec/rend-spec/encoding-onion-addresses.md); NULL when
  * cli is NULL. */
 const char * tm_hsclient_service_id (const tm_hsclient * cli);
 

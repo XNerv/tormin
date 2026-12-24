@@ -304,9 +304,9 @@ t_ed25519 (void)
 {
     /* Ed25519 signs relay certificates, CERTS chains and ntor-v3 handshakes:
      * a valid signature must verify and any tampered one must not.
-     * Normative: https://spec.torproject.org/tor-spec/preliminaries.md#identity
-     * and cert-spec's signed-with-ed25519 rules: a verify that accepts
-     * tampering authenticates every impostor on the network. */
+     * Normative: https://spec.torproject.org/cert-spec.html#signed-with-ed25519
+     * and docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3. A verify
+     * that accepts tampering authenticates every impostor on the network. */
     SCENARIO("an Ed25519 signature verifies for its message and a "
              "one-bit-tampered signature is rejected");
     uint8_t seed[32], pub[32], sig[64];

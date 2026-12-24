@@ -5,8 +5,8 @@
  * Usage: hsdump <file> <onion56[.onion]> [period]. It runs tm_hs_blind,
  * tm_hs_desc_parse_outer, tm_hs_desc_check_cert, tm_hs_desc_verify_sig and
  * tm_hs_desc_decrypt, printing each stage rc and the fields the spec defines;
- * see docs/torspec/spec/rend-spec/hsdesc-outer.md:8-57 and
- * docs/torspec/spec/rend-spec/keyblinding-scheme.md:59-91.
+ * see docs/torspec/spec/rend-spec/hsdesc-outer.md and
+ * docs/torspec/spec/rend-spec/keyblinding-scheme.md.
  * The period falls back to 20775 when argv[3] is absent; nothing is asserted
  * here, the reader is the operator. */
 #include <stdio.h>

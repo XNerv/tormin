@@ -2,7 +2,7 @@
  * @file
  * @brief tormin reference TLS backend: the tormin_tls table over the OpenSSL
  * ssl library.
- * Implements the backend interface declared at include/tormin/tormin.h:728.
+ * Implements the backend interface declared at include/tormin/tormin.h.
  * Relay identity is proven in-protocol by the CERTS/AUTH cells, never by the
  * TLS chain (docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells),
  * so SSL_VERIFY_NONE on the client is spec-correct here and not a hole: a
@@ -14,7 +14,7 @@
  * must move first", never "the transfer is over".
  * @par Invariants
  * - No file-scope mutable state: the only file-scope object is the const
- *   dispatch table at sources/tormin-cli/backends/tls/openssl.c:277, filled
+ *   dispatch table at sources/tormin-cli/backends/tls/openssl.c, filled
  *   once at load and read-only afterwards.
  * - Session state is the tls_sess.state field: tl_session writes 1 at birth,
  *   tl_handshake writes 0 on completion and -1 on any failure, and tl_read,

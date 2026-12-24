@@ -33,7 +33,7 @@ Reference catalog (WHERE to look; never evidence):
 | TLS 1.3 (RFC 8446) | mostly multi-char names; do NOT pattern-match from the rows above |
 
 ## Confirming evidence required
-The spec passage text (quote), its file:line, and the code expression where the
+The spec passage text (quote), its file / symbol, and the code expression where the
 letter plays that passage's role. "Resembles the catalog" is a non-verdict: it
 means go fetch the passage.
 

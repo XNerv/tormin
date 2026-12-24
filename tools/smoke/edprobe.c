@@ -19,7 +19,7 @@ main (void)
     uint8_t seed[32], pub[32];
     size_t  len;
     setvbuf(stdout, NULL, _IONBF, 0);
-    printf("passo0\n");
+    printf("step0\n");
     EVP_PKEY *     key    = NULL;
     EVP_PKEY_CTX * kc     = EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, NULL);
     int            r_init = EVP_PKEY_keygen_init(kc);
@@ -36,7 +36,7 @@ main (void)
     len = sizeof pub;
     printf("rawpub=%d\n", EVP_PKEY_get_raw_public_key(key, pub, &len));
 
-    /* variante A: pkey de 64 bytes (seed||pub) via MD_CTX */
+    /* variant A: 64-byte pkey (seed||pub) via MD_CTX */
     uint8_t keypair[64];
     memcpy(keypair, seed, 32);
     memcpy(keypair + 32, pub, 32);
@@ -56,7 +56,7 @@ main (void)
         ERR_print_errors_fp(stdout);
     EVP_MD_CTX_free(mdctx);
 
-    /* variante B: seed puro 32B */
+    /* variant B: raw 32-byte seed */
     EVP_PKEY * kb =
         EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, NULL, seed, 32);
     printf("from32=%p\n", (void *) kb);

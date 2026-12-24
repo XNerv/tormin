@@ -3,8 +3,8 @@
  * @brief Exit policy engine: the published summary and the ordered exact rules.
  * Every scenario states which clause of which page it pins down; the paths
  * resolve into the vendored clone, chiefly
- * docs/torspec/spec/dir-spec/server-descriptor-format.md:312 for accept/reject
- * and docs/torspec/spec/dir-spec/computing-microdescriptors.md:168-198 for the
+ * docs/torspec/spec/dir-spec/server-descriptor-format.md for accept/reject
+ * and docs/torspec/spec/dir-spec/computing-microdescriptors.md for the
  * IPv4 summary, with ADR-011 for the guess-then-learn behaviour. Getting these
  * wrong silently mis-routes streams or leaks them to private space, so the
  * private, bogon and TEST-NET ranges are asserted closed rather than
@@ -104,7 +104,7 @@ t_summaries (void)
 /** @brief The ordered exitpatterns answer by first match: host bits outside the
  * prefix are disregarded and port 0 is accepted as a literal.
  * This is the authority the summary may only guess at
- * (docs/torspec/spec/dir-spec/server-descriptor-format.md:312). */
+ * (docs/torspec/spec/dir-spec/server-descriptor-format.md). */
 static void
 t_exact_rules (void)
 {

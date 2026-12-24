@@ -25,7 +25,7 @@
 #include "../../sources/tormin/protocol/common/proto.h"
 
 /* The three example addresses published in
- * docs/torspec/spec/rend-spec/encoding-onion-addresses.md:19-23, with the
+ * docs/torspec/spec/rend-spec/encoding-onion-addresses.md, with the
  * identity keys they decode to (golden KAT data - never edit a byte). */
 #define KAT_ADDR_0 "pg6mmjiyjmcrsslvykfwnntlaru7p5svn6y2ymmju6nubxndf4pscryd"
 #define KAT_ADDR_1 "sp3k262uwy4r2k3ycr5awluarykdpag6a7y33jxop4cs2lu5uz5sseqd"
@@ -36,13 +36,13 @@
     "93f6ad7b54b6391d2b78147a0b2e808e143780de07f1bda6ee7f052d2e9da67b"
 #define KAT_PUB_2                                                              \
     "b8391d2003bb3bd285b035ac8eb30c80c4e2a29bb7a2f0ce0df8743c37ec3593"
-/* deriving-keys.md:81-90: 2016-04-13 11:15:01 UTC is 24342435 minutes after the
+/* deriving-keys.md: 2016-04-13 11:15:01 UTC is 24342435 minutes after the
  * epoch and therefore belongs to time period 16903 */
 #define KAT_EPOCH 1460546101LL
 #define KAT_PERIOD 16903
 /* Blinded keys and subcredentials for KAT_PUB_0, derived independently from
  * the [KEYBLIND] and [SUBCRED] formulas (an isolated transcription of
- * keyblinding-scheme.md:63-85 and deriving-keys.md:25,31): a regression in the
+ * keyblinding-scheme.md and deriving-keys.md,31): a regression in the
  * preimage layout, the clamp or the Edwards arithmetic shows up here. */
 #define KAT_BLIND_16903                                                        \
     "c45c63f08f978bca31c9c19aebb0b546496e8fe81012694e623d6fdff168fdaf"
@@ -66,7 +66,7 @@ load_hex (const char * hex, uint8_t * out, size_t n)
  * produce - a wrong version byte, for instance - and still be independent of
  * the
  * codec under test.
- * Normative: docs/torspec/spec/intro/conventions.md:85-87. */
+ * Normative: docs/torspec/spec/intro/conventions.md. */
 static void
 b32_of (const uint8_t * raw, size_t n, char * out)
 {
@@ -91,7 +91,7 @@ b32_of (const uint8_t * raw, size_t n, char * out)
 /** @brief Assemble a .onion address from an identity key and a version byte,
  * computing the CHECKSUM as SHA3_256(".onion checksum" | PUBKEY | VERSION)[:2]
  * so the fixture addresses are built the way the spec says rather than copied.
- * Normative: docs/torspec/spec/rend-spec/encoding-onion-addresses.md:5-23. */
+ * Normative: docs/torspec/spec/rend-spec/encoding-onion-addresses.md. */
 static void
 addr_of (const uint8_t * pubkey32, uint8_t version, char * out /* 57 bytes */)
 {
@@ -120,7 +120,7 @@ addr_of (const uint8_t * pubkey32, uint8_t version, char * out /* 57 bytes */)
  * - is refused even though its checksum and version are valid, and the torsion
  * predicate says so while a genuine key passes.
  * Normative: docs/torspec/spec/rend-spec/deriving-keys.md#addr-validation and
- * docs/torspec/spec/rend-spec/encoding-onion-addresses.md:5-23. A regression
+ * docs/torspec/spec/rend-spec/encoding-onion-addresses.md. A regression
  * here means talking to the wrong service. */
 static void
 t_address (void)
@@ -132,11 +132,11 @@ t_address (void)
      * conformance test for the codec: decode must recover the identity key and
      * validate SHA3_256(".onion checksum"|PUBKEY|VERSION)[:2] plus VERSION 3.
      * A regression means we talk to the wrong service. Normative:
-     * docs/torspec/spec/rend-spec/encoding-onion-addresses.md:5-23 and
-     * docs/torspec/spec/address-spec.md:68-80. */
+     * docs/torspec/spec/rend-spec/encoding-onion-addresses.md and
+     * docs/torspec/spec/address-spec.md. */
     SCENARIO("each published example address decodes to its identity key and "
              "re-encodes unchanged");
-    GIVEN("the three addresses of encoding-onion-addresses.md:21-23")
+    GIVEN("the three addresses of encoding-onion-addresses.md")
     {
         /* the strings above are the fixture */
     }
@@ -180,7 +180,7 @@ t_address (void)
     }
 
     /* [addr-validation] makes address validation a MUST before any connect
-     * (docs/torspec/spec/rend-spec/deriving-keys.md:450-454): a damaged
+     * (docs/torspec/spec/rend-spec/deriving-keys.md): a damaged
      * checksum, a non-3 version or a short string must all be refused. */
     SCENARIO("a tampered checksum, a version-2 address and a truncated string "
              "are refused");
@@ -222,7 +222,7 @@ t_address (void)
     /* The spec also requires the torsion check: extract the key, multiply by
      * the group order and require the identity element, because a key with a
      * torsion component gives an equivalent address for the same service
-     * (docs/torspec/spec/rend-spec/deriving-keys.md:455-468). */
+     * (docs/torspec/spec/rend-spec/deriving-keys.md). */
     SCENARIO("an identity key with a torsion component is refused before any "
              "lookup");
     GIVEN("an address built on the order-2 point (0, -1)")
@@ -261,7 +261,7 @@ t_address (void)
  * Pins the subtract-then-divide arithmetic (offset 720, period 1440 minutes)
  * that
  * chooses which descriptor the client asks for.
- * Normative: docs/torspec/spec/rend-spec/deriving-keys.md:62-90. */
+ * Normative: docs/torspec/spec/rend-spec/deriving-keys.md. */
 static void
 t_period (void)
 {
@@ -269,7 +269,7 @@ t_period (void)
      * minutes 24342435 minus the 720-minute rotation offset, divided by the
      * default 1440-minute period, is period 16903, which began at 12:00 UTC on
      * 2016-04-12. Normative:
-     * docs/torspec/spec/rend-spec/deriving-keys.md:69-90. */
+     * docs/torspec/spec/rend-spec/deriving-keys.md. */
     SCENARIO("the spec's worked example instant lands in time period 16903");
     GIVEN("2016-04-13 11:15:01 UTC as unix seconds")
     {
@@ -293,11 +293,11 @@ t_period (void)
     }
     SCENARIO(
         "period boundaries sit at 12:00 UTC and the end instant is exclusive");
-    GIVEN("the start and the end of period 16903 from deriving-keys.md:88-90")
+    GIVEN("the start and the end of period 16903 from deriving-keys.md")
     {
         int64_t began = (int64_t) KAT_PERIOD * 1440 * 60 + 12 * 60 * 60;
         int64_t ends  = (int64_t) 16904 * 1440 * 60 + 12 * 60 * 60;
-        /* 2016-04-12 12:00 UTC and 2016-04-13 12:00 UTC, deriving-keys.md:88-90
+        /* 2016-04-12 12:00 UTC and 2016-04-13 12:00 UTC, deriving-keys.md
          */
         T_EQINT(began, 1460462400LL);
         T_EQINT(ends, 1460548800LL);
@@ -326,8 +326,8 @@ t_period (void)
  * next period changes both, and a different period length changes them too
  * because it enters the nonce.
  * The result is checked against values transcribed independently from
- * [KEYBLIND] and [SUBCRED] (keyblinding-scheme.md:63-85,
- * deriving-keys.md:22-31), including the clamped scalar h and the sign of x the
+ * [KEYBLIND] and [SUBCRED] (keyblinding-scheme.md,
+ * deriving-keys.md), including the clamped scalar h and the sign of x the
  * Edwards product A on a point carries, so a wrong preimage layout, clamp or
  * Edwards step shows up here; the credential and subcredential formulas are
  * recomputed from the identity key and required to match. */
@@ -340,8 +340,8 @@ t_blind (void)
      * s | B | "key-blind" | INT_8(period) | INT_8(period_length)), clamped like
      * an ed25519 secret key, and the period key is A' = hA - an ordinary
      * Edwards product, so its encoding carries the sign of x that the product
-     * gives (keyblinding-scheme.md:59-85). [SUBCRED] then hashes the credential
-     * with that blinded key (deriving-keys.md:22-31). */
+     * gives (keyblinding-scheme.md). [SUBCRED] then hashes the credential
+     * with that blinded key (deriving-keys.md). */
     SCENARIO("blinding is deterministic inside a period and changes with the "
              "period");
     GIVEN("the identity key of the first example address")
@@ -448,7 +448,7 @@ t_blind (void)
  * public
  * key: it starts with the v3 prefix, does not carry the legacy .z suffix, and
  * the path element decodes back to exactly the key it was built from.
- * Normative: docs/torspec/spec/rend-spec/deriving-keys.md:425-437 [urls]. */
+ * Normative: docs/torspec/spec/rend-spec/deriving-keys.md [urls]. */
 static void
 t_url (void)
 {
@@ -456,7 +456,7 @@ t_url (void)
     /* [urls]: descriptors are downloaded with GET /tor/hs/<version>/<z> where
      * z is a base64 encoding of the blinded public key and version is "3"; the
      * legacy ".z" suffix is explicitly not supported
-     * (docs/torspec/spec/rend-spec/deriving-keys.md:425-437). */
+     * (docs/torspec/spec/rend-spec/deriving-keys.md). */
     SCENARIO("the fetch URL path is /tor/hs/3/ over the base64 blinded key, "
              "with no .z suffix");
     GIVEN("the identity key of the first example address and a period")
@@ -520,10 +520,10 @@ static tm_buf g_cons_doc;
  * One relay keeps the HSDir flag but claims only protocol version 1, which is
  * how the case proves v3 descriptors are sought only on HSDir=2 servers; the
  * document text is kept here because tm_consensus_free() does not own it.
- * Normative: docs/torspec/spec/dir-spec/consensus-formats.md:667 (r), :700 (a)
- * and :409-417 (shared-rand lines),
- * docs/torspec/spec/rend-spec/hsdesc.md:5-8 and
- * docs/torspec/spec/tor-spec/subprotocol-versioning.md:47. */
+ * Normative: docs/torspec/spec/dir-spec/consensus-formats.md (r and
+ * shared-random lines),
+ * docs/torspec/spec/rend-spec/hsdesc.md and
+ * docs/torspec/spec/tor-spec/subprotocol-versioning.md. */
 static void
 build_consensus (tm_consensus * cons, const uint8_t * sr_cur,
                  const uint8_t * sr_prev)
@@ -543,7 +543,7 @@ build_consensus (tm_consensus * cons, const uint8_t * sr_cur,
                         "voting-delay 300 300\n");
     /* shared random values, when the scenario wants them: NUM_REVEALS then the
      * 256-bit value in base64
-     * (docs/torspec/spec/dir-spec/consensus-formats.md:411-417) */
+     * (docs/torspec/spec/dir-spec/consensus-formats.md) */
     if (sr_prev)
     {
         char line[128], *b64 = tm_b64_enc(sr_prev, 32);
@@ -580,8 +580,8 @@ build_consensus (tm_consensus * cons, const uint8_t * sr_cur,
                  i == 7 ? "" : " HSDir", i == 3 ? " Guard" : "");
         putstr(&g_cons_doc, line);
         /* the HSDir subprotocol capability: v3 descriptors live on servers that
-         * advertise HSDir=2 (docs/torspec/spec/rend-spec/hsdesc.md:5-8,
-         * docs/torspec/spec/tor-spec/subprotocol-versioning.md:47); relay 7
+         * advertise HSDir=2 (docs/torspec/spec/rend-spec/hsdesc.md,
+         * docs/torspec/spec/tor-spec/subprotocol-versioning.md); relay 7
          * keeps the flag but only claims version 1. */
         snprintf(line, sizeof line, "pr HSDir=%d\n", i == 7 ? 1 : 2);
         putstr(&g_cons_doc, line);
@@ -611,8 +611,8 @@ build_consensus (tm_consensus * cons, const uint8_t * sr_cur,
  * consensus carries shared-rand-current-value and -previous-value both parse
  * and
  * the value used is one of them; with none reported the client picks its own
- * (shared-random.md:22-38) and still gets candidates.
- * Normative: docs/torspec/spec/rend-spec/deriving-keys.md:147-192. */
+ * (shared-random.md) and still gets candidates.
+ * Normative: docs/torspec/spec/rend-spec/deriving-keys.md. */
 static void
 t_hsdirs (void)
 {
@@ -628,9 +628,9 @@ t_hsdirs (void)
      * | INT_8(period_length)); a client takes the first hsdir_spread_fetch
      * relays whose indices immediately follow each service index, skipping
      * relays already chosen for a lower replica
-     * (docs/torspec/spec/rend-spec/deriving-keys.md:147-192). With no shared
+     * (docs/torspec/spec/rend-spec/deriving-keys.md). With no shared
      * random value in the consensus the client makes its own
-     * (docs/torspec/spec/rend-spec/shared-random.md:22-38). */
+     * (docs/torspec/spec/rend-spec/shared-random.md). */
     SCENARIO(
         "the ranked fetch set covers both replicas without repeating a relay");
     GIVEN("a synthetic consensus of HSDir-flagged relays and a blinded key")
@@ -736,7 +736,7 @@ t_hsdirs (void)
         /* two distinct 32-byte values, encoded by tm_b64_enc as the consensus
          * format requires */
         /* NUM_REVEALS then the 256-bit value in base64
-         * (docs/torspec/spec/dir-spec/consensus-formats.md:409-435) */
+         * (docs/torspec/spec/dir-spec/consensus-formats.md) */
         memset(&cons, 0, sizeof cons);
         memset(&cons, 0, sizeof cons);
         sr_a[31] = 0xa1;
@@ -811,7 +811,7 @@ t_hsdirs (void)
  * breaks the certificate binding, one tampered document byte breaks the
  * signature, and version 2, a short lifetime or a missing exactly-once item is
  * refused before anything is trusted.
- * Normative: docs/torspec/spec/rend-spec/hsdesc-outer.md:8-79, ADR-015. */
+ * Normative: docs/torspec/spec/rend-spec/hsdesc-outer.md, ADR-015. */
 static void
 t_desc (void)
 {
@@ -822,7 +822,7 @@ t_desc (void)
      * MESSAGE armor, and at the end "a signature of all previous fields, using
      * the signing key in the descriptor-signing-key-cert line, prefixed by the
      * string 'Tor onion service descriptor sig v3'"
-     * (docs/torspec/spec/rend-spec/hsdesc-outer.md:8-79). PHASE A validates all
+     * (docs/torspec/spec/rend-spec/hsdesc-outer.md). PHASE A validates all
      * of it; decrypting the blob is PHASE B. */
     uint8_t blinded_pub[32], blinded_seed[32], sign_pub[32], sign_seed[32];
     uint8_t blob[40], sig[TM_ED_SIG_LEN];
@@ -953,7 +953,7 @@ t_desc (void)
         putstr(&bad, "hs-descriptor 3\ndescriptor-lifetime 15\n");
         WHEN("it is parsed")
         {
-            THEN("the parse refuses it (hsdesc-outer.md:24-25)")
+            THEN("the parse refuses it (hsdesc-outer.md)")
             {
                 T_EQINT(tm_hs_desc_parse_outer(bad.bytes, bad.len, &desc),
                         TM_HS_ERR);
@@ -991,7 +991,7 @@ static void
 t_fetch_degrades (void)
 {
     /* No network here: a garbage address must be refused before any lookup
-     * ([addr-validation], deriving-keys.md:450-454). The fetcher itself is
+     * ([addr-validation], deriving-keys.md). The fetcher itself is
      * the hsclient pipeline (ADR-012); the input gate is the decoder, and
      * the failure-not-invention rule is exercised on the engine side by
      * test_onion's mock scenarios. */
@@ -1016,17 +1016,16 @@ t_fetch_degrades (void)
  * silently dropping the intro point.
  * The ports line is a lenient extension not listed in the vendored page; it is
  * flagged in the PHASE B report.
- * Normative: docs/torspec/spec/rend-spec/hsdesc-encrypt.md:353-480, :513-516
- * and
- * docs/torspec/spec/rend-spec/overview.md:152-176 for the link-specifier
+ * Normative: docs/torspec/spec/rend-spec/hsdesc-encrypt.md and
+ * docs/torspec/spec/rend-spec/overview.md for the link-specifier
  * order. */
 static void
 t_inner (void)
 {
     /* PHASE B: the layer-2 plaintext grammar
-     * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:353-480) plus the
+     * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md) plus the
      * lenient "ports" line (not listed in the vendored page; flagged in the
-     * PHASE B report). Unknown lines are ignored (hsdesc-encrypt.md:513-516).
+     * PHASE B report). Unknown lines are ignored (hsdesc-encrypt.md).
      */
     uint8_t onionkey[32], enckey[32], ipt_sid[32], ed[32],
         link[1 + 2 + 6 + 2 + 32];
@@ -1046,7 +1045,7 @@ t_inner (void)
         tm_rand(ipt_sid, 32);
         tm_rand(ed, 32);
         link[offset++] =
-            2; /* NSPEC: IPv4 + ed25519 (rend-spec/overview.md:152-176) */
+            2; /* NSPEC: IPv4 + ed25519 (rend-spec/overview.md) */
         link[offset++] = TOR_LS_IPV4;
         link[offset++] = 6;
         link[offset++] = 203;
@@ -1060,7 +1059,7 @@ t_inner (void)
         memcpy(link + offset, ed, 32);
         offset += 32;
         /* the [09] auth-key certificate: subject = KP_hs_ipt_sid, signer =
-         * descriptor signing key (docs/torspec/spec/cert-spec.md:187) */
+         * descriptor signing key (docs/torspec/spec/cert-spec.md) */
         {
             uint8_t sign_seed[32], sign_pub[32];
             tm_ed25519_keygen(sign_seed, sign_pub);
@@ -1084,7 +1083,7 @@ t_inner (void)
         char * b64e = tm_b64_enc(scratch.bytes, scratch.len);
         tm_buf_free(&scratch);
         tm_buf_init(&plain);
-        putstr(&plain, "create2-formats 2\n"); /* ignored item (:268-286) */
+        putstr(&plain, "create2-formats 2\n"); /* ignored item. */
         putstr(&plain, "ports 80,443,1024-1048\n");
         putstr(&plain, "introduction-point ");
         putstr(&plain, b64);

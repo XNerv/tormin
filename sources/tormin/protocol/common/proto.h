@@ -85,13 +85,13 @@
 
 /** @brief v3 onion service descriptors: GET /tor/hs/3/<z> with z the base64 of
  * the blinded public key; the .z suffix is not supported on these URLs.
- * See docs/torspec/spec/rend-spec/deriving-keys.md:429-437 */
+ * See docs/torspec/spec/rend-spec/deriving-keys.md */
 #define TOR_DIR_HS3_PREFIX "/tor/hs/3/"
 
 /** @brief Digests per /tor/micro/d/ GET: the spec ceiling is 92
- * (directory-cache-operation.md:128-129); 64 keeps the 44-char-token URL inside
+ * (directory-cache-operation.md); 64 keeps the 44-char-token URL inside
  * HTTP_REQ_BUF.
- * See docs/torspec/spec/dir-spec/directory-cache-operation.md:128-129 */
+ * See docs/torspec/spec/dir-spec/directory-cache-operation.md */
 #define TOR_MD_BATCH_MAX 64
 
 /* Circuit flow control: the legacy window constants live with their wire
@@ -161,14 +161,14 @@
 
 /** @brief netdoc keyword: the shared-rand-current-value line (NUM_REVEALS
  * VALUE).
- * See docs/torspec/spec/dir-spec/consensus-formats.md:409-418 and
- * docs/torspec/spec/rend-spec/shared-random.md:13-18 */
+ * See docs/torspec/spec/dir-spec/consensus-formats.md and
+ * docs/torspec/spec/rend-spec/shared-random.md */
 #define TOR_ND_SR_CURRENT "shared-rand-current-value"
 
 /** @brief netdoc keyword: the shared-rand-previous-value line (NUM_REVEALS
  * VALUE).
- * See docs/torspec/spec/dir-spec/consensus-formats.md:409-418 and
- * docs/torspec/spec/rend-spec/shared-random.md:13-18 */
+ * See docs/torspec/spec/dir-spec/consensus-formats.md and
+ * docs/torspec/spec/rend-spec/shared-random.md */
 #define TOR_ND_SR_PREVIOUS "shared-rand-previous-value"
 
 /** @brief cap on the flag tokens kept from the known-flags line. */
@@ -200,7 +200,7 @@
 
 /** @brief v3 onion service descriptor items: the mandatory first line
  * hs-descriptor <version>.
- * See docs/torspec/spec/rend-spec/hsdesc-outer.md:8,16,30,42,60,71 */
+ * See docs/torspec/spec/rend-spec/hsdesc-outer.md,16,30,42,60,71 */
 #define TOR_HS_KEYWORD "hs-descriptor"
 
 /** @brief v3 onion service descriptor item: descriptor-lifetime line,
@@ -382,7 +382,7 @@
 /** @brief decoded-length floor below which a certificate is rejected before
  * parsing; not the smallest structurally possible certificate, which is far
  * larger.
- * See docs/torspec/spec/cert-spec.md:32-45 */
+ * See docs/torspec/spec/cert-spec.md */
 #define TOR_CERT_MIN_DER 40
 
 #endif /* TORMIN_PROTO_H */

@@ -33,7 +33,7 @@
  * @param n How many bytes to draw (in).
  * @warning Fail-stop by design: with no backend installed, or when its
  * random hook fails, this calls abort() rather than return weak bytes
- * (docs/torspec/spec/tor-spec/preliminaries.md:97-103, ADR-013). There is no
+ * (docs/torspec/spec/tor-spec/preliminaries.md, ADR-013). There is no
  * status to inspect, so a caller cannot fall back and must not claim it can. */
 void tm_rand (void * dst, size_t n);
 
@@ -45,7 +45,7 @@ void tm_rand (void * dst, size_t n);
  * After -1, out is not a digest and must not be read.
  * @note Kept only where the spec still requires SHA-1: relay identity
  * digests and legacy RSA signatures. Do not pick it for new hashing
- * (docs/torspec/spec/tor-spec/preliminaries.md:110-114). */
+ * (docs/torspec/spec/tor-spec/preliminaries.md). */
 int tm_sha1 (const void * msg, size_t n, uint8_t out[20]);
 
 /** @brief One-shot SHA-256 of msg into out.
@@ -162,7 +162,7 @@ int tm_hmac_sha256 (const uint8_t * key, size_t klen, const void * msg,
  * @return 0 on success; -1 when no backend is installed or the backend KDF
  * fails.
  * @note Which HKDF step runs, and with what salt, is the public hook
- * contract (include/tormin/tormin.h:577-590); ntor gives it an
+ * contract (include/tormin/tormin.h); ntor gives it an
  * already-extracted seed and the expand tag as info. */
 int tm_kdf_rfc5869 (const uint8_t * key_seed, size_t klen, const uint8_t * info,
                     size_t ilen, uint8_t * out, size_t outlen);
@@ -190,7 +190,7 @@ int tm_mac_sha3 (const uint8_t * key, size_t klen, const void * msg, size_t n,
  * @note One stream per hop and direction, kept for the life of the circuit:
  * the counter keeps counting across cells and is never re-initialised per
  * cell (ADR-007, and the rolling note at
- * sources/tormin/protocol/tor-spec/crypto.c:160). */
+ * sources/tormin/protocol/tor-spec/crypto.c). */
 typedef struct tm_aes tm_aes;
 
 /** @brief One-shot AES-256-CTR: XORs in into out under key, counting up from an

@@ -7,4 +7,4 @@ with total silence afterwards. Reference: docs/torspec/spec/tor-spec/negotiating
 Decision: the client sends other_addr = family 4 (IPv4), the peer's address,
 obtained from the connect target (tm_chan_set_peer_ipv4).
 Consequences: keep the API; a regression test asserts the exact 11-byte body.
-Links: docs/torspec/spec/tor-spec/negotiating-channels.md (online https://spec.torproject.org/tor-spec/negotiating-channels.html#netinfo-cells)
+Links: docs/torspec/spec/tor-spec/negotiating-channels.md (online https://spec.torproject.org/tor-spec/negotiating-channels.html#NETINFO-cells)

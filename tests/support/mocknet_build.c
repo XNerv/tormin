@@ -1,4 +1,5 @@
-/* mocknet_build - synthetic documents (consensus / key-certs / microdescs) */
+/** @file
+ * @brief Synthetic consensus, key-certificate, and microdescriptor documents. */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -228,7 +229,7 @@ mocknet_consensus (const mocknet_material * material, const size_t * md_len,
         if (material->hsdir)
         {
             /* [WHERE-HSDESC] ranks HSDirs on KP_relayid_ed
-             * (docs/torspec/spec/rend-spec/deriving-keys.md:165-178). A live
+             * (docs/torspec/spec/rend-spec/deriving-keys.md). A live
              * method-38 consensus carries that key only inside the
              * microdescriptor; the mock publishes the vote-side id line so the
              * ring can be built from the consensus document alone. */
@@ -247,8 +248,8 @@ mocknet_consensus (const mocknet_material * material, const size_t * md_len,
         }
         if (material->hsdir == i + 1)
             /* v3 descriptors live only on relays advertising HSDir=2
-             * (docs/torspec/spec/rend-spec/hsdesc.md:5-8,
-             * tor-spec/subprotocol-versioning.md:47) */
+             * (docs/torspec/spec/rend-spec/hsdesc.md,
+             * tor-spec/subprotocol-versioning.md) */
             PUT(&cons, "pr HSDir=2\n");
         PUT(&cons, "p accept 80,443,1024-65535\nw Bandwidth=1000000\n");
         tm_buf_put(&cons, "m ", 2);

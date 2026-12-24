@@ -10,7 +10,7 @@
  * verbatim. Registered with ctest only under -DTORMIN_LIVE=ON, like lt_live.
  * Two rules keep a live cycle cheap and legible: the run spends AT MOST
  * LT_PROBE_MAX HSDir attempts - the ranked ring of [WHERE-HSDESC], never the
- * fallback sweep (docs/torspec/spec/rend-spec/deriving-keys.md:151-192) - and
+ * fallback sweep (docs/torspec/spec/rend-spec/deriving-keys.md) - and
  * at
  * most LT_BUDGET_MS of wall clock in total; and at exit it prints the per-stage
  * table the engine accumulated, so the last thing a run says is where its

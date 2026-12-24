@@ -3,7 +3,7 @@
  * @brief Validation on the real Tor network: bootstrap, a live three-hop
  * circuit, and the public address seen through Tor versus the direct one.
  * A difference proves the tunnel hides the origin from the destination; the
- * directory fetch is docs/torspec/spec/dir-spec/client-operation.md:10 and the
+ * directory fetch is docs/torspec/spec/dir-spec/client-operation.md and the
  * circuit and stream shapes are the tor-spec pages cited in it_mocknet.c. The
  * whole run is environment-dependent: an unreachable network, a rate-limiting
  * authority or blocked orports SKIPS the case, it never fails it, and ctest

@@ -5,15 +5,15 @@
  * introduction handshake, the INTRODUCE1 plaintext and the rendezvous
  * end-to-end cipher.
  * Implements [HS-DESC-ENCRYPTION-KEYS]
- * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:528-567), the two-layer
+ * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md), the two-layer
  * plaintext parse
- * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:39-137,216-524), the hs-ntor
+ * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md,216-524), the hs-ntor
  * introduction handshake ([NTOR-WITH-EXTRA-DATA],
- * docs/torspec/spec/rend-spec/introduction-protocol.md:651-781), the INTRODUCE1
+ * docs/torspec/spec/rend-spec/introduction-protocol.md), the INTRODUCE1
  * plaintext ([PROCESS_INTRO2],
- * docs/torspec/spec/rend-spec/introduction-protocol.md:388-472) and the
+ * docs/torspec/spec/rend-spec/introduction-protocol.md) and the
  * rendezvous key expansion
- * (docs/torspec/spec/rend-spec/rendezvous-protocol.md:94-117).
+ * (docs/torspec/spec/rend-spec/rendezvous-protocol.md).
  * Nothing here is public API: internal headers sit beside their modules under
  * sources/tormin/protocol/ and are visible to the tormin library and the tests
  * only (docs/CODING_STYLE.md rule 10).
@@ -31,61 +31,61 @@
 
 /** @brief S_KEY_LEN of the descriptor envelope: octets of AES-256-CTR key
  * the STREAM step takes, the first slice of the derived key block
- * (docs/torspec/spec/rend-spec/overview.md:86-87,117). */
+ * (docs/torspec/spec/rend-spec/overview.md,117). */
 #define TM_HS_ENV_KEY_LEN 32
 
 /** @brief S_IV_LEN of the descriptor envelope: octets of the initial counter
  * block the envelope STREAM is started from, always zero here
- * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:560). */
+ * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md). */
 #define TM_HS_ENV_IV_LEN 16
 
 /** @brief MAC_KEY_LEN: octets of the SHA3-256 key that authenticates SALT
- * together with ENCRYPTED (docs/torspec/spec/rend-spec/overview.md:138-139). */
+ * together with ENCRYPTED (docs/torspec/spec/rend-spec/overview.md). */
 #define TM_HS_ENV_MAC_LEN 32
 
 /** @brief SALT_LEN: octets of the random SALT that opens an envelope, hashed
  * into the key block and into D_MAC
- * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:542-544). */
+ * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md). */
 #define TM_HS_ENV_SALT_LEN 16
 
 /** @brief Width of the one KDF call that yields a layer keys: SECRET_KEY,
  * then SECRET_IV, then MAC_KEY, laid out end to end
- * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:546-552). */
+ * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md). */
 #define TM_HS_ENV_KEYS_LEN                                                     \
     (TM_HS_ENV_KEY_LEN + TM_HS_ENV_IV_LEN + TM_HS_ENV_MAC_LEN)
 
 /** @brief Bytes an envelope adds around its plaintext - the SALT before the
  * ciphertext and the MAC after it - so a caller can size a buffer without
- * knowing the split (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:554-566). */
+ * knowing the split (docs/torspec/spec/rend-spec/hsdesc-encrypt.md). */
 #define TM_HS_ENV_OVERHEAD (TM_HS_ENV_SALT_LEN + TM_HS_ENV_MAC_LEN)
 
 /** @brief STRING_CONSTANT of the outer layer, mixed into the envelope KDF so
  * the two layers of one descriptor can never derive the same keys
- * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:29-32). */
+ * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md). */
 #define TM_HS_L1_STRCONST "hsdir-superencrypted-data"
 
 /** @brief STRING_CONSTANT of the inner layer, the domain separator that
  * keeps its keys apart from the outer layer ones
- * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:205-207). */
+ * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md). */
 #define TM_HS_L2_STRCONST "hsdir-encrypted-data"
 
 /** @brief Layer-1 plaintexts are NUL-padded up to a multiple of this many
  * octets before encryption: 10000 BYTES, not the 20480 a kibibyte reading
  * gives - live descriptors confirm 20000
- * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:41-42). */
+ * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md). */
 #define TM_HS_L1_PAD_MULTIPLE 10000
 
 /** @brief RENDEZVOUS_COOKIE in octets: 20 arbitrary random bytes, chosen
  * afresh for every connection attempt; the 16 of the retired v2 protocol
  * does not apply here
- * (docs/torspec/spec/rend-spec/rendezvous-protocol.md:26-38). */
+ * (docs/torspec/spec/rend-spec/rendezvous-protocol.md). */
 #define TM_HS_REND_COOKIE_LEN 20
 
 /** @brief Largest NSPEC|LSTYPE|LSLEN|LSPEC block a client carries for an
  * introduction point: the descriptor block is forwarded verbatim into
  * EXTEND2, so it is stored whole
- * (docs/torspec/spec/rend-spec/overview.md:152-176,
- * docs/torspec/spec/rend-spec/hsdesc-encrypt.md:381-384). */
+ * (docs/torspec/spec/rend-spec/overview.md,
+ * docs/torspec/spec/rend-spec/hsdesc-encrypt.md). */
 #define TM_HS_LINK_MAX 128
 
 /** @brief One introduction point as the layer-2 plaintext describes it: the
@@ -97,8 +97,8 @@ typedef struct
 {
     /** @brief Decoded NSPEC|LSTYPE|LSLEN|LSPEC block, kept verbatim for the
      * EXTEND2 request
-     * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:357-364,
-     * docs/torspec/spec/rend-spec/hsdesc-encrypt.md:381-384). */
+     * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md,
+     * docs/torspec/spec/rend-spec/hsdesc-encrypt.md). */
     uint8_t link[TM_HS_LINK_MAX];
 
     /** @brief Octets of link actually filled; the rest of the array is
@@ -107,7 +107,7 @@ typedef struct
 
     /** @brief [00] link-specifier IPv4 of this introduction point, first
      * octet in the low byte, as link_scan decoded it
-     * (docs/torspec/spec/rend-spec/overview.md:158-170). */
+     * (docs/torspec/spec/rend-spec/overview.md). */
     uint32_t ipv4_be;
 
     /** @brief Port of that same [00] link specifier, in host order after the
@@ -119,7 +119,7 @@ typedef struct
     int has_ipv4;
 
     /** @brief [03] ed25519 identity of the introduction point, as link_scan
-     * copied it (docs/torspec/spec/rend-spec/overview.md:158-170). */
+     * copied it (docs/torspec/spec/rend-spec/overview.md). */
     uint8_t ed[32];
 
     /** @brief 1 once link_scan has found a [03] ed25519 specifier; 0 leaves
@@ -128,7 +128,7 @@ typedef struct
 
     /** @brief KP_ntor of the introduction point, from its "onion-key ntor"
      * line: the B of the hs-ntor handshake
-     * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:391-397). */
+     * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md). */
     uint8_t onion_key[32];
 
     /** @brief 1 when the descriptor carried an "onion-key ntor" line; 0
@@ -137,8 +137,8 @@ typedef struct
 
     /** @brief KP_hs_ipt_sid: the CERTIFIED_KEY of the introduction point
      * "auth-key" certificate, certificate type [09]
-     * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:410-431,
-     * docs/torspec/spec/cert-spec.md:187). */
+     * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md,
+     * docs/torspec/spec/cert-spec.md). */
     uint8_t auth_key[32];
 
     /** @brief 1 when the "auth-key" certificate parsed; 0 leaves auth_key
@@ -147,7 +147,7 @@ typedef struct
 
     /** @brief KP_hss_ntor from the "enc-key ntor" line: the key the
      * INTRODUCE1 ENCRYPTED_DATA is made for
-     * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:434-440). */
+     * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md). */
     uint8_t enc_key[32];
 
     /** @brief 1 when "enc-key ntor" was present; 0 leaves enc_key unset. */
@@ -156,14 +156,14 @@ typedef struct
     /** @brief The service demanded "intro-auth-required ed25519"; this build
      * implements no introduction-layer authentication, so such a service
      * cannot be contacted
-     * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:289-297). */
+     * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md). */
     int intro_auth_ed25519;
 } tm_hs_intro;
 
 /** @brief [NUM_INTRO_POINT] ceiling for the introduction points of one
  * descriptor: the minimum is 0, the default 3, and a plaintext listing more
  * than 20 is rejected
- * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:571-576). */
+ * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md). */
 #define TM_HS_MAX_INTROS 20
 
 /** @brief A service as its client sees it once both descriptor layers are open:
@@ -284,8 +284,8 @@ int tm_hs_desc_parse_inner (const uint8_t * plain, size_t len,
 
 /** @brief PROTOID of the hs-ntor handshake: a component of every tweak and of
  * every MAC preimage, so a message from another handshake can never verify.
- * (docs/torspec/spec/rend-spec/introduction-protocol.md:673,
- * docs/torspec/spec/rend-spec/introduction-protocol.md:676-680) */
+ * (docs/torspec/spec/rend-spec/introduction-protocol.md,
+ * docs/torspec/spec/rend-spec/introduction-protocol.md) */
 #define TM_HS_NTOR_PROTOID "tor-hs-ntor-curve25519-sha3-256-1"
 
 /** @brief One client side of the hs-ntor introduction handshake, from KEYGEN to
@@ -297,44 +297,44 @@ typedef struct
 {
     /** @brief Single-use private scalar: generated by KEYGEN, or taken from
      * xpriv on the vector path.
-     * See docs/torspec/spec/rend-spec/introduction-protocol.md:685-688. */
+     * See docs/torspec/spec/rend-spec/introduction-protocol.md. */
     uint8_t x[32],
 
         /** @brief CLIENT_PK: the public half matching x, sent in the clear
          * inside the INTRODUCE1 body
-         * (docs/torspec/spec/rend-spec/introduction-protocol.md:685-688,
-         * docs/torspec/spec/rend-spec/introduction-protocol.md:698-722). */
+         * (docs/torspec/spec/rend-spec/introduction-protocol.md,
+         * docs/torspec/spec/rend-spec/introduction-protocol.md). */
         X[32];
 
     /** @brief KP_hss_ntor: the service ntor key for this introduction
      * circuit, as the descriptor "enc-key ntor" line gave it
-     * (docs/torspec/spec/rend-spec/introduction-protocol.md:692). */
+     * (docs/torspec/spec/rend-spec/introduction-protocol.md). */
     uint8_t B[32];
 
     /** @brief AUTH_KEY = KP_hs_ipt_sid, the introduction-point
      * authentication key that stands in for a relay identity here
-     * (docs/torspec/spec/rend-spec/introduction-protocol.md:692,
-     * docs/torspec/spec/rend-spec/introduction-protocol.md:731-732). */
+     * (docs/torspec/spec/rend-spec/introduction-protocol.md,
+     * docs/torspec/spec/rend-spec/introduction-protocol.md). */
     uint8_t auth_key[32];
 
     /** @brief N_hs_subcred, the service credential appended to the info of
      * the key extraction
-     * (docs/torspec/spec/rend-spec/introduction-protocol.md:693). */
+     * (docs/torspec/spec/rend-spec/introduction-protocol.md). */
     uint8_t subcred[32];
 
     /** @brief hs_keys[0:32]: the AES-256-CTR key of ENCRYPTED_DATA.
-     * See docs/torspec/spec/rend-spec/introduction-protocol.md:694-696. */
+     * See docs/torspec/spec/rend-spec/introduction-protocol.md. */
     uint8_t enc_key[32];
 
     /** @brief hs_keys[32:64]: the MAC key over AUTH_KEY through the end of
      * ENCRYPTED_DATA.
-     * See docs/torspec/spec/rend-spec/introduction-protocol.md:694-696. */
+     * See docs/torspec/spec/rend-spec/introduction-protocol.md. */
     uint8_t mac_key[32];
 
     /** @brief NTOR_KEY_SEED, stored by tm_hs_ntor_client_finish() and the
      * only input of the expansion
-     * (docs/torspec/spec/rend-spec/rendezvous-protocol.md:79-84,
-     * docs/torspec/spec/rend-spec/rendezvous-protocol.md:94-108). */
+     * (docs/torspec/spec/rend-spec/rendezvous-protocol.md,
+     * docs/torspec/spec/rend-spec/rendezvous-protocol.md). */
     uint8_t seed[32];
 } tm_hs_ntor_client;
 
@@ -500,63 +500,63 @@ int tm_hs_e2e_open (tm_hs_e2e * e2e, uint8_t * body509);
  * @return 0 on success; -1 if the digest could not be taken.
  * @note Seam for the prop289 SENDME trigger on cells forwarded over a joined
  * circuit, truncated to 20 octets on the wire
- * (docs/torspec/spec/tor-spec/flow-control.md:114-124); the DATA-accounting
+ * (docs/torspec/spec/tor-spec/flow-control.md); the DATA-accounting
  * asymmetry it documents is a recorded follow-up in docs/COMPLIANCE.md, so
  * do not delete it before that is decided. */
 int tm_hs_e2e_digrecv (const tm_hs_e2e * e2e, uint8_t out32[32]);
 
 /** @brief RELAY_COMMAND_ESTABLISH_INTRO (32): hidden service to introduction
  * point, establishing that introduction point
- * (docs/torspec/spec/rend-spec/overview.md:193-198). */
+ * (docs/torspec/spec/rend-spec/overview.md). */
 #define TM_HSRELAY_ESTABLISH_INTRO 32
 
 /** @brief RELAY_COMMAND_ESTABLISH_RENDEZVOUS (33): client to rendezvous
  * point, creating the rendezvous
- * (docs/torspec/spec/rend-spec/overview.md:200-203). */
+ * (docs/torspec/spec/rend-spec/overview.md). */
 #define TM_HSRELAY_ESTABLISH_REND 33
 
 /** @brief RELAY_COMMAND_INTRODUCE1 (34): client to introduction point,
  * requesting the introduction
- * (docs/torspec/spec/rend-spec/overview.md:205-208). */
+ * (docs/torspec/spec/rend-spec/overview.md). */
 #define TM_HSRELAY_INTRODUCE1 34
 
 /** @brief RELAY_COMMAND_INTRODUCE2 (35): introduction point to hidden
  * service, the INTRODUCE1 payload forwarded onward
- * (docs/torspec/spec/rend-spec/overview.md:210-214). */
+ * (docs/torspec/spec/rend-spec/overview.md). */
 #define TM_HSRELAY_INTRODUCE2 35
 
 /** @brief RELAY_COMMAND_RENDEZVOUS1 (36): hidden service to rendezvous
  * point, joining its circuit to the client one
- * (docs/torspec/spec/rend-spec/overview.md:216-220). */
+ * (docs/torspec/spec/rend-spec/overview.md). */
 #define TM_HSRELAY_RENDEZVOUS1 36
 
 /** @brief RELAY_COMMAND_RENDEZVOUS2 (37): rendezvous point to client,
- * reporting that join (docs/torspec/spec/rend-spec/overview.md:222-226). */
+ * reporting that join (docs/torspec/spec/rend-spec/overview.md). */
 #define TM_HSRELAY_RENDEZVOUS2 37
 
 /** @brief RELAY_COMMAND_INTRO_ESTABLISHED (38): introduction point to hidden
  * service, reporting the establishment attempt
- * (docs/torspec/spec/rend-spec/overview.md:228-232). */
+ * (docs/torspec/spec/rend-spec/overview.md). */
 #define TM_HSRELAY_INTRO_ESTABLISHED 38
 
 /** @brief RELAY_COMMAND_RENDEZVOUS_ESTABLISHED (39): rendezvous point to
  * client, acknowledging ESTABLISH_RENDEZVOUS
- * (docs/torspec/spec/rend-spec/overview.md:234-238). */
+ * (docs/torspec/spec/rend-spec/overview.md). */
 #define TM_HSRELAY_RENDEZVOUS_ESTABLISHED 39
 
 /** @brief RELAY_COMMAND_INTRODUCE_ACK (40): introduction point to client,
  * acknowledging INTRODUCE1 and reporting success or failure
- * (docs/torspec/spec/rend-spec/overview.md:240-244). */
+ * (docs/torspec/spec/rend-spec/overview.md). */
 #define TM_HSRELAY_INTRODUCE_ACK 40
 
 /** @brief Inclusive floor of the relay-command range reserved for the
  * hidden-service protocol, the range this module accepts
- * (docs/torspec/spec/rend-spec/overview.md:188-245). */
+ * (docs/torspec/spec/rend-spec/overview.md). */
 #define TM_HSRELAY_MIN TM_HSRELAY_ESTABLISH_INTRO
 
 /** @brief Inclusive ceiling of the relay-command range reserved for the
  * hidden-service protocol, the range this module accepts
- * (docs/torspec/spec/rend-spec/overview.md:188-245). */
+ * (docs/torspec/spec/rend-spec/overview.md). */
 #define TM_HSRELAY_MAX TM_HSRELAY_INTRODUCE_ACK
 
 #endif /* TORMIN_REND_E2E_H */

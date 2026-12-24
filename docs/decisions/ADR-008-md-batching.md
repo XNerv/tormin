@@ -20,4 +20,4 @@ the RAW digest values (deterministic and canonical); the microdesc URL
 section fixes no ordering rule, and every returned document is matched by
 its own digest, so response order never matters (dirhttp/microdesc.c).
 Links: docs/torspec/spec/dir-spec/general-use-http-urls.md,
-docs/torspec/spec/dir-spec/computing-microdescriptors.md (online https://spec.torproject.org/dir-spec/general-use-http-urls.html#tor-micro-d)
+docs/torspec/spec/dir-spec/computing-microdescriptors.md (online https://spec.torproject.org/dir-spec/directory-cache-operation.html#download-md-from-auth)

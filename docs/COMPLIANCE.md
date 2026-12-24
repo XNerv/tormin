@@ -28,8 +28,8 @@ Documented deviations (stricter or looser than the letter of the standard):
 | Function pointers | allowed only through the section-2 backend vtables | ADR-013; Po10's blanket ban would block the seam design |
 | Dynamic allocation | allowed in util.c wrappers + CLI backends, ceilinged by protocol sizes | ADR-014; consensus/microdesc documents are variable-size |
 | VLAs | forbidden (-Wvla in the audit lane) | stack determinism with 64 KB dir bodies on stage |
-| BARRC-5.2.b (short/long) | `long` kept at parse sites (consensus.c:239/252, util.c:262, policy.c:132 et al.) | target fixed to Windows x64/LLP64 where long==int32_t; portability rewrite is a POSIX-port task, audit emits notes only |
-| BARRC-8.5.b (abort) | two intentional fail-fast abort() calls (crypto.c:19, backend) | "abort over silent corruption" is the documented design; severity low, matrix-listed |
+| BARRC-5.2.b (short/long) | `long` kept at parse sites (consensus.c/252, util.c, policy.c et al.) | target fixed to Windows x64/LLP64 where long==int32_t; portability rewrite is a POSIX-port task, audit emits notes only |
+| BARRC-8.5.b (abort) | two intentional fail-fast abort() calls (crypto.c, backends/crypto/openssl.c) | "abort over silent corruption" is the documented design; severity low, matrix-listed |
 | BARR-C formatting family | DONE 2026-12-06: the kit's Allman/80-col format was adopted at the repository root (2026-11-21) and the mechanical format pass now runs over sources/ and include/ (token-identical: 60 files, 0 non-whitespace changes, verified against HEAD; ctest 15/15 after). The remaining style finding is the naming family only | rename pass (`g_`/`gp_`/`_t` vs `tm_`), phase-5 item, still open |
 
 ## 2. Status of the audit findings (this revision)
@@ -42,7 +42,7 @@ Documented deviations (stricter or looser than the letter of the standard):
 > (`g_`/`gp_`/`_t` vs the existing `tm_` prefix), tracked below as the
 > phase-5 rename pass.
 
-| # | Finding (file:line at audit time) | Rule | Disposition |
+| # | Finding (file / symbol at audit time) | Rule | Disposition |
 |---|---|---|---|
 | F1 | atoi() on Content-Length — dir-spec/dirhttp.c, rend-spec/rend_client.c | CERT INT32-C / CWE-475 | FIXED: tm_parse_num + DIR_BODY_MAX ceiling, malformed ⇒ abort (ADR-015) |
 | F2 | atoi() on CIDR bits: "/abc" silently became /0 (any) — dir-spec/policy.c | CERT INT32-C / CWE-670 | FIXED: strict digits; test_policy "/abc" case added |
@@ -50,7 +50,7 @@ Documented deviations (stricter or looser than the letter of the standard):
 | F4 | no compiler flags at all (default /W3, no /analyze, no /WX) — scripts/build.cmd | hardening gap / CWE-1189 | FIXED: TORMIN_HARDEN lane (CMakeLists) + scripts/build_audit.cmd + /guard:cf /CETCOMPAT |
 | F5 | atoi() on URL port + HTTP status in the public facade; argv knobs in the CLI | CERT INT32-C | FIXED: tm_parse_num / cli_num with fail-closed bounds |
 | F6 | NETINFO other_addr octets emitted reversed on the client path (channel.c shift-wrote an in_addr-style value) | ADR-001 / negotiating-channels.md#NETINFO-cells (SHOULD: actual peer address) | FIXED 2026-12-09: pure tm_netinfo_body() builder, textual wire order; byte-exact regression test in test_channel (the guard ADR-001 promised) |
-| F7 | consensus/keys quorum was ceil(n/2) = exactly HALF of the authorities | dir-spec/computing-consensus.md:7 ("majority = more than half"), ADR-005/010 trust bar | FIXED: n/2 + 1 gates in bootstrap.c/authcerts.c; signature gate ok*2 > known |
+| F7 | consensus/keys quorum was ceil(n/2) = exactly HALF of the authorities | dir-spec/computing-consensus.md ("majority = more than half"), ADR-005/010 trust bar | FIXED: n/2 + 1 gates in bootstrap.c/authcerts.c; signature gate ok*2 > known |
 | F8 | exit-policy bogon table held mislabeled 192.2.0.0 and 198.18.0.0/24 instead of TEST-NET-1/2 | item:p:public-ipv4 (RFC5737) | FIXED: 192.0.2.0/24 + 198.51.100.0/24; probes in test_policy |
 | F9 | exit eligibility skipped the port check when the md carried no p-line (saw_any short-circuit = fail-open); --build-only (want_port 0) starved selection | ADR-011 "eligible ONLY if the summary lists P"; ADR-015 fail-closed spirit | FIXED: unconditional engine check; inert with no wanted port; ADR-011 learn-path scenario added to it_mocknet (live verified) |
 | F10 | four protocol sites read time(NULL) directly, bypassing the registered clock interface | ADR-013 (OS-free core; deterministic testability) | FIXED: tm_now_sec() seam in bootstrap.c/cert.c/channel.c; _mkgmtime/timegm ifdef replaced by pure-C99 tm_timegm |
@@ -58,8 +58,8 @@ Documented deviations (stricter or looser than the letter of the standard):
 | F12 | tormin_http_get scanned only LF LF for the header/body cut - whole CRLF-terminated HTTP responses were dropped | HTTP is CRLF-terminated (dir-spec/standards-compliance.md; RFC 9112 2.2) | FIXED 2026-12-09: CRLF CRLF with LF LF tolerance in facade and CLI onion path; live-verified |
 | F13 | onion services only reachable through the library API, not the CLI | product surface gap (ADR-012 machinery existed) | CLOSED 2026-12-09: --fetch http://<name>.onion/ drives tormin_onion_open/connect end to end (public API only, CODING_STYLE rule 11) |
 | F14 | dead code audit (transitive reachability from the facade/CLI/tests): 16 unreachable functions, the write-only is_exitsit cluster, the Phase-A DirPort fetcher, 3 unused struct fields, 4 orphan defines, duplicated TOR_/TM_ constants; plus simplification: line/b64/PEM/link-spec/HTYPE-idiom unification and the consensus/hsdirs/socks/microdesc/build decompositions (~350 net lines out of protocol/, worst nesting 8->5) | BARR-C 2.x (unused), Po10 #4/#6 (function size, gate unenforced), ADR-012 (Phase-A), ADR-017 (naming) | FIXED 2026-12-11; test_rend/test_onion scenarios retargeted; Phase-A pump lives as test-local code; accepted-complexity list below |
-| F15 | tm_buf_put return values ignored in the WHERE-HSDESC/KEYBLIND scratch accumulators: an allocation failure would hash a SHORT buffer and silently yield wrong ring indices (pre-existing pattern, pre-extraction too) | CERT MEM38-C-adjacent / ADR-014 fail-closed intent | OPEN (2026-12-11, surfaced by the extraction review): fix = check tm_buf_put inside the three index helpers + tm_hs_blind and break to TM_HS_ERR; small, needs one KAT re-run |
-| F16 | clarity audit (params pass): single-letter ambiguous parameters tree-wide renamed to the vocabulary in docs/GLOSSARY.md; parameter/return contracts added at every declaration (headers authoritative, DRY); found and fixed while documenting: tm_authkeys_parse accepted a certificate truncated before dir-key-certification (fail-open, now -1 + negative test), tormin_resolve inverted tm_ip4_format's char-count convention and ALWAYS failed (now exit-0 live), tm_certs_cell_build swallowed OOM (now -1), oc_send evaluated tm_circuit_nops before its NULL guard (reordered), socks ATYP-3 domain length unbounded (range-checked like F0/F1), tm_authkey_validate was a declaration with no definition (removed). Reported, still open: modulo bias in pick_rp/pick_weighted draws, pathsel n_sub_ok empty stub (cross-role /16 rule), tormin_build_circuit (void)deadline, last_error "in this thread" prose vs per-instance storage | CERT MSC/C90-adjacent naming + family of the above rules | FIXED 2026-12-11 (renames/docs + the six hard fixes); opens listed for the next audit run |
+| F15 | tm_buf_put return values ignored in the WHERE-HSDESC/KEYBLIND scratch accumulators: an allocation failure would hash a SHORT buffer and silently yield wrong ring indices (pre-existing pattern, pre-extraction too) | CERT MEM38-C-adjacent / ADR-014 fail-closed intent | OPEN (2026-12-11, surfaced by the extraction review): fix = check tm_buf_put inside the scratch accumulators in rend.c, including the index helpers and blinding/credential paths, and break to TM_HS_ERR; small, needs one KAT re-run |
+| F16 | clarity audit (params pass): single-letter ambiguous parameters tree-wide renamed to the vocabulary in docs/GLOSSARY.md; parameter/return contracts added at every declaration (headers authoritative, DRY); found and fixed while documenting: tm_authkeys_parse accepted a certificate truncated before dir-key-certification (fail-open, now -1 + negative test), tormin_resolve inverted tm_ip4_format's char-count convention and ALWAYS failed (now exit-0 live), tm_certs_cell_build swallowed OOM (now -1), oc_send evaluated tm_circuit_nops before its NULL guard (reordered), socks ATYP-3 domain length unbounded (range-checked like F0/F1), tm_authkey_validate was a declaration with no definition (removed). Reported, still open: modulo bias in pick_rp/pick_weighted draws, pathsel n_sub_ok empty stub (cross-role /16 rule), tormin_build_circuit (void)deadline | CERT MSC/C90-adjacent naming + family of the above rules | FIXED 2026-12-11 (renames/docs + the six hard fixes); opens listed for the next audit run |
 
 ## 4b. Accepted complexity (named exceptions, 2026-12-11 review)
 
@@ -70,7 +70,8 @@ the onion attempt-instrumentation table is deliberate diagnostics for
 lt_onion; ntor v2/v3 dual stack is vector-mandated; the mocknet's
 "last-specifier-wins" EXTEND2 parser is intentional mesh behavior.
 These stay >~100-line or table-less by decision, not by drift.
-| —  | strcpy in src/main.c (found only in the pre-restructure snapshot) | CERT STR31-C | FALSE POSITIVE here: banned by the ci.ps1 gate; verified absent |
+> False positive: `strcpy` in `src/main.c` existed only in the pre-restructure
+> snapshot; it is absent now and is banned by the `ci.ps1` gate.
 
 ## 3. Gate registry
 
@@ -78,12 +79,13 @@ These stay >~100-line or table-less by decision, not by drift.
 |---|---|---|
 | goto / banned APIs / magic literals / ADR-013 leak / format / api_proof | scripts/ci.ps1 | yes (except magic literals: report-only) |
 | raw malloc/realloc/calloc outside whitelist, atoi/strtod in core, self-assign realloc, BARR lexical gates (3.5/3.6/4.1/5.2/1.7/8.5); high/medium block, notes feed this matrix | .agents/skills/c-security-audit/scripts/audit.sh | yes (called from ci.ps1) |
-| clang-tidy | .clang-tidy is shipped as configuration only: NO runner invokes clang-tidy (verified 2026-12-09); the security greps it was supposed to provide live in audit.sh check 1 instead | no || /W4 /permissive- /sdl /WX /guard:cf + CET | CMake TORMIN_HARDEN=ON | yes, in build_audit.cmd only |
+| clang-tidy | `scripts/ci.ps1` runs it on `include/tormin/tormin.h` when available; `include/tormin/.clang-tidy` limits the check to identifier length | best-effort; skipped with a message when unavailable |
+| Compiler hardening | `CMake TORMIN_HARDEN=ON` enables strict MSVC or GCC/Clang diagnostics | yes, in `build_audit.cmd` only |
 | GitHub Actions (ubuntu-24.04): same blocking policy as local CI - audit.sh pre-pass + clang-format drift gate (the kit check.sh is reference-only, its fail-on-note policy contradicts this matrix) | .github/workflows/barr-c-2018.yml | yes |
 
 ## 4. Open items (planned, not yet enforced)
 
-- Fuzzing lane (Camada 3): libFuzzer/MSVC-ASan harnesses for the 9 parse entry
+- Fuzzing lane (layer 3): libFuzzer/MSVC-ASan harnesses for the 9 parse entry
   points, corpus seeded from tests/fixtures. The core's OS purity (ADR-013)
   makes these trivially portable.
 - Coverage gate on protocol/ parsers (Power of 10 #9/#10).

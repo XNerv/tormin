@@ -47,7 +47,7 @@ sub render {
         my $ok = eval { require OpenSSL::paramnames; OpenSSL::paramnames->import('generate_public_macros'); 1 };
         return $ok ? OpenSSL::paramnames::generate_public_macros() : '';
     }
-    # condicional tipo: {- $config{b64} ? "#define" : "#undef" -}
+    # conditional expression: {- $config{b64} ? "#define" : "#undef" -}
     if ($c =~ /^\$config\{(\w+)\}\s*\?\s*"([^"]*)"\s*:\s*"([^"]*)"$/) {
         return $CFG{$1} ? $2 : $3;
     }

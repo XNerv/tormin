@@ -1,0 +1,2 @@
+EVIDENCE DEGRADED: doxygen executable is unavailable in this environment.
+No before-audit warning set was captured. Third-party paths were excluded from any planned run.

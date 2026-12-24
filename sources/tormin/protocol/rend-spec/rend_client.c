@@ -7,7 +7,7 @@
  * validation (docs/torspec/spec/rend-spec/deriving-keys.md#addr-validation);
  * anonymous descriptor fetch over dedicated three-hop RELAY_BEGIN_DIR circuits
  * (docs/torspec/spec/tor-spec/opening-streams.md#opening-a-directory-stream,
- * docs/torspec/spec/rend-spec/deriving-keys.md:434-435, ADR-012); two-layer
+ * docs/torspec/spec/rend-spec/deriving-keys.md, ADR-012); two-layer
  * envelope decrypt and inner parse (rend_intro.c owns the crypto); the RP
  * circuit with ESTABLISH_RENDEZVOUS
  * (docs/torspec/spec/rend-spec/rendezvous-protocol.md#EST_REND_POINT); the
@@ -16,8 +16,8 @@
  * RENDEZVOUS2 and the hs-ntor finish
  * (docs/torspec/spec/rend-spec/rendezvous-protocol.md#JOIN_REND); streams
  * opened with BEGIN and the ADDRPORT port form
- * (docs/torspec/spec/rend-spec/managing-streams.md:4-32); HS relay commands
- * 32..40 (docs/torspec/spec/rend-spec/overview.md:188-245). Circuit
+ * (docs/torspec/spec/rend-spec/managing-streams.md); HS relay commands
+ * 32..40 (docs/torspec/spec/rend-spec/overview.md). Circuit
  * construction mirrors build.c
  * (docs/torspec/spec/tor-spec/creating-circuits.md,
  * docs/torspec/spec/tor-spec/create-created-cells.md) with a caller-chosen
@@ -25,10 +25,10 @@
  * Library-internal (docs/CODING_STYLE.md rule 10): the public surface stays in
  * include/tormin/tormin.h; the four fetch knobs at the bottom of this file are
  * internal and the live tests declare them themselves
- * (tests/live/lt_onion.c:35-38).
+ * (tests/live/lt_onion.c).
  * @par Invariants
  * File-scope mutable state, all written on the calling thread - the library
- * spawns no threads (include/tormin/tormin.h:25-26). The hs_row_* tallies
+ * spawns no threads (include/tormin/tormin.h). The hs_row_* tallies
  * and g_probe_seq are reset only by tm_hs_fetch_stats_reset. g_probes_done
  * is reset by tm_hs_fetch_stats_reset and by tm_hs_fetch_set_budget.
  * g_fetch_deadline and g_fetch_budget_ms are set only by
@@ -208,7 +208,7 @@ static int g_probe_seq;
  * first one built for a consensus and let every later client share it, or a
  * live cycle pays thousands of microdescriptor downloads once per
  * tm_hsclient. A table for a different consensus stays client-owned.
- * (dir-spec/computing-microdescriptors.md:312-325) */
+ * (dir-spec/computing-microdescriptors.md) */
 static uint8_t (*g_eds)[32];
 
 /** @brief the consensus whose HSDir identities the published table
@@ -247,7 +247,7 @@ typedef struct tm_oc
      * docs/torspec/spec/tor-spec/opening-streams.md#opening-a-directory-stream
      * ADR-012 decision 1 */
     int is_dir;
-    int e2e_ready; /* rendezvous joined (rendezvous-protocol.md:110-117) */
+    int e2e_ready; /* rendezvous joined (rendezvous-protocol.md) */
     tm_hs_e2e e2e;
     /* legacy circuit flow control (docs/torspec/spec/tor-spec/flow-control.md)
      */
@@ -271,7 +271,7 @@ typedef struct tm_oc
     int      ev_rend2;
     /* HANDSHAKE_INFO arrives padded toward the legacy 168-byte RENDEZVOUS
      * body rule: 64 real bytes + random pad
-     * (docs/torspec/spec/rend-spec/rendezvous-protocol.md:134-137), so 148 is
+     * (docs/torspec/spec/rend-spec/rendezvous-protocol.md), so 148 is
      * the normal live length - an old 128-byte buffer dropped it in silence. */
     uint8_t              rend2[TM_RELAY_BODY_LEN];
     size_t               rend2_len;
@@ -310,7 +310,7 @@ struct tm_hsclient
     tm_oc          ocs[HS_OC_MAX];
     char           onion[TM_HS_ADDR_CAP]; /* normalized 56 chars + ".onion"
                                            * (rend-spec/encoding-onion-
-                                           * addresses.md:10-17) */
+                                           * addresses.md) */
     uint8_t       pub[32];
     uint8_t       blinded[32], subcred[32];
     tm_hs_service service;
@@ -319,13 +319,13 @@ struct tm_hsclient
                                                   * (rendezvous-protocol.md:
                                                   * 26-38) */
     uint8_t rp_link[TM_HS_LINK_MAX]; /* RP link block echoed in INTRODUCE1
-                                      * (introduction-protocol.md:422-426) */
+                                      * (introduction-protocol.md) */
     size_t  rp_link_len;
     uint8_t rp_onion[32]; /* KP_ntor of the RP: the ONION_KEY
-                           * (introduction-protocol.md:454-460) */
+                           * (introduction-protocol.md) */
     int rp_idx;  /* consensus index of the live RP, -1 until one stands */
     int rp_prev; /* the RP of the last open attempt: never picked twice
-                  * in a row (rendezvous-protocol.md:34-38 asks a fresh
+                  * in a row (rendezvous-protocol.md asks a fresh
                   * rendezvous per connection attempt) */
     int ban[HS_TRIED_MAX]; /* relays this client already used as an HSDir or on
                             * an introduction path: never an RP (see pick_rp) */
@@ -335,8 +335,8 @@ struct tm_hsclient
                            * relays, learned from their microdescriptors: the
                            * network's consensus is method 38 without
                            * "id ed25519" lines, and [WHERE-HSDESC] ranks on
-                           * KP_relayid_ed (deriving-keys.md:169-177,
-                           * dir-spec/computing-microdescriptors.md:312-325) */
+                           * KP_relayid_ed (deriving-keys.md,
+                           * dir-spec/computing-microdescriptors.md) */
     tm_hsstream * gstreams;
     int      hseds_owned; /* 1 when this client must free its identity table */
     uint16_t next_sid;
@@ -721,7 +721,7 @@ static const tm_name_val HS_CELL_NAMES[] = {
                                              * tor-spec/cell-packet-format.md */
 
 /** @brief labels of the relay commands, the HS commands 32..40 included
- * (docs/torspec/spec/rend-spec/overview.md:188-245), used by the fetch
+ * (docs/torspec/spec/rend-spec/overview.md), used by the fetch
  * narration. */
 static const tm_name_val HS_RELAY_NAMES[] = {
     {TM_RELAY_BEGIN, "BEGIN"},
@@ -1043,7 +1043,7 @@ oc_sendme (tm_oc * oc)
      * the digest to echo is the last-hop state the relay itself remembers
      * from its originated cells, which the d_recv mirror tracks on both
      * sides; for cells of a joined service the relay-originated cells are
-     * the ones that carried the stamp (flow-control.md:114-124 note) */
+     * the ones that carried the stamp (flow-control.md note) */
     uint8_t buf[3 + 20];
     buf[0] = TM_SENDME_VER1;
     buf[1] = 0;
@@ -1181,7 +1181,7 @@ relay_dispatch (tm_oc * oc, const uint8_t * plain, int from_hop)
         {
             /* docs/torspec/spec/tor-spec/closing-streams.md: 1-byte reason;
              * REASON_NOTDIRECTORY (14) answers BEGIN_DIR to a non-directory
-             * relay (closing-streams.md:33-34) */
+             * relay (closing-streams.md) */
             int reason =
                 payload_len >= 1 ? (int) payload[0] : TM_END_REASON_MISC;
             for (stream = oc->streams; stream; stream = stream->next)
@@ -1231,7 +1231,7 @@ relay_dispatch (tm_oc * oc, const uint8_t * plain, int from_hop)
             return;
         case TM_HSRELAY_INTRODUCE_ACK:
             /* STATUS(2)|N_EXTENSIONS...
-             * (docs/torspec/spec/rend-spec/introduction-protocol.md:361-379) */
+             * (docs/torspec/spec/rend-spec/introduction-protocol.md) */
             if (payload_len >= 2)
             {
                 oc->ack_status = (payload[0] << 8) | payload[1];
@@ -1240,8 +1240,8 @@ relay_dispatch (tm_oc * oc, const uint8_t * plain, int from_hop)
             return;
         case TM_HSRELAY_RENDEZVOUS2:
             /* RP -> client with the service's HANDSHAKE_INFO = SERVER_PK|AUTH
-             * (docs/torspec/spec/rend-spec/rendezvous-protocol.md:70-71,
-             * rend-spec/overview.md:222-226). Live services pad the field
+             * (docs/torspec/spec/rend-spec/rendezvous-protocol.md,
+             * rend-spec/overview.md). Live services pad the field
              * toward the old 168-byte RENDEZVOUS body (rendezvous-protocol.md:
              * 134-137), so dl = 148 is normal; tm_hs_ntor_client_finish reads
              * SERVER_PK and AUTH at their own offsets and ignores the tail. */
@@ -1250,7 +1250,7 @@ relay_dispatch (tm_oc * oc, const uint8_t * plain, int from_hop)
                 char   hex_server_pk[3 * 32 + 1], hex_auth[3 * 32 + 1];
                 size_t i;
                 /* both named parts in full, for offline audit against
-                 * test-vectors.md G.1 (rendezvous-protocol.md:73-88) */
+                 * test-vectors.md G.1 (rendezvous-protocol.md) */
                 for (i = 0; i < 32; i++)
                 {
                     snprintf(hex_server_pk + 3 * i, 4, "%02x ", payload[i]);
@@ -1283,7 +1283,7 @@ relay_dispatch (tm_oc * oc, const uint8_t * plain, int from_hop)
             oc->dead = 1;
             return;
         default:
-            /* every HS relay command 32..40 (rend-spec/overview.md:188-245)
+            /* every HS relay command 32..40 (rend-spec/overview.md)
              * that no arm above handled must say so, decoded or not */
             if (cmd >= TM_HSRELAY_MIN && cmd <= TM_HSRELAY_MAX)
             {
@@ -1682,7 +1682,7 @@ oc_first_hop (tm_hsclient * cli, tm_oc * oc, tm_microdesc * md)
 
 /** @brief EXTEND2 the circuit by one hop with an explicit link-specifier block,
  * introduction-point blocks going in verbatim
- * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:381-384), and complete its
+ * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md), and complete its
  * ntor handshake; the cell rides RELAY_EARLY while the circuit is under
  * construction.
  * @param cli The engine (in; pumps the EXTENDED2).
@@ -1762,7 +1762,7 @@ cons_link_block (tm_cons_relay * relay, tm_microdesc * md,
     size_t   n    = 0;
     /* tm_ip4_parse answers 0 for "this is an IPv4 address" and -1 otherwise
      * (docs/CODING_STYLE.md: error codes, not booleans;
-     * sources/tormin/protocol/common/net.c:42-52): the block used to be refused
+     * sources/tormin/protocol/common/net.c): the block used to be refused
      * exactly when the address parsed, which made every link block fail and
      * every 3-hop fetch attempt die before its first EXTEND2, silently. */
     if (tm_ip4_parse(relay->address, &ipbe))
@@ -1835,7 +1835,7 @@ hs_build_three (tm_hsclient * cli, tm_oc * oc, int final_idx,
     banned[n_ban++] = final_idx;
     /* the rendezvous point must never reappear as a hop of an introduction
      * circuit (and vice versa): the two circuits meet at the RP by design
-     * (rendezvous-protocol.md:24-48), a shared relay would collapse that
+     * (rendezvous-protocol.md), a shared relay would collapse that
      * separation. store_rp==1 means THIS circuit is the RP one: no ban. */
     if (!store_rp && cli->rp_idx >= 0 && cli->rp_idx != final_idx && n_ban < 4)
         banned[n_ban++] = cli->rp_idx;
@@ -1981,8 +1981,7 @@ hs_build_three (tm_hsclient * cli, tm_oc * oc, int final_idx,
                  * FINAL hop's (the RP's) link-specifier block from
                  * cons_link_block(final,..) above and mdF is the RP's
                  * microdescriptor - never mlink/mid1 (task suspect (a);
-                 * rendezvous fields: introduction-protocol.md:412-427 +
-                 * :454-460) */
+                 * rendezvous fields: introduction-protocol.md. */
                 oc->rp_flag = 1;
                 memcpy(cli->rp_link, link, link_len);
                 cli->rp_link_len = link_len;
@@ -2005,7 +2004,7 @@ hs_build_three (tm_hsclient * cli, tm_oc * oc, int final_idx,
  */
 
 /** @brief read one HTTP/1.0 answer from the directory stream
- * (docs/torspec/spec/dir-spec/standards-compliance.md:5): pump until the status
+ * (docs/torspec/spec/dir-spec/standards-compliance.md): pump until the status
  * line and headers, follow Content-Length or the stream END, and hand the 200
  * body over.
  * @param cli The engine (in; pumps the slot).
@@ -2062,7 +2061,7 @@ dir_http_finish (tm_hsclient * cli, tm_oc * oc, tm_buf * out_body,
                 /* every header block the attempt is answered with, on one
                  * line: status, Content-Length and any Content-Encoding the
                  * directory used although only identity was offered
-                 * (deriving-keys.md:439-443, standards-compliance.md:125-128)
+                 * (deriving-keys.md, standards-compliance.md)
                  */
                 hs_head_text(buf, hdr_end, 160, headers_flat,
                              sizeof headers_flat);
@@ -2071,7 +2070,7 @@ dir_http_finish (tm_hsclient * cli, tm_oc * oc, tm_buf * out_body,
                 if (strstr(head, "\r\nContent-Encoding:") ||
                     strstr(head, "\r\ncontent-encoding:"))
                 {
-                    /* never advertised compression (deriving-keys.md:439-443);
+                    /* never advertised compression (deriving-keys.md);
                      * an encoded body here is unusable */
                     tm_log(TM_LOG_W,
                            "directory response carries Content-Encoding");
@@ -2128,7 +2127,7 @@ hs_eds_usable (tm_consensus * cons)
 /** @brief fill the client HSDir identity table: reuse the published one when it
  * describes this consensus, else seed from the consensus ed lines and
  * batch-fetch the missing microdescriptors, publishing the first table
- * process-wide (docs/torspec/spec/dir-spec/general-use-http-urls.md:158-165).
+ * process-wide (docs/torspec/spec/dir-spec/general-use-http-urls.md).
  * @param cli The engine (in/out; the table pointer and ownership are set; an
  *            unknown HSDir stays zero and drops out of the ranked ring). */
 static void
@@ -2311,7 +2310,7 @@ hs_fetch_anon (tm_hsclient * cli, int timeout_ms)
             if (ntried < HS_TRIED_MAX)
                 tried[ntried++] = idx;
             /* every directory in the fetch sweep is linked to this service
-             * ([WHERE-HSDESC] election, deriving-keys.md:151-192): never let
+             * ([WHERE-HSDESC] election, deriving-keys.md): never let
              * one of them become our rendezvous point */
             if (!was_tried(cli->ban, cli->n_ban, idx) &&
                 cli->n_ban < HS_TRIED_MAX)
@@ -2327,7 +2326,7 @@ hs_fetch_anon (tm_hsclient * cli, int timeout_ms)
              * replicas are where a service publishes at all, and everything
              * after them is the lookup-robustness sweep, each entry of which
              * costs a whole 3-hop circuit
-             * (docs/torspec/spec/rend-spec/deriving-keys.md:151-192,196-246) */
+             * (docs/torspec/spec/rend-spec/deriving-keys.md,196-246) */
             if (g_ranked_only && cand.replica[i] < 1)
                 continue;
             if (g_probe_cap && g_probes_done >= g_probe_cap)
@@ -2340,7 +2339,7 @@ hs_fetch_anon (tm_hsclient * cli, int timeout_ms)
             }
             /* each try costs a full 3-hop build: bound the sweep per phase;
              * ranked candidates (replica 1..2) come first in cand.idx[] so the
-             * cap never cuts them (deriving-keys.md:180-192) */
+             * cap never cuts them (deriving-keys.md) */
             if (tried_this_phase++ >= 12)
                 break;
             relay = &cli->boot->cons.relays[idx];
@@ -2370,11 +2369,11 @@ hs_fetch_anon (tm_hsclient * cli, int timeout_ms)
             /* a DEDICATED 3-hop circuit whose last hop is the elected HSDir:
              * onion-service lookups are "requests made over multi-hop
              * circuits"
-             * (docs/torspec/spec/dir-spec/standards-compliance.md:125-127) and
+             * (docs/torspec/spec/dir-spec/standards-compliance.md) and
              * MUST be anonymous on circuits used for nothing else
-             * (docs/torspec/spec/rend-spec/deriving-keys.md:434-435); the
+             * (docs/torspec/spec/rend-spec/deriving-keys.md); the
              * directory server answers a BEGIN_DIR stream on the final hop
-             * (docs/torspec/spec/tor-spec/opening-streams.md:146-165). A
+             * (docs/torspec/spec/tor-spec/opening-streams.md). A
              * one-hop circuit is refused outright by the network. */
             if (hs_build_three(cli, oc, idx, NULL, 0, HS_ATTEMPT_CAP_MS))
             {
@@ -2398,7 +2397,7 @@ hs_fetch_anon (tm_hsclient * cli, int timeout_ms)
             }
             oc->dir_sid = hs_next_sid(cli);
             /* RELAY_BEGIN_DIR with an EMPTY body:
-             * docs/torspec/spec/tor-spec/opening-streams.md:161-163 */
+             * docs/torspec/spec/tor-spec/opening-streams.md */
             tstep = tm_mono_ms();
             if (oc_send(oc, TM_RELAY_BEGIN_DIR, oc_last_hop(oc), oc->dir_sid,
                         "", 0, 0))
@@ -2441,7 +2440,7 @@ hs_fetch_anon (tm_hsclient * cli, int timeout_ms)
                 /* the directory hung up in the same breath as it answered: a
                  * GET written now goes into a closed stream and the relay drops
                  * it without a word (docs/torspec/spec/tor-spec/
-                 * opening-streams.md:133-134), so the attempt ends here with
+                 * opening-streams.md), so the attempt ends here with
                  * the reason on the record */
                 hs_probe_log(oc, "end_after_connected", "reason=%d rx=%zu",
                              (int) oc->end_reason, oc->dir_rx.len);
@@ -2460,8 +2459,8 @@ hs_fetch_anon (tm_hsclient * cli, int timeout_ms)
             {
                 char req[256];
                 /* no Accept-Encoding other than identity: advertising more
-                 * would be a fingerprint (deriving-keys.md:439-443,
-                 * standards-compliance.md:125-128) */
+                 * would be a fingerprint (deriving-keys.md,
+                 * standards-compliance.md) */
                 int req_len = snprintf(req, sizeof req,
                                        "GET %s HTTP/1.0\r\nHost: "
                                        "%s\r\nAccept-Encoding: identity\r\n"
@@ -2583,7 +2582,7 @@ hs_fetch_anon (tm_hsclient * cli, int timeout_ms)
 
 /** @brief choose the rendezvous point at random among the eligible relays:
  * Running, Valid and Stable, not BadExit, and never a relay this client already
- * showed itself to (docs/torspec/spec/rend-spec/protocol-overview.md:25-26,
+ * showed itself to (docs/torspec/spec/rend-spec/protocol-overview.md,
  * docs/torspec/spec/path-spec/path-selection-constraints.md).
  * @param cli The engine (in; consensus, ban list and descriptor).
  * @param idx_out The chosen relay index (out; written on success).
@@ -2591,7 +2590,7 @@ hs_fetch_anon (tm_hsclient * cli, int timeout_ms)
 static tm_cons_relay *
 pick_rp (tm_hsclient * cli, int * idx_out)
 {
-    /* protocol-overview.md:25-26: "chooses a Tor node at random to be its
+    /* protocol-overview.md: "chooses a Tor node at random to be its
      * rendezvous point"; rend-spec/selecting-nodes-picknodes.md is a TODO
      * stub, so eligibility keeps the pathsel Running/Valid floor
      * (docs/torspec/spec/path-spec/path-selection-constraints.md) and adds
@@ -2601,11 +2600,11 @@ pick_rp (tm_hsclient * cli, int * idx_out)
      * Reuse is the sharper constraint. The RP must never be:
      *   - a relay this client already used for the descriptor fetch — the
      *     [WHERE-HSDESC] directories are ranked on the blinded id and are
-     *     linked to the service by construction (deriving-keys.md:151-192);
+     *     linked to the service by construction (deriving-keys.md);
      *   - a hop of an earlier introduction circuit or one of the descriptor's
-     *     introduction points (introduction-protocol.md:24-29) — those relays
+     *     introduction points (introduction-protocol.md) — those relays
      *     already see this client's cells;
-     *   - the previous attempt's RP (rendezvous-protocol.md:34-38 asks a
+     *   - the previous attempt's RP (rendezvous-protocol.md asks a
      *     fresh cookie AND rendezvous per connection attempt: rotation).
      * A coincidental overlap is unlikely, but every ban below is free at
      * 9607 relays, so we simply never take the risk. */
@@ -2637,7 +2636,7 @@ pick_rp (tm_hsclient * cli, int * idx_out)
             /* an introduction point of THIS service: matched by the [02]
              * legacy digest (every consensus relay has one) or by the [00]
              * IPv4:port the link block itself advertises
-             * (rend-spec/overview.md:152-176) */
+             * (rend-spec/overview.md) */
             for (k = 0; k < cli->service.n_intro && !is_intro; k++)
             {
                 const tm_hs_intro * ip = &cli->service.intro[k];
@@ -2664,7 +2663,7 @@ pick_rp (tm_hsclient * cli, int * idx_out)
         uint32_t value;
         tm_rand(&value, sizeof value);
         rc = pool[value % (uint32_t) n]; /* uniform among the eligible set:
-                                          * protocol-overview.md:25-26 says
+                                          * protocol-overview.md says
                                           * "at random" */
     }
     free(pool);
@@ -2719,14 +2718,14 @@ hs_establish_rp (tm_hsclient * cli, int timeout_ms)
         /* cookie: generated AFTER the RP circuit stands and BEFORE both the
          * ESTABLISH_RENDEZVOUS below and every INTRODUCE1 (hs_introduce reads
          * the same cli->cookie bytes) - exactly the order [EST_REND_POINT]
-         * wants (rendezvous-protocol.md:26-38; no second tm_rand touches it:
+         * wants (rendezvous-protocol.md; no second tm_rand touches it:
          * task suspect (c) verified clean) */
         tm_rand(cli->cookie,
                 sizeof cli->cookie); /* fresh cookie per attempt
-                                      * (rendezvous-protocol.md:35-38) */
+                                      * (rendezvous-protocol.md) */
         /* ESTABLISH_RENDEZVOUS carries the 20-byte cookie
-         * (docs/torspec/spec/rend-spec/rendezvous-protocol.md:26-32, cmd 33
-         * overview.md:200-204) */
+         * (docs/torspec/spec/rend-spec/rendezvous-protocol.md, cmd 33
+         * overview.md) */
         if (oc_send(oc, TM_HSRELAY_ESTABLISH_REND, oc_last_hop(oc), 0,
                     cli->cookie, sizeof cli->cookie, 0))
         {
@@ -2784,8 +2783,8 @@ hs_introduce (tm_hsclient * cli, const tm_hs_intro * intro, int timeout_ms)
     /* resolve the introduction point: when the consensus carries ed25519 ids
      * it is a direct lookup; otherwise the descriptor's [00] IPv4+port names
      * the candidates and each one's microdescriptor must confirm the [03]
-     * identity (rend-spec/overview.md:152-176,
-     * dir-spec/computing-microdescriptors.md:312-325) */
+     * identity (rend-spec/overview.md,
+     * dir-spec/computing-microdescriptors.md) */
     relay = tm_consensus_find_ed(&cli->boot->cons, intro->ed);
     if (relay)
     {
@@ -2826,7 +2825,7 @@ hs_introduce (tm_hsclient * cli, const tm_hs_intro * intro, int timeout_ms)
         /* Intro points need not be consensus members: EXTEND2 with the
          * descriptor's VERBATIM link specifier (passed by the previous hop)
          * connects to any link-type-advertised relay
-         * (docs/torspec/spec/rend-spec/overview.md:152-176); build_three in
+         * (docs/torspec/spec/rend-spec/overview.md); build_three in
          * link mode below needs no consensus row for the final hop. */
     }
     else if (!relay)
@@ -2851,8 +2850,8 @@ hs_introduce (tm_hsclient * cli, const tm_hs_intro * intro, int timeout_ms)
     tm_buf_init(&plain_text);
     tm_buf_init(&body);
     /* intro circuit: the final hop is the descriptor's link-specifier block
-     * used verbatim (docs/torspec/spec/rend-spec/hsdesc-encrypt.md:381-384),
-     * reached through a guard and a middle hop (introduction-protocol.md:24-29)
+     * used verbatim (docs/torspec/spec/rend-spec/hsdesc-encrypt.md),
+     * reached through a guard and a middle hop (introduction-protocol.md)
      */
     do
     {
@@ -2865,7 +2864,7 @@ hs_introduce (tm_hsclient * cli, const tm_hs_intro * intro, int timeout_ms)
             break;
         }
         /* book the whole introduction path: no later RP pick may reuse one of
-         * these relays (introduction-protocol.md:24-29; see pick_rp) */
+         * these relays (introduction-protocol.md; see pick_rp) */
         {
             int hop_bans[3];
             hop_bans[0] = ioc->guard_index;
@@ -2913,13 +2912,13 @@ hs_introduce (tm_hsclient * cli, const tm_hs_intro * intro, int timeout_ms)
             break;
         }
         /* success: close the intro circuit and use nothing else with it
-         * (docs/torspec/spec/rend-spec/introduction-protocol.md:298-302) */
+         * (docs/torspec/spec/rend-spec/introduction-protocol.md) */
         oc_destroy(ioc);
         if (!rp)
             return -1;
         /* the intro point has ACKed and the intro circuit is gone: everything
          * now rides on the service building its side to our RP and the RP
-         * forwarding HANDSHAKE_INFO (rendezvous-protocol.md:53-71) */
+         * forwarding HANDSHAKE_INFO (rendezvous-protocol.md) */
         hs_probe_wait(rp, "rendezvous2_wait");
         /* the wait keeps at least 30 s when the caller's budget still holds it:
          * live17 ran this with due_in=-18ms, i.e. the open() deadline had
@@ -3027,7 +3026,7 @@ tm_hsclient_open (tm_hsclient * cli, const char * onion_address, int timeout_ms)
             for (int i = cli->service.n_intro - 1; i > 0; i--)
             { /* Fisher-Yates: intro points
                * chosen in random order
-               * (introduction-protocol.md:24-29) */
+               * (introduction-protocol.md) */
                 uint32_t j;
                 tm_rand(&j, sizeof j);
                 j %= (uint32_t) (i + 1);
@@ -3056,7 +3055,7 @@ tm_hsclient_open (tm_hsclient * cli, const char * onion_address, int timeout_ms)
                 if (strstr(cli->stage_msg, "NOT_RECOGNIZED"))
                 {
                     /* stale descriptor: drop it and refetch fresh
-                     * (docs/torspec/spec/rend-spec/deriving-keys.md:398-407) */
+                     * (docs/torspec/spec/rend-spec/deriving-keys.md) */
                     tm_hs_service_free(&cli->service);
                     cli->have_svc = 0;
                     break;
@@ -3112,7 +3111,7 @@ tm_hsclient_connect (tm_hsclient * cli, uint16_t port, int timeout_ms)
     stream->anext = g_all_streams;
     g_all_streams = stream;
     /* BEGIN with an EMPTY address, ":port" only, no flags
-     * (docs/torspec/spec/rend-spec/managing-streams.md:9-18) */
+     * (docs/torspec/spec/rend-spec/managing-streams.md) */
     port_str_len = snprintf(ap, sizeof ap, ":%u", (unsigned) port);
     if (port_str_len <= 0 || port_str_len >= (int) sizeof ap)
     {
@@ -3164,7 +3163,7 @@ tm_hsstream_read (tm_hsstream * st, void * buf, size_t cap, size_t * n,
             return 0;
         }
         if (st->state >= 2)
-            return 0; /* remote END: EOF (closing-streams.md:73-75) */
+            return 0; /* remote END: EOF (closing-streams.md) */
         if (st->state == 3 || !st->oc || st->oc->dead)
             return -1;
         if (pump_once_all(st->cli, POLL_STEP_MS) < 0)
@@ -3212,7 +3211,7 @@ tm_hsstream_close (tm_hsstream * st)
     if (st->oc && st->oc->cli && st->oc->e2e_ready && st->state < 2 &&
         st->state != 3)
     {
-        /* REASON_MISC from the originator (closing-streams.md:67-68) */
+        /* REASON_MISC from the originator (closing-streams.md) */
         uint8_t reason = TM_END_REASON_MISC;
         oc_send(st->oc, TM_RELAY_END, oc_last_hop(st->oc) + 1, st->sid, &reason,
                 1, 0);

@@ -1,4 +1,5 @@
-/* mocknet_backend — types/constants of the synthetic document generator */
+/** @file
+ * @brief Types and constants for the synthetic document generator. */
 #ifndef MOCKNET_BACKEND_H
 #define MOCKNET_BACKEND_H
 #include <stdint.h>
@@ -64,7 +65,7 @@ size_t mocknet_microdesc (const mock_relay_keys * relay, char * out, size_t cap,
  * (docs/torspec/spec/dir-spec/consensus-formats.md). When mm->hsdir is set the
  * document also publishes the HSDir role: an "id ed25519" line per relay, and
  * the HSDir flag, its "pr HSDir=2" capability and a DirPort for that one relay
- * (docs/torspec/spec/rend-spec/hsdesc.md:5-8,
+ * (docs/torspec/spec/rend-spec/hsdesc.md,
  * dir-spec/general-use-http-urls.md) */
 char * mocknet_consensus (const mocknet_material * material,
                           const size_t * md_len, const uint8_t (*md_digest)[32],

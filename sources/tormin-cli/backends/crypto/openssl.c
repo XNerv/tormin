@@ -2,7 +2,7 @@
  * @file
  * @brief tormin reference crypto backend: the tormin_crypto table over OpenSSL
  * 3.x EVP.
- * Implements the backend interface declared at include/tormin/tormin.h:519; the
+ * Implements the backend interface declared at include/tormin/tormin.h; the
  * primitives mirror the semantics of sources/tormin/protocol/tor-spec/crypto.h.
  * The ed25519 group arithmetic (torsion check, keyblinding scalarmult) moved
  * here verbatim from rend-spec/rend.c, where it ran on raw BIGNUMs.
@@ -15,7 +15,7 @@
  * acceptable only because both their inputs are public.
  * @par Invariants
  * - No file-scope mutable state: the only file-scope object is the const
- *   dispatch table at sources/tormin-cli/backends/crypto/openssl.c:929, filled
+ *   dispatch table at sources/tormin-cli/backends/crypto/openssl.c, filled
  *   once at load and read-only afterwards.
  * - Digest and cipher state lives inside the heap handles cr_md_new and
  *   cr_aes_new allocate; each release verb frees and forgets that handle, and
@@ -52,16 +52,17 @@ x_calloc (size_t n)
 /** @brief Fill dst with n bytes from the OpenSSL CSPRNG, retrying once.
  * @param dst Destination (out: n bytes).
  * @param n Byte count (in).
- * @warning Contrato fail-stop: a segunda falha do RAND_bytes chama abort(); nao
- * ha caminho de fallback nem material fraco devolvido ao chamador.
+ * @warning Fail-stop contract: a second RAND_bytes failure calls abort();
+ * there is no fallback path and no weak material is returned to the caller.
  * @note Protocol randomness must come from a CSPRNG
- * (docs/torspec/spec/tor-spec/preliminaries.md:97-101); this is the table
+ * (docs/torspec/spec/tor-spec/preliminaries.md); this is the table
  * member rand. */
 static void
 cr_rand (void * dst, size_t n)
 {
-    /* tor-spec/preliminaries.md#random-values: protocol randomness MUST come
-     * from a CSPRNG; the interface contract is fail-stop, no fallback path. */
+    /* docs/torspec/spec/tor-spec/preliminaries.md#ciphers: protocol
+     * randomness MUST come from a CSPRNG; the interface contract is fail-stop,
+     * with no fallback path. */
     if (RAND_bytes(dst, (int) n) == 1)
         return;
     if (RAND_bytes(dst, (int) n) == 1)
@@ -414,7 +415,7 @@ static int
 cr_aes256_ctr_iv (const uint8_t key[32], const uint8_t iv[16], uint8_t * out,
                   const uint8_t * in, size_t n)
 {
-    /* STREAM(iv, k) XOR of [HS-DESC-ENCRYPTION-KEYS], hsdesc-encrypt.md:560 */
+    /* STREAM(iv, k) XOR of [HS-DESC-ENCRYPTION-KEYS], hsdesc-encrypt.md */
     EVP_CIPHER_CTX * cx   = EVP_CIPHER_CTX_new();
     int              olen = 0, final_len = 0, rc = -1;
     if (cx && EVP_EncryptInit_ex(cx, EVP_aes_256_ctr(), NULL, key, iv) == 1 &&
@@ -432,8 +433,8 @@ cr_aes256_ctr_iv (const uint8_t key[32], const uint8_t iv[16], uint8_t * out,
  * @param pub Public key (out: 32 bytes; zeroed only when the raw-key export
  *            fails).
  * @return 0 both halves written; -1 keygen or either raw-key export failed -
- * the early keygen failure at line 431-437 returns without touching the
- * buffers, so on that path priv and pub keep their previous contents. */
+ * the early keygen failure returns without touching the buffers, so on that
+ * path priv and pub keep their previous contents. */
 static int
 cr_x25519_keygen (uint8_t priv[32], uint8_t pub[32])
 {
@@ -674,7 +675,7 @@ cr_rsa_verify (int hash_alg, const uint8_t * der, size_t dlen, const void * msg,
  * twisted-Edwards quadruples with a = -1 and the complete hwcd-3 law, so one
  * routine serves both addition and doubling. Constant-time is not required:
  * the scalar is the public period hash and the point is a public key
- * (docs/torspec/spec/rend-spec/keyblinding-scheme.md:44-47,84). */
+ * (docs/torspec/spec/rend-spec/keyblinding-scheme.md,84). */
 
 /** @brief The ed25519 field prime p = 2^255 - 19, as the hex string cv_init
  * feeds to BN_hex2bn. */
@@ -1186,10 +1187,8 @@ ge_is_identity (struct cv_t * cv, const struct ge_t * point, int * is_id)
  * @param pubkey Ed25519 public key (in: 32 bytes).
  * @return 1 torsion-free; 0 the point carries torsion; -1 the encoding did not
  * decode or a group step failed.
- * @note The caller reads 1 as the good answer
- * (sources/tormin/protocol/rend-spec/rend.c:179 tests != 1); the member doc
- * at include/tormin/tormin.h:709 states 0, which is what the code never
- * returns on this path. */
+ * @note The caller accepts only 1 as torsion-free;
+ * sources/tormin/protocol/rend-spec/rend.c rejects both 0 and -1. */
 static int
 cr_ed_no_torsion (const uint8_t pubkey[32])
 {
@@ -1208,7 +1207,7 @@ cr_ed_no_torsion (const uint8_t pubkey[32])
             break;
         /* "multiply it by the ed25519 group order and ensure that the result is
          * the ed25519 identity element"
-         * (docs/torspec/spec/rend-spec/deriving-keys.md:466-468) */
+         * (docs/torspec/spec/rend-spec/deriving-keys.md) */
         if (ge_scalarmult(&cv, &p, cv.l, &q))
             break;
         if (ge_is_identity(&cv, &q, &is_id))
@@ -1254,7 +1253,7 @@ cr_ed_blind (const uint8_t pub[32], const uint8_t * scalar, size_t slen,
         if (ge_decode(&cv, pub, &p))
             break; /* not a curve point */
         if (ge_scalarmult(&cv, &p, k, &q))
-            break; /* A' = hA (keyblinding-scheme.md:84) */
+            break; /* A' = hA (keyblinding-scheme.md) */
         if (ge_encode(&cv, &q, out))
             break;
         rc = 0;

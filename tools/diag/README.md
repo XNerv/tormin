@@ -11,9 +11,9 @@ Recipes that previously lived as environment switches inside the library
      TIMING + which dest failed, not by the reason byte).
    - ~250 ms fail = rejected at that hop; multi-second = connect/handshake
      attempt failure downstream.
-2. **Cell tracing**: `tormin --trace cells` (relay-cell summary) or
+2. **Cell tracing**: `tormin-cli.exe --trace cells` (relay-cell summary) or
    `--trace wire` (TLS record sizes) on stderr at -v.
-3. **Isolating a target relay**: `tormin --build-only` repeatedly; or use
+3. **Isolating a target relay**: `tormin-cli.exe --build-only` repeatedly; or use
    the mocknet integration test to iterate without network.
 4. **Directory rate limits**: bootstrap caches under %TEMP%\tormin-cache;
    delete "consensus.txt" to force refetch; keep >= 10 min between live

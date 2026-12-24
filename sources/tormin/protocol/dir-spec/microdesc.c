@@ -5,7 +5,7 @@
  * Implements the microdescriptor items of
  * docs/torspec/spec/dir-spec/computing-microdescriptors.md and ADR-008: a
  * batch digests ascending, one URL per batch, responses are concatenated
- * documents split at the onion-key invariant (microdesc.c:309-336), and
+ * documents split at the onion-key invariant (microdesc.c), and
  * every candidate is re-hashed - SHA-256 over bytes normalized to exactly
  * one trailing newline - and matched by value; a document matching no
  * requested digest is freed, never adopted. Callers must know: parse ADOPTS
@@ -367,7 +367,7 @@ tm_microdesc_fetch (const uint8_t (*digests)[32], int n, tm_microdesc * out,
     while (done < n_miss)
     {
         /* keep the URL short: the spec cap is 92 digests per URL
-         * (docs/torspec/spec/dir-spec/directory-cache-operation.md:128-129,
+         * (docs/torspec/spec/dir-spec/directory-cache-operation.md,
          * the proxy-limitation NOTE); TOR_MD_BATCH_MAX balances server
          * URL limits against round trips */
         int batch =

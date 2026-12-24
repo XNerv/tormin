@@ -165,9 +165,9 @@ int tm_chan_next_cell (tm_chan * ch, tm_cell * out);
  * owns.
  * @param ch The channel (in/out: freed, may be NULL, in which case nothing is
  *           touched).
- * @warning A sessao TLS entregue a tm_chan_new_client() ou
- * tm_chan_new_responder() passa a pertencer ao canal: nao chame tm_tls_free()
- * depois - tm_chan_free() ja a liberou.
+ * @warning A TLS session passed to tm_chan_new_client() or
+ * tm_chan_new_responder() becomes owned by the channel: do not call
+ * tm_tls_free() afterwards; tm_chan_free() has already released it.
  * @see tm_chan_new_client(), tm_chan_new_responder(). */
 void tm_chan_free (tm_chan * ch);
 

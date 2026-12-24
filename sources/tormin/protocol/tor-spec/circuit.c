@@ -324,7 +324,7 @@ int
 tm_circuit_layer_forward (tm_circuit * circ, uint8_t * body509)
 {
     /* all circuit layers, no digest stamp: the destination is beyond the
-     * last hop (rend-spec/rendezvous-protocol.md:111-113 "then with all of
+     * last hop (rend-spec/rendezvous-protocol.md "then with all of
      * the keys for the ORs in Alice's side of the circuit") */
     for (int i = circ->n; i >= 1; i--)
         if (tm_aes_ctr_crypt(circ->hops[i - 1].fwd_stream, body509,

@@ -51,7 +51,7 @@ tm_boot_init (tm_bootstrap * boot)
             }
             tm_buf_free(&doc);
         }
-        /* majority = MORE than half (computing-consensus.md:7) */
+        /* majority = MORE than half (computing-consensus.md) */
         int need = tm_n_authorities / 2 + 1;
         if (boot->keys.n >= need)
             return 0;
@@ -245,7 +245,7 @@ tm_boot_load_consensus (tm_bootstrap * boot, int timeout_ms, int * sigs_ok)
         if (!known)
             known = 1;
         if (valid_sigs * 2 <= known) /* majority = more than half
-                                      * (computing-consensus.md:7, netdoc.md) */
+                                      * (computing-consensus.md, netdoc.md) */
         {
             tm_consensus_free(&boot->cons);
             return -1;

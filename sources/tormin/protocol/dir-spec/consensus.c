@@ -263,10 +263,10 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
                                   &cons->valid_until))
             return -1;
     /* shared random values, preamble items of a consensus
-     * (docs/torspec/spec/dir-spec/consensus-formats.md:409-435). Fail-safe:
+     * (docs/torspec/spec/dir-spec/consensus-formats.md). Fail-safe:
      * a missing or malformed line leaves has_sr_* at 0, and the onion-service
      * code then applies the SR-less client rule
-     * (docs/torspec/spec/rend-spec/shared-random.md:22-38). */
+     * (docs/torspec/spec/rend-spec/shared-random.md). */
     if ((pos = tm_find_line(doc, len, TOR_ND_SR_CURRENT, &linelen)))
         cons->has_sr_cur =
             parse_srv_value(pos + sizeof TOR_ND_SR_CURRENT,
@@ -323,7 +323,7 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
                 relay->orport = (uint16_t) orp;
                 /* the DirPort column decides whether a descriptor can be
                  * fetched over HTTP from this relay at all
-                 * (docs/torspec/spec/dir-spec/consensus-formats.md:666-698) */
+                 * (docs/torspec/spec/dir-spec/consensus-formats.md) */
                 relay->dirport = (uint16_t) dirp;
             }
         }
@@ -354,11 +354,11 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
                  line[2] == ' ')
         {
             /* pr line: subprotocol capabilities of this relay
-               (docs/torspec/spec/dir-spec/consensus-formats.md:846-855). We
+               (docs/torspec/spec/dir-spec/consensus-formats.md). We
                only need the HSDir capability: v3 descriptors may only be
                published to and fetched from servers advertising HSDir=2
-               (docs/torspec/spec/rend-spec/hsdesc.md:5-8,
-               docs/torspec/spec/tor-spec/subprotocol-versioning.md:47). Ranges
+               (docs/torspec/spec/rend-spec/hsdesc.md,
+               docs/torspec/spec/tor-spec/subprotocol-versioning.md). Ranges
                such as HSDir=1-2 advertise every value in the range, so the
                upper bound is what we keep. */
             tm_cons_relay * relay = cur_relay(cons);

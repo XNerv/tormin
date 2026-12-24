@@ -16,7 +16,7 @@
 /** @brief A type-4 certificate built from an Ed25519 identity key parses back
  * with the same fields and verifies against the signer named in its own
  * extension; flipping one byte of the EXPIRATION_DATE makes verification fail.
- * Pins the extension that names the signing key (cert-spec.md:115). */
+ * Pins the extension that names the signing key (cert-spec.md). */
 static void
 t_build_parse (void)
 {

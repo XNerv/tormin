@@ -25,8 +25,9 @@ ADR-013 backend interfaces (real winsock transport against localhost).
 `tormin-cli.exe -v --fetch http://checkip.amazonaws.com/`: directory
 bootstrap, then CREATE2/EXTENDED2 with ntor-v3 (htype 3, 129-byte create
 bodies, 509-byte CREATE2 cells) at every hop. The established path this run:
-`HetznerStrongRelay -> yourPrivacyMatter -> Quintex342`. See the open-issues
-section for why this window ends in `exit 1`.
+`HetznerStrongRelay -> yourPrivacyMatter -> Quintex342`. This capture
+predates the 2026-12-09 fetch fixes; the current success path exits 0 (see
+below).
 
 ## 3. Real HTTP through the exit (live acceptance)
 

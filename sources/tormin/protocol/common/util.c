@@ -438,7 +438,7 @@ tm_pem_block (const uint8_t * doc, size_t dlen, const uint8_t * from,
     /* The labeled armor pair of descriptor key-certificates: raw bytes of
      * the base64 payload between -----BEGIN label----- and
      * -----END label----- (begin and end name the same keyword:
-     * docs/torspec/spec/dir-spec/netdoc.md:105-124). Unifies the
+     * docs/torspec/spec/dir-spec/netdoc.md). Unifies the
      * previously duplicated pem_object/pem_block of rend.c/rend_intro.c. */
     char           head[64];
     const uint8_t *end = doc + dlen, *cur, *payload, *armor_end;

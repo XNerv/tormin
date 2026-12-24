@@ -28,7 +28,7 @@
 
 /** @brief Characters encoding the 35-byte onion payload: 56, unpadded.
  * onion_address = base32(PUBKEY | CHECKSUM | VERSION) plus .onion.
- * docs/torspec/spec/rend-spec/encoding-onion-addresses.md:10-17 */
+ * docs/torspec/spec/rend-spec/encoding-onion-addresses.md */
 #define TM_HS_B32_LEN 56
 
 /** @brief Buffer size for an address: B32_LEN plus .onion plus NUL. */
@@ -42,7 +42,7 @@
 
 /** @brief Literal mixed into the onion-address checksum preimage.
  * CHECKSUM = SHA3_256(prefix | PUBKEY | VERSION)[:2]
- * docs/torspec/spec/rend-spec/encoding-onion-addresses.md:11 */
+ * docs/torspec/spec/rend-spec/encoding-onion-addresses.md */
 #define TM_HS_CHECKSUM_PREFIX ".onion checksum"
 
 /** @brief hsdir-interval: one time period, in minutes. */
@@ -152,7 +152,7 @@ int tm_hs32_encode (const uint8_t pubkey32[32], char * out57);
 
 /** @brief Compute N_hs_cred, the service credential hash.
  * N_hs_cred = SHA3_256(credential | public-identity-key)
- * docs/torspec/spec/rend-spec/deriving-keys.md:28-35
+ * docs/torspec/spec/rend-spec/deriving-keys.md
  * @param pubkey32 KP_hs_id (in: 32 bytes).
  * @param out32 N_hs_cred (out: 32 bytes).
  * @return TM_HS_OK on success; TM_HS_ERR when the digest failed. */

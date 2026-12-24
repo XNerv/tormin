@@ -6,7 +6,7 @@
  * consensus relays (guard, middle, exit), negotiate a channel to the guard,
  * CREATE2 the guard, then EXTEND2 through the middle and the exit, retrying the
  * whole path under one blocking budget
- * (docs/torspec/spec/tor-spec/creating-circuits.md:22).
+ * (docs/torspec/spec/tor-spec/creating-circuits.md).
  * Caller must know: the session/stream machinery lives in client.c; this
  * file drives it through the pump_once/wait_pred/send_relay helpers of
  * client_internal.h, so every call runs on the caller thread and pumps the

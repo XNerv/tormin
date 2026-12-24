@@ -1,5 +1,4 @@
-# ADR-017 — Symbol naming: the tm_ tag, the spec's abbreviations, and the
-# rename scope
+# ADR-017 — Symbol naming: tm_ tag, spec abbreviations, and rename scope
 
 Date: 2026-12-11. Status: accepted.
 

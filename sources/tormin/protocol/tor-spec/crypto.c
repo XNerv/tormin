@@ -28,8 +28,8 @@
 void
 tm_rand (void * out, size_t n)
 {
-    /* tor-spec/preliminaries.md#random-values: fail-stop contract — the
-     * backend aborts on CSPRNG failure; a missing backend aborts likewise. */
+    /* docs/torspec/spec/tor-spec/preliminaries.md#ciphers: fail-stop contract
+     * — the backend aborts on CSPRNG failure; a missing backend aborts likewise. */
     const tormin_crypto * crypto = CRYPTO_DISPATCH();
     if (!crypto)
         abort();
@@ -171,7 +171,7 @@ int
 tm_aes256_ctr_iv (const uint8_t key[32], const uint8_t iv[16], uint8_t * out,
                   const uint8_t * in, size_t n)
 {
-    /* STREAM(iv, k) XOR of [HS-DESC-ENCRYPTION-KEYS], hsdesc-encrypt.md:560 */
+    /* STREAM(iv, k) XOR of [HS-DESC-ENCRYPTION-KEYS], hsdesc-encrypt.md */
     const tormin_crypto * crypto = CRYPTO_DISPATCH();
     return crypto ? crypto->aes256_ctr_iv(key, iv, out, in, n) : -1;
 }

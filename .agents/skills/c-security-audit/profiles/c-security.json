@@ -35,7 +35,7 @@
       "recipe": "references/detections/alloc.md",
       "default_severity": "high",
       "rules": [
-        {"id": "CERT-MEM", "severity": "high", "check": "raw malloc/calloc/realloc outside allocator whitelist (script rule; previously emitted as CONTROLLED-ALLOC, renamed to the profile id). free() is excluded: teardown ownership, ADR-014 (docs/decisions/ADR-014-allocation-discipline.md:30).", "cwe": "CWE-401/CWE-476",
+        {"id": "CERT-MEM", "severity": "high", "check": "raw malloc/calloc/realloc outside allocator whitelist (script rule; previously emitted as CONTROLLED-ALLOC, renamed to the profile id). free() is excluded: teardown ownership, ADR-014 (docs/decisions/ADR-014-allocation-discipline.md).", "cwe": "CWE-401/CWE-476",
          "detect": {"grep": "\\b(malloc|calloc|realloc)\\s*\\(", "whitelist": "dir4.12_policy.whitelist"}},
         {"id": "CERT-MEM35-C", "severity": "high", "check": "allocation result used without null check", "cwe": "CWE-476",
          "detect": {"two_line": true, "grep_first": "(tm_calloc|tm_malloc|calloc|malloc)\\([^)]*\\)\\s*;", "grep_next": "\\b(memcpy|memmove|strcpy|strcat|strncpy|memset)\\s*\\(", "note": "Single-line grep cannot express this (the use is on the next line). scripts/audit.sh implements it as a two-line lookahead on comment/string-stripped code; manual review remains authoritative."}},

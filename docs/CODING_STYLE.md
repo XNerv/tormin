@@ -1,4 +1,4 @@
-﻿# Coding style
+# Coding style
 
 One standard, mechanically enforced: **BARR-C:2018** (kit adopted at the
 repository root — `.clang-format` Allman braces / 80-column / LF,
@@ -57,7 +57,7 @@ Human rules clang-format cannot enforce:
     must say what it carries (terms and roles: docs/GLOSSARY.md). The
     public header is gated mechanically: scripts/ci.ps1 runs clang-tidy
     readability-identifier-length over include/tormin/tormin.h
-    (scripts/header-naming.clang-tidy; IgnoredNames n/i/j/k).
+    (include/tormin/.clang-tidy; IgnoredNames n/i/j/k).
 11. Public surface is include/tormin/tormin.h alone: opaque types, C99
     stdint/stddef only, no OpenSSL, no sockets, no wire structs. New
     functionality lands behind that header; everything else stays in

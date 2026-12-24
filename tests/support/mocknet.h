@@ -1,4 +1,5 @@
-/* tormin — mocknet: in-process relay/dir mocks for integration tests */
+/** @file
+ * @brief In-process relay and directory mocks for integration tests. */
 #ifndef TORMIN_MOCKNET_H
 #define TORMIN_MOCKNET_H
 #include <stdint.h>
@@ -36,7 +37,7 @@ const char * tm_mocknet_dir_ip (tm_mocknet * mock);
  * blinded is not NULL the directory answers 404 unless the requested URL path
  * element is exactly the base64 of those 32 bytes, which is the rule the
  * service follows when it uploads a descriptor to its elected directories
- * (docs/torspec/spec/rend-spec/deriving-keys.md:429-437); with blinded == NULL
+ * (docs/torspec/spec/rend-spec/deriving-keys.md); with blinded == NULL
  * the document is served for every <z>. Returns 0, or -1 when the mock has no
  * HSDir role, no room, or the document is too large to hold. */
 int tm_mocknet_hs_serve (tm_mocknet * mock, const uint8_t blinded[32],

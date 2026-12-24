@@ -6,7 +6,7 @@
  * compiled-against and runtime versions, a SHA3-256 digest, an X25519
  * agreement, an Ed25519 sign and verify and a live TLS exporter against
  * github.com:443, whose label is the one the tls interface preserves (see
- * docs/torspec/spec/tor-spec/negotiating-channels.md:441). */
+ * docs/torspec/spec/tor-spec/negotiating-channels.md). */
 #include <stdio.h>
 #include <string.h>
 #include <openssl/ssl.h>

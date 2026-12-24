@@ -15,15 +15,15 @@ network- or disk-driven structures has a named protocol cap.
   `memcpy`/`strcpy`/`memset` into it. Real case (older snapshot): `char *h = tm_calloc(...); memcpy(h, ...);`
 - Silent line-drop on OOM inside a document parser: an `if (tmp)` after realloc whose else-path
   continues parsing. Snapshot pin: HEAD `54d19ebafb27055d6d803b54b0f300c873ab1608` (2026-12-20).
-  Verified at that pin: the old `consensus.c:299`/`:317` and `microdesc.c:61`/`:78` citations
+  Verified at that pin: the old `consensus.c` and `microdesc.c` citations
   were stale. The current shape is the opposite of line-drop:
-  `consensus.c:441-448` and `:471-478` and `microdesc.c:74-83` / `:102-111` grow into a temp
+  `consensus.c` and `microdesc.c` grow into a temp
   (`tm_realloc`), `if (!tmp)` frees the scratch buffer and `return -1` — the whole document
   fails closed (the inline comment names the fail-open hazard being avoided). Do not
   re-report these as line-drop; a regression would be an `if (tmp) { use }` fall-through that
   continues parsing instead of returning. Unchecked-alloc use still exists as a distinct
   pattern (e.g. `tm_malloc` then immediate `memcpy`, CERT-MEM35-C — `scripts/audit.sh` flags
-  `microdesc.c:169` and `:327` at this pin; confirm reachability in Phase 4).
+  `microdesc.c`; confirm reachability in Phase 4).
 - Growable buffers without a cap: doubling loops (`cap *= 2`) with no ceiling tied to a protocol
   maximum.
 

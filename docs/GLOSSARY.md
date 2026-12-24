@@ -67,19 +67,14 @@ readability-identifier-length over the header (IgnoredNames n/i/j/k).
 | payload | wire-cell body bytes passed to the oc/ioc send side (n28) | LOCAL (n28) |
 | body | the decoded payload bytes of a relay cell; in do_extend, the EXTEND2 cell body (LINK_SPEC list + handshake data) | SPEC TERM (n29) |
 
-## Parameter vocabulary
-
-Duplicated by the 2026-12-11 pass; merged into the section of the same
-name above (2026-12-13 readability audit) — one concept, one entry.
-
-
 ## Notes
 
 n1  tormin module tag - Tor + minimal - kept on all non-public internal
     symbols (CODING_STYLE rule 10); the public API uses tormin_ (rule 11).
-n2  glossary.md#hidden-service; the rend-spec book end to end.
-n3  glossary.md ("Rendezvous point: A relay connecting a client to a
-    hidden service"); used as a variable in rend_client.c rp_oc().
+n2  https://spec.torproject.org/glossary.html#hidden-service; the rend-spec book end to end.
+n3  https://spec.torproject.org/glossary.html#hidden-service
+    ("Rendezvous point: A relay connecting a client to a hidden service");
+    used as a variable in rend_client.c rp_oc().
 n4  short for the wire field StreamID, tor-spec/opening-streams.md; the
     shorthand itself is client.c / client_internal.h local.
 n5  "number of hops" - reads like "no-op", deliberate; coined as
@@ -90,12 +85,12 @@ n6  the HTYPE + HDATA_LEN + HDATA envelope,
 n7  LSTYPE/LSLEN/LSPEC lists, tor-spec/create-created-cells.md (NSPEC);
     client rule in docs/decisions/ADR-006-extend2-link-specifiers.md.
 n8  "CM -- A message it wants to send as part of its handshake",
-    tor-spec/create-created-cells.md:352.
+    tor-spec/create-created-cells.md.
 n9  Dual; read from context. (a) The optional shared verification string
-    of the ntor handshake, create-created-cells.md:353; tormin's ntor-v3
+    of the ntor handshake, create-created-cells.md; tormin's ntor-v3
     value "circuit extend" per ADR-003 (T3_VER in ntor.c). (b) Any
     ordinary version field: the SOCKS VER octet (socks-extensions.md),
-    the ntor-v3 HTYPE 0x0003 (create-created-cells.md:50),
+    the ntor-v3 HTYPE 0x0003 (create-created-cells.md),
     network-status-version (dir-spec/netdoc.md).
 n10 Prefix of the TOR_ND_* netdoc keyword defines in common/proto.h,
     over the vocabulary of dir-spec/netdoc.md. bootstrap.c also keeps a
@@ -107,20 +102,20 @@ n12 mds: microdescriptor batches (tm_boot_fetch_mds, dir-spec/bootstrap.c);
     tmd: the chosen hop's tm_microdesc in tor-spec/build.c.
 n13 rend-spec/rend_client.c struct tm_oc: one onion circuit; `ioc` is the
     introduction circuit instance.
-n14 "in big-endian (\"network\") order", intro/conventions.md:49; the `_be`
+n14 "in big-endian (\"network\") order", intro/conventions.md; the `_be`
     value suffix is common/net.h local.
 n15 Output-buffer size or budget limit parameter, e.g. tm_buf, tm_recv_nb.
 n16 Local variable for a SHA256/SHA3 digest output (bootstrap.c, rend.c).
 n17 Name in tm_aes*_ctr_* (tor-spec/crypto.h) for the spec's "AES in
-    counter mode, with an IV of all 0 bytes", tor-spec/preliminaries.md:61.
+    counter mode, with an IV of all 0 bytes", tor-spec/preliminaries.md.
 n18 KDF-RFC5869 (also KDF-TOR), tor-spec/setting-circuit-keys.md;
     implementation tm_kdf_rfc5869 (crypto.c).
 n19 Shared-random values: rend-spec/shared-random.md, srv-spec/protocol.md;
     parsed in dir-spec/consensus.c, consumed by rend.c HSDir ranking.
-n20 rend-spec/rend_client.c:133 g_eds: per-consensus-index cache of
+n20 rend-spec/rend_client.c g_eds: per-consensus-index cache of
     ed25519 identities (all-zero entry = unusable HSDir candidate).
 n21 The end-to-end relay-cell layer of the rendezvous protocol,
-    rend-spec/rendezvous-protocol.md:94-117; rend-spec/rend_e2e.h.
+    rend-spec/rendezvous-protocol.md; rend-spec/rend_e2e.h.
 n22 Public client handle (tormin); full word by choice - the header is
     the only surface external consumers see (CODING_STYLE rule 11).
 n23 Public rendezvous handle (tormin_onion); the internal oc/ioc pair
@@ -128,7 +123,7 @@ n23 Public rendezvous handle (tormin_onion); the internal oc/ioc pair
 n24 Opaque context handle shared by the md/aes/TLS structs of section 2;
     each struct's @brief says which context it carries.
 n25 ed25519 secret scalar; the spec notation [h](s*B)
-    (rend-spec/keyblinding-scheme.md#blindedkeys) stays in the @brief
+    (rend-spec/keyblinding-scheme.md#scheme) stays in the @brief
     formula, the parameter says what it carries.
 n26 Clock sleep budget in milliseconds; replaces the 2-char ms so the
     readability-identifier-length gate needs no exception.

@@ -13,11 +13,11 @@
  * tests/support/mocknet_build.c), so fetch plus decrypt plus introduction-point
  * parse needs no Tor network.
  * Normative pages (read-only vendored clone):
- * docs/torspec/spec/rend-spec/hsdesc-encrypt.md (:15-137, :186-524, :528-567),
- * docs/torspec/spec/rend-spec/introduction-protocol.md (:314-472, :651-781),
- * docs/torspec/spec/rend-spec/rendezvous-protocol.md (:24-117),
- * docs/torspec/spec/rend-spec/test-vectors.md (:5-98) [G.1] and
- * docs/torspec/spec/rend-spec/overview.md (:81-176, :188-245).
+ * docs/torspec/spec/rend-spec/hsdesc-encrypt.md,
+ * docs/torspec/spec/rend-spec/introduction-protocol.md,
+ * docs/torspec/spec/rend-spec/rendezvous-protocol.md,
+ * docs/torspec/spec/rend-spec/test-vectors.md [G.1], and
+ * docs/torspec/spec/rend-spec/overview.md.
  * The descriptor the mock serves is fabricated by a SECOND implementation of
  * [HS-DESC-ENCRYPTION-KEYS], of the [KEYBLIND] signing scalar and of the type
  * [08]
@@ -66,7 +66,7 @@ putstr (tm_buf * buf, const char * text)
     tm_buf_put(buf, text, strlen(text));
 }
 
-/* --- [G.1]: docs/torspec/spec/rend-spec/test-vectors.md:5-98 -------------- */
+/* --- [G.1]: docs/torspec/spec/rend-spec/test-vectors.md -------------- */
 static const char G1_IPTSID[65] =
     "34E171E4358E501BFF21ED907E96AC6BFEF697C779D040BBAF49ACC30FC5D21F";
 static const char G1_KPNTOR[65] =
@@ -81,8 +81,8 @@ static const char G1_AUTH[65] =
     "4A92E8437B8424D5E5EC279245D5C72B25A0327ACF6DAF902079FCB643D8B208";
 static const char G1_SEED[65] =
     "4D0C72FE8AFF35559D95ECC18EB5A36883402B28CDFD48C8A530A5A3D7D578DB";
-/* the INTRODUCE1 body, test-vectors.md:65-74 (310 bytes, the pre-padding
- * length C Tor had at the time: see the note at :41-43) */
+/* the INTRODUCE1 body, test-vectors.md (310 bytes, the pre-padding
+ * length C Tor had at the time: see the descriptor-lifetime note. */
 #define G1_BODY                                                                \
     "000000000000000000000000000000000000000002002034E171E4358E501B"           \
     "FF21ED907E96AC6BFEF697C779D040BBAF49ACC30FC5D21F00BF04348B46D0"           \
@@ -167,12 +167,12 @@ t_g1 (void)
 /** @brief The per-cell end-to-end cipher is mutually invertible: sealing then
  * opening returns the plaintext with the digest stamped, and a single flipped
  * byte in the ciphertext yields no plaintext at all.
- * Normative: docs/torspec/spec/rend-spec/introduction-protocol.md:651-781 and
- * docs/torspec/spec/rend-spec/rendezvous-protocol.md:24-117. */
+ * Normative: docs/torspec/spec/rend-spec/introduction-protocol.md and
+ * docs/torspec/spec/rend-spec/rendezvous-protocol.md. */
 static void
 t_e2e_roundtrip (void)
 {
-    /* rendezvous-protocol.md:100-117: Df/Db are the SHA3-256 rolling digests,
+    /* rendezvous-protocol.md: Df/Db are the SHA3-256 rolling digests,
      * Kf/Kb the AES-256-CTR streams; seal/open must be mutually inverse and
      * authenticate. */
     uint8_t k128[128], kb_swap[128], body[TM_RELAY_BODY_LEN],
@@ -186,7 +186,7 @@ t_e2e_roundtrip (void)
         tm_rand(k128, sizeof k128);
         T_EQINT(tm_hs_e2e_new(&sealer, k128), TM_HS_OK);
         /* the service half uses the expansion with Kf/Kb and Df/Db swapped
-         * (docs/torspec/spec/rend-spec/rendezvous-protocol.md:117: "with Kf
+         * (docs/torspec/spec/rend-spec/rendezvous-protocol.md: "with Kf
          * and Kb interchanged") */
         memcpy(kb_swap, k128 + 32, 32);
         memcpy(kb_swap + 32, k128, 32);
@@ -241,8 +241,7 @@ t_e2e_roundtrip (void)
  * The layer-1 plaintext is NUL-padded to a multiple of 10k, and both negative
  * cases are required: a wrong subcredential fails to open it and a flipped
  * ciphertext byte fails the MAC before any decryption.
- * Normative: docs/torspec/spec/rend-spec/hsdesc-encrypt.md:15-137 and
- * :528-567. */
+ * Normative: docs/torspec/spec/rend-spec/hsdesc-encrypt.md [HS-DESC-ENCRYPTION-KEYS]. */
 static void
 t_envelope (void)
 {
@@ -267,7 +266,7 @@ t_envelope (void)
         memset(&desc, 0, sizeof desc);
         tm_ed25519_keygen(id_seed, id_pub);
         /* real KEYBLIND blinding for the current period: blinded + N_hs_subcred
-         * (docs/torspec/spec/rend-spec/deriving-keys.md:22-31) */
+         * (docs/torspec/spec/rend-spec/deriving-keys.md) */
         T_EQINT(tm_hs_blind_len(id_pub, period, TM_HS_PERIOD_MINUTES, blinded,
                                 subcred),
                 TM_HS_OK);
@@ -477,7 +476,7 @@ t_envelope (void)
 static void
 t_intro_plain (void)
 {
-    /* [PROCESS_INTRO2] plaintext layout (introduction-protocol.md:412-427) */
+    /* [PROCESS_INTRO2] plaintext layout (introduction-protocol.md) */
     uint8_t cookie[20], rp[32], link[1 + 2 + 6];
     tm_buf  pt;
     tm_buf_init(&pt);
@@ -506,7 +505,7 @@ t_intro_plain (void)
             T_EQBIN(pt.bytes + 24, rp, 32);
             T_EQBIN(pt.bytes + 56, link, sizeof link);
             for (size_t i = 56 + sizeof link; i < pt.len; i++)
-                T_EQINT(pt.bytes[i], 0); /* PAD of zeros (:462-464) */
+                T_EQINT(pt.bytes[i], 0); /* PAD of zeros. */
         }
         AND("the size cap holds: a body beyond 490-120 minus the fields is "
             "refused")
@@ -577,20 +576,20 @@ t_public_api (void)
 /* ============ independent v3-descriptor fabricator (this file) ============
  * The service side of a v3 descriptor, written a second time straight from the
  * vendored spec instead of calling the library's own encryptor:
- *   - [HS-DESC-ENCRYPTION-KEYS]  rend-spec/hsdesc-encrypt.md:528-567
- *   - the two plaintext layers    hsdesc-encrypt.md:39-137, :216-524
- *   - the blinded signing scalar  rend-spec/keyblinding-scheme.md:59-89
- *   - the type [08] certificate   cert-spec.md:32-45, hsdesc-outer.md:30-38
+ *   - [HS-DESC-ENCRYPTION-KEYS]  rend-spec/hsdesc-encrypt.md
+ *   - the two plaintext layers    hsdesc-encrypt.md, second-layer plaintext items
+ *   - the blinded signing scalar  rend-spec/keyblinding-scheme.md
+ *   - the type [08] certificate   cert-spec.md, hsdesc-outer.md
  * A mock that reused sources/tormin/protocol/rend-spec/rend_intro.c's seal
  * could never catch a misreading of the KDF there, so the descriptor on the
  * fetch path is sealed by hs_env_seal() below; t_envelope_crossval() then runs
  * the two implementations against each other in both directions. */
 
-/* the ed25519 group order appendix A assumes of B (keyblinding-scheme.md:57) */
+/* the ed25519 group order appendix A assumes of B (keyblinding-scheme.md) */
 #define HS_L_HEX                                                               \
     "1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed"
 /* preimage element B: the base point's two decimal coordinates, quoted as the
- * page restates them (keyblinding-scheme.md:52-54,66) */
+ * page restates them (keyblinding-scheme.md,66) */
 static const char HS_BLIND_B[] =
     "(1511222134953540077250115140958853151145401269304185720604611328394984776"
     "2202, 46316835694926478169428394003475163141307993866256225615783033603165"
@@ -645,7 +644,7 @@ hs_sha512 (const void * m, size_t n, uint8_t out[64])
  * B | "key-blind" | INT_8(period) | INT_8(period_length)) with the ed25519
  * clamp,
  * as the second implementation of [KEYBLIND]; the optional secret s of
- * keyblinding-scheme.md:59 is empty for v3 services.
+ * keyblinding-scheme.md is empty for v3 services.
  * Returns 0 on success with the scalar in h, -1 on any failure. */
 static int
 hs_blinding_factor (const hs_service * svc, BIGNUM * h)
@@ -765,7 +764,7 @@ hs_blinded_sign (const hs_service * svc, const uint8_t * m, size_t n,
 /** @brief Seal a plaintext with the second implementation of [HS-DESC-ENC]:
  * keys = SHAKE256(secret_input | subcred | INT_8(revision) | salt |
  * STRING_CONSTANT, 80), ENCRYPTED = STREAM(SECRET_IV, SECRET_KEY) XOR plain and
- * blob = SALT | ENCRYPTED | D_MAC (hsdesc-encrypt.md:541-566).
+ * blob = SALT | ENCRYPTED | D_MAC (hsdesc-encrypt.md).
  * Returns 0 on success, -1 on failure; the blob is handed to the library
  * opener in the cross-validation case. */
 static int
@@ -875,7 +874,7 @@ hs_env_open (const uint8_t * blob, size_t blen, const uint8_t * secret_input,
 
 /** @brief Emit one base64 Object as netdoc wraps them, with the label lines and
  * the body lines the meta-format prescribes.
- * Normative: docs/torspec/spec/dir-spec/netdoc.md:105-124. */
+ * Normative: docs/torspec/spec/dir-spec/netdoc.md. */
 static void
 hs_object (tm_buf * buf, const char * label, const uint8_t * src, size_t n)
 {
@@ -897,7 +896,7 @@ hs_object (tm_buf * buf, const char * label, const uint8_t * src, size_t n)
 }
 
 /** @brief Build the type [08] cross-certificate, field by field per
- * cert-spec.md:32-45, binding the descriptor signing key to the blinded key.
+ * cert-spec.md, binding the descriptor signing key to the blinded key.
  * The builder in sources/tormin/protocol/tor-spec/cert.c cannot be used: it
  * signs
  * from an ed25519 seed, and a blinded key has none - its scalar is h a mod l.
@@ -962,7 +961,7 @@ hs_build_doc (const hs_service * svc, const hs_intro * ips, int n_ips,
             free(b64);
             /* "auth-key" NL certificate: type [09] whose subject is
              * KP_hs_ipt_sid, signed by the descriptor signing key
-             * (hsdesc-encrypt.md:410-431) */
+             * (hsdesc-encrypt.md) */
             tm_buf c9;
             tm_buf_init(&c9);
             if (tm_torcert_build(&c9, 0x09, TM_KEYTYPE_ED25519, ip->sid,
@@ -987,24 +986,24 @@ hs_build_doc (const hs_service * svc, const hs_intro * ips, int n_ips,
         if (bail)
             break;
         /* layer 2: SECRET_DATA = blinded | descriptor_cookie, the cookie blank
-         * with restricted discovery off (hsdesc-encrypt.md:205-209) */
+         * with restricted discovery off (hsdesc-encrypt.md) */
         for (int i = 0; i < TM_HS_ENV_SALT_LEN; i++)
             salt2[i] = (uint8_t) (0x20 + i);
         if (hs_env_seal(l2.bytes, l2.len, svc->blinded, 32, svc->subcred,
                         svc->revision, TM_HS_L2_STRCONST, salt2, &env2))
             break;
-        putstr(&l1, "desc-auth-type x25519\n"); /* :65-75, x25519 either way */
+        putstr(&l1, "desc-auth-type x25519\n"); /* x25519 either way. */
         putstr(&l1, "desc-auth-ephemeral-key ");
         {
             uint8_t epriv[32], epk[32];
-            tm_x25519_keygen(epriv, epk); /* an unused ephemeral key: :76-86 */
+            tm_x25519_keygen(epriv, epk); /* an unused ephemeral key. */
             char * b64 = tm_b64_enc(epk, 32);
             putstr(&l1, b64);
             free(b64);
             tm_buf_putc(&l1, '\n');
         }
         for (int i = 0; i < 16; i++)
-        { /* fake clients, a multiple of 16 (:169-177) */
+        { /* fake clients, a multiple of 16. */
             uint8_t cid[8], iv[16], cookie[16];
             for (size_t k = 0; k < sizeof cid; k++)
                 cid[k] = (uint8_t) (i * 8 + k);
@@ -1027,7 +1026,7 @@ hs_build_doc (const hs_service * svc, const hs_intro * ips, int n_ips,
         }
         putstr(&l1, "encrypted\n");
         hs_object(&l1, "MESSAGE", env2.bytes, env2.len);
-        /* NUL padding to the nearest multiple of 10k (:41-42) */
+        /* NUL padding to the nearest multiple of 10k. */
         pad = TM_HS_L1_PAD_MULTIPLE - (l1.len % TM_HS_L1_PAD_MULTIPLE);
         if (pad == TM_HS_L1_PAD_MULTIPLE)
             pad = 0;
@@ -1052,7 +1051,7 @@ hs_build_doc (const hs_service * svc, const hs_intro * ips, int n_ips,
         putstr(doc, "superencrypted\n");
         hs_object(doc, "MESSAGE", env1.bytes, env1.len);
         /* "signature" over the [DESC-OUTER] prefix plus every byte before the
-         * line (hsdesc-outer.md:71-79), by the key the certificate certifies */
+         * line (hsdesc-outer.md), by the key the certificate certifies */
         start = doc->len;
         putstr(doc, "signature ");
         {
@@ -1089,7 +1088,7 @@ hs_build_doc (const hs_service * svc, const hs_intro * ips, int n_ips,
 /** @brief Dress the three mesh relays up as introduction points, emitting their
  * link specifiers in the [BUILDING-BLOCKS] order so the descriptor the mock
  * serves carries introduction points a client can actually extend to.
- * Normative: docs/torspec/spec/rend-spec/overview.md:152-176. */
+ * Normative: docs/torspec/spec/rend-spec/overview.md. */
 static void
 hs_intros_from_mock (tm_mocknet * m, hs_intro * ips, int n)
 {
@@ -1105,7 +1104,7 @@ hs_intros_from_mock (tm_mocknet * m, hs_intro * ips, int n)
         ips[i].ip_be[3] = 1;
         ips[i].port     = tm_mocknet_relay_port(m, i);
         { /* NSPEC then [00] then [03], the [BUILDING-BLOCKS] order
-           * (docs/torspec/spec/rend-spec/overview.md:152-176) */
+           * (docs/torspec/spec/rend-spec/overview.md) */
             size_t offset         = 0;
             ips[i].link[offset++] = 2;
             ips[i].link[offset++] = TOR_LS_IPV4;
@@ -1183,7 +1182,7 @@ test_hs_fetch_desc (const char * addr, tm_bootstrap * boot, tm_buf * out)
                 continue; /* nothing to ask on: DirPort is 0 */
             tm_buf_init(&body);
             /* plain HTTP on the directory port (general-use-http-urls.md;
-             * HTTP/1.0 per standards-compliance.md:5) - TEST ONLY */
+             * HTTP/1.0 per standards-compliance.md) - TEST ONLY */
             if (tm_http_get(relay->address, relay->dirport, url, &body, &status,
                             HS_FETCH_ATTEMPT_MS) == 0 &&
                 status == 200 && body.len <= TM_HS_DESC_MAX)
@@ -1207,7 +1206,7 @@ test_hs_fetch_desc (const char * addr, tm_bootstrap * boot, tm_buf * out)
             }
             tm_buf_free(&body);
             /* 404 means "not here; ask another directory"
-             * (dir-spec/client-operation.md, standards-compliance.md:169) */
+             * (dir-spec/client-operation.md, standards-compliance.md) */
         }
     }
     return TM_HS_ERR;
@@ -1555,7 +1554,7 @@ t_mocknet_404 (void)
  * opens, byte for byte; a flipped MAC byte yields no plaintext in either
  * direction. This is the case that makes the duplicated implementation worth
  * its
- * cost (hsdesc-encrypt.md:541-566). */
+ * cost (hsdesc-encrypt.md). */
 static void
 t_envelope_crossval (void)
 {
@@ -1721,7 +1720,7 @@ t_desc_chain_direct (void)
                 T_EQBIN(svc.intro[i].auth_key, ips[i].sid, 32);
                 T_EQINT(svc.intro[i].ipv4_port, ips[i].port);
                 /* NSPEC|LSTYPE|LSLEN|addr(4)|port(2)|LSTYPE|LSLEN|key(32)
-                 * (docs/torspec/spec/rend-spec/overview.md:152-176) */
+                 * (docs/torspec/spec/rend-spec/overview.md) */
                 T_EQINT(svc.intro[i].link[0], 2);
                 T_EQINT(svc.intro[i].link[3], 203);
                 T_EQINT(svc.intro[i].link[4], 0);

@@ -30,7 +30,7 @@
  * as error (-1).
  *
  * Typical use:
- * @code
+ * @code{.c}
  * tormin_set_interfaces(&tormin_interfaces_reference);
  * tormin_init();
  * tormin *client = tormin_new();
@@ -140,9 +140,9 @@ extern "C"
     /** @brief Turn trace streams on.
      * @param bits A TORMIN_TRACE_* mask (in); ORed into the current selection,
      * never cleared from here.
-     * @note A API atual não expõe uma forma de DESLIGAR traces já ativados
-     * sem reiniciar o processo. Bits são apenas ORed; para limpar,
-     * reinicie. */
+     * @note The current API does not expose a way to disable trace streams
+     * that are already enabled without restarting the process. Bits are only
+     * ORed; restart to clear them. */
     void tormin_set_trace (int bits);
 
     /* ---- client instance ---- */
@@ -313,7 +313,7 @@ extern "C"
      * BEGIN_DIR circuits (single-hop requests are refused by the network;
      * ADR-012 decision 1,
      * docs/torspec/spec/tor-spec/opening-streams.md#opening-a-directory-stream,
-     * docs/torspec/spec/rend-spec/deriving-keys.md:434).
+     * docs/torspec/spec/rend-spec/deriving-keys.md).
      * 2. Decrypt - decrypt both descriptor layers.
      * 3. Rendezvous - establish a rendezvous circuit
      * (docs/torspec/spec/rend-spec/rendezvous-protocol.md#EST_REND_POINT).
@@ -523,14 +523,14 @@ extern "C"
      *   random values, X25519, RSA digests.
      * - docs/torspec/spec/tor-spec/setting-circuit-keys.md: HKDF-SHA256.
      * - docs/torspec/spec/rend-spec/deriving-keys.md: Ed25519 keys.
-     * @return 0 on success, -1 on failure unless stated otherwise. */
+     */
     typedef struct tormin_crypto
     {
         /** @brief CSPRNG.
-         * @warning Contrato fail-stop: um backend que não conseguir
-         * entropia DEVE abortar o processo, nunca retornar material fraco.
-         * Não há código de retorno; uma falha é fatal por contrato.
-         * Ver docs/torspec/spec/tor-spec/preliminaries.md#random-values.
+         * @warning Fail-stop contract: a backend that cannot obtain entropy
+         * MUST abort the process; it must never return weak material.
+         * There is no return code; failure is fatal by contract.
+         * See docs/torspec/spec/tor-spec/preliminaries.md#ciphers.
          * @param out Destination (out).
          * @param n Byte count (in).
          */
@@ -542,26 +542,30 @@ extern "C"
          * digests.
          * @param msg Message (in).
          * @param n Its size (in).
-         * @param out Destination (out: 20 bytes). */
+         * @param out Destination (out: 20 bytes).
+         * @return 0 on success; -1 on failure. */
         int (*sha1)(const void * msg, size_t n, uint8_t out[20]);
 
         /** @brief SHA-256.
          * @param msg Message (in).
          * @param n Its size (in).
-         * @param out Destination (out: 32 bytes). */
+         * @param out Destination (out: 32 bytes).
+         * @return 0 on success; -1 on failure. */
         int (*sha256)(const void * msg, size_t n, uint8_t out[32]);
 
         /** @brief SHA3-256.
          * @param msg Message (in).
          * @param n Its size (in).
-         * @param out Destination (out: 32 bytes). */
+         * @param out Destination (out: 32 bytes).
+         * @return 0 on success; -1 on failure. */
         int (*sha3_256)(const void * msg, size_t n, uint8_t out[32]);
 
         /** @brief SHAKE256 extendable output.
          * @param msg Message (in).
          * @param n Its size (in).
          * @param out Destination (out).
-         * @param outlen Destination size (in). */
+         * @param outlen Destination size (in).
+         * @return 0 on success; -1 on failure. */
         int (*shake256)(const void * msg, size_t n, uint8_t * out,
                         size_t outlen);
 
@@ -570,7 +574,8 @@ extern "C"
          * @param klen Key size (in).
          * @param msg Message (in).
          * @param n Its size (in).
-         * @param out Destination (out: 32 bytes). */
+         * @param out Destination (out: 32 bytes).
+         * @return 0 on success; -1 on failure. */
         int (*hmac_sha256)(const uint8_t * key, size_t klen, const void * msg,
                            size_t n, uint8_t out[32]);
 
@@ -582,9 +587,10 @@ extern "C"
          * @param ilen Its size (in).
          * @param out The expanded key material (out).
          * @param outlen Its size (in).
-         * @warning Implementa SOMENTE o passo Expand do HKDF (RFC 5869). O
-         * passo Extract deve ser feito pelo chamador (via hmac_sha256)
-         * antes de invocar esta função. */
+         * @warning Implements only the HKDF Expand step (RFC 5869). The
+         * caller must perform Extract first (via hmac_sha256) before calling
+         * this function.
+         * @return 0 on success; -1 on failure. */
         int (*hkdf_sha256_expand)(const uint8_t * prk, size_t plen,
                                   const uint8_t * info, size_t ilen,
                                   uint8_t * out, size_t outlen);
@@ -597,7 +603,8 @@ extern "C"
         /** @brief Append m/n (in) to the running context.
          * @param ctx Context (in/out).
          * @param msg Message (in).
-         * @param n Its size (in). */
+         * @param n Its size (in).
+         * @return 0 on success; -1 on failure. */
         int (*md_update)(void * ctx, const void * msg, size_t n);
 
         /** @brief Finalize the digest into out; the run ends here - use md_now
@@ -641,7 +648,8 @@ extern "C"
          * @param ctx Cipher stream (in/out).
          * @param src Input (in).
          * @param n Count (in).
-         * @param out Destination (out). */
+         * @param out Destination (out).
+         * @return 0 on success; -1 on failure. */
         int (*aes_crypt)(void * ctx, const uint8_t * src, size_t n,
                          uint8_t * out);
 
@@ -654,7 +662,8 @@ extern "C"
          * @param ctr Counter block (in: 16 bytes).
          * @param out Destination (out).
          * @param src Input (in).
-         * @param n Count (in). */
+         * @param n Count (in).
+         * @return 0 on success; -1 on failure. */
         int (*aes256_ctr_iv)(const uint8_t key[32], const uint8_t ctr[16],
                              uint8_t * out, const uint8_t * src, size_t n);
 
@@ -668,14 +677,16 @@ extern "C"
         /** @brief X25519 shared secret: out = priv * pub.
          * @param out Shared secret (out: 32 bytes).
          * @param priv Private key (in: 32 bytes).
-         * @param pub Public key (in: 32 bytes). */
+         * @param pub Public key (in: 32 bytes).
+         * @return 0 on success; -1 on failure (out is undefined). */
         int (*x25519)(uint8_t out[32], const uint8_t priv[32],
                       const uint8_t pub[32]);
 
         /** @brief Ed25519 key generation over a 32-byte seed + public key
          * (docs/torspec/spec/rend-spec/deriving-keys.md).
          * @param seed Seed (out: 32 bytes).
-         * @param pub Public key (out: 32 bytes). */
+         * @param pub Public key (out: 32 bytes).
+         * @return 0 on success; -1 on failure. */
         int (*ed25519_keygen)(uint8_t seed[32], uint8_t pub[32]);
 
         /** @brief Ed25519 signature.
@@ -683,7 +694,8 @@ extern "C"
          * @param pub Public key (in).
          * @param msg Message (in).
          * @param n Its size (in).
-         * @param sig Signature (out: 64 bytes). */
+         * @param sig Signature (out: 64 bytes).
+         * @return 0 on success; -1 on failure. */
         int (*ed25519_sign)(const uint8_t seed[32], const uint8_t pub[32],
                             const void * msg, size_t n, uint8_t sig[64]);
 
@@ -736,8 +748,7 @@ extern "C"
      * (docs/torspec/spec/tor-spec/negotiating-channels.md), transport-handle
      * based.
      *
-     * tls is the session (in/out unless a member says otherwise).
-     * @return 0 on success, -1 on failure unless stated. */
+     * tls is the session (in/out unless a member says otherwise). */
     typedef struct tormin_tls
     {
         /** @brief Reusable client context (alpn/ciphers per spec).
@@ -827,7 +838,9 @@ extern "C"
          * @param ctx The context string (in; may be NULL/0).
          * @param clen Its size (in).
          * @param want Bytes wanted (in).
-         * @param out Destination (out). */
+         * @param out Destination (out).
+         * @return 0 material written; -1 the export failed, including a call
+         * before the handshake completed. */
         int (*exporter)(void * tls, const char * label, const uint8_t * ctx,
                         size_t clen, size_t want, uint8_t * out);
 

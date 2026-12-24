@@ -54,7 +54,7 @@ typedef struct
  * role-wise call, and removed 2026-12-11.
  * @par Spec
  * docs/torspec/spec/path-spec/path-selection-constraints.md#weights
- * docs/torspec/spec/path-spec/path-selection-constraints.md:15-39
+ * docs/torspec/spec/path-spec/path-selection-constraints.md
  * @param cons Consensus to sample (in; read-only here).
  * @param role Hop role (in; 0 guard, 1 middle, 2 exit).
  * @param want_port Port the circuit must reach (in; 0 = no particular port).

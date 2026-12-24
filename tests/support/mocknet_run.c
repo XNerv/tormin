@@ -1,5 +1,6 @@
-/* mocknet_run — threads: dir HTTP mock + relays mock + echo TCP.
-   Depends on the build backend: mocknet_backend.h (material + docs). */
+/** @file
+ * @brief Mock directory, relay, and echo TCP threads for integration tests.
+ * Depends on mocknet_backend.h for material and document generation. */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -31,7 +32,7 @@
 #define MR_STREAMS 96
 #define MOCK_HS_SLOTS 4
 /* the accept ceiling for a served descriptor is the protocol's own 50k
- * (docs/torspec/spec/rend-spec/hsdesc-outer.md:82-83); the buffer is one block
+ * (docs/torspec/spec/rend-spec/hsdesc-outer.md); the buffer is one block
  * bigger so a test can also prove the client refuses anything larger */
 #define MOCK_HS_DESC_BUF (TM_HS_DESC_MAX + 1024)
 
@@ -478,7 +479,7 @@ handle_relay_recognized (mcirc * circ, const uint8_t * body)
             st->sock = cc.fd;
             /* a directory CONNECTED carries an EMPTY body and the client MUST
              * ignore whatever it gets
-             * (docs/torspec/spec/tor-spec/opening-streams.md#opening-a-directory-stream:164-167)
+             * (docs/torspec/spec/tor-spec/opening-streams.md#opening-a-directory-stream)
              */
             {
                 uint8_t none = 0;
@@ -530,7 +531,7 @@ handle_relay_recognized (mcirc * circ, const uint8_t * body)
                 memcpy(&sa.sin_addr, he->h_addr, 4);
             }
             /* exits enforce their own policy and answer REASON_EXITPOLICY
-             * (docs/torspec/spec/tor-spec/opening-streams.md#opening-streams,
+             * (docs/torspec/spec/dir-spec/server-descriptor-format.md#item:accept,
              * closing-streams reason table) */
             if (!tm_policy_allow4(&relay->exit_pol, ntohl(sa.sin_addr.s_addr),
                                   port))
@@ -845,7 +846,7 @@ pump_streams (m_relay * relay)
 /* ---------- the HSDir directory answer -------------------------------
  * GET /tor/hs/3/<z> with z the base64 of the blinded public key the service
  * was elected to
- * (docs/torspec/spec/rend-spec/deriving-keys.md:429-437,
+ * (docs/torspec/spec/rend-spec/deriving-keys.md,
  * general-use-http-urls.md). Anything else, and any z the mock does not hold a
  * descriptor for, is a 404: exactly what moves a client on to the next
  * directory (dir-spec/client-operation.md#download-ns). */
