@@ -17,11 +17,3 @@ For a C readability/naming audit of this repository, load the skill at
 `profiles/c-readability.json`; recipes: `references/detections/`;
 deterministic engine: `scripts/`). Do not rename ad hoc — follow the
 skill's five phases; the engine, not a text editor, changes identifiers.
-
-For a C documentation audit of this repository, load the skill at
-`.agents/skills/c-documentation-audit/SKILL.md` (profile:
-`profiles/c-documentation.json`; recipes: `references/detections/`;
-deterministic engine: `scripts/`; dialect read from `include/tormin/tormin.h`,
-which is normative for conventions and an ordinary target for the audit). Do
-not document ad hoc — follow the skill's five phases; the engine, not a text
-editor, writes comments, and it proves the code's token stream never moved.
