@@ -1,20 +1,23 @@
 /**
  * @file
- * @brief Directory transport: minimal HTTP/1.0 GET on dir ports, HTTPS GET on
- * fallback ORPorts, test overrides.
+ * @brief Directory transport: HTTP/1.0 (Hypertext Transfer Protocol version
+ * 1.0) GET on directory ports, Transport Layer Security (TLS) plus HTTP GET
+ * on fallback ORPort (onion router port) endpoints, and test overrides.
  *
- * Serves every dir-spec fetch. Requests use HTTP/1.0 GET with Host (and
- * Connection: close for HTTPS);
- * docs/torspec/spec/dir-spec/standards-compliance.md requires HTTP/1.0.
- * Response integrity comes from the signed documents, never from the channel -
- * the TLS path verifies no certificate chain.
- * @par Invariants g_ovr and g_n_overrides form one pair, the installed
- * test-directory set: written only by tm_dir_set_overrides and read through
+ * Requests use HTTP/1.0 GET with Host (and Connection: close for HTTPS);
+ * docs/torspec/spec/dir-spec/standards-compliance.md requires HTTP/1.0. The
+ * TLS path performs no certificate-chain verification; document authenticity
+ * is expected from signed directory documents, not from this transport.
+ *
+ * @par Invariants
+ * g_ovr and g_n_overrides form one pair, the installed test-directory set:
+ * written only by tm_dir_set_overrides and read through
  * tm_dir_get_overrides by fetch paths choosing a directory. They start NULL/0
  * (production authorities), so readers with a valid count pointer are safe
  * before any setter call. n == 0 restores production for fetch paths, yet the
- * array pointer stays visible through get; the caller owns it and must keep it
- * alive while it can be returned.
+ * array pointer stays visible through get; the caller owns the array and its
+ * strings and must keep them alive while they can be returned. The pair is
+ * not synchronized for concurrent access.
  */
 #include <stdio.h>
 #include <string.h>
@@ -25,21 +28,22 @@
 #include "../common/proto.h"
 
 /**
- * @brief Internal sentinel for a response body delimited by connection close
- * rather than by Content-Length.
+ * @brief Internal sentinel (0x7FFFFFFF) for a response body delimited by
+ * connection close rather than by Content-Length (the HTTP body-length header).
  */
 #define HTTP_READ_UNTIL_EOF 0x7FFFFFFF
 
 /**
- * @brief Borrowed installed test-directory array; may be NULL.
+ * @brief Borrowed installed test-directory array and its strings; may be NULL.
  *
  * Production selection is determined by g_n_overrides, not by this pointer.
+ * Neither the array nor its strings are copied.
  */
 static const tm_dir * g_ovr;
 
 /**
- * @brief Element count of the installed override array; 0 selects production
- * authorities in fetch paths.
+ * @brief Element count of the installed override array; expected nonnegative.
+ * 0 selects production authorities in fetch paths.
  */
 static int g_n_overrides;
 void
@@ -81,23 +85,24 @@ dh_memmem (const uint8_t * hay, size_t hay_len, const char * needle,
 /**
  * @brief Parse response headers once the blank line arrives and decide how the
  * body terminates.
- * @param raw Buffered response bytes (in; scanned for the header block).
- * @param hdr_end Body start (out; offset just past the blank line when the
- *                separator is found).
+ * @param raw Buffered response bytes (in; raw->bytes and raw->len are scanned
+ *                for the header block).
+ * @param hdr_end Body start (out; set to the offset just past the blank line
+ *                when the separator is found, before header validation).
  * @param content_len Body length (in/out; caller seeds -1; set from
  *                    Content-Length when present; Connection: close or the
  *                    missing-length rules may select the EOF sentinel).
- * @param http_status Status code (out; parsed status value, accepted range
- *                    100..999).
+ * @param http_status Status-code destination (out; sscanf may write it before
+ *                    validation; accepted values are 100..999).
  * @param header_done Parse latch (in/out; set once header processing starts;
  *                    later calls are no-ops).
  * @param assume_close_delimited TLS-mode hint (in; nonzero treats a missing
  *                               Content-Length as close-delimited; HTTP/1.0
  *                               does so regardless).
  * @return 0 when the header block is absent, incomplete, or already consumed;
- *         -1 on allocation failure, a junk status line, or an unparseable or
- *         oversized Content-Length - the caller aborts instead of guessing a
- *         length (fail closed).
+ *         -1 on allocation failure, a status line rejected by sscanf or outside
+ *         100..999, or an unparseable or oversized Content-Length - the caller
+ *         aborts instead of guessing a length (fail closed).
  */
 static int
 http_headers (tm_buf * raw, size_t * hdr_end, int * content_len,
@@ -272,9 +277,11 @@ tm_http_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
 /**
  * @brief HTTPS GET for mirrored fallback ORPorts.
  *
- * The ORPort speaks TLS+HTTP. No chain verification: integrity comes from
- * signed documents.
- * Fallback list (orport): docs/torspec/spec/dir-list-spec.md
+ * The ORPort speaks TLS+HTTP in this implementation. No chain verification is
+ * performed; document authenticity is expected from signed directory
+ * documents, not from this transport. The fallback entry format is
+ * docs/torspec/spec/dir-list-spec.md; that format does not itself require
+ * TLS+HTTP.
  * @see tm_http_get
  */
 int

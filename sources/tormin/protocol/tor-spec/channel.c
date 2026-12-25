@@ -1,17 +1,19 @@
 /**
  * @file
  * @brief The TLS channel and the in-protocol handshake of link 3 and link 4.
- * Implements docs/torspec/spec/tor-spec/negotiating-channels.md (VERSIONS,
- * CERTS, AUTH_CHALLENGE, NETINFO) and writes its cells through the framing of
- * docs/torspec/spec/tor-spec/cell-packet-format.md.
+ * Implements docs/torspec/spec/tor-spec/negotiating-channels.md#negotiating
+ * (VERSIONS, CERTS, AUTH_CHALLENGE, NETINFO) and writes its cells through the
+ * framing of
+ * docs/torspec/spec/tor-spec/cell-packet-format.md#cell-packet-format.
  * State machine:
- * TLS, VERSIONS, CERTS, AUTH_CHALLENGE, NETINFO, OPEN. On the normal client
- * path, the client sends VERSIONS after TLS, waits for the responder CERTS and
- * AUTH_CHALLENGE, then queues NETINFO and waits for the responder NETINFO. The
- * responder waits for the initiator VERSIONS, then queues VERSIONS, optional
- * CERTS, AUTH_CHALLENGE and NETINFO and waits for the initiator NETINFO. A
- * detected fault lands in TM_CH_ERR, which the pump reports without touching
- * the socket again.
+ * TLS (Transport Layer Security), VERSIONS (link protocol negotiation), CERTS
+ * (certificates), AUTH_CHALLENGE (authentication challenge), NETINFO (network
+ * information), OPEN. On the normal client path, the client sends VERSIONS
+ * after TLS, waits for the responder CERTS and AUTH_CHALLENGE, then queues
+ * NETINFO and waits for the responder NETINFO. The responder waits for the
+ * initiator VERSIONS, then queues VERSIONS, optional CERTS, AUTH_CHALLENGE and
+ * NETINFO and waits for the initiator NETINFO. A detected fault lands in
+ * TM_CH_ERR, which the pump reports without touching the socket again.
  * Ownership:
  * All mutable state of a channel lives inside struct tm_chan, there is no
  * file-scope variable in this module: after successful construction, the TLS
@@ -56,14 +58,14 @@ int
 tm_netinfo_body (uint8_t out[11], int is_server, uint32_t now_sec,
                  uint32_t peer_addr)
 {
-    /* TIME(4) | ATYPE(1) | ALEN(1) | ADDRESS(ALEN) | NMYADDR(1):
+    /* TIME(4) | OTHERADDR(ATYPE(1) | ALEN(1) | AVAL(ALEN)) | NMYADDR(1):
      * docs/torspec/spec/tor-spec/negotiating-channels.md#NETINFO-cells
      * TIME is "the current time, per the server's clock"; clients SHOULD send
-     * zeroed TIME (anti-fingerprinting). Other_addr, when known, SHOULD carry
+     * zeroed TIME (anti-fingerprinting). OTHERADDR, when known, SHOULD carry
      * the actual peer address (ADR-001: live relays drop channels arriving with
      * it zeroed). peer_addr follows the tm_ip4_parse / in_addr convention; its
-     * four object bytes are copied to ADDRESS. EXTEND2's [00] specifier uses
-     * the same memcpy rule (build.c).
+     * four object bytes are copied to AVAL. EXTEND2's [00] specifier uses the
+     * same memcpy rule (sources/tormin/protocol/tor-spec/build.c).
      */
     memset(out, 0, 11);
     if (is_server)
@@ -190,7 +192,8 @@ static int
 parse_versions (const uint8_t * versions, size_t n, int * best)
 {
     /* VERSIONS body: a sequence of 2-octet version numbers
-     * docs/torspec/spec/tor-spec/negotiating-channels.md#VERSIONS-cells */
+     * docs/torspec/spec/tor-spec/negotiating-channels.md#VERSIONS-cells
+     */
     if (n == 0 || n % 2)
         return -1;
     *best = 0;
@@ -220,7 +223,8 @@ send_netinfo (tm_chan * ch)
     uint8_t netinfo[11];
     int     n;
     /* BODY layout + octet rules documented at the builder: ADR-001 evidence
-     * lives in docs/decisions/ADR-001-netinfo-other-addr.md */
+     * lives in docs/decisions/ADR-001-netinfo-other-addr.md
+     */
     n = tm_netinfo_body(netinfo, ch->is_server, (uint32_t) tm_now_sec(),
                         ch->has_ip4 ? ch->peer_ip4 : 0u);
     return queue_cell_raw(ch, 0, TM_CMD_NETINFO, netinfo, (size_t) n);
@@ -232,6 +236,10 @@ send_netinfo (tm_chan * ch)
  * zero N_Methods field, an empty Methods list, and two trailing zero octets.
  * The specification defines the first 34 bytes and requires initiators to
  * ignore the extra trailing bytes.
+ *
+ * @par Spec
+ * - docs/torspec/spec/tor-spec/negotiating-channels.md#AUTH-CHALLENGE-cells
+ * - docs/torspec/spec/tor-spec/channels.md#does-initiator-authenticate
  * @param ch The channel (in/out: the cell is appended to its write queue).
  * @return 0 on success, -1 from queue_cell_raw.
  */
@@ -241,10 +249,10 @@ send_auth_challenge (tm_chan * ch)
     /* Body: Challenge(32) | N_Methods(2)=0 | Methods[] (empty), followed by
      * two zero trailing octets; 36 bytes are queued. The specification defines
      * the first 34 bytes and requires initiators to ignore unexpected trailing
-     * bytes.
-     * The mock offers no methods; a client never authenticates its own circuits
-     * anyway
-     * (docs/torspec/spec/tor-spec/channels.md#does-initiator-authenticate).
+     * bytes. No authentication methods are offered, and this implementation
+     * does not queue an AUTHENTICATE cell; see
+     * docs/torspec/spec/tor-spec/channels.md#does-initiator-authenticate for
+     * when an initiator may authenticate.
      */
     uint8_t body[36];
     memset(body, 0, sizeof body);
@@ -318,9 +326,10 @@ tm_chan_pump (tm_chan * ch)
         return ch->state;
 
     /* For a non-faulted channel, retry the flush first: a mid-handshake
-     * WANT_WRITE would leave
-     * cells (e.g. our NETINFO/CREATE2) stuck in outq forever; the channel
-     * never becomes established at the relay, which ignores us in silence */
+     * TM_TLS_AGAIN result would leave cells (e.g. our NETINFO/CREATE2) stuck
+     * in outq forever; the channel never becomes established at the relay,
+     * which ignores us in silence
+     */
     if (ch->outq.len > ch->outq.off)
         try_flush(ch);
 
@@ -412,8 +421,9 @@ tm_chan_pump (tm_chan * ch)
         {
             if (cell.cmd == TM_CMD_AUTH_CHALLENGE)
             {
-                /* the client does NOT authenticate: an initiator without a
-                   relay identity MUST NOT send AUTHENTICATE */
+                /* This client does not queue AUTHENTICATE in response to a
+                 * challenge; see the initiator-authentication rules.
+                 */
                 tm_cell_free(&cell);
             }
             else if (cell.cmd != TM_CMD_NETINFO)
@@ -426,7 +436,8 @@ tm_chan_pump (tm_chan * ch)
             }
             if (!ch->netinfo_sent)
             {
-                send_netinfo(ch); /* clients never authenticate */
+                /* This client does not authenticate. */
+                send_netinfo(ch);
                 ch->netinfo_sent = 1;
             }
             ch->state = TM_CH_NETINFO_WAIT;
@@ -439,8 +450,8 @@ tm_chan_pump (tm_chan * ch)
                 return chan_fail(ch, &cell);
             }
             tm_cell_free(&cell);
-            ch->state = TM_CH_OPEN; /* both roles have now sent and received
-                                    NETINFO */
+            /* Both roles have now sent and received NETINFO. */
+            ch->state = TM_CH_OPEN;
         }
         else
         {
@@ -456,12 +467,12 @@ tm_chan_pump (tm_chan * ch)
 }
 
 int
-tm_chan_send_cell (tm_chan * ch, uint32_t cid, uint8_t cmd, const void * body,
-                   size_t n)
+tm_chan_send_cell (tm_chan * ch, uint32_t circid, uint8_t cmd,
+                   const void * body, size_t blen)
 {
     if (ch->state != TM_CH_OPEN)
         return -1;
-    if (queue_cell_raw(ch, cid, cmd, body, n))
+    if (queue_cell_raw(ch, circid, cmd, body, blen))
         return -1;
     try_flush(ch);
     return 0;
@@ -483,11 +494,12 @@ tm_chan_new_circid (tm_chan * ch)
     do
     {
         tm_rand(&cid, 4);
-        /* Initiator circuit ids have the high-order bit set. The 32-bit branch
-           is used for link4 or a random draw above 0xffff; the other branch is
-           16-bit
-           (docs/torspec/spec/tor-spec/create-created-cells.md#choosing-circid;
-           widths: docs/torspec/spec/tor-spec/cell-packet-format.md#circid). */
+        /* The implementation sets the high-order bit. The 32-bit branch
+         * is used for link4 or a random draw above 0xffff; the other branch is
+         * 16-bit
+         * (docs/torspec/spec/tor-spec/create-created-cells.md#choosing-circid;
+         * widths: docs/torspec/spec/tor-spec/cell-packet-format.md#circid).
+         */
         if (ch->link4 || cid > 0xffff)
         {
             cid &= 0x7fffffff;

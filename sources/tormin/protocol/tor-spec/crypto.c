@@ -4,14 +4,23 @@
  * work to the crypto table the host application installed.
  * The protocol core links no crypto library. Each backend entry point reads the
  * crypto member of the interface bundle the host registered
- * (include/tormin/tormin.h, ADR-013) and hands the work to it; the OpenSSL
- * implementation of that table is sources/tormin-cli/backends/crypto/openssl.c.
- * What a caller must know first: almost nothing is computed in this file except
- * the framing the spec defines and the backend hooks do not cover - the
- * ENCAP-prefixed MAC, the one-shot CTR from a zero counter, and the DER digest
- * of an RSA key. With no backend installed, handle creators return NULL and int
- * entry points return -1 without invoking a backend callback. tm_rand aborts
- * instead of handing out weak bytes, and the release functions do nothing.
+ * (include/tormin/tormin.h; docs/decisions/ADR-013-backend-interfaces.md) and
+ * hands the work to it; the OpenSSL implementation of that table is
+ * sources/tormin-cli/backends/crypto/openssl.c.
+ * The wrapper supplies the rend-spec MAC length prefix and the all-zero counter
+ * for one-shot CTR. tm_sha1_der_rsa hashes caller-supplied bytes intended as
+ * RSA public-key DER without parsing or validating them.
+ * Notation: ENCAP (length-prefix encapsulation); CTR (counter mode); IV
+ * (initial counter block); DER (Distinguished Encoding Rules); RSA
+ * (Rivest-Shamir-Adleman); MAC (message authentication code); HMAC (hash-based
+ * message authentication code); HKDF (HMAC-based extract-and-expand
+ * key-derivation function); KDF (key-derivation function); CSPRNG
+ * (cryptographically secure pseudorandom number generator).
+ * With no backend installed, handle creators return NULL and int entry points
+ * return -1 without invoking a backend callback. tm_rand aborts instead of
+ * handing out weak bytes, and the release functions do nothing. Direct backend
+ * forwards preserve backend statuses; tm_mac_sha3 documents its own status
+ * collapsing.
  */
 #include <stdlib.h>
 #include <string.h>
@@ -27,17 +36,18 @@
  */
 #define CRYPTO_DISPATCH() (tm_if && tm_if->crypto ? tm_if->crypto : NULL)
 
-/* Parameter-name cross-reference: the header calls this parameter dst; this
- * definition uses out. */
 void
-tm_rand (void * out, size_t n)
+tm_rand (void * dst, size_t n)
 {
-    /* docs/torspec/spec/tor-spec/preliminaries.md#ciphers: fail-stop contract
-     * - the backend aborts on CSPRNG failure; a missing backend aborts likewise. */
+    /*
+     * Fail-stop contract: a missing backend or CSPRNG failure aborts
+     * (include/tormin/tormin.h;
+     * docs/torspec/spec/tor-spec/preliminaries.md#random-values).
+     */
     const tormin_crypto * crypto = CRYPTO_DISPATCH();
     if (!crypto)
         abort();
-    crypto->rand(out, n);
+    crypto->rand(dst, n);
 }
 
 int
@@ -123,7 +133,10 @@ int
 tm_kdf_rfc5869 (const uint8_t * key_seed, size_t klen, const uint8_t * info,
                 size_t ilen, uint8_t * out, size_t outlen)
 {
-    /* HKDF-Expand-SHA256: tor-spec KDF (setting-circuit-keys.md#kdf-rfc5869) */
+    /*
+     * HKDF-SHA256 Expand only; the caller performs Extract.
+     * docs/torspec/spec/tor-spec/setting-circuit-keys.md#kdf-rfc5869
+     */
     const tormin_crypto * crypto = CRYPTO_DISPATCH();
     return crypto ? crypto->hkdf_sha256_expand(key_seed, klen, info, ilen, out,
                                                outlen)
@@ -134,16 +147,20 @@ int
 tm_mac_sha3 (const uint8_t * key, size_t klen, const void * msg, size_t n,
              uint8_t out[32])
 {
-    /* MAC(k,m) framing stays here; only the digest is the backend's. */
+    /*
+     * Rend-spec MAC(k,m) framing stays here; only SHA3-256 is delegated.
+     * docs/torspec/spec/rend-spec/overview.md#cryptography
+     */
     tm_md * md = tm_md_new_sha3_256();
     if (!md)
         return -1;
     uint8_t len_be[8];
+    /*
+     * ENCAP length prefix; shifts use the native size_t klen.
+     * docs/torspec/spec/rend-spec/overview.md#cryptography
+     */
     for (int i = 0; i < 8; i++)
-        /* ENCAP len prefix:
-         * docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3 */
-        len_be[i] =
-            (uint8_t) (klen >> (8 * (7 - i))); /* klen as u64 big-endian */
+        len_be[i] = (uint8_t) (klen >> (8 * (7 - i)));
     int rc = tm_md_update(md, len_be, 8) || tm_md_update(md, key, klen) ||
              tm_md_update(md, msg, n) || tm_md_final(md, out, TM_SHA256_LEN);
     tm_md_free(md);
@@ -161,7 +178,9 @@ tm_aes_ctr_oneshot (const uint8_t key[32], uint8_t * out, const uint8_t * in,
 tm_aes *
 tm_aes_ctr_new (const uint8_t key[16])
 {
-    /* zero IV; the state keeps counting across calls (rolling keystream) */
+    /*
+     * Zero IV; the state keeps advancing across calls (rolling keystream).
+     */
     const tormin_crypto * crypto = CRYPTO_DISPATCH();
     return crypto ? (tm_aes *) crypto->aes_new(key, 16) : NULL;
 }
@@ -175,7 +194,10 @@ int
 tm_aes256_ctr_iv (const uint8_t key[32], const uint8_t iv[16], uint8_t * out,
                   const uint8_t * in, size_t n)
 {
-    /* STREAM(iv, k) XOR of [HS-DESC-ENCRYPTION-KEYS], hsdesc-encrypt.md */
+    /*
+     * Explicit-counter STREAM(iv,k) XOR; descriptor-envelope reference:
+     * docs/torspec/spec/rend-spec/hsdesc-encrypt.md#HS-DESC-ENCRYPTION-KEYS
+     */
     const tormin_crypto * crypto = CRYPTO_DISPATCH();
     return crypto ? crypto->aes256_ctr_iv(key, iv, out, in, n) : -1;
 }

@@ -109,11 +109,10 @@ t_varlen (void)
              "VERSIONS cell keeps a 2-byte CircID even on link 4");
 
     /* Opaque VERSIONS payload; the cell layer does not parse the list. */
-    const char * versions =
-        "\x02\x00\x03\x00\x04\x00\x05";
-    tm_buf  buf;
-    tm_cell cell;
-    uint8_t body[300];
+    const char * versions = "\x02\x00\x03\x00\x04\x00\x05";
+    tm_buf       buf;
+    tm_cell      cell;
+    uint8_t      body[300];
 
     GIVEN("an empty stream buffer and a 300-byte body with distinct bytes")
     {

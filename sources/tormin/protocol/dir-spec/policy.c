@@ -1,16 +1,18 @@
 /**
  * @file
- * @brief Exit-policy engine: exitpattern parsing, ordered first-match rules,
- * compact-summary defaults.
+ * @brief Exit-policy engine: exitpattern (exit-policy pattern) parsing,
+ * ordered first-match rules, and compact-summary defaults.
  *
- * Matches destinations against the p summary
- * (docs/torspec/spec/dir-spec/computing-microdescriptors.md) and the
+ * Implements the IPv4 (Internet Protocol version 4) subset used by the p
+ * summary
+ * (docs/torspec/spec/dir-spec/computing-microdescriptors.md#item:p) and the
  * descriptor-form accept/reject exitpatterns
- * (docs/torspec/spec/dir-spec/server-descriptor-format.md). Malformed patterns
- * and allocation failures are reported with -1; callers must treat the policy
- * as deny-all on error because rules and summary flags may already have changed
- * - choosing another exit beats sending a stream to a relay that will reject
- *   it.
+ * (docs/torspec/spec/dir-spec/server-descriptor-format.md#item:accept). IPv6
+ * addrspecs and dotted IPv4 masks are not parsed. Malformed or unsupported
+ * patterns and allocation failures are reported with -1; callers must treat
+ * the policy as deny-all on error because rules and summary flags may already
+ * have changed - choosing another exit beats sending a stream to a relay that
+ * will reject it.
  */
 
 #include <stdlib.h>
@@ -41,7 +43,8 @@ tm_policy_free (tm_policy * pol)
  * geometrically.
  * @param pol Policy (in/out; rules array grown to 16 then doubled).
  * @param rule Rule (in; value-copied; caller keeps its own).
- * @return 0 when appended; -1 on allocation failure, table left usable.
+ * @return 0 when appended; -1 on allocation failure, with the old array and
+ *         counts unchanged.
  */
 static int
 rule_push (tm_policy * pol, tm_pol_rule * rule)
@@ -65,7 +68,8 @@ rule_push (tm_policy * pol, tm_pol_rule * rule)
  * @param text Text (in; len bytes; digits and dots only).
  * @param len Byte count (in).
  * @param out Parsed address (out; big-endian-valued uint32 with the first octet
- *            in the high bits and host bits kept; caller masks).
+ *            in the high bits and host bits kept; caller masks; untouched on
+ *            failure).
  * @return 0 on four complete octets of at most 255; -1 on a stray character,
  *         empty octet, too few or too many octets, or an oversized octet.
  */
@@ -118,16 +122,23 @@ all_digits (const char * text, size_t n)
 }
 
 /**
- * @brief Parse one exitpattern, optional addrspec colon portspec, into a rule.
+ * @brief Parse one supported IPv4 exitpattern or port-only item into a rule.
+ *
+ * The accepted address forms are ipv4, ipv4/num_ip4_bits, and * before a
+ * colon; without a colon, pattern is a portspec. IPv6 addrspecs and dotted
+ * IPv4 masks are rejected. A numeric port 0 is accepted for grammar
+ * compatibility, but port_hi == 0 is the wildcard sentinel and port 0 must
+ * not be used for connections.
  * @param pattern Pattern text (in; pattern_len-byte slice of one comma-split
  *                list item from a NUL-terminated list).
  * @param pattern_len Byte count (in).
  * @param allow Rule kind (in; 1 accept, 0 reject; stamped into the rule).
  * @param rule Output rule (out; zeroed then filled; on failure it may be
  *             partially filled; a bare or star addrspec leaves has_net 0,
- *             matching only public IPv4).
- * @return 0 on a well-formed pattern (inclusive port range; star means any
- *         port); -1 on malformed input - the caller must fail closed.
+ *             excluding addresses in the BOGONS table).
+ * @return 0 when the supported pattern was parsed (inclusive port range; star
+ *         means any port); -1 on malformed or unsupported input - the caller
+ *         must fail closed.
  */
 static int
 parse_pattern (const char * pattern, size_t pattern_len, int allow,
@@ -282,10 +293,15 @@ tm_policy_add (tm_policy * pol, int allow, const char * list)
     return 0;
 }
 
-/* computing-microdescriptors.md#item:p:public-ipv4 - special-use addresses
- * excluded from bare/star rules and the reject-summary fallback. net is
- * big-endian-valued; bits is the prefix length matched with a mask of that
- * width. */
+/**
+ * @brief Private/special-use IPv4 ranges for the Tor p-summary calculation.
+ *
+ * This table mirrors
+ * docs/torspec/spec/dir-spec/computing-microdescriptors.md#item:p:public-ipv4;
+ * it is not a general IANA special-purpose registry. net is big-endian-valued;
+ * bits is the prefix length used to construct the mask. These ranges are
+ * excluded from bare/star rules and the reject-summary fallback.
+ */
 static const struct
 {
     uint32_t net;
@@ -326,10 +342,10 @@ tm_policy_bogon4 (uint32_t ip_be)
  * @param rule Parsed rule (in; port range plus optional net and mask).
  * @param ip_be Destination (in; big-endian-valued IPv4).
  * @param port Destination port (in; host byte order).
- * @return 1 when the rule matches - port inside the range (port_hi 0 means
- *         star/any port) and, for an explicit addrspec, the address inside net
- *         and mask; a rule without an explicit network matches every public
- *         IPv4 but never special-use space. 0 otherwise.
+ * @return 1 when the rule matches: port is inside the inclusive range, or
+ *         port_hi == 0 selects any port; an explicit network must match
+ *         net_be under mask_be. A rule without an explicit network rejects
+ *         addresses in the BOGONS table. 0 otherwise.
  */
 static int
 rule_match (const tm_pol_rule * rule, uint32_t ip_be, uint16_t port)
@@ -356,9 +372,11 @@ tm_policy_allow4 (const tm_policy * pol, uint32_t ip_be, uint16_t port)
     for (int i = 0; i < pol->n; i++)
         if (rule_match(&pol->rules[i], ip_be, port))
             return pol->rules[i].allow;
-    /* No ordered rule matched. A reject summary (mode 1) allows only public
-     * IPv4; an accept summary denies. Bare/star rules exclude special-use
-     * addresses, while explicit network rules use their mask. See ADR-011. */
+    /* No ordered rule matched. A reject summary (mode 1) allows only addresses
+     * outside BOGONS; an accept summary denies. Bare/star rules exclude
+     * BOGONS, while explicit network rules use their mask. See ADR-011 and
+     * docs/torspec/spec/dir-spec/computing-microdescriptors.md
+     * (#item:p:public-ipv4). */
     if (pol->mode == 1)
         return !tm_policy_bogon4(ip_be);
     return 0;

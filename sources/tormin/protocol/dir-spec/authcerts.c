@@ -3,14 +3,18 @@
  * @brief Authority key certificates: the built-in directory-authority table and
  * the union of the partial /tor/keys/all views that yields the quorum key set
  * consensus verification trusts.
+ * Terminology: netdoc (Tor's line-oriented document format), V3 (directory
+ * protocol version 3), RSA (Rivest-Shamir-Adleman), and SHA1 (Secure Hash
+ * Algorithm 1) are used below.
  * Normative home (read-only torspec clone; module map: docs/spec-map.md):
  * docs/torspec/spec/dir-spec/creating-key-certificates.md for the certificate
  * grammar and docs/torspec/spec/dir-spec/general-use-http-urls.md for the fetch
  * URL. Decision: docs/decisions/ADR-005-keys-all-union.md.
  * A caller must know before any prototype below that tm_authkeys_parse admits
- * a key only after its own dir-key-certification signature verifies, while
- * tm_authkeys_merge copies existing rows without re-verification. Nothing here
- * rejects an expired certificate.
+ * a key only after RSA verification of its dir-key-certification signature
+ * over the parser's signed prefix succeeds, while tm_authkeys_merge copies
+ * existing rows without re-verification. Nothing here rejects an expired
+ * certificate.
  * @par Invariants
  * The only file-scope state is the read-only table tm_authorities and its
  * count tm_n_authorities: both are initialisers, never written at run time,
@@ -36,7 +40,7 @@
  * fingerprints.
  * Source: tor 0.4.9.17 auth_dirs.inc, generated 2026-11-13; refresh the
  * table alongside tor releases.
- * Same-list rule: docs/torspec/spec/dir-spec/client-operation.md.
+ * Same-list rule: docs/torspec/spec/dir-spec/client-operation.md#download-ns.
  */
 const tm_authority tm_authorities[] = {
     {"tor26", "217.196.147.77", 80, {0x2F, 0x3D, 0xF9, 0xCA, 0x0E, 0x5D, 0x36,
@@ -126,7 +130,8 @@ get_object (const char * pos, const char * end, const char * end_marker,
     return pos;
 }
 
-/* parse a /tor/keys/all document; full contract in authcerts.h */
+/* parse a /tor/keys/all document; full contract in
+ * sources/tormin/protocol/dir-spec/authcerts.h */
 int
 tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len)
 {
@@ -183,9 +188,11 @@ tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len)
                 else if (line_len >= 21 &&
                          !strncmp(cursor, TOR_ND_KEY_CERTIFICATION, 21))
                 {
-                    /* signature by the identity key over the document from its
-                       start through the NL after "dir-key-certification"
-                       (docs/torspec/spec/dir-spec/netdoc.md#signing) */
+                    /* Implementation caveat: the prefix ends one byte after
+                       the 21-byte keyword. With no arguments this is NL; with
+                       arguments it is the first separator, excluding the
+                       arguments and NL required by the specification
+                       (docs/torspec/spec/dir-spec/netdoc.md#signing). */
                     size_t prefix =
                         (size_t) ((cursor + 21) - cert_start) + 1; /* +NL */
                     const char * obj_pos = cursor + line_len + 1;
@@ -219,8 +226,11 @@ tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len)
             {
                 /* the certificate ran out before dir-key-certification:
                  * an UNcertified key document must fail the whole parse,
-                 * never be counted (netdoc.md#signing; ADR-015 fail-closed
-                 * family; bug hunt of the 2026-12-11 params pass) */
+                 * never be counted
+                 * (docs/torspec/spec/dir-spec/netdoc.md#signing;
+                 * docs/decisions/ADR-015-fail-closed-parsing.md; bug hunt of
+                 * the 2026-12-11 params pass)
+                 */
                 tm_buf_free(&key->id_der);
                 tm_buf_free(&key->sign_der);
                 return -1;
@@ -325,7 +335,8 @@ tm_authkeys_fetch (tm_authkeys * auth)
         }
         tm_buf_free(&body);
     }
-    int need = tm_n_authorities / 2 + 1; /* majority: more than half
-                                          * (computing-consensus.md) */
+    /* majority = more than half:
+     * docs/torspec/spec/dir-spec/computing-consensus.md */
+    int need = tm_n_authorities / 2 + 1;
     return auth->n >= need ? 0 : -1;
 }

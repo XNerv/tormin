@@ -1,14 +1,18 @@
 /**
  * @file sources/tormin/protocol/rend-spec/rend.c
  * @brief v3 onion services PHASE A: address codec, key blinding, HSDir
- * selection, descriptor fetch planning and outer-descriptor parsing.
+ * (hidden service directory) selection, descriptor fetch planning and
+ * outer-descriptor parsing.
  * Implements [ONIONADDRESS] [SUBCRED] [TIME-PERIODS] [WHERE-HSDESC]
  * [CLIENTFETCH],
  * [urls], [addr-validation] and [DESC-OUTER] from the vendored torspec clone
  * (docs/spec-map.md).
+ * Specification paths beginning spec/ are relative to docs/torspec/.
  * Descriptor decryption is PHASE B: nothing here decrypts the encrypted
  * layers. Status-returning functions use TM_HS_OK, TM_HS_ERR or
- * TM_HS_ERR_NOBLIND (rend.h); other functions have their own return contracts.
+ * TM_HS_ERR_NOBLIND
+ * (sources/tormin/protocol/rend-spec/rend.h); other functions have their own
+ * return contracts.
  * Fetch-phase time values come from the consensus valid-after, never the local
  * clock; the period helpers accept explicit times.
  * @par Invariants
@@ -78,7 +82,8 @@ b32_val (char ch)
 
 /**
  * @brief Extract the i-th 5-bit group of a big-endian bit string.
- * @param buf Big-endian bit string (in).
+ * @param buf Big-endian bit string (in; enough bytes must be accessible for
+ *            group i).
  * @param i Zero-based 5-bit group index (in).
  * @return The group value, 0..31.
  */
@@ -99,7 +104,8 @@ b5_at (const uint8_t * buf, size_t i)
 /**
  * @brief Write a 5-bit value into the i-th group of a big-endian bit string,
  * leaving the other bits untouched.
- * @param buf Big-endian bit string (in/out: only the 5 bits of group i change).
+ * @param buf Big-endian bit string (in/out: enough bytes must be accessible
+ *            for group i; only its 5 bits change).
  * @param i Zero-based 5-bit group index (in).
  * @param value Group value to write, 0..31 (in).
  */
@@ -121,9 +127,9 @@ b5_put (uint8_t * buf, size_t i, unsigned value)
  * @brief Compute the two-byte onion-address CHECKSUM of a 32-byte identity
  * key.
  * CHECKSUM = SHA3_256(prefix | PUBKEY | VERSION)[:2]
- * docs/torspec/spec/rend-spec/encoding-onion-addresses.md
- * @param pubkey32 KP_hs_id identity key (in: 32 bytes).
- * @param out2 Two leading digest bytes (out: 2 bytes).
+ * spec/rend-spec/encoding-onion-addresses.md#rend-spec-v3.txt-6
+ * @param pubkey32 KP_hs_id identity key (in: 32 bytes; must be non-NULL).
+ * @param out2 Two leading digest bytes (out: 2 bytes; must be non-NULL).
  * @return TM_HS_OK on success; TM_HS_ERR when the hash context or a digest
  * step failed.
  */
@@ -131,7 +137,8 @@ static int
 hs_checksum (const uint8_t pubkey32[32], uint8_t out2[2])
 {
     /* CHECKSUM = SHA3_256(".onion checksum" | PUBKEY | VERSION)[:2]
-     * (docs/torspec/spec/rend-spec/encoding-onion-addresses.md,16-17) */
+     * (spec/rend-spec/encoding-onion-addresses.md#rend-spec-v3.txt-6)
+     */
     uint8_t blob[33], dig[32];
     memcpy(blob, pubkey32, 32);
     blob[32] = (uint8_t) TM_HS_VERSION;
@@ -175,8 +182,8 @@ tm_hs32_encode (const uint8_t pubkey32[32], char * out57)
  * torsion-free key.
  * @param raw PUBKEY | CHECKSUM | VERSION payload (in: 35 bytes).
  * @param pubkey32 The identity key, copied after version and checksum pass but
- *                 before the torsion check (out: 32 bytes; it may be written
- *                 even when validation fails).
+ *                 before the torsion check (out: 32 bytes; must be non-NULL;
+ *                 it may be written even when validation fails).
  * @return TM_HS_OK only when version, checksum and torsion check all pass;
  * TM_HS_ERR otherwise.
  */
@@ -192,7 +199,9 @@ hs_payload_verify (const uint8_t raw[35], uint8_t pubkey32[32])
         return TM_HS_ERR;
     memcpy(pubkey32, raw, 32);
     /* [addr-validation]: fetch only after this check; the torsion test is
-     * part of it (docs/torspec/spec/rend-spec/deriving-keys.md) */
+     * part of it
+     * (spec/rend-spec/deriving-keys.md#addr-validation)
+     */
     if (tm_hs_no_torsion(pubkey32) != 1)
         return TM_HS_ERR;
     return TM_HS_OK;
@@ -226,7 +235,8 @@ tm_hs32_decode (const char * onion56, uint8_t pubkey32[32])
 /* --- ed25519 group ops: implemented by the crypto backend ---------------
  * (field/group arithmetic and the torsion check moved to
  *  backends/crypto/openssl.c verbatim; the framing and the clamp stay here,
- *  per rend-spec/deriving-keys.md and keyblinding-scheme.md). */
+ *  per spec/rend-spec/deriving-keys.md#addr-validation and
+ *  spec/rend-spec/keyblinding-scheme.md#scheme). */
 
 int
 tm_hs_no_torsion (const uint8_t pubkey[32])
@@ -238,7 +248,8 @@ tm_hs_no_torsion (const uint8_t pubkey[32])
 /* --- SUBCRED / KEYBLIND -------------------------------------------------- */
 
 /**
- * @brief Encode a 64-bit integer as the big-endian INT_8 wire form.
+ * @brief Encode a 64-bit integer as the big-endian INT_8 wire form
+ * (eight-octet integer encoding).
  * @param out8 Eight output bytes (out: 8 bytes).
  * @param value Integer to encode (in).
  */
@@ -246,7 +257,7 @@ static void
 put_int8 (uint8_t out8[8], uint64_t value)
 {
     /* INT_8: multi-byte integers are big-endian
-     * (docs/torspec/spec/intro/conventions.md) */
+     * (spec/intro/conventions.md#integers) */
     for (int i = 0; i < 8; i++)
         out8[i] = (uint8_t) (value >> (8 * (7 - i)));
 }
@@ -255,7 +266,7 @@ put_int8 (uint8_t out8[8], uint64_t value)
  * @brief SHA3-256 of a byte blob, in house result-code form.
  * @param buf Input bytes (in).
  * @param n Input length in bytes (in).
- * @param out Digest (out: 32 bytes).
+ * @param out Digest (out: 32 bytes; must be non-NULL).
  * @return TM_HS_OK on success; TM_HS_ERR when the provider failed.
  */
 static int
@@ -267,8 +278,8 @@ sha3_blob (const uint8_t * buf, size_t n, uint8_t out[32])
 int
 tm_hs_credential (const uint8_t pubkey32[32], uint8_t out32[32])
 {
-    /* wire form cited in rend.h;
-     * (docs/torspec/spec/rend-spec/deriving-keys.md) */
+    /* N_hs_cred = SHA3_256("credential" | public-identity-key)
+     * (spec/rend-spec/deriving-keys.md#SUBCRED) */
     tm_buf scratch;
     int    rc;
     tm_buf_init(&scratch);
@@ -292,9 +303,12 @@ tm_hs_blind_len (const uint8_t pubkey[32], uint64_t period,
         return TM_HS_ERR;
     if (!tm_if || !tm_if->crypto)
         return TM_HS_ERR_NOBLIND;
-    /* wire preimage order per rend.h; the "optional secret" s of
-     * docs/torspec/spec/rend-spec/keyblinding-scheme.md is unused by v3
-     * onion services, so it contributes zero bytes here. */
+    /* [KEYBLIND] preimage order:
+     * "Derive temporary signing key" | INT_1(0) | pubkey | B |
+     * "key-blind" | INT_8(period) | INT_8(period_minutes)
+     * (spec/rend-spec/keyblinding-scheme.md#scheme).
+     * The "optional secret" s is unused by v3 onion services, so it
+     * contributes zero bytes here. */
     put_int8(pn, period);
     put_int8(pl, period_minutes ? period_minutes : TM_HS_PERIOD_MINUTES);
     tm_buf_put(&scratch, TM_HS_BLIND_STRING, sizeof TM_HS_BLIND_STRING - 1);
@@ -308,11 +322,13 @@ tm_hs_blind_len (const uint8_t pubkey[32], uint64_t period,
     {
         if (sha3_blob(scratch.bytes, scratch.len, dig))
             break;
-        /* the ed25519 clamp, verbatim from keyblinding-scheme.md */
+        /* the ed25519 clamp, verbatim from
+         * spec/rend-spec/keyblinding-scheme.md#scheme */
         dig[0]  = (uint8_t) (dig[0] & 248);
         dig[31] = (uint8_t) (dig[31] & 63);
         dig[31] = (uint8_t) (dig[31] | 64);
-        /* [h]A via the backend group op; k = le(s) is built there */
+        /* [h]A via the backend group op; the clamped little-endian scalar
+         * is interpreted by the backend. */
         if (tm_if->crypto->ed25519_blind(pubkey, dig, 32, blinded_pub))
             break;
         blind_ok = 1; /* the KEYBLIND step itself succeeded */
@@ -320,7 +336,7 @@ tm_hs_blind_len (const uint8_t pubkey[32], uint64_t period,
         {
             /* N_hs_subcred = SHA3_256("subcredential" | N_hs_cred |
              * blinded-public-key)
-             * (docs/torspec/spec/rend-spec/deriving-keys.md) */
+             * (spec/rend-spec/deriving-keys.md#SUBCRED) */
             uint8_t cred[32];
             scratch.len = 0;
             scratch.off = 0;
@@ -360,7 +376,7 @@ tm_hs_period_of_minutes (int64_t minutes_since_epoch, uint32_t period_minutes)
     /* "Time periods start at the Unix epoch ... dividing [the minutes since
      * the epoch] by the time period. However ... we subtract a rotation time
      * offset of 12 voting periods ... before dividing"
-     * (docs/torspec/spec/rend-spec/deriving-keys.md) */
+     * (spec/rend-spec/deriving-keys.md#TIME-PERIODS) */
     int64_t minutes_per_period =
         period_minutes ? (int64_t) period_minutes : TM_HS_PERIOD_MINUTES;
     int64_t shifted = minutes_since_epoch - TM_HS_ROTATION_OFFSET_MINUTES;
@@ -392,7 +408,7 @@ typedef struct
     /**
      * @brief Zero-based index into cons->relays.
      */
-    int     relay;
+    int relay;
 } hs_node;
 
 /**
@@ -426,12 +442,15 @@ tm_hs_hsdir_srv (const tm_consensus * cons, const uint8_t ** out,
      * belongs with it: in the segment between a new time period and a new SRV
      * (the "-" spans) the current SRV, in the segment between a new SRV and a
      * new time period (the "=" spans) the previous SRV
-     * (docs/torspec/spec/rend-spec/deriving-keys.md).
+     * (spec/rend-spec/deriving-keys.md#CLIENTFETCH).
      * SR values are computed at 00:00 UTC every day
-     * (docs/torspec/spec/srv-spec/protocol.md) while periods rotate at
-     * the 720-minute offset, so the span follows from the minutes into the day
-     * of the consensus valid-after (deriving-keys.md: consensus time,
-     * never the local clock). */
+     * (spec/srv-spec/protocol.md#midnight-utc).
+     * Periods rotate at the 720-minute offset, so the span follows from the
+     * minutes into the day
+     * of the consensus valid-after
+     * (spec/rend-spec/deriving-keys.md#CLIENTFETCH: consensus
+     * time, never the local clock).
+     */
     valid_after_minutes = cons->valid_after / 60;
     minutes_in_day      = valid_after_minutes % (int64_t) TM_HS_PERIOD_MINUTES;
     if (minutes_in_day >= TM_HS_ROTATION_OFFSET_MINUTES)
@@ -504,7 +523,7 @@ hs_hsdir_eligible (const tm_consensus * cons, size_t i)
     if (!tm_cons_flag((tm_consensus *) cons, &cons->relays[i], "HSDir"))
         return 0;
     /* [HSDIR]: descriptors live on servers with the HSDir flag; a nonzero pr
-     * subprotocol below 2 is rejected (docs/torspec/spec/rend-spec/hsdesc.md);
+     * subprotocol below 2 is rejected (spec/rend-spec/hsdesc.md);
      * a consensus whose pr lines say nothing (hsdir_proto 0) is taken
      * at the flag's word. */
     if (cons->relays[i].hsdir_proto && cons->relays[i].hsdir_proto < 2)
@@ -554,7 +573,7 @@ hs_out_has (const tm_hs_hsdirs * out, int count, int idx)
  * @brief Derive the [client-disaster] shared-random value used when the
  * consensus carries no SRV.
  * SRV = SHA3_256(literal | INT_8(period_length) | INT_8(period_num))
- * docs/torspec/spec/rend-spec/shared-random.md
+ * spec/rend-spec/shared-random.md#client-disaster
  * @param scratch Reused SHA3 accumulator (in/out: length reset, bytes
  *                appended).
  * @param pl INT_8 period length (in: 8 bytes).
@@ -578,7 +597,7 @@ hs_disaster_value (tm_buf * scratch, const uint8_t pl[8], const uint8_t pn[8],
  * @brief Compute hs_relay_index(node) for one relay on the ring.
  * SHA3_256(node-idx | node_identity | shared_random_value | INT_8(period_num) |
  * INT_8(period_length))
- * docs/torspec/spec/rend-spec/deriving-keys.md
+ * spec/rend-spec/deriving-keys.md#WHERE-HSDESC
  * @param scratch Reused SHA3 accumulator (in/out: length reset, bytes
  *                appended).
  * @param node_id ed25519 identity key (in: 32 bytes).
@@ -606,7 +625,7 @@ hs_node_index (tm_buf * scratch, const uint8_t node_id[32],
  * @brief Compute hs_service_index(replicanum) for one replica of the service.
  * SHA3_256(store-at-idx | blinded | INT_8(replicanum) | INT_8(period_length) |
  * INT_8(period_num))
- * docs/torspec/spec/rend-spec/deriving-keys.md
+ * spec/rend-spec/deriving-keys.md#WHERE-HSDESC
  * @param scratch Reused SHA3 accumulator (in/out: length reset, bytes
  *                appended).
  * @param blinded Blinded service key (in: 32 bytes; must be non-NULL).
@@ -670,7 +689,7 @@ hs_ring_index (const tm_consensus * cons, const uint8_t (*eds)[32],
  * relays starting at the first ring index greater than or equal to
  * hs_service_index(replica), wrapping to the first entry when necessary and
  * skipping relays already chosen for a lower replica.
- * docs/torspec/spec/rend-spec/deriving-keys.md
+ * spec/rend-spec/deriving-keys.md#WHERE-HSDESC
  * @param scratch Reused SHA3 accumulator (in/out).
  * @param nodes Ring pool sorted by index (in).
  * @param n Pool entry count (in).
@@ -786,10 +805,11 @@ hs_ring_sweep_unranked (const tm_consensus * cons, const uint8_t (*eds)[32],
  * the ring, picks the replicas, then sweeps the fallback. The unranked sweep
  * runs only with an eds table.
  * @param cons Parsed consensus (in; must be non-NULL).
- * @param period Time period (in).
+ * @param period Time-period number (in); the period length is always
+ *               TM_HS_PERIOD_MINUTES.
  * @param blinded Blinded service key (in: 32 bytes; must be non-NULL).
- * @param sr32 Shared-random value (in, may be NULL for the [client-disaster]
- *             value).
+ * @param sr32 Shared-random value (in: 32 bytes; may be NULL for the
+ *             [client-disaster] value).
  * @param anon Anonymous-route flag (in, 0 filters the fallback by DirPort).
  * @param eds Consensus-indexed identity rows (in, may be NULL: keep the
  *            consensus has_ed rule).
@@ -799,6 +819,8 @@ hs_ring_sweep_unranked (const tm_consensus * cons, const uint8_t (*eds)[32],
  * qualifies). TM_HS_ERR on NULL cons, blinded or out, digest or allocation
  * failure. When out is non-NULL but another required pointer is NULL, out is
  * left untouched.
+ * @note After argument validation, out is zeroed; a later failure can leave
+ *       partial idx/replica entries, and out->n is meaningful only on success.
  */
 static int
 hsdirs_rank (const tm_consensus * cons, uint64_t period,
@@ -809,11 +831,13 @@ hsdirs_rank (const tm_consensus * cons, uint64_t period,
     hs_node * nodes = NULL;
     /* eds[i] gives the ed25519 identity of consensus relay i, or all zeros
      * when unknown. A consensus at method 38 may carry no id ed25519 lines
-     * (docs/torspec/spec/dir-spec/converting-to-ed25519.md; the identity then
-     * reaches the client only inside the microdescriptor
-     * docs/torspec/spec/dir-spec/computing-microdescriptors.md), and
-     * the client-side engine supplies the table from fetched microdescriptors.
-     * eds == NULL keeps the historical rule: the consensus's own has_ed. */
+     * (spec/dir-spec/converting-to-ed25519.md#dir-spec.txt-C);
+     * the identity then reaches the client only inside the microdescriptor
+     * (spec/dir-spec/computing-microdescriptors.md#item:id:ed25519),
+     * and the client-side engine supplies the table from fetched
+     * microdescriptors. eds == NULL keeps the historical rule: the consensus's
+     * own has_ed.
+     */
     uint8_t srv[32], pl[8], pn[8];
     tm_buf  scratch;
     tm_buf_init(&scratch);
@@ -869,7 +893,7 @@ tm_hs_url (const uint8_t blinded[32], char * url, size_t cap)
 {
     /* GET /tor/hs/<version>/<z>; the legacy ".z" suffix is explicitly not
      * supported for these URLs
-     * (docs/torspec/spec/rend-spec/deriving-keys.md) */
+     * (spec/rend-spec/deriving-keys.md#urls) */
     char * b64 = tm_b64_enc(blinded, 32);
     int    rc  = TM_HS_ERR;
     if (!b64)
@@ -880,7 +904,8 @@ tm_hs_url (const uint8_t blinded[32], char * url, size_t cap)
     return rc;
 }
 
-/* rend.h declares only the base variant; prototype the ed-aware fetch below
+/* sources/tormin/protocol/rend-spec/rend.h declares only the base variant;
+ * prototype the ed-aware fetch below
  * so the call inside tm_hs_fetch_phase is not an implicit declaration. */
 int tm_hs_fetch_phase_ed (tm_bootstrap * boot, const char * onion_address,
                           int phase, uint64_t * period_out, uint8_t blinded[32],
@@ -903,11 +928,11 @@ tm_hs_fetch_phase (tm_bootstrap * boot, const char * onion_address, int phase,
  * Phase 0 is the current consensus period with the paired SRV, 1 the same
  * period with the neighbour SRV, 2 the previous period, 3 the next; time comes
  * from the consensus valid-after, never the clock.
- * docs/torspec/spec/rend-spec/deriving-keys.md
+ * spec/rend-spec/deriving-keys.md#CLIENTFETCH
  * @param boot Bootstrap state (in: must be non-NULL and loaded with a
  *             non-empty consensus).
  * @param onion_address NUL-terminated service address, 56 base32 characters,
- *                      optional exact .onion suffix (in; must be non-NULL).
+ *                      optional exact ".onion" suffix (in; must be non-NULL).
  * @param phase Fetch phase number (in: 0..3).
  * @param period_out Period actually used (out: written only on success; may be
  *                  NULL).
@@ -922,6 +947,9 @@ tm_hs_fetch_phase (tm_bootstrap * boot, const char * onion_address, int phase,
  *         phase outside
  *         0..3, undecodable address, unloaded bootstrap, phase 2 at period 0,
  *         or candidate-selection failure.
+ * @note The selected SRV is reused for every phase; phase 1 substitutes the
+ *       alternative when present. blinded, subcred, and out can be modified
+ *       before a later failure; period_out is written only on success.
  */
 int
 tm_hs_fetch_phase_ed (tm_bootstrap * boot, const char * onion_address,
@@ -931,13 +959,15 @@ tm_hs_fetch_phase_ed (tm_bootstrap * boot, const char * onion_address,
 {
     /* One [CLIENTFETCH]/[OVERLAPPING-DESCS] phase of the fetch plan, in the
      * same order the [CLIENTFETCH] phases use for the HTTP path
-     * (docs/torspec/spec/rend-spec/deriving-keys.md,236-246):
+     * (spec/rend-spec/deriving-keys.md#CLIENTFETCH):
      * phase 0 = current period + current SRV, phase 1 = current period +
      * neighbour SRV (when one exists), phase 2 = previous period, phase 3 =
      * next period. Time values come from the consensus, never the clock
-     * (deriving-keys.md). Candidates keep the [WHERE-HSDESC] ring
+     * (spec/rend-spec/deriving-keys.md#CLIENTFETCH). Candidates
+     * keep the [WHERE-HSDESC] ring
      * ranking but with the DirPort filter lifted: every fetch here goes over
-     * a BEGIN_DIR circuit (deriving-keys.md, PHASE B). */
+     * a BEGIN_DIR circuit
+     * (spec/rend-spec/deriving-keys.md#urls). */
     uint8_t         pubkey32[32];
     const uint8_t * srv_cur = NULL, *srv_alt = NULL;
     const uint8_t * sr;
@@ -977,8 +1007,9 @@ tm_hs_fetch_phase_ed (tm_bootstrap * boot, const char * onion_address,
 /* --- outer descriptor ([DESC-OUTER]) -------------------------------------- */
 
 /**
- * @brief Extract one PEM-armed Object from the descriptor document, in
- * result-code form.
+ * @brief Extract one PEM (Privacy-Enhanced Mail) armored Object from the
+ * descriptor document, in result-code form. Armor markers are searched as
+ * byte strings, not required to begin at a line start.
  * @param doc Whole document (in).
  * @param len Document length in bytes (in).
  * @param from Scan start (in: a pointer into doc).
@@ -1036,7 +1067,8 @@ static const uint8_t *
 skip_object (const uint8_t * doc, size_t len, const uint8_t * raw,
              size_t rawlen, const char * label)
 {
-    /* step over the closing "-----END <label>-----" line (netdoc.md) */
+    /* step over the closing "-----END <label>-----" line
+     * (spec/dir-spec/netdoc.md#netdoc-structure) */
     const uint8_t *cur = raw + rawlen, *end = doc + len;
     (void) label;
     while (cur < end && *cur != '\n')
@@ -1060,7 +1092,8 @@ tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
     while (pos < end && (*pos == '\r' || *pos == '\n'))
         pos++;
     /* The first item must be "hs-descriptor" SP version-number NL; "Current
-     * version is 3" (docs/torspec/spec/rend-spec/hsdesc-outer.md) */
+     * version is 3"
+     * (spec/rend-spec/hsdesc-outer.md#rend-spec-v3.txt-2.4) */
     {
         size_t          arg_len = 0;
         const uint8_t * arg;
@@ -1089,7 +1122,8 @@ tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
         {
             /* "descriptor-lifetime" SP LifetimeMinutes NL; LifetimeMinutes
              * must be between 30 and 720
-             * (docs/torspec/spec/rend-spec/hsdesc-outer.md) */
+             * (spec/rend-spec/hsdesc-outer.md#rend-spec-v3.txt-2.4)
+             */
             size_t          arg_len = 0;
             const uint8_t * arg =
                 line_arg(pos, line_step, sizeof TOR_HS_LIFETIME - 1, &arg_len);
@@ -1110,7 +1144,8 @@ tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
         {
             /* "descriptor-signing-key-cert" NL certificate NL; a second
              * certificate is rejected
-             * (docs/torspec/spec/rend-spec/hsdesc-outer.md) */
+             * (spec/rend-spec/hsdesc-outer.md#rend-spec-v3.txt-2.4)
+             */
             tm_buf          der;
             tm_torcert      cert;
             const uint8_t * after  = pos + line_step;
@@ -1156,7 +1191,9 @@ tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
             memcpy(num_text, arg, arg_len);
             num_text[arg_len] = 0;
             /* "Implementations MUST be able to parse 64-bit values for these
-             * counters" (docs/torspec/spec/rend-spec/hsdesc-outer.md) */
+             * counters"
+             * (spec/rend-spec/hsdesc-outer.md#rend-spec-v3.txt-2.4)
+             */
             out->revision_counter = strtoull(num_text, NULL, 10);
             saw_rev               = 1;
             pos += line_step;
@@ -1167,8 +1204,9 @@ tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
         {
             /* "superencrypted" NL encrypted-string; a second blob is rejected.
              * The blob is base64 inside BEGIN/END MESSAGE armor
-             * (hsdesc-outer.md).
-             * PHASE B decrypts; we keep the served bytes only. */
+             * (spec/rend-spec/hsdesc-outer.md#rend-spec-v3.txt-2.4).
+             * PHASE B decrypts; we keep the served bytes only.
+             */
             const uint8_t * raw    = NULL;
             size_t          rawlen = 0;
             if (saw_super)
@@ -1187,10 +1225,11 @@ tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
             (ll == sizeof TOR_HS_SIG - 1 || pos[sizeof TOR_HS_SIG - 1] == ' '))
         {
             /* "signature" SP signature NL; a second signature is rejected
-             * (docs/torspec/spec/rend-spec/hsdesc-outer.md). The payload
-             * is base64 either on the line or in a SIGNATURE Object; an
-             * "ed25519" key-type argument is accepted but not required, since
-             * the page spells neither. */
+             * (spec/rend-spec/hsdesc-outer.md#rend-spec-v3.txt-2.4).
+             * The payload is base64 either on the line or in a SIGNATURE
+             * Object; an "ed25519" key-type argument is accepted but not
+             * required, since the page spells neither.
+             */
             size_t          arg_len = 0;
             const uint8_t * arg =
                 line_arg(pos, line_step, sizeof TOR_HS_SIG - 1, &arg_len);
@@ -1198,7 +1237,8 @@ tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
                 return TM_HS_ERR;
             /* "A signature of all previous fields": the covered bytes stop at
              * the start of this line
-             * (docs/torspec/spec/rend-spec/hsdesc-outer.md) */
+             * (spec/rend-spec/hsdesc-outer.md#rend-spec-v3.txt-2.4)
+             */
             out->signed_prefix_len = (size_t) (pos - doc);
             if (arg && arg_len >= 7 && !memcmp(arg, "ed25519", 7))
             {
@@ -1229,12 +1269,14 @@ tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
             pos += line_step;
             continue;
         }
-        pos += line_step; /* unknown item: ignore it (dir-spec/netdoc.md
-                      #netdoc-extensibility) */
+        /* unknown item: ignore it
+         * (spec/dir-spec/netdoc.md#netdoc-extensibility)
+         */
+        pos += line_step;
     }
     /* Required items: a valid lifetime, cert, revision-counter, superencrypted
      * blob and signature; a repeated revision-counter uses the last value.
-     * (docs/torspec/spec/rend-spec/hsdesc-outer.md,18,32,44,63,73) */
+     * (spec/rend-spec/hsdesc-outer.md#rend-spec-v3.txt-2.4) */
     if (out->lifetime_minutes == 0 || !saw_cert || !saw_rev || !saw_super ||
         !saw_sig)
         return TM_HS_ERR;
@@ -1261,8 +1303,8 @@ tm_hs_desc_check_cert (const tm_hs_desc * desc, const uint8_t blinded32[32])
     /* The certificate cross-certifies the short-term descriptor signing key
      * with the blinded public key; the type must be [08]. The extension is
      * compared when present, but this function accepts a missing extension
-     * (docs/torspec/spec/rend-spec/hsdesc-outer.md,
-     * docs/torspec/spec/cert-spec.md) */
+     * (spec/rend-spec/hsdesc-outer.md#rend-spec-v3.txt-2.4 and
+     * spec/cert-spec.md#ed-certs) */
     if (desc->cert_der_len < TOR_CERT_MIN_DER ||
         tm_torcert_parse(desc->cert_der, desc->cert_der_len, &cert))
         return TM_HS_ERR;
@@ -1289,7 +1331,7 @@ tm_hs_desc_verify_sig (const tm_hs_desc * desc)
      * service descriptor sig v3'". The page gives a prefix string and no other
      * framing, so the signed message is the prefix followed by every document
      * byte up to but excluding the signature keyword line
-     * (docs/torspec/spec/rend-spec/hsdesc-outer.md). */
+     * (spec/rend-spec/hsdesc-outer.md#rend-spec-v3.txt-2.4). */
     do
     {
         if (tm_buf_put(&msg, TM_HS_DESC_SIG_PREFIX,

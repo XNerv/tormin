@@ -40,19 +40,19 @@ typedef struct
     /**
      * @brief Request text buffer; currently unused by this scenario.
      */
-    char         req[64];
+    char req[64];
     /**
      * @brief Expected-response buffer; currently unused by this scenario.
      */
-    char         expect[64];
+    char expect[64];
     /**
      * @brief SOCKS server instance used by the thread; must outlive it.
      */
-    tm_socks *   socks;
+    tm_socks * socks;
     /**
      * @brief Listening socket passed to tm_socks_serve_once().
      */
-    tm_sock      listener;
+    tm_sock listener;
     /**
      * @brief Stop flag; set by the thread after a request or by the test.
      */
@@ -89,10 +89,10 @@ socks_thread (void * arg)
  * chained from CREATE2 and two RELAY_EARLY EXTEND2 cells with an ntor handshake
  * per hop; an echo stream whose payload returns byte for byte; RESOLVE
  * returning the exit answer, with a synthetic IPv6 record skipped on the way;
- * the guess-then-learn exit-policy refusal (the stream is NULL and the mock exit
- * records a denial); the BEGIN body as addr:port plus one NUL and the END body
- * as exactly one byte; and a SOCKS5 CONNECT that tunnels an HTTP request end to
- * end.
+ * the guess-then-learn exit-policy refusal (the stream is NULL and the mock
+ * exit records a denial); the BEGIN body as addr:port plus one NUL and the END
+ * body as exactly one byte; and a SOCKS5 CONNECT that tunnels an HTTP request
+ * end to end.
  *
  * The shared state is deliberate - the circuit built early is the one every
  * later scenario uses.

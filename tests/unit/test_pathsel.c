@@ -28,7 +28,8 @@ static size_t       dlen;
  * exits carry Exit. Earlier hops are checked for /16 collisions. The test
  * does not assert BadExit, family, weighting, microdescriptor or port-policy
  * behavior. The /16 check is a network-range separation check, not a proof
- * about AS ownership (docs/torspec/spec/path-spec/detecting-route-manipulation.md#pathbias,
+ * about AS ownership
+ * (docs/torspec/spec/path-spec/detecting-route-manipulation.md#pathbias,
  * ADR-011).
  */
 static void

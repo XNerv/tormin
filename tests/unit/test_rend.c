@@ -838,10 +838,11 @@ t_desc (void)
      * superencrypted blob in BEGIN MESSAGE armor, and at the end "a signature
      * of all previous fields, using the signing key in the
      * descriptor-signing-key-cert line, prefixed by the string 'Tor onion
-     * service descriptor sig v3'" (docs/torspec/spec/rend-spec/hsdesc-outer.md).
-     * The test certificate includes the blinded-key signing-key extension; the
-     * implementation checks that extension when present. PHASE A validates the
-     * cleartext items; decrypting the blob is PHASE B. */
+     * service descriptor sig v3'"
+     * (docs/torspec/spec/rend-spec/hsdesc-outer.md). The test certificate
+     * includes the blinded-key signing-key extension; the implementation checks
+     * that extension when present. PHASE A validates the cleartext items;
+     * decrypting the blob is PHASE B. */
     uint8_t blinded_pub[32], blinded_seed[32], sign_pub[32], sign_seed[32];
     uint8_t blob[40], sig[TM_ED_SIG_LEN];
     tm_buf  doc, der;
@@ -1061,8 +1062,7 @@ t_inner (void)
         tm_rand(enckey, 32);
         tm_rand(ipt_sid, 32);
         tm_rand(ed, 32);
-        link[offset++] =
-            2; /* NSPEC: IPv4 + ed25519 (rend-spec/overview.md) */
+        link[offset++] = 2; /* NSPEC: IPv4 + ed25519 (rend-spec/overview.md) */
         link[offset++] = TOR_LS_IPV4;
         link[offset++] = 6;
         link[offset++] = 203;

@@ -3,14 +3,17 @@
  * @brief Consensus documents: the netdoc line-walk that builds the relay
  * table from the r, s, p, pr, w, m and id items, the shared-random preamble
  * values, and detached-signature verification and counting.
+ *
  * Normative home (read-only torspec clone; module map: docs/spec-map.md):
- * docs/torspec/spec/dir-spec/consensus-formats.md for every line item and
- * docs/torspec/spec/dir-spec/netdoc.md for the Object and signature
- * grammar. Decision: docs/decisions/ADR-004-raw-digest-signatures.md.
- * A caller must know before any prototype below that a parsed consensus
- * keeps a borrowed pointer to the document rather than a copy, so the
- * document buffer must outlive the tm_consensus, and that verification
- * merely counts the signatures that verify: deciding whether that count is
+ * docs/torspec/spec/dir-spec/consensus-formats.md for the common line items,
+ * docs/torspec/spec/dir-spec/computing-consensus.md#flavor:microdesc for the
+ * microdesc-flavor r and m layouts, and
+ * docs/torspec/spec/dir-spec/netdoc.md for Object and signature grammar.
+ * Raw-digest signatures: docs/decisions/ADR-004-raw-digest-signatures.md.
+ *
+ * A parsed consensus keeps a borrowed pointer to the document rather than a
+ * copy, so the document buffer must outlive the tm_consensus. Verification
+ * merely counts the signatures that verify; deciding whether that count is
  * enough is left to the caller.
  */
 #include <string.h>
@@ -24,7 +27,7 @@
 
 /**
  * @brief Convert a netdoc YYYY-MM-DD hh:mm:ss timestamp into epoch seconds.
- * @param line Timestamp text (in; NUL-terminated or followed by whitespace;
+ * @param line Timestamp text (in; NUL-terminated string parsed with sscanf();
  *             trailing text after the six fields is ignored).
  * @param out Epoch seconds on success (out; untouched when fewer than six
  *            numeric fields are parsed).
@@ -80,7 +83,8 @@ tm_consensus_free (tm_consensus * cons)
  * @brief Decode the value of a shared-rand-*-value preamble item, skipping its
  * NUM_REVEALS field.
  * @param line Preamble item text (in; optional leading whitespace, then
- *             optional NUM_REVEALS digits and the base64 payload).
+ *             optional NUM_REVEALS digits (skipped, not validated) and the
+ *             base64 payload).
  * @param llen Byte count of line (in).
  * @param out The 256-bit value (out; 32 bytes, written only when decoding
  *            succeeds and the payload is exactly 32 bytes).
@@ -232,18 +236,28 @@ split_flags (tm_consensus * cons, const char * line, size_t llen)
  * @param cons Table to fill (out; zeroed at entry without releasing prior
  *             allocations; tm_consensus_parse frees the new partial state
  *             back to empty when this returns -1).
- * @param doc Document bytes (in; owned by the caller, retained through
- *            cons->doc for the life of the table).
+ * @param doc Document bytes (in; owned by the caller and retained through
+ *            cons->doc for the life of the table. A readable NUL sentinel must
+ *            follow the document, normally at doc[len], for sscanf()/strto*()).
  * @param len Byte count of doc (in).
  * @return 0 when the walk reaches the end without a fatal error; -1 for
- *         missing required preamble lines, malformed version/vote-status or
- *         present consensus-method/valid-after/valid-until values, invalid
- *         directory-signature fingerprint fields, or relay port-policy array
- *         growth failure. A malformed r line with fewer than six fields is
- *         skipped; a bad r identity, relay-table exhaustion, or relay-array
- *         growth failure ends relay processing but still returns 0.
- *         fresh-until and port-list parse errors are ignored, and a truncated
- *         signature object can produce an empty signature row.
+ *         missing required preamble lines, a version/vote-status prefix
+ *         mismatch, a present consensus-method/valid-after/valid-until value
+ *         that fails its parser, a signature fingerprint hex decode failure,
+ *         or relay port-policy array growth failure. The r parser expects the
+ *         microdesc-flavor layout; rows with fewer than six conversions are
+ *         skipped. A bad r identity, relay-table exhaustion, or relay-array
+ *         growth failure ends relay processing but still returns 0. fresh-until
+ *         and port-list parse errors are ignored.
+ *         A truncated signature object is not itself a parse error; its decoded
+ *         bytes may be partial.
+ * @note The version and vote-status checks are prefix checks and do not enforce
+ *       token boundaries or validate a microdesc flavor token. Fingerprint
+ *       fields are limited to 40 hexadecimal digits in a NUL-filled staging
+ *       buffer; overlong fields are truncated and short fields fail decoding.
+ *       Signature algorithms other than exact sha256 are not skipped as
+ *       required by docs/torspec/spec/dir-spec/consensus-formats.md
+ *       (#item:directory-signature).
  */
 static int
 consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
@@ -286,11 +300,13 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
         if (parse_netdoc_datetime(pos + sizeof TOR_ND_VALID_UNTIL,
                                   &cons->valid_until))
             return -1;
-    /* shared random values, preamble items of a consensus
+    /*
+     * Shared-random values are preamble items of a consensus
      * (docs/torspec/spec/dir-spec/consensus-formats.md). Each value is decoded
      * independently; a missing or malformed line leaves its has_sr_* flag at
      * 0, and consumers apply the missing-value rules in
-     * docs/torspec/spec/rend-spec/shared-random.md. */
+     * docs/torspec/spec/rend-spec/shared-random.md.
+     */
     if ((pos = tm_find_line(doc, len, TOR_ND_SR_CURRENT, &linelen)))
         cons->has_sr_cur =
             parse_srv_value(pos + sizeof TOR_ND_SR_CURRENT,
@@ -316,11 +332,14 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
         size_t llen = tm_line_len(line, end);
         if (llen >= 2 && line[0] == 'r' && line[1] == ' ')
         {
-            /* r-line (consensus-method 27+): r Name IDb64(27) YYYY-MM-DD
-               HH:MM:SS Address ORPort DirPort [V6ORPort [V6DirPort]];
-               method>=28 moved IPv6 to the a-line, so the optional V6
-               fields are parsed-then-ignored here.
-               docs/torspec/spec/dir-spec/consensus-formats.md#item:r */
+            /*
+             * Microdesc-flavor r layout: r nickname identity publication-date
+             * publication-time IP ORPort [DirPort]. The plain consensus
+             * descriptor digest is not a field in this layout; no IPv6 fields
+             * are parsed. The sscanf format reads seven conversions and extra
+             * fields are ignored. See
+             * docs/torspec/spec/dir-spec/computing-consensus.md#item:md:r.
+             */
             char   lbuf[160];
             size_t copy_len = llen < sizeof lbuf - 1 ? llen : sizeof lbuf - 1;
             memcpy(lbuf, line, copy_len);
@@ -345,9 +364,11 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
                 }
                 strncpy(relay->address, ip, sizeof relay->address - 1);
                 relay->orport = (uint16_t) orp;
-                /* the DirPort column decides whether a descriptor can be
-                 * fetched over HTTP from this relay at all
-                 * (docs/torspec/spec/dir-spec/consensus-formats.md) */
+                /*
+                 * DirPort is the directory port; 0 means no directory port.
+                 * See docs/torspec/spec/dir-spec/computing-consensus.md
+                 * (#item:md:r).
+                 */
                 relay->dirport = (uint16_t) dirp;
             }
         }
@@ -377,14 +398,14 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
         else if (llen >= 3 && line[0] == 'p' && line[1] == 'r' &&
                  line[2] == ' ')
         {
-            /* pr line: subprotocol capabilities of this relay
-               (docs/torspec/spec/dir-spec/consensus-formats.md). We
-               only need the HSDir capability: v3 descriptors may only be
-               published to and fetched from servers advertising HSDir=2
-               (docs/torspec/spec/rend-spec/hsdesc.md,
-               docs/torspec/spec/tor-spec/subprotocol-versioning.md). Ranges
-               such as HSDir=1-2 advertise every value in the range, so the
-               upper bound is what we keep. */
+            /*
+             * pr line: subprotocol capabilities of this relay
+             * (docs/torspec/spec/dir-spec/consensus-formats.md). Only the
+             * HSDir capability is needed: v3 descriptors require HSDir=2
+             * (docs/torspec/spec/rend-spec/hsdesc.md and
+             * docs/torspec/spec/tor-spec/subprotocol-versioning.md). For a
+             * range such as HSDir=1-2, the upper bound is the value retained.
+             */
             tm_cons_relay * relay = cur_relay(cons);
             const char *    hsdir =
                 relay ? (const char *) tm_memmem(line, llen, "HSDir=", 6)
@@ -429,10 +450,13 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
                 size_t start = 2, stop = start;
                 while (stop < llen && line[stop] != ' ' && line[stop] != '\r')
                     stop++;
-                /* m = unpadded base64 SHA256 of the microdescriptor:
-                   docs/torspec/spec/dir-spec/computing-consensus.md#item:md:m
-                   (a legacy SHA1-length m line decodes to 20 bytes and is
-                   left unsupported, exactly as the old hand-rolled form) */
+                /*
+                 * m in a microdesc consensus: unpadded base64 SHA-256
+                 * (Secure Hash Algorithm 256-bit) of the microdescriptor.
+                 * See docs/torspec/spec/dir-spec/computing-consensus.md
+                 * (#item:md:m).
+                 * No separate validity flag is stored for this fixed field.
+                 */
                 (void) tm_b64_exact(line + start, stop - start, relay->mdigest,
                                     TM_SHA256_LEN);
             }
@@ -440,12 +464,16 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
         else if (llen >= 4 && line[0] == 'i' && line[1] == 'd' &&
                  line[2] == ' ' && line[3] == 'e')
         {
-            /* id ed25519 b64 */
+            /* id ed25519: unpadded base64 Ed25519 identity key. */
             tm_cons_relay * relay = cur_relay(cons);
             if (relay)
             {
-                /* id line:
-                 * docs/torspec/spec/dir-spec/consensus-formats.md#item:id */
+                /*
+                 * id line: docs/torspec/spec/dir-spec/consensus-formats.md
+                 * (#item:id).
+                 * The cited item is votes-only; this parser also accepts it as
+                 * a continuation line.
+                 */
                 size_t start = 11, stop = start; /* len of "id ed25519 " */
                 while (stop < llen && line[stop] != ' ' && line[stop] != '\r' &&
                        line[stop] != '\n')
@@ -456,7 +484,7 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
             }
         }
         else if (llen >= 2 && line[0] == 'p' && line[1] == ' ' && llen > 9 &&
-                 !strncmp(line, TOR_MD_P_ACCEPT, 8) /* full-descriptor form */)
+                 !strncmp(line, TOR_MD_P_ACCEPT, 8) /* compact port list */)
         {
             tm_cons_relay * relay = cur_relay(cons);
             if (relay)
@@ -486,7 +514,7 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
             }
         }
         else if (llen >= 2 && line[0] == 'p' && line[1] == ' ' && llen > 9 &&
-                 !strncmp(line, TOR_MD_P_REJECT, 8))
+                 !strncmp(line, TOR_MD_P_REJECT, 8)) /* compact port list */
         {
             tm_cons_relay * relay = cur_relay(cons);
             if (relay)
@@ -519,10 +547,12 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
         {
             if (cons->nsig < TOR_ND_SIGNATURES_MAX)
             {
-                /* signed prefix: everything up to the FIRST recorded
-                   occurrence of the keyword "directory-signature" plus one
-                   space
-                   docs/torspec/spec/dir-spec/consensus-formats.md#item:directory-signature
+                /*
+                 * Signed prefix: everything through the first recorded
+                 * directory-signature keyword and one following byte (normally
+                 * a space). See
+                 * docs/torspec/spec/dir-spec/consensus-formats.md
+                 * (#item:directory-signature).
                  */
                 if (cons->signed_prefix_len == 0)
                     cons->signed_prefix_len =
@@ -568,15 +598,16 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
                                TM_SHA1_LEN) != TM_SHA1_LEN)
                     return -1;
                 cons->sigs[cons->nsig].sha256 = sha256;
-                /* the SIGNATURE object lives on the following lines
-                   (netdoc Object: docs/torspec/spec/dir-spec/netdoc.md) */
-                const char * next_line = line + llen + 1;
+                const char * next_line        = line + llen + 1;
                 tm_buf       sig;
                 size_t       obj_end = 0;
                 tm_buf_init(&sig);
-                /* the SIGNATURE object lives on the following armor lines
-                   (netdoc Object: docs/torspec/spec/dir-spec/netdoc.md); a
-                   missing END walks to the buffer end, as before */
+                /*
+                 * The SIGNATURE object lives on following netdoc armor lines
+                 * (docs/torspec/spec/dir-spec/netdoc.md). Labels are not
+                 * compared and base64 errors are not gated; a missing END
+                 * walks to the document end and retains decoded bytes.
+                 */
                 if (tm_netdoc_object(doc, len, (size_t) (next_line - doc), &sig,
                                      &obj_end) == 0)
                     next_line = doc + obj_end;
@@ -594,10 +625,13 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
         }
         line += llen + 1;
     }
-    /* exit-policy decisions live in the policy engine (policy.h / ADR-011),
-     * applied at path selection (build.c) and stream open (client.c); the
-     * per-relay 80/443 "exitsite" cache and tm_exit_allows were dead and
-     * contradicted ADR-011 reject-summary semantics - removed 2026-12-09. */
+    /*
+     * Exit-policy decisions live in the policy engine
+     * (sources/tormin/protocol/dir-spec/policy.h and
+     * docs/decisions/ADR-011-exit-policy.md), applied at path selection
+     * (build.c) and stream open (client.c). The former per-relay 80/443
+     * "exitsite" cache and tm_exit_allows were removed on 2026-12-09.
+     */
     return 0;
 }
 
@@ -621,11 +655,16 @@ tm_consensus_find_ed (tm_consensus * cons, const uint8_t ed_id[32])
     return NULL;
 }
 
-/* Verify consensus signature rows against the authority key set. Unknown
- * identities, digest mismatches and invalid signatures are not counted; the
- * caller applies the majority gate (ADR-005/010). The count is per row, not
- * per distinct authority. Full contract in consensus.h;
- * docs/torspec/spec/dir-spec/consensus-formats.md. */
+/**
+ * @brief Verify consensus signature rows against the authority key set.
+ *
+ * Unknown identities, digest mismatches and invalid signatures are not counted;
+ * the caller applies the majority gate
+ * (docs/decisions/ADR-005-keys-all-union.md and
+ * docs/decisions/ADR-010-scope.md). The count is per row, not per distinct
+ * authority. Full contract in consensus.h;
+ * docs/torspec/spec/dir-spec/consensus-formats.md.
+ */
 int
 tm_consensus_verify (tm_consensus * cons, const tm_authkeys * auth)
 {
@@ -640,10 +679,15 @@ tm_consensus_verify (tm_consensus * cons, const tm_authkeys * auth)
         const tm_authkey * key = &auth->keys[key_idx];
         if (memcmp(key->sign_digest, cons->sigs[i].signing, 20))
             continue;
-        /* PKCS1 signature (sha1 or sha256) over the signed prefix
-           docs/torspec/spec/dir-spec/netdoc.md#signing */
-        /* rc: 0 = signature VALID (the core's 0-means-success convention -
-         * do NOT read this variable as a boolean) */
+        /*
+         * RSA PKCS#1 v1.5 raw-digest verification (SHA-1 or SHA-256) over the
+         * signed prefix (docs/torspec/spec/dir-spec/netdoc.md#signing and
+         * docs/decisions/ADR-004-raw-digest-signatures.md).
+         */
+        /*
+         * rc: 0 = signature VALID (the core's 0-means-success convention;
+         * do NOT read this variable as a boolean).
+         */
         int rc = cons->sigs[i].sha256
                      ? tm_rsa_p1_sha256_verify(
                            key->sign_der.bytes, key->sign_der.len, cons->doc,

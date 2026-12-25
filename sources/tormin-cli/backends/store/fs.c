@@ -83,7 +83,8 @@ cache_dir (char * out, size_t cap)
  * The key becomes the file name verbatim under the cache root, so a key with a
  * separator can escape that directory. Long paths are truncated without an
  * error result.
- * @param out Destination for the path (out; NUL-terminated when cap is nonzero).
+ * @param out Destination for the path (out; NUL-terminated when cap is
+ * nonzero).
  * @param cap Size of the destination in bytes (in).
  * @param name Document key used as the file name (in).
  */

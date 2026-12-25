@@ -44,7 +44,8 @@ ip4_parse (const char * dotted, uint32_t * out_be)
         return -1;
     *out_be = (uint32_t) octet[0] | ((uint32_t) octet[1] << 8) |
               ((uint32_t) octet[2] << 16) | ((uint32_t) octet[3] << 24);
-    return 0; /* first octet is the low byte, matching tormin_transport.accept */
+    return 0; /* first octet is the low byte, matching tormin_transport.accept
+               */
 }
 
 /**

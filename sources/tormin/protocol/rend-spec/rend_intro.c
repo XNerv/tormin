@@ -1,30 +1,37 @@
 /**
- * @file
+ * @file sources/tormin/protocol/rend-spec/rend_intro.c
  * @brief Implementation of the v3 onion service PHASE B crypto: descriptor
  * envelope crypto, the two-layer plaintext parse, the hs-ntor introduction
  * handshake and the rendezvous end-to-end cipher.
  * Normative home (read-only vendored torspec clone):
- * docs/torspec/spec/rend-spec/hsdesc-encrypt.md [HS-DESC-ENC],
- * docs/torspec/spec/rend-spec/overview.md,
- * docs/torspec/spec/rend-spec/introduction-protocol.md
+ * spec/rend-spec/hsdesc-encrypt.md#HS-DESC-ENC [HS-DESC-ENC],
+ * spec/rend-spec/overview.md#cryptography,
+ * spec/rend-spec/introduction-protocol.md#INTRO-PROTOCOL
  * [SEND_INTRO1], [FMT_INTRO1], [INTRO_ACK], [PROCESS_INTRO2],
  * [NTOR-WITH-EXTRA-DATA],
- * docs/torspec/spec/rend-spec/rendezvous-protocol.md [JOIN_REND],
- * docs/torspec/spec/rend-spec/test-vectors.md [G.1], and
- * docs/torspec/spec/tor-spec/relay-cells.md.
+ * spec/rend-spec/rendezvous-protocol.md#JOIN_REND [JOIN_REND],
+ * spec/rend-spec/test-vectors.md#rend-spec-v3.txt-G [G.1], and
+ * spec/tor-spec/relay-cells.md#relay-cells.
+ * Specification paths beginning spec/ are relative to docs/torspec/.
  * The descriptor envelope has two layers: SECRET_DATA and STRING_CONSTANT,
- * NUL padding, the encrypted MESSAGE block, and second-layer plaintext items.
- * MAC(k,m) is SHA3_256(htonll(len k)|k|m)
- * (docs/torspec/spec/rend-spec/overview.md); STREAM is AES-256-CTR and KDF is
- * SHAKE256_KDF. The shared tm_mac_sha3, tm_aes256_ctr_iv and tm_shake256 are
- * the same primitives. Descriptor and handshake helpers report TM_HS_OK or
- * TM_HS_ERR; the end-to-end cell helpers retain their distinct 0, 1, or -1
- * status results.
+ * null-byte (NUL) padding, the encrypted MESSAGE block, and second-layer
+ * plaintext items. NSPEC, LSTYPE, LSLEN, and LSPEC are the link-specifier
+ * count, type, length, and value fields.
+ * MAC(k,m), the message authentication code, is
+ * SHA3_256(htonll(len k)|k|m)
+ * (spec/rend-spec/overview.md#cryptography); STREAM is
+ * AES-256-CTR and KDF (key-derivation function) is SHAKE256_KDF. The shared
+ * tm_mac_sha3, tm_aes256_ctr_iv and tm_shake256 are the same primitives.
+ * Only restricted-discovery-disabled descriptors are supported: layer-2
+ * SECRET_DATA is the blinded public key with an empty descriptor_cookie;
+ * restricted-discovery cookie processing is not implemented. Descriptor and
+ * handshake helpers report TM_HS_OK or TM_HS_ERR; the end-to-end cell helpers
+ * retain their distinct 0, 1, or -1 status results.
  */
 #ifndef _CRT_SECURE_NO_WARNINGS
 /**
- * @brief Suppress MSVC secure-function deprecation warnings for getenv:
- * MSVC deprecation is not a behavior issue for this C99 code.
+ * @brief Suppress MSVC secure-function deprecation warnings for C runtime
+ * calls in this translation unit. This does not change program behavior.
  */
 #define _CRT_SECURE_NO_WARNINGS
 #endif
@@ -39,33 +46,34 @@
 #include "rend.h"
 
 /**
- * @brief Width of the one hs-ntor KDF call: S_KEY_LEN then MAC_LEN, so
- * ENC_KEY and MAC_KEY come out of a single SHAKE256
- * (docs/torspec/spec/rend-spec/introduction-protocol.md).
+ * @brief Width of the one hs-ntor KDF (key-derivation function) call: 64
+ * bytes, comprising a 32-byte ENC_KEY followed by a 32-byte MAC_KEY from a
+ * single SHAKE256 output
+ * (spec/rend-spec/introduction-protocol.md#NTOR-WITH-EXTRA-DATA).
  */
 #define HS_NTOR_HSKEYS_LEN 64
 
 /**
- * @brief Write an integer the way the wire wants it: INT_8, most significant
- * octet first.
+ * @brief Write an integer the way the wire wants it: INT_8 (eight-octet
+ * integer encoding), most significant octet first.
  * @param out8 Destination (out: exactly 8 octets).
- * @param value The integer (in; only its low 64 bits travel).
+ * @param value The 64-bit integer to encode (in).
  */
 static void
 put_int8 (uint8_t out8[8], uint64_t value)
 {
     /* INT_8: multi-byte integers are big-endian
-     * (docs/torspec/spec/intro/conventions.md) */
+     * (spec/intro/conventions.md#integers) */
     for (int i = 0; i < 8; i++)
         out8[i] = (uint8_t) (value >> (8 * (7 - i)));
 }
 
 /**
- * @brief The spec MAC of a key over a message: SHA3-256 with the key length
- * prefixed, which is exactly the shared tm_mac_sha3.
+ * @brief The spec MAC (message authentication code) of a key over a message:
+ * SHA3-256 with the key length prefixed, which is exactly tm_mac_sha3.
  * @param key The MAC key (in: key_len bytes).
- * @param key_len Its size (in; the htonll-prefixed length the construction
- *                hashes first).
+ * @param key_len Key size in bytes; the construction prefixes its 64-bit
+ *                big-endian encoding before the key.
  * @param m The message (in: ml bytes).
  * @param ml Its size (in).
  * @param out The tag (out: 32 bytes).
@@ -76,13 +84,14 @@ hs_mac (const void * key, size_t key_len, const void * m, size_t ml,
         uint8_t out[32])
 {
     /* MAC(k, m) = SHA3_256(htonll(len k) | k | m)
-     * (docs/torspec/spec/rend-spec/overview.md) == tm_mac_sha3. */
+     * (spec/rend-spec/overview.md#cryptography) == tm_mac_sha3. */
     return tm_mac_sha3((const uint8_t *) key, key_len, m, ml, out);
 }
 
 /**
- * @brief The spec KDF: SHAKE256 asked for a number of bytes where the page
- * counts bits.
+ * @brief The spec KDF (key-derivation function): SHAKE256 with an explicit
+ * output width. outlen is a byte count, matching tm_shake256; the specification
+ * writes the corresponding underlying SHAKE length as n*8 bits.
  * @param m The preimage (in: ml bytes).
  * @param ml Its size (in).
  * @param out Destination (out: outlen bytes of key material).
@@ -93,7 +102,7 @@ static int
 shake_kdf (const uint8_t * m, size_t ml, uint8_t * out, size_t outlen)
 {
     /* SHAKE256_KDF(message, n) = SHAKE256(message, n*8)
-     * (docs/torspec/spec/rend-spec/overview.md) */
+     * (spec/rend-spec/overview.md#cryptography) */
     return tm_shake256(m, ml, out, outlen);
 }
 
@@ -126,7 +135,8 @@ env_derive (const uint8_t * secret_data, size_t sd_len,
 {
     /* keys = SHAKE256_KDF(SECRET_DATA | N_hs_subcred | INT_8(revision)
      *        | SALT | STRING_CONSTANT, S_KEY_LEN+S_IV_LEN+MAC_KEY_LEN)
-     * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md) */
+     * (spec/rend-spec/hsdesc-encrypt.md#HS-DESC-ENCRYPTION-KEYS)
+     */
     tm_buf  scratch;
     int     rc;
     uint8_t rev_be[8];
@@ -160,10 +170,11 @@ env_mac (const uint8_t mac_key[32], const uint8_t salt[16], const uint8_t * enc,
          size_t enc_len, uint8_t out[32])
 {
     /* D_MAC = SHA3_256(htonll(32) | MAC_KEY | htonll(16) | SALT | ENCRYPTED)
-     * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md,562-566): the
-     * htonll(32)|MAC_KEY prefix is the MAC framing itself
-     * (rend-spec/overview.md); the message is
-     * salt_len|SALT|ENCRYPTED with salt_len = htonll(16). */
+     * (spec/rend-spec/hsdesc-encrypt.md#HS-DESC-ENCRYPTION-KEYS):
+     * the htonll(32)|MAC_KEY prefix is the MAC framing itself
+     * (spec/rend-spec/overview.md#cryptography); the message is
+     * salt_len|SALT|ENCRYPTED with salt_len = htonll(16).
+     */
     tm_buf  scratch;
     int     rc;
     uint8_t salt_len_be[8];
@@ -189,7 +200,9 @@ tm_hs_envelope_seal (const uint8_t * plain, size_t plen,
         return TM_HS_ERR;
     tm_rand(rnd, sizeof rnd);
     /* SALT = the first 16 bytes of SHA3_256(random) - the digest itself is
-     * 32 bytes (docs/torspec/spec/rend-spec/hsdesc-encrypt.md) */
+     * 32 bytes
+     * (spec/rend-spec/hsdesc-encrypt.md#HS-DESC-ENCRYPTION-KEYS)
+     */
     if (tm_sha3_256(rnd, sizeof rnd, sha))
         return TM_HS_ERR;
     memcpy(salt, sha, 16);
@@ -200,7 +213,8 @@ tm_hs_envelope_seal (const uint8_t * plain, size_t plen,
     if (!enc)
         return TM_HS_ERR;
     /* ENCRYPTED = STREAM(SECRET_IV,SECRET_KEY) XOR Plaintext
-     * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md) */
+     * (spec/rend-spec/hsdesc-encrypt.md#HS-DESC-ENCRYPTION-KEYS)
+     */
     if (tm_aes256_ctr_iv(keys, keys + TM_HS_ENV_KEY_LEN, enc, plain, plen))
     {
         free(enc);
@@ -243,7 +257,8 @@ tm_hs_envelope_open (const uint8_t * blob, size_t blen,
                 mac))
         return TM_HS_ERR;
     /* verify-then-decrypt: the MAC covers SALT and ENCRYPTED
-     * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md) */
+     * (spec/rend-spec/hsdesc-encrypt.md#HS-DESC-ENCRYPTION-KEYS)
+     */
     if (!tm_memeq(mac, want, TM_HS_ENV_MAC_LEN))
         return TM_HS_ERR;
     {
@@ -262,8 +277,10 @@ tm_hs_envelope_open (const uint8_t * blob, size_t blen,
 }
 
 /**
- * @brief Peel one armored netdoc Object out of a document: the base64 payload
- * between matching BEGIN and END armor lines, still undecoded.
+ * @brief Peel one PEM (Privacy-Enhanced Mail) armored netdoc Object out of a
+ * document: the base64 payload
+ * between matching BEGIN and END armor lines, still undecoded. Armor markers
+ * are searched as byte strings and need not begin at a line start.
  * @param doc The document (in: len bytes).
  * @param len Its size (in).
  * @param label The armor keyword to look for, such as MESSAGE or ED25519 CERT
@@ -276,6 +293,7 @@ tm_hs_envelope_open (const uint8_t * blob, size_t blen,
  * @return TM_HS_OK when the BEGIN armor is found and its END line closes the
  * block; TM_HS_ERR when from is past the document, the armor is absent or
  * the block is never closed.
+ * @note raw and rawlen are written only on success.
  */
 static int
 pem_block (const uint8_t * doc, size_t len, const char * label,
@@ -296,6 +314,7 @@ pem_block (const uint8_t * doc, size_t len, const char * label,
  *                newline excluded; must be non-NULL).
  * @return The line start inside doc, or NULL when no line opens with
  * keyword.
+ * @note lineend is written only when a line matches.
  */
 static const uint8_t *
 find_line (const uint8_t * doc, size_t len, const char * keyword,
@@ -327,7 +346,7 @@ find_line (const uint8_t * doc, size_t len, const char * keyword,
  * @param line Input line (in).
  * @param end One past the last byte of the line (in).
  * @param skip Bytes already consumed at the line start, the keyword and its
- * spacing (in; measured from line).
+ * spacing (in; measured from line; must not exceed end - line).
  * @param tok_len Token size (out: 0 when no token follows skip; must be
  *                non-NULL).
  * @return The token start inside the line, or NULL when nothing but spacing
@@ -357,9 +376,9 @@ line_tok (const uint8_t * line, const uint8_t * end, size_t skip,
  * @param len Its size (in).
  * @param raw First payload byte of the object (in: a pointer into doc, as
  *            pem_block returned it).
- * @param rawlen Payload size (in: where the END armor begins).
- * @param fallback Offset to return when the payload runs to the end of the
- *                 document with no newline (in).
+ * @param rawlen Payload size (in; the END armor search starts at raw + rawlen).
+ * @param fallback Offset to return when no newline remains before doc + len
+ *                 (in).
  * @return Offset in doc of the line to parse next.
  */
 static size_t
@@ -414,13 +433,16 @@ tm_hs_desc_parse_inner (const uint8_t * plain, size_t len, tm_hs_service * out)
             (line_len == 18 || line[18] == ' '))
         {
             /* "introduction-point" SP link-specifiers NL, one per intro point
-             * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md) */
+             * (spec/rend-spec/hsdesc-encrypt.md#second-layer-plaintext)
+             */
             size_t          tok_len = 0;
             tm_buf          ls;
             const uint8_t * tok = line_tok(line, line + line_len, 18, &tok_len);
+            /* [NUM_INTRO_POINT] maximum 20
+             * (spec/rend-spec/hsdesc-encrypt.md#NUM_INTRO_POINT)
+             */
             if (cur + 1 >= TM_HS_MAX_INTROS)
-                return TM_HS_ERR; /* [NUM_INTRO_POINT] maximum 20
-                                   * (hsdesc-encrypt.md) */
+                return TM_HS_ERR;
             if (!tok)
                 return TM_HS_ERR;
             cur++;
@@ -440,8 +462,10 @@ tm_hs_desc_parse_inner (const uint8_t * plain, size_t len, tm_hs_service * out)
         }
         if (line_len >= 10 && !memcmp(line, "onion-key ", 10))
         {
-            /* "onion-key" SP "ntor" SP key NL (hsdesc-encrypt.md);
-             * other KeyTypes are accepted and ignored. */
+            /* "onion-key" SP "ntor" SP key NL
+             * (spec/rend-spec/hsdesc-encrypt.md#second-layer-plaintext);
+             * other KeyTypes are accepted and ignored.
+             */
             size_t          tok1 = 0, tok2 = 0;
             const uint8_t * type = line_tok(line, line + line_len, 10, &tok1);
             const uint8_t * arg;
@@ -464,12 +488,14 @@ tm_hs_desc_parse_inner (const uint8_t * plain, size_t len, tm_hs_service * out)
         }
         if (line_len == 8 && !memcmp(line, "auth-key", 8))
         {
-            /* "auth-key" NL certificate NL (hsdesc-encrypt.md):
-             * certificate type [09]; CERTIFIED_KEY is the introduction point
-             * authentication key KP_hs_ipt_sid as implemented
-             * (docs/torspec/spec/cert-spec.md,223-232). The signature
-             * needs no separate check: the whole descriptor is already signed
-             * by the same key (hsdesc-encrypt.md). */
+            /* "auth-key" NL certificate NL
+             * (spec/rend-spec/hsdesc-encrypt.md#auth-key):
+             * CERTIFIED_KEY is copied as KP_hs_ipt_sid. Only DER (Distinguished
+             * Encoding Rules) structure is
+             * checked; certificate type [09], the mandatory signing-key
+             * extension, and the certificate signature are not validated.
+             * (spec/cert-spec.md#ed-certs)
+             */
             const uint8_t * raw    = NULL;
             size_t          rawlen = 0;
             tm_buf          der;
@@ -496,7 +522,8 @@ tm_hs_desc_parse_inner (const uint8_t * plain, size_t len, tm_hs_service * out)
         if (line_len >= 8 && !memcmp(line, "enc-key ", 8))
         {
             /* "enc-key" SP "ntor" SP key NL = KP_hss_ntor
-             * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md) */
+             * (spec/rend-spec/hsdesc-encrypt.md#second-layer-plaintext)
+             */
             size_t          tok1 = 0, tok2 = 0;
             const uint8_t * type = line_tok(line, line + line_len, 8, &tok1);
             const uint8_t * arg;
@@ -519,9 +546,11 @@ tm_hs_desc_parse_inner (const uint8_t * plain, size_t len, tm_hs_service * out)
         }
         if (line_len >= 12 && !memcmp(line, "enc-key-cert", 12))
         {
-            /* skip the certificate Object (hsdesc-encrypt.md): the
-             * enc-key line carries the key, and the document signature
-             * already covers the certificate */
+            /* skip the certificate Object
+             * (spec/rend-spec/hsdesc-encrypt.md#enc-key-cert):
+             * enc-key carries the key; no certificate type, extension, or
+             * signature validation is performed here.
+             */
             const uint8_t * raw    = NULL;
             size_t          rawlen = 0;
             if (cur < 0)
@@ -534,10 +563,12 @@ tm_hs_desc_parse_inner (const uint8_t * plain, size_t len, tm_hs_service * out)
         if (line_len >= 5 && !memcmp(line, "ports", 5) &&
             (line_len == 5 || line[5] == ' '))
         {
-            /* The vendored second-layer section (hsdesc-encrypt.md)
+            /* The vendored second-layer section
+             * (spec/rend-spec/hsdesc-encrypt.md#second-layer-plaintext)
              * lists no "ports" item, but live descriptors carry
-             * "ports" SP PortList NL; parsed leniently (flagged as a spec gap
-             * in the report). Unknown content drops the list. */
+             * "ports" SP PortList NL; parsed leniently as a local extension.
+             * Unknown content drops the list.
+             */
             size_t          tok_len = 0;
             const uint8_t * tok = line_tok(line, line + line_len, 5, &tok_len);
             if (tok && !out->has_ports)
@@ -557,10 +588,13 @@ tm_hs_desc_parse_inner (const uint8_t * plain, size_t len, tm_hs_service * out)
         }
         if (line_len >= 17 && !memcmp(line, "intro-auth-required", 17))
         {
-            /* "intro-auth-required" SP types NL (hsdesc-encrypt.md):
+            /* "intro-auth-required" SP types NL
+             * (spec/rend-spec/hsdesc-encrypt.md#second-layer-plaintext):
              * ed25519 introduction authentication is not implemented here
-             * (introduction-protocol.md: the page says so); a client
-             * that lacks it cannot contact the host. */
+             * (spec/rend-spec/introduction-protocol.md#INTRO-AUTH).
+             * The fixed-offset recognizer is lenient and does not validate
+             * the complete item.
+             */
             size_t          tok_len = 0;
             const uint8_t * tok = line_tok(line, line + line_len, 18, &tok_len);
             if (cur >= 0 && tok && tok_len >= 7 && !memcmp(tok, "ed25519", 7))
@@ -569,10 +603,14 @@ tm_hs_desc_parse_inner (const uint8_t * plain, size_t len, tm_hs_service * out)
         }
         /* create2-formats, single-onion-service, proto, flow-control,
          * pow-params, legacy-key*: recognized-but-unused or unknown lines are
-         * ignored (hsdesc-encrypt.md,300-351,513-516) */
+         * ignored
+         * (spec/rend-spec/hsdesc-encrypt.md#second-layer-plaintext)
+         */
     }
     /* split the IPv4/ed25519 members out of every link block now that the
-     * parse is complete (rend-spec/overview.md) */
+     * parse is complete
+     * (spec/rend-spec/overview.md#BUILDING-BLOCKS)
+     */
     for (int i = 0; i < out->n_intro; i++)
         link_scan(&out->intro[i]);
     return TM_HS_OK;
@@ -635,29 +673,35 @@ tm_hs_desc_decrypt (const tm_hs_desc * desc, const uint8_t blinded[32],
         if (!desc->superenc)
             break;
         /* the "superencrypted" MESSAGE armor holds the layer-1 ciphertext
-         * (docs/torspec/spec/rend-spec/hsdesc-outer.md) */
+         * (spec/rend-spec/hsdesc-outer.md#rend-spec-v3.txt-2.4)
+         */
         if (tm_b64_dec((const char *) desc->superenc, desc->superenc_len, &b64))
             break;
         /* layer 1: SECRET_DATA = blinded-public-key,
          * STRING_CONSTANT = "hsdir-superencrypted-data"
-         * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md) */
+         * (spec/rend-spec/hsdesc-encrypt.md#HS-DESC-FIRST-LAYER)
+         */
         if (tm_hs_envelope_open(b64.bytes, b64.len, blinded, 32, subcred,
                                 desc->revision_counter, TM_HS_L1_STRCONST,
                                 &l1_cipher))
             break;
         /* layer-1 plaintext padding: NUL bytes to the nearest multiple of 10k
-         * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md) */
+         * (spec/rend-spec/hsdesc-encrypt.md#first-layer-logic)
+         */
         if (l1_cipher.len == 0 || l1_cipher.len % TM_HS_L1_PAD_MULTIPLE != 0)
             break; /* fail closed; no environment switches in the library
-                    * (tools/diag README policy - diagnostics come via
+                    * (tools/diag/README.md policy - diagnostics come via
                     * parameters, 2026-12-11 cleanup) */
         l1_content = l1_cipher.len;
         while (l1_content && l1_cipher.bytes[l1_content - 1] == 0)
             l1_content--;
         /* the layer-2 ciphertext sits in an "encrypted" MESSAGE Object inside
-         * the layer-1 plaintext (hsdesc-encrypt.md); the fake
-         * desc-auth / auth-client lines are ignored with restricted discovery
-         * off (hsdesc-encrypt.md,163-182) */
+         * the layer-1 plaintext
+         * (spec/rend-spec/hsdesc-encrypt.md#first-layer-plaintext);
+         * fake desc-auth / auth-client lines are ignored with restricted
+         * discovery off
+         * (spec/rend-spec/hsdesc-encrypt.md#hiding-client-auth)
+         */
         {
             const uint8_t * line_end = NULL;
             const uint8_t * enc_line =
@@ -670,9 +714,11 @@ tm_hs_desc_decrypt (const tm_hs_desc * desc, const uint8_t blinded[32],
         }
         if (tm_b64_dec((const char *) raw, rawlen, &l2_cipher))
             break;
-        /* layer 2: SECRET_DATA = blinded-public-key | descriptor_cookie with
-         * STRING_CONSTANT = "hsdir-encrypted-data"; the cookie is left blank
-         * when restricted discovery is off (hsdesc-encrypt.md) */
+        /* layer 2 with restricted discovery disabled: SECRET_DATA is
+         * blinded-public-key with an empty descriptor_cookie and
+         * STRING_CONSTANT = "hsdir-encrypted-data"
+         * (spec/rend-spec/hsdesc-encrypt.md#second-layer-keys)
+         */
         if (tm_hs_envelope_open(l2_cipher.bytes, l2_cipher.len, blinded, 32,
                                 subcred, desc->revision_counter,
                                 TM_HS_L2_STRCONST, &l2_plain))
@@ -702,12 +748,14 @@ tm_hs_introduce_plaintext (const uint8_t cookie[20], const uint8_t rp_onion[32],
                            const uint8_t * rp_link, size_t rp_link_len,
                            int body_total, tm_buf * out)
 {
-    /* [PROCESS_INTRO2] plaintext (docs/torspec/spec/rend-spec/
-     * introduction-protocol.md): RENDEZVOUS_COOKIE(20) |
-     * N_EXTENSIONS(1) | ONION_KEY_TYPE[01] | ONION_KEY_LEN(2) | ONION_KEY |
-     * NSPEC link block | zero PAD; the PAD brings the whole INTRODUCE1 body
-     * to body_total, 490 by spec preference (SHOULD pad to 490; MUST NOT
-     * exceed it). */
+    /* [PROCESS_INTRO2] plaintext
+     * (spec/rend-spec/introduction-protocol.md#PROCESS_INTRO2):
+     * RENDEZVOUS_COOKIE(20) | N_EXTENSIONS(1) | ONION_KEY_TYPE[01] |
+     * ONION_KEY_LEN(2) | ONION_KEY | NSPEC link block | zero PAD.
+     * For positive body_total, the plaintext target is body_total - 120;
+     * this implementation caps that target at 498 bytes and does not enforce
+     * the specification's 490-byte whole-body limit. The caller must enforce
+     * that limit. Fixed buffer appends are unchecked. */
     size_t fixed_len, want = 0;
     if (!cookie || !rp_onion || !rp_link || !rp_link_len || !out)
         return TM_HS_ERR;
@@ -716,23 +764,28 @@ tm_hs_introduce_plaintext (const uint8_t cookie[20], const uint8_t rp_onion[32],
     fixed_len = 20 + 1 + 1 + 2 + 32 + rp_link_len;
     if (body_total > 0)
     {
-        want =
-            (size_t) body_total - 120; /* 56 header + 32 CLIENT_PK + 32 MAC
-                                        * (introduction-protocol.md) */
+        /* 56 header + 32 CLIENT_PK + 32 MAC
+         * (spec/rend-spec/introduction-protocol.md#FMT_INTRO1)
+         */
+        want = (size_t) body_total - 120;
         if (want < fixed_len || want > 509 - 11)
             return TM_HS_ERR;
     }
     tm_buf_put(out, cookie, 20);
-    tm_buf_putc(out, 0); /* N_EXTENSIONS = 0: no encrypted extensions
-                          * (introduction-protocol.md) */
-    tm_buf_putc(out, 1); /* ONION_KEY_TYPE [01] NTOR, key length 32
-                          * (introduction-protocol.md) */
+    /* N_EXTENSIONS = 0: no encrypted extensions
+     * (spec/rend-spec/introduction-protocol.md#PROCESS_INTRO2)
+     */
+    tm_buf_putc(out, 0);
+    /* ONION_KEY_TYPE [01] NTOR, key length 32
+     * (spec/rend-spec/introduction-protocol.md#PROCESS_INTRO2)
+     */
+    tm_buf_putc(out, 1);
     tm_buf_put_be(out, 32, 2);
     tm_buf_put(out, rp_onion, 32);
-    tm_buf_put(out, rp_link,
-               rp_link_len); /* link specifiers of the RP: the
-                              * service extends using them
-                              * (introduction-protocol.md) */
+    /* link specifiers of the RP: the service extends using them
+     * (spec/rend-spec/introduction-protocol.md#PROCESS_INTRO2)
+     */
+    tm_buf_put(out, rp_link, rp_link_len);
     while (want && out->len < want)
     {
         if (tm_buf_putc(out, 0))
@@ -745,7 +798,8 @@ tm_hs_introduce_plaintext (const uint8_t cookie[20], const uint8_t rp_onion[32],
 
 /**
  * @brief Append one hs-ntor tweak to a preimage under construction: the
- * PROTOID followed by the tweak suffix.
+ * PROTOID followed by the tweak suffix. The appends are unchecked, so a
+ * partial tweak can remain after allocation failure.
  * @param scratch The preimage (in/out: PROTOID and suffix are appended; must
  *                be non-NULL).
  * @param suffix The tweak label, such as :hs_key_extract (in; NUL-terminated,
@@ -755,8 +809,9 @@ static void
 tweak (tm_buf * scratch, const char * suffix)
 {
     /* t_xxx = PROTOID | suffix
-     * (docs/torspec/spec/rend-spec/introduction-protocol.md).
-     * scratch: the accumulator appended to; suffix: the tweak label. */
+     * (spec/rend-spec/introduction-protocol.md#NTOR-WITH-EXTRA-DATA).
+     * scratch: the accumulator appended to; suffix: the tweak label.
+     */
     tm_buf_put(scratch, TM_HS_NTOR_PROTOID, sizeof TM_HS_NTOR_PROTOID - 1);
     tm_buf_put(scratch, suffix, strlen(suffix));
 }
@@ -770,7 +825,8 @@ tm_hs_ntor_client_create_x (tm_hs_ntor_client * ncstate,
                             tm_buf * body_out)
 {
     /* x,X = KEYGEN()
-     * (docs/torspec/spec/rend-spec/introduction-protocol.md) */
+     * (spec/rend-spec/introduction-protocol.md#NTOR-WITH-EXTRA-DATA)
+     */
     uint8_t              basep[32];
     uint8_t              ss_bx[32], keys[HS_NTOR_HSKEYS_LEN], mac_value[32];
     tm_buf               isi;
@@ -778,8 +834,10 @@ tm_hs_ntor_client_create_x (tm_hs_ntor_client * ncstate,
     static const uint8_t zero_iv[16] = {0};
     memset(ncstate, 0, sizeof *ncstate);
     memset(basep, 0, sizeof basep);
-    basep[0] = 9; /* the curve25519 base point
-                     (tor-spec/create-created-cells.md#ntor) */
+    /* the curve25519 base point
+     * (spec/tor-spec/create-created-cells.md#ntor)
+     */
+    basep[0] = 9;
     if (xpriv)
     {
         memcpy(ncstate->x, xpriv, 32);
@@ -797,11 +855,13 @@ tm_hs_ntor_client_create_x (tm_hs_ntor_client * ncstate,
     if (plain_text_len && !plain_text)
         return TM_HS_ERR;
     /* intro_secret_hs_input = EXP(B,x) | AUTH_KEY | X | B | PROTOID
-     * (docs/torspec/spec/rend-spec/introduction-protocol.md) */
+     * (spec/rend-spec/introduction-protocol.md#NTOR-WITH-EXTRA-DATA)
+     */
     if (tm_x25519_scalarmult(ss_bx, ncstate->x, B))
         return TM_HS_ERR;
     { /* none of the EXP() results may be the point at infinity
-       * (docs/torspec/spec/tor-spec/create-created-cells.md#ntor) */
+       * (spec/tor-spec/create-created-cells.md#ntor)
+       */
         int zero = 1;
         for (int i = 0; i < 32; i++)
             if (ss_bx[i])
@@ -822,8 +882,7 @@ tm_hs_ntor_client_create_x (tm_hs_ntor_client * ncstate,
             tm_buf_init(&kdf_preimage);
             tm_buf_put(&kdf_preimage, isi.bytes, isi.len);
             tweak(&kdf_preimage, ":hs_key_extract"); /* t_hsenc */
-            tweak(&kdf_preimage,
-                  ":hs_key_expand"); /* info: m_hsexpand */
+            tweak(&kdf_preimage, ":hs_key_expand");  /* info: m_hsexpand */
             tm_buf_put(&kdf_preimage, ncstate->subcred,
                        32); /* info: N_hs_subcred */
             /* hs_keys = SHAKE256_KDF(..., S_KEY_LEN+MAC_LEN) */
@@ -839,7 +898,9 @@ tm_hs_ntor_client_create_x (tm_hs_ntor_client * ncstate,
         memcpy(ncstate->mac_key, keys + 32, 32);
         /* body: LEGACY_KEY_ID 20 zeros | AUTH_KEY_TYPE [02] | AUTH_KEY_LEN
          * 0x0020 | AUTH_KEY | N_EXTENSIONS 0 | CLIENT_PK | ENCRYPTED_DATA
-         * (docs/torspec/spec/rend-spec/introduction-protocol.md):
+         * (spec/rend-spec/introduction-protocol.md#FMT_INTRO1)
+         * and
+         * (spec/rend-spec/introduction-protocol.md#NTOR-WITH-EXTRA-DATA):
          * 20 zero bytes mark the new-style message;
          * Ed25519 is the only AUTH_KEY_TYPE here. */
         for (int i = 0; i < 20 && !bail; i++)
@@ -860,9 +921,12 @@ tm_hs_ntor_client_create_x (tm_hs_ntor_client * ncstate,
         if (tm_buf_put(body_out, ncstate->X, 32))
             break; /* CLIENT_PK */
         /* ENCRYPTED_DATA = STREAM(ENC_KEY) XOR plaintext
-         * (docs/torspec/spec/rend-spec/introduction-protocol.md; STREAM
-         * is AES-256-CTR, overview.md; the G.1 vector pins the initial
-         * counter to zero: test-vectors.md) */
+         * (spec/rend-spec/introduction-protocol.md#NTOR-WITH-EXTRA-DATA);
+         * STREAM is AES-256-CTR per
+         * (spec/rend-spec/overview.md#cryptography).
+         * The G.1 vector pins the initial counter to zero
+         * (spec/rend-spec/test-vectors.md#rend-spec-v3.txt-G)
+         */
         {
             size_t before = body_out->len;
             if (tm_buf_reserve(body_out, plain_text_len ? plain_text_len : 1))
@@ -876,9 +940,12 @@ tm_hs_ntor_client_create_x (tm_hs_ntor_client * ncstate,
             }
             body_out->len = before + plain_text_len;
         }
-        /* MAC over every body byte assembled so far with MAC_KEY
-         * (docs/torspec/spec/rend-spec/introduction-protocol.md); the vector
-         * computes it over H | X | C (test-vectors.md) */
+        /* For an initially empty body_out, the MAC input is H | X | C, where
+         * H is every header byte through N_EXTENSIONS. Existing bytes in a
+         * nonempty body_out are included as well; the wire format requires an
+         * empty buffer. MAC_KEY is the key.
+         * (spec/rend-spec/test-vectors.md#rend-spec-v3.txt-G)
+         */
         if (hs_mac(ncstate->mac_key, 32, body_out->bytes, body_out->len,
                    mac_value))
             break;
@@ -905,9 +972,10 @@ tm_hs_ntor_client_finish (tm_hs_ntor_client * ncstate, const uint8_t * hs_info,
                           size_t hs_len)
 {
     /* HANDSHAKE_INFO = SERVER_PK | AUTH
-     * (docs/torspec/spec/rend-spec/introduction-protocol.md); the
-     * client reverses the service side at [JOIN_REND]
-     * (rendezvous-protocol.md). */
+     * (spec/rend-spec/introduction-protocol.md#NTOR-WITH-EXTRA-DATA);
+     * the client reverses the service side at [JOIN_REND]
+     * (spec/rend-spec/rendezvous-protocol.md#JOIN_REND).
+     */
     uint8_t        ss_yx[32], ss_bx[32], verify[32], auth[32];
     const uint8_t *Y, *AUTH;
     tm_buf         rsi;
@@ -920,7 +988,8 @@ tm_hs_ntor_client_finish (tm_hs_ntor_client * ncstate, const uint8_t * hs_info,
     if (tm_x25519_scalarmult(ss_bx, ncstate->x, ncstate->B))
         return TM_HS_ERR;
     { /* point-at-infinity guards
-         (tor-spec/create-created-cells.md#ntor) */
+       * (spec/tor-spec/create-created-cells.md#ntor)
+       */
         int z1 = 1, z2 = 1;
         for (int i = 0; i < 32; i++)
         {
@@ -934,7 +1003,8 @@ tm_hs_ntor_client_finish (tm_hs_ntor_client * ncstate, const uint8_t * hs_info,
     }
     tm_buf_init(&rsi);
     /* rend_secret_hs_input = EXP(Y,x) | EXP(B,x) | AUTH_KEY | B | X | Y |
-     * PROTOID (docs/torspec/spec/rend-spec/rendezvous-protocol.md) */
+     * PROTOID (spec/rend-spec/rendezvous-protocol.md#JOIN_REND)
+     */
     tm_buf_put(&rsi, ss_yx, 32);
     tm_buf_put(&rsi, ss_bx, 32);
     tm_buf_put(&rsi, ncstate->auth_key, 32);
@@ -943,9 +1013,12 @@ tm_hs_ntor_client_finish (tm_hs_ntor_client * ncstate, const uint8_t * hs_info,
     tm_buf_put(&rsi, Y, 32);
     tm_buf_put(&rsi, TM_HS_NTOR_PROTOID, sizeof TM_HS_NTOR_PROTOID - 1);
     /* NTOR_KEY_SEED = MAC(rend_secret_hs_input, t_hsenc)
-     * (docs/torspec/spec/rend-spec/rendezvous-protocol.md; the argument
-     * order is MAC(k=...,m=...) per overview.md and matches the
-     * G.1 value: test-vectors.md) */
+     * (spec/rend-spec/rendezvous-protocol.md#JOIN_REND; the
+     * argument order is MAC(k=...,m=...) per
+     * spec/rend-spec/overview.md#cryptography and matches the
+     * G.1 value
+     * (spec/rend-spec/test-vectors.md#rend-spec-v3.txt-G))
+     */
     {
         tm_buf tweak_data;
         tm_buf_init(&tweak_data);
@@ -974,7 +1047,8 @@ tm_hs_ntor_client_finish (tm_hs_ntor_client * ncstate, const uint8_t * hs_info,
     }
     tm_buf_free(&rsi);
     /* auth_input = verify | AUTH_KEY | B | Y | X | PROTOID | "Server"
-     * (docs/torspec/spec/rend-spec/rendezvous-protocol.md) */
+     * (spec/rend-spec/rendezvous-protocol.md#JOIN_REND)
+     */
     {
         tm_buf ai, tweak_data;
         tm_buf_init(&ai);
@@ -1005,15 +1079,18 @@ int
 tm_hs_ntor_client_expand (const tm_hs_ntor_client * ncstate,
                           uint8_t                   out128[128])
 {
-    /* K = KDF(NTOR_KEY_SEED | m_hsexpand, SHA3_256_LEN*2 + S_KEY_LEN*2) and
-     * Df|Db|Kf|Kb in order (docs/torspec/spec/rend-spec/
-     * rendezvous-protocol.md) */
+    /* K = KDF (key-derivation function) (NTOR_KEY_SEED | m_hsexpand,
+     * SHA3_256_LEN*2 + S_KEY_LEN*2), with Df|Db|Kf|Kb in order
+     * (spec/rend-spec/rendezvous-protocol.md#rend-spec-v3.txt-4.2.1)
+     */
     tm_buf scratch;
     int    rc;
     tm_buf_init(&scratch);
     tm_buf_put(&scratch, ncstate->seed, 32);
-    tweak(&scratch, ":hs_key_expand"); /* m_hsexpand
-                                        * (introduction-protocol.md) */
+    /* m_hsexpand
+     * (spec/rend-spec/introduction-protocol.md#NTOR-WITH-EXTRA-DATA)
+     */
+    tweak(&scratch, ":hs_key_expand");
     rc = shake_kdf(scratch.bytes, scratch.len, out128, 128);
     tm_buf_free(&scratch);
     return rc ? TM_HS_ERR : TM_HS_OK;
@@ -1026,7 +1103,8 @@ tm_hs_e2e_new (tm_hs_e2e * e2e, const uint8_t k128[128])
 {
     memset(e2e, 0, sizeof *e2e);
     /* Df/Db are SHA3-256 rolling digests, Kf/Kb AES-256-CTR streams
-     * (docs/torspec/spec/rend-spec/rendezvous-protocol.md) */
+     * (spec/rend-spec/rendezvous-protocol.md#rend-spec-v3.txt-4.2.1)
+     */
     e2e->df = tm_md_new_sha3_256();
     e2e->db = tm_md_new_sha3_256();
     e2e->kf = tm_aes256_ctr_new(k128 + 64);
@@ -1057,9 +1135,10 @@ int
 tm_hs_e2e_seal (tm_hs_e2e * e2e, uint8_t * body509)
 {
     /* "it authenticates with Df, and encrypts them with the Kf"
-     * (docs/torspec/spec/rend-spec/rendezvous-protocol.md); the
+     * (spec/rend-spec/rendezvous-protocol.md#JOIN_REND); the
      * 4-octet Digest field carries the truncated SHA3-256 rolling value
-     * (docs/torspec/spec/tor-spec/relay-cells.md#digest-field) */
+     * (spec/tor-spec/relay-cells.md#digest-field)
+     */
     uint8_t dig[32];
     memset(body509 + TOR_RELAY_DIG_OFF, 0, 4);
     if (tm_md_update(e2e->df, body509, TOR_CELL_BODY_LEN))
@@ -1080,9 +1159,11 @@ int
 tm_hs_e2e_open (tm_hs_e2e * e2e, uint8_t * body509)
 {
     /* "it decrypts them with Kb, and checks integrity with Db"
-     * (docs/torspec/spec/rend-spec/rendezvous-protocol.md); the
+     * (spec/rend-spec/rendezvous-protocol.md#JOIN_REND); the
      * Db rolling state advances only on an authenticating cell, mirroring the
-     * circuit-side rule in circuit.c (tor-spec/relay-cells.md#digest-field) */
+     * circuit-side rule in sources/tormin/protocol/tor-spec/circuit.c
+     * (spec/tor-spec/relay-cells.md#digest-field)
+     */
     tm_md * clone = tm_md_clone(e2e->db);
     uint8_t xor_scratch[TOR_CELL_BODY_LEN], dig[32];
     int     ok;

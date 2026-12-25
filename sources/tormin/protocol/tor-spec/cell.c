@@ -1,16 +1,17 @@
 /**
  * @file
- * @brief Cell framing: reads and writes cell packets on link v3 (2-byte
- * CircuitID) and link v4 (4-byte CircuitID), with fixed-size and variable-size
- * bodies.
- * VERSIONS cells use link-v0 framing (2-byte CircuitID) in the writer. The
- * reader's VERSIONS branch reparses that form after an initial header probe;
- * see cell.h for the link4 restriction in the current implementation. The
- * contract of every entry point is documented at its declaration in
- * sources/tormin/protocol/tor-spec/cell.h.
+ * @brief Cell framing: reads and writes cell packets on link protocol
+ * versions 3 and 4, with fixed-size and variable-size bodies. CircID
+ * (circuit identifier) is 2 octets on version 3 and 4 octets on version 4.
+ * Initial VERSIONS cells use link protocol version 0 (v0) framing with a
+ * 2-octet CircID in the writer. The reader's VERSIONS branch reparses that
+ * form after an initial header probe;
+ * see sources/tormin/protocol/tor-spec/cell.h for the link4 restriction in
+ * the current implementation. Each entry point's contract is documented at
+ * its declaration in that file.
  * @par Spec
- * - docs/torspec/spec/tor-spec/cell-packet-format.md
- * - docs/torspec/spec/tor-spec/negotiating-channels.md (VERSIONS cell)
+ * - docs/torspec/spec/tor-spec/cell-packet-format.md#cell-packet-format
+ * - docs/torspec/spec/tor-spec/negotiating-channels.md#VERSIONS-cells
  */
 #include <string.h>
 #include <stdlib.h>
@@ -58,10 +59,11 @@ tm_cell_read (tm_buf * stream, int link4, tm_cell * out)
     }
     else if (cmd == TM_CMD_VERSIONS)
     {
-        /* VERSIONS is always sent with link-v0 framing (2-byte CircID):
+        /* Initial VERSIONS uses link protocol version 0 (v0) framing
+           (2-octet CircID):
            docs/torspec/spec/tor-spec/cell-packet-format.md */
         if (avail < (size_t) (2 + 1 + 2))
-            return 0; /* v0 framing: 2B circid */
+            return 0; /* v0 framing: 2-octet CircID */
         size_t blen = ((size_t) pos[3] << 8) | pos[4];
         need        = 2 + 1 + 2 + blen;
         if (avail < need)
@@ -89,7 +91,7 @@ tm_cell_read (tm_buf * stream, int link4, tm_cell * out)
 }
 
 int
-tm_cell_write (tm_buf * out, int link4, uint32_t cid, uint8_t cmd,
+tm_cell_write (tm_buf * out, int link4, uint32_t circid, uint8_t cmd,
                const void * body, size_t blen)
 {
     int cidlen = link4 ? 4 : 2;
@@ -97,7 +99,7 @@ tm_cell_write (tm_buf * out, int link4, uint32_t cid, uint8_t cmd,
         cidlen = 2; /* always v0 framing */
     uint8_t hdr[7];
     for (int i = 0; i < cidlen; i++)
-        hdr[i] = (uint8_t) (cid >> (8 * (cidlen - 1 - i)));
+        hdr[i] = (uint8_t) (circid >> (8 * (cidlen - 1 - i)));
     hdr[cidlen] = cmd;
     if (TM_IS_VARLEN(cmd))
     {

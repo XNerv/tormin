@@ -16,8 +16,8 @@
 
 /**
  * @brief Decide the table to call: the registered bundle's transport when a
- * backend is bound, NULL when none is - and every caller turns that NULL
- * into its own failure value.
+ * backend is bound, NULL when none is. Each caller applies its own no-backend
+ * policy: an error return, or a no-op for tm_sock_close().
  */
 #define TRANSPORT_DISPATCH() (tm_if ? tm_if->transport : NULL)
 

@@ -243,7 +243,8 @@ t_e2e_roundtrip (void)
  * A wrong subcredential must fail to open the envelope. The tampered-document
  * case accepts either outer-parse failure or decryption failure; it does not
  * prove that a particular byte is a ciphertext/MAC failure before decryption.
- * Normative: docs/torspec/spec/rend-spec/hsdesc-encrypt.md [HS-DESC-ENCRYPTION-KEYS].
+ * Normative: docs/torspec/spec/rend-spec/hsdesc-encrypt.md
+ * [HS-DESC-ENCRYPTION-KEYS].
  */
 static void
 t_envelope (void)
@@ -586,7 +587,8 @@ t_public_api (void)
  * The envelope and type-[08] certificate are built independently here; the
  * type-[09] certificate and outer signature use the library helpers:
  *   - [HS-DESC-ENCRYPTION-KEYS]  rend-spec/hsdesc-encrypt.md
- *   - the two plaintext layers    hsdesc-encrypt.md, second-layer plaintext items
+ *   - the two plaintext layers    hsdesc-encrypt.md, second-layer plaintext
+ *     items
  *   - the blinded signing scalar  rend-spec/keyblinding-scheme.md
  *   - the type [08] certificate   cert-spec.md, hsdesc-outer.md
  * The descriptor on the fetch path is sealed by hs_env_seal() below;

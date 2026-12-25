@@ -1,17 +1,19 @@
 /**
  * @file
- * @brief Declares the microdescriptor record: relay keying, exit-policy view,
- * batch fetch.
+ * @brief Declares microdescriptor records, parsing, and batched fetching.
  *
- * One tm_microdesc is one relay netdoc from
+ * One tm_microdesc represents one relay netdoc from
  * docs/torspec/spec/dir-spec/computing-microdescriptors.md: the ntor
- * circuit-extension key, the ed25519 identity, an optional RSA digest kept only
- * as a collision guard, and the exit policy (both the compact accept/reject
- * port view and the full ordered engine).
- * tm_microdesc_parse adopts its document buffer unchanged; fetch and cache
- * paths verify SHA-256 digests after removing trailing LF bytes and adding one
- * LF (ADR-008). Release every out slot from fetch individually with
- * tm_microdesc_free, including after a partial failure.
+ * circuit-extension key KP_ntor, the ed25519 identity, the RSA identity digest,
+ * and exit-policy views. The RSA digest prevents microdescriptor collisions and
+ * is also passed to ntor key derivation and circuit hop state; see
+ * docs/torspec/spec/dir-spec/computing-microdescriptors.md#item:id:rsa1024.
+ *
+ * tm_microdesc_parse() adopts its document buffer unchanged. Fetch and cache
+ * paths remove trailing LF (line feed) bytes, add one LF, and then verify
+ * SHA-256 (Secure Hash Algorithm 256-bit), as described in
+ * docs/decisions/ADR-008-md-batching.md. Release every out slot from fetch
+ * individually with tm_microdesc_free(), including after a partial failure.
  */
 #ifndef TORMIN_MICRODESC_H
 #define TORMIN_MICRODESC_H
@@ -27,45 +29,64 @@ typedef struct
 {
     /**
      * @brief ntor onion key KP_ntor, 32 bytes - the circuit-extension key of
-     * this relay.
+     * this relay, from the ntor-onion-key line (unpadded base64 for methods 30
+     * and later; see docs/torspec/spec/dir-spec/computing-microdescriptors.md
+     * (#item:ntor-onion-key)).
      */
     uint8_t ntor_onion[32];
 
     /**
-     * @brief 1 when an ntor-onion-key line decoded to exactly 32 bytes.
+     * @brief Set after the fixed-length decoder produced exactly 32 bytes for
+     * an ntor-onion-key line; initially 0. Decoder errors are not independently
+     * rejected, and a later length-check failure does not clear the flag.
      */
     int has_ntor;
 
     /**
-     * @brief ed25519 master identity key, 32 bytes, from the id ed25519 line.
+     * @brief ed25519 master identity key, 32 bytes, from the id ed25519 line
+     * (unpadded base64; see
+     * docs/torspec/spec/dir-spec/computing-microdescriptors.md
+     * (#item:id:ed25519)).
      */
     uint8_t ed_pub[32];
 
     /**
-     * @brief 1 when an id ed25519 line decoded to exactly 32 bytes.
+     * @brief Set after the fixed-length decoder produced exactly 32 bytes for
+     * an id ed25519 line; initially 0. Decoder errors are not independently
+     * rejected, and a later length-check failure does not clear the flag.
      */
     int has_ed;
 
     /**
-     * @brief RSA identity digest, 20 bytes - SHA1(DER(KP_relayid_rsa)), kept
-     * only so microdescriptors cannot collide.
+     * @brief RSA identity digest, 20 bytes - SHA1(DER(KP_relayid_rsa)), where
+     * DER means Distinguished Encoding Rules. The id rsa1024 line supplies the
+     * unpadded base64 value. The specification includes it to prevent
+     * collisions; this implementation also uses it in ntor and circuit state.
      */
     uint8_t rsa_id_digest[20];
 
     /**
-     * @brief 1 when an id rsa1024 line decoded its 20-byte digest (id rsa1024 =
-     * SHA1(DER(K_rsa))).
+     * @brief Set after the fixed-length decoder produced the 20-byte digest for
+     * an id rsa1024 line; initially 0. Decoder errors are not independently
+     * rejected, and a later length-check failure does not clear the flag.
+     * Circuit code selects ntor-v3 only when has_ed is set and this flag is
+     * clear.
      */
     int has_rsa_digest;
 
     /**
-     * @brief Ordered policy engine populated from p accept|reject lines.
+     * @brief Ordered policy view populated by tm_policy_add() from each
+     * recognized p accept|reject payload. The specification defines p as a port
+     * summary, not a full descriptor exit-policy list; see
+     * docs/torspec/spec/dir-spec/computing-microdescriptors.md#item:p and
+     * docs/decisions/ADR-011-exit-policy.md.
      */
     tm_policy pol;
 
     /**
      * @brief Port ranges parsed from p accept lines - the compact
-     * path-selection view.
+     * path-selection view. Heap-owned by md, released by tm_microdesc_free(),
+     * and NULL when no ranges have been appended.
      */
     tm_port_range * accept;
 
@@ -76,7 +97,8 @@ typedef struct
 
     /**
      * @brief Port ranges parsed from p reject lines - the compact
-     * path-selection view.
+     * path-selection view. Heap-owned by md, released by tm_microdesc_free(),
+     * and NULL when no ranges have been appended.
      */
     tm_port_range * reject;
 
@@ -87,12 +109,14 @@ typedef struct
 
     /**
      * @brief Owned document bytes, kept so the record can be re-digested to
-     * verify; freed with the record.
+     * verify; freed with the record. Parse adopts rather than copies the
+     * buffer; fetch and cache paths store the normalized document.
      */
     char * raw;
 
     /**
-     * @brief Byte length of raw; fetch/cache records include the appended LF.
+     * @brief Byte length of raw, excluding the NUL sentinel. For direct parse
+     * this is len; fetch/cache records include the appended LF.
      */
     size_t raw_len;
 } tm_microdesc;
@@ -102,7 +126,7 @@ typedef struct
  * zeroing the record.
  * @param md Microdescriptor (in/out; must be non-NULL; policy, port arrays and
  *           raw are freed; the record is zeroed and reusable).
- * @see tm_microdesc_parse
+ * @see tm_microdesc_parse()
  */
 void tm_microdesc_free (tm_microdesc * md);
 
@@ -111,15 +135,18 @@ void tm_microdesc_free (tm_microdesc * md);
  * @param md Microdescriptor (out; must not own prior allocations; zeroed first,
  *           then filled from recognized items; unknown lines are ignored).
  * @param doc Document bytes (in; ownership adopted - md->raw aliases this
- *            malloc-allocated, NUL-terminated buffer and tm_microdesc_free
+ *            malloc-allocated, NUL-terminated buffer and tm_microdesc_free()
  *            releases it; do not free it separately. The buffer is not copied
  *            or normalized here).
  * @param len Byte count (in; spans doc before its NUL sentinel).
- * @return 0 after scanning the document. A failed tm_policy_add for a reject
- *         line resets the policy to deny-all; a failed accept-line call is
- *         ignored and may leave a partial policy. -1 when growing the accept or
- *         reject compact array fails. The adopted document remains owned by md
- *         on either result.
+ * @return 0 after scanning the document. Malformed key lines and port lists are
+ *         ignored; presence flags are set only by the fixed-length decoder. A
+ *         failed tm_policy_add() for a reject line resets the policy to
+ *         deny-all; a failed accept-line call is ignored and may leave a
+ *         partial policy. -1 when growing the accept or reject compact array
+ *         fails. The adopted document and any allocations made before failure
+ *         remain owned by md on either result; call tm_microdesc_free() to
+ *         release them.
  */
 int tm_microdesc_parse (tm_microdesc * md, const char * doc, size_t len);
 
@@ -127,18 +154,21 @@ int tm_microdesc_parse (tm_microdesc * md, const char * doc, size_t len);
  * @brief Fetch and digest-verify microdescriptors for n digests, batched into
  * /tor/micro/d/ URLs.
  * @param digests Wanted digest rows (in; n rows of 32-byte SHA-256 digests;
- *                need not be sorted).
+ *                need not be sorted. Borrowed for the call and not modified;
+ *                each batch is sorted in a private copy).
  * @param n Digest and out-slot count (in; nonnegative; requests are split into
  *          batches of TOR_MD_BATCH_MAX).
  * @param out Result array (out; n slots parallel to digests; zeroed at entry
  *            without releasing prior allocations; filled slots own their
- *            documents and must each be released with tm_microdesc_free,
+ *            documents and must each be released with tm_microdesc_free(),
  *            including after a partial failure).
- * @param use_cache Cache mode (in; nonzero consults and fills the on-disk
- *                  cache; zero bypasses it).
+ * @param use_cache Cache mode (in; nonzero consults and fills the byte-store
+ *                  cache; zero bypasses it. Cache write failures are ignored).
  * @return 0 when every slot holds a digest-verified document; -1 when a full
  *         candidate-directory pass for a batch fills no slot. Previously filled
- *         slots remain owned by out.
+ *         slots remain owned by out. Digest verification precedes parsing: a
+ *         verified match counts as filled even if tm_microdesc_parse() returns
+ *         -1.
  */
 int tm_microdesc_fetch (const uint8_t (*digests)[32], int n, tm_microdesc * out,
                         int use_cache);

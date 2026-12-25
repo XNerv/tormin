@@ -2,12 +2,19 @@
  * @file
  * @brief Generated table of fallback directory mirrors from tor-0.4.9.17
  * fallback_dirs.inc.
+ * Terminology: ORPort (Onion Router Port), TLS (Transport Layer Security),
+ * and ADR (architecture decision record) are used below.
  * Last-resort transport: after the authority rounds, the bootstrap sweep GETs
- * these ORPorts over TLS (docs/torspec/spec/dir-spec/client-operation.md
- * fallback preference; the sweep lives in bootstrap.c). Entry grammar
+ * these ORPorts over TLS (the sweep lives in
+ * sources/tormin/protocol/dir-spec/bootstrap.c). The implementation tries
+ * authorities first; this is not the fallback preference in
+ * docs/torspec/spec/dir-spec/client-operation.md#download-ns. Entry grammar
  * dir_address SP+ orport= SP+ id= comes from
- * docs/torspec/spec/dir-list-spec.md; the published id= fingerprints are NOT
- * verified - directory trust is in-protocol (ADR-010). GENERATED, DO NOT EDIT:
+ * docs/torspec/spec/dir-list-spec.md#dir-list-spec.txt-2.4.1; the published
+ * id= fingerprints are NOT verified by this code; the transport does not
+ * verify a TLS certificate chain (sources/tormin/protocol/dir-spec/dirhttp.h;
+ * docs/decisions/ADR-010-scope.md).
+ * GENERATED, DO NOT EDIT:
  * regenerate from the tor release named in the header (provenance:
  * docs/spec-map.md).
  * @par Invariants tm_fallback_dirs and tm_n_fallbacks are const: written once
@@ -18,8 +25,8 @@
 #include "authcerts.h"
 
 /**
- * @brief Const mirror rows: IPv4 literal, HTTPS ORPort, and unverified 20-byte
- * id= fingerprint.
+ * @brief Const mirror rows: IPv4 literal, ORPort used with TLS by the
+ * bootstrap, and unverified 20-byte id= fingerprint.
  */
 const tm_fallback tm_fallback_dirs[] = {
     {"23.120.29.65", 9001, {0x88, 0x7e, 0xe1, 0xc6, 0xb1, 0x7e, 0xcd,

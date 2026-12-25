@@ -3,16 +3,18 @@
  * @brief Bootstrap handle: authority keys, live consensus, microdesc fetch -
  * the cold-start surface.
  *
+ * Terminology: microdesc (microdescriptor) and ADR (architecture decision
+ * record) are used below.
+ *
  * One handle (tm_bootstrap) carries the whole cold-start state and the call
  * order is fixed:
- * tm_boot_init loads or fetches the authority keys (ADR-005);
- * tm_boot_load_consensus needs those keys to
- * gate a document on the validity window
- * (docs/torspec/spec/dir-spec/client-operation.md) and the
- * signature majority (docs/torspec/spec/dir-spec/computing-consensus.md); only
- * then may tm_boot_fetch_mds
- * pull microdescriptors. Documents are read from the on-disk cache when
- * present;
+ * tm_boot_init loads or fetches the authority keys
+ * (docs/decisions/ADR-005-keys-all-union.md). tm_boot_load_consensus then
+ * gates a document on its validity window
+ * (docs/torspec/spec/dir-spec/client-operation.md#download-ns) and a
+ * signature-row majority (docs/torspec/spec/dir-spec/computing-consensus.md).
+ * Only then may tm_boot_fetch_mds pull microdescriptors. Documents are read
+ * from the on-disk cache when present;
  * tm_dir_set_overrides redirects fetches and disables cache use for tests.
  */
 #ifndef TORMIN_BOOTSTRAP_H
@@ -28,9 +30,11 @@
 typedef struct
 {
     /**
-     * @brief Consensus document bytes owned by boot after a load.
+     * @brief Consensus document bytes owned by boot once assigned.
      *
      * The parsed consensus borrows this buffer for signature verification.
+     * While boot->doc is non-NULL, boot owns it and tm_boot_free releases it;
+     * rejected cached documents are freed and cleared before a network fetch.
      */
     char * doc;
 
@@ -100,7 +104,8 @@ int tm_boot_load_consensus (tm_bootstrap * boot, int timeout_ms, int * sigs_ok);
  * their digests into /tor/micro/d/ URLs.
  * @param boot Cold-start state (in; must contain a parsed consensus; loaded
  *             state and relay indices are not validated here).
- * @param idx Relay indices (in; n valid indices into boot->cons.relays).
+ * @param idx Relay indices (in; n valid indices into boot->cons.relays; no
+ *            bounds check is performed).
  * @param n Element count (in; idx and out are parallel arrays of n entries;
  *          zero or a negative value returns -1).
  * @param out Microdescriptor array (out; n writable slots, caller-owned;
@@ -130,7 +135,7 @@ int tm_boot_fetch_one_md (tm_consensus * cons, int idx, tm_microdesc * out);
 
 /**
  * @brief Release the handle's consensus, authority keys and document, then
- *        zero the handle.
+ * zero the handle.
  * @param boot Cold-start state (in/out; releases cons, keys and doc, then
  *             zeroes the handle; safe to call again, but not NULL).
  * @note The static digest scratch used by tm_boot_fetch_mds has process

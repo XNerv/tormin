@@ -3,11 +3,13 @@
  * @brief tormin - the cell wire format: command codes, the tm_cell type and the
  * framing entry points.
  * Cells are fixed-size with a 509-byte body, except the commands TM_IS_VARLEN
- * accepts, which carry a 2-byte big-endian Length instead. VERSIONS cells use
- * link-v0 (2-byte CircuitID) framing in the writer and in the reader's special
- * VERSIONS branch.
+ * accepts, which carry a 2-byte big-endian Length instead. Initial VERSIONS
+ * cells use link protocol version 0 (v0) framing with a 2-octet CircID
+ * (circuit identifier) in the writer and in the reader's special VERSIONS
+ * branch.
  * @par Spec
- * - docs/torspec/spec/tor-spec/cell-packet-format.md
+ * - docs/torspec/spec/tor-spec/cell-packet-format.md#cell-packet-format
+ * - docs/torspec/spec/tor-spec/negotiating-channels.md#VERSIONS-cells
  */
 #ifndef TORMIN_CELL_H
 #define TORMIN_CELL_H
@@ -24,11 +26,13 @@
  */
 #define TM_CMD_PADDING 0
 /**
- * @brief Command 1 (CREATE): create a circuit; a fixed-length cell.
+ * @brief Command 1 (CREATE): create a circuit (deprecated); a fixed-length
+ * cell.
  */
 #define TM_CMD_CREATE 1
 /**
- * @brief Command 2 (CREATED): acknowledge a CREATE; a fixed-length cell.
+ * @brief Command 2 (CREATED): acknowledge a CREATE (deprecated); a
+ * fixed-length cell.
  */
 #define TM_CMD_CREATED 2
 /**
@@ -40,8 +44,8 @@
  */
 #define TM_CMD_DESTROY 4
 /**
- * @brief Command 5 (CREATE_FAST): create a circuit without public keys; a
- * fixed-length cell.
+ * @brief Command 5 (CREATE_FAST): create a one-hop circuit without
+ * public-key operations; a fixed-length cell.
  */
 #define TM_CMD_CREATE_FAST 5
 /**
@@ -51,7 +55,8 @@
 #define TM_CMD_CREATED_FAST 6
 /**
  * @brief Command 7 (VERSIONS): negotiate the link protocol; a
- * variable-length cell always framed with link v = 0.
+ * variable-length cell. The initial exchange uses link protocol version 0
+ * (v0).
  */
 #define TM_CMD_VERSIONS 7
 /**
@@ -105,14 +110,15 @@
 #define TM_IS_VARLEN(cmd) ((cmd) >= 128 || (cmd) == TM_CMD_VERSIONS)
 
 /**
- * @brief One cell in flight: the circuit id, the command octet and the body
+ * @brief One cell in flight: the CircID, the command octet and the body
  * buffer the cell owns.
  */
 typedef struct
 {
     /**
-     * @brief Circuit id in host order; on the wire 2 octets big-endian on
-     * link v3 and 4 on link v4, and 0 means no circuit.
+     * @brief CircID in host order; on the wire 2 octets big-endian on link
+     * protocol version 3 and 4 octets on version 4. The current VERSIONS
+     * path always uses 2 octets; 0 means no circuit.
      */
     uint32_t circid;
     /**
@@ -141,29 +147,32 @@ void tm_cell_init (tm_cell * cell);
  * @brief Release the body buffer.
  * @param cell The cell to release (in/out; body is freed and reset to empty;
  * circid and cmd are unchanged). NULL is not accepted.
- * @see tm_cell_init().
+ * @see tm_cell_init()
  */
 void tm_cell_free (tm_cell * cell);
 
 /**
  * @brief Read one complete cell from the accumulated stream.
- * A fixed cell needs its CircuitID (circuit identifier; 2 or 4 octets), one
+ * A fixed cell needs its CircID (circuit identifier; 2 or 4 octets), one
  * command octet, and a 509-octet body; a variable cell needs its header plus
- * the body announced by its 2-byte big-endian Length. The VERSIONS branch
- * uses link-v0 (2-byte CircuitID) framing.
+ * the body announced by its 2-byte big-endian Length. In the initial
+ * negotiation path, the VERSIONS branch uses link protocol version 0 (v0)
+ * framing with a 2-octet CircID.
  * @param stream Accumulated wire bytes (in/out; the cell's bytes are consumed
  * when 1 is returned, and nothing moves when 0).
  * @param link4 Nonzero when the negotiated link protocol is >= 4 (in; selects
- * the 4-byte CircuitID form for the initial header probe).
- * @param out Destination cell (out; initialized only when a complete cell is
- * available, and untouched when 0 is returned. Any previously owned body
- * buffer is not freed).
+ * the 4-octet CircID form for the initial header probe).
+ * @param out Destination cell (out). Initialized only when a complete cell
+ * is available and untouched when 0 is returned. A returned body is owned by
+ * out and must be released with tm_cell_free(); any previously owned body
+ * buffer is not freed.
+ * @see tm_cell_free()
  * @return 1 when a whole cell was consumed, 0 when more bytes are needed;
  * never blocks and has no framing-error return. Body-buffer allocation
  * failures from tm_buf_put() are not checked, so 1 does not guarantee that
  * the body was allocated.
- * @note The VERSIONS branch, when reached, reparses the header with 2-byte
- * CircuitID framing after the initial probe. With link4 nonzero that probe
+ * @note The VERSIONS branch, when reached, reparses the header with 2-octet
+ * CircID framing after the initial probe. With link4 nonzero that probe
  * can read a different command octet and prevent the branch from being
  * reached; use link4 == 0 for VERSIONS input in the current implementation.
  */
@@ -172,15 +181,16 @@ int tm_cell_read (tm_buf * stream, int link4, tm_cell * out);
 /**
  * @brief Serialize a cell and append it to the stream; fixed cells are padded
  * with zeros to the 509-byte body.
- * Variable cells carry a 2-byte big-endian Length instead of padding; a
- * VERSIONS cell is always emitted with link-v0 (2-byte CircuitID) framing
- * whatever link4 says.
+ * Variable cells carry a 2-byte big-endian Length instead of padding; the
+ * current writer emits every VERSIONS cell with link protocol version 0 (v0)
+ * framing (2-octet CircID), whatever link4 says. This matches the initial
+ * negotiation exchange.
  * @param out The stream to append the cell to (in/out; header and body
  *            appended).
  * @param link4 Nonzero when the negotiated link protocol is >= 4 (in; selects
- *              the 4-byte CircuitID form; overridden for VERSIONS).
- * @param circid The circuit id (in; emitted big-endian, with only the low 16
- * bits emitted when the 2-byte CircuitID form is used).
+ *              the 4-octet CircID form; overridden for VERSIONS).
+ * @param circid The CircID (in; emitted big-endian, with only the low 16 bits
+ * emitted when the 2-octet CircID form is used).
  * @param cmd The command octet (in; a TM_CMD_* value; selects the framing via
  *            TM_IS_VARLEN).
  * @param body The body bytes (in; blen of them; may be NULL only when blen is
@@ -189,7 +199,7 @@ int tm_cell_read (tm_buf * stream, int link4, tm_cell * out);
  *             for a variable one).
  * @return 0 when the whole cell was appended; -1 when blen exceeds the limit
  * or an append allocation failed - on failure the stream may already hold
- * part of the cell. VERSIONS always uses the 2-byte CircuitID form.
+ * part of the cell. VERSIONS calls use the 2-octet CircID form.
  */
 int tm_cell_write (tm_buf * out, int link4, uint32_t circid, uint8_t cmd,
                    const void * body, size_t blen);

@@ -3,11 +3,12 @@
  * @brief Consensus and authority key-certificate fixture tests.
  *
  * The captured v3 consensus and keys/all fixtures are parsed, their signature
- * counts are checked, and tampered or truncated inputs are refused. The document
- * references docs/torspec/spec/dir-spec/consensus-formats.md and ADR-004.
- * tm_consensus_verify() counts valid signatures; the majority assertion is
- * separate from the parser. Fixture contents are test inputs, not a general
- * trust contract.
+ * counts are checked, and tampered or truncated inputs are refused. The
+ * document references spec/dir-spec/consensus-formats.md and
+ * ADR-004. tm_consensus_verify() counts valid signatures; the majority
+ * assertion is separate from the parser. Fixture contents are test inputs, not
+ * a general trust contract.
+ * Specification paths beginning spec/ are relative to docs/torspec/.
  */
 #include "../test.h"
 #include "../../sources/tormin/protocol/dir-spec/consensus.h"
@@ -115,7 +116,8 @@ t_authkeys (void)
     /* The keys/all document must yield one entry per authority, and every
      * hardcoded v3ident must be found. tm_authkeys_find() compares the parsed
      * fingerprint field; it does not recompute SHA-1 over the RSA DER.
-     * Normative: https://spec.torproject.org/dir-spec/creating-key-certificates.html
+     * Normative:
+     * https://spec.torproject.org/dir-spec/creating-key-certificates.html
      * + key-certs.md: quorum checks trust exactly these keys. */
     SCENARIO("the keys/all fixture yields one entry per authority and every "
              "hardcoded v3ident matches its fingerprint");
@@ -167,7 +169,8 @@ t_verify (void)
     /* Every signature block in the captured consensus must validate as RSA
      * PKCS#1 using the algorithm named by its row; this fixture uses SHA-256
      * against a keys/all authority key, and all 8 are expected to pass.
-     * Normative: https://spec.torproject.org/dir-spec/consensus-formats.md#section:signature
+     * Normative:
+     * spec/dir-spec/consensus-formats.md#section:signature
      * + ADR-004: a failing quorum means bootstrap would refuse the real network
      * outright. */
     SCENARIO("all eight directory signatures on the captured consensus "
@@ -225,7 +228,7 @@ t_verify_tamper (void)
 {
     /* ADR-004 negative guard: a signature is RSA PKCS#1 over the RAW digest of
      * the document prefix ending at the
-     * "directory-signature" keyword (docs/torspec/spec/dir-spec/netdoc.md,
+     * "directory-signature" keyword (spec/dir-spec/netdoc.md,
      * signature objects; consensus-formats.md#item:directory-signature).
      * One flipped byte inside the signed region must invalidate EVERY
      * authority signature - a verifier that still counted one would be
@@ -273,8 +276,8 @@ t_verify_tamper (void)
  * @brief Check rejection of a truncated first authority certificate.
  *
  * The fixture is cut before its first dir-key-certification item. The parser
- * must return an error and this case requires auth.n == 0; it does not establish
- * that entries from earlier complete certificates would be discarded.
+ * must return an error and this case requires auth.n == 0; it does not
+ * establish that entries from earlier complete certificates would be discarded.
  */
 static void
 t_authkeys_trunc (void)

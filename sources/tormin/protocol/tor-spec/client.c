@@ -3,17 +3,25 @@
  * @brief Client session core: stream open/data/close (BEGIN, CONNECTED, DATA,
  * END), window flow control with SENDMEs, RESOLVE hostname lookup and circuit
  * teardown.
- * Implements the client side of docs/torspec/spec/tor-spec/opening-streams.md,
- * closing-streams.md, flow-control.md, remote-hostname-lookup.md and
- * tearing-down-circuits.md (module map: docs/spec-map.md); circuit construction
- * lives in build.c and shares this state through client_internal.h.
- * Caller must know: calls that wait or send through the channel run on the
- * caller thread -- no threads, no locks. Protocol violations can clear the
- * circuit liveness flag (cli->up = 0): DATA on an unknown stream, a SENDME v1
- * whose trigger digest does not match, an unknown circuit-level SENDME version
- * in a body of at least three bytes, or an inbound RELAY_EARLY on the current
- * circuit.
-*/
+ * Implements the client side of
+ * docs/torspec/spec/tor-spec/opening-streams.md,
+ * docs/torspec/spec/tor-spec/closing-streams.md,
+ * docs/torspec/spec/tor-spec/flow-control.md,
+ * docs/torspec/spec/tor-spec/remote-hostname-lookup.md and
+ * docs/torspec/spec/tor-spec/tearing-down-circuits.md (module map:
+ * docs/spec-map.md); circuit construction lives in
+ * sources/tormin/protocol/tor-spec/build.c and shares this state through
+ * sources/tormin/protocol/tor-spec/client_internal.h.
+ * Terminology: StreamID is a stream identifier; DATA, END, CONNECTED and
+ * SENDME are relay message names; RESOLVE and RESOLVED are hostname lookup
+ * request and response messages.
+ * Caller must know: calls that wait or queue channel traffic run on the caller
+ * thread -- no threads, no locks. Protocol violations can clear the circuit
+ * liveness flag (cli->up = 0), including DATA on an unknown stream, an invalid
+ * circuit-level SENDME v1 (length or trigger), an unknown circuit-level SENDME
+ * version in a body of at least three bytes, TRUNCATED, and RELAY_EARLY or
+ * DESTROY for the current circuit.
+ */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -69,9 +77,10 @@ static void flow_sendme_v1 (tm_client * cli);
 /**
  * @brief Scan the client stream list for the stream carrying this StreamID.
  * @param cli Stream list walked (in; the list is read, not modified).
- * @param sid StreamID to match (in; the circuit-level id 0 never matches).
+ * @param sid Host-order StreamID to match (in; circuit-level id 0 is not
+ *            issued to streams).
  * @return The matching stream, or NULL when no stream on cli carries sid.
-*/
+ */
 static tm_stream *
 find_stream (tm_client * cli, uint16_t sid)
 {
@@ -82,24 +91,35 @@ find_stream (tm_client * cli, uint16_t sid)
 }
 
 /**
- * @brief Decode one unwrapped relay body and apply it.
- * DATA is queued with deliver-window accounting (sending a SENDME v1 when the
- * window empties), streams are marked CONNECTED or ENDed, TRUNCATED clears the
- * liveness flag, and EXTENDED2 and RESOLVED payloads are captured for the
- * builder and the RESOLVE driver.
+ * @brief Decode one unwrapped relay body and apply its command.
+ * Nonempty DATA is appended to a known stream's rx while state < 2 and updates
+ * in_data and deliv_window and periodically updates trig_bwd; when
+ * deliv_window is zero after accounting and up is set, the client attempts a
+ * SENDME v1. CONNECTED and END
+ * update a matching stream; TRUNCATED clears up. EXTENDED2 and the first
+ * recognized RESOLVED answer or error are captured for the builder and lookup
+ * driver. RESOLVED records use Type(1)|Length(1)|Value|TTL(4); TTL is skipped,
+ * hostname values are non-NUL DNS presentation bytes, and IPv4 values are four
+ * network-order octets.
  * @param cli Circuit state updated (in/out; up, windows, counters and capture
  *            fields written).
  * @param plain Decrypted relay frame body (in; exactly TM_RELAY_BODY_LEN bytes
  *              as unwrapped by tm_circuit_unwrap_back).
  * @param from_hop Origin hop of the cell (in; selects the periodic backward
- *                 digest snapshot on DATA and is used in TRUNCATED diagnostics).
+ *                 digest snapshot on DATA and is used in TRUNCATED
+ *                 diagnostics).
  * @return 1 when the cell was handled, including END for a foreign stream,
  * RESOLVED of another StreamID, stream-level SENDME, and TRUNCATED (which
- * clears up); -1 for an undecodable body, DATA on an unknown stream, a
- * circuit-level SENDME v1 length/trigger failure, or an unknown version in a
- * circuit-level body of at least three bytes. Unknown-stream DATA and invalid
+ * clears up); -1 for an undecodable body, DATA on an unknown stream, an invalid
+ * circuit-level SENDME v1 (DATA_LEN below 20, fewer than 23 payload bytes, or a
+ * digest mismatch), or an unknown circuit-level SENDME version when at least
+ * three payload bytes are available. Unknown-stream DATA and invalid
  * circuit-level SENDME clear up; a decode failure does not itself clear up.
-*/
+ * @note Inbound DATA tm_buf append results are ignored; growth failure can
+ * discard received bytes. The SENDME v1 check compares the first 20 DATA bytes
+ * and does not require DATA_LEN to equal 20 or all announced DATA to be
+ * present.
+ */
 static int
 handle_relay_cell (tm_client * cli, const uint8_t * plain, int from_hop)
 {
@@ -175,8 +195,8 @@ handle_relay_cell (tm_client * cli, const uint8_t * plain, int from_hop)
         }
         case TM_RELAY_TRUNCATED:
             /* docs/torspec/spec/tor-spec/tearing-down-circuits.md: a client
-             * told the circuit was truncated answers DESTROY (teardown path
-             * marks it down) */
+             * told the circuit was truncated must tear it down; this path only
+             * clears up and does not send DESTROY itself */
             tm_log(TM_LOG_D, "TRUNCATED (hop %d): tearing down circuit",
                    from_hop);
             cli->up = 0;
@@ -234,8 +254,8 @@ handle_relay_cell (tm_client * cli, const uint8_t * plain, int from_hop)
         {
             /* docs/torspec/spec/tor-spec/flow-control.md: circuit-level SENDME
              * has StreamID 0; body = VERSION(1)|DATA_LEN(2)|DATA. v1 carries
-             * the trigger digest (prop289) which MUST match, else tear down the
-             * circuit. */
+             * the trigger digest (proposal 289, authenticated SENDME) which
+             * MUST match, else tear down the circuit. */
             if (sid != 0)
                 return 1; /* stream-level: not used */
             if (dl >= 3)
@@ -365,12 +385,14 @@ next_stream_id (tm_client * cli)
 }
 
 /**
- * @brief Account one outgoing DATA cell whose channel send succeeded.
- * Decrements pack_window when it is nonzero, increments out_data, and captures
- * the forward rolling-digest snapshot every TM_SENDME_INCR (100th) DATA cell.
+ * @brief Account one outgoing DATA cell whose channel queueing succeeded.
+ * Decrements pack_window when it is nonzero, increments out_data, and attempts
+ * to capture the last hop's forward (d_send) rolling digest every
+ * TM_SENDME_INCR (100th) DATA cell. The tm_circuit_digest_at() result is
+ * ignored.
  * @param cli Windows, counter and trigger updated (in/out; pack_window,
  *            out_data and trig_fwd).
-*/
+ */
 static void
 flow_note_sent_data (tm_client * cli)
 {
@@ -384,11 +406,13 @@ flow_note_sent_data (tm_client * cli)
 
 /**
  * @brief Attempt to credit the remote side with a StreamID-0 SENDME v1.
- * Wraps a cell carrying the backward trigger digest and attempts to send it to
- * the last hop; wrapping and channel-send return values are ignored.
+ * Builds VERSION(1)|DATA_LEN(2)|DATA with VERSION = 1, DATA_LEN = 20 encoded
+ * big-endian, and DATA = trig_bwd (a 20-byte SHA-1 rolling digest), then wraps
+ * the cell toward the last hop and attempts a RELAY channel send. Wrapping and
+ * channel-send return values are ignored.
  * @param cli Client whose deliver window was re-armed (in/out; trig_bwd is
- *            echoed and the channel send is attempted).
-*/
+ *            copied into the body and the channel send is attempted).
+ */
 static void
 flow_sendme_v1 (tm_client * cli)
 {
@@ -646,26 +670,31 @@ tm_stream_close (tm_stream * stream)
 }
 
 /**
- * @brief Shared RESOLVE driver: send RELAY_RESOLVE for name on a fresh
+ * @brief Shared RESOLVE driver: queue RELAY_RESOLVE for name on a fresh
  * StreamID, wait for the matching RESOLVED and check the captured answer kind.
+ * The lookup does not allocate a tm_stream.
  * @param cli Client driving the lookup (in/out; on the send path res_sid is
  *            set before sending; res_done, res_type and res_name_len are
- *            initialized after a successful send and can be unchanged on earlier
- *            failure; answer buffers are written only for a parsed answer).
+ *            initialized after a successful send and can be unchanged on
+ *            earlier failure; answer buffers are written only for a parsed
+ *            answer).
  * @param name Query string (in; NUL-terminated hostname or in-addr.arpa name;
- *             the wire NUL is appended here).
+ *             the wire NUL is appended here; the string is not retained).
  * @param wants_type Answer kind required (in; 4 for an A record, 0 for a PTR
  *                   hostname).
  * @param timeout_ms Wait budget (in; milliseconds; checked after each pump).
- * @return 0 when the captured answer kind equals wants_type; -1 when the
- * circuit is down before a matching answer, the send or wait fails, the wait
- * times out, or the captured answer has another kind.
- * @note wait_pred() tests pred before another pump; a matching answer can thus
- * return 0 even if the same pump cleared cli->up. Success is not a liveness
- * guarantee.
+ * @return 0 when wait_pred() succeeds and the captured answer kind equals
+ * wants_type; -1 when the circuit is down before or during the wait, the send
+ * or wait fails, the wait times out, or the captured answer has another kind.
+ * @note wait_pred() tests pred before another pump, but checks the timeout
+ * after each successful pump. A matching RESOLVED therefore does not override
+ * a post-pump timeout or a pump error: if that pump clears cli->up,
+ * pump_once() returns -1 and this driver returns -1.
  * @note The query tm_buf append results are ignored; growth failure is not
  * reported and can send a partial query.
-*/
+ * @note Only the first matching RESOLVED is processed; later matching cells
+ * are ignored after res_done is set.
+ */
 static int
 resolve_want (tm_client * cli, const char * name, int wants_type,
               int timeout_ms)

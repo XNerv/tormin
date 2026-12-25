@@ -3,8 +3,8 @@
  * @brief Tor binary certificate parsing, signature checks and CERTS cell
  * framing.
  * @par Spec
- * - docs/torspec/spec/cert-spec.md#binary-certificate-formats: the DER layout
- *   parsed here.
+ * - docs/torspec/spec/cert-spec.md#binary-certificate-formats: the
+ *   DER (Distinguished Encoding Rules) layout parsed here.
  * - docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells: the cell
  *   that carries the certificates.
  * The parser checks buffer lengths before reading fixed fields and extension
@@ -35,10 +35,12 @@
     (((uint32_t) (p)[0] << 24) | ((uint32_t) (p)[1] << 16) |                   \
      ((uint32_t) (p)[2] << 8) | (p)[3])
 
-/* Parse a Tor binary certificate (docs/torspec/spec/cert-spec.md):
+/* Parse a Tor Ed25519 certificate (docs/torspec/spec/cert-spec.md#ed-certs):
  * VERSION(1) CERT_TYPE(1) EXPIRATION_DATE(4) CERT_KEY_TYPE(1)
  * CERTIFIED_KEY(32) <extension list> SIGNATURE(64 last bytes).
  * Only the ext-signed-with-ed25519 extension is retained.
+ * The final 64 bytes are retained as SIGNATURE; the parser does not require
+ * the extension list to end immediately before them.
  */
 int
 tm_torcert_parse (const uint8_t * der, size_t n, tm_torcert * cert)
@@ -56,8 +58,7 @@ tm_torcert_parse (const uint8_t * der, size_t n, tm_torcert * cert)
     cert->key_type = der[pos++];
     memcpy(cert->certified, der + pos, 32);
     pos += 32;
-    uint8_t n_extensions =
-        der[pos++]; /* N_EXTENSIONS; later lists use a next-list byte */
+    uint8_t n_extensions = der[pos++]; /* N_EXTENSIONS */
     for (int i = 0; i < n_extensions; i++)
     {
         if (pos + 4 > n)
@@ -79,14 +80,12 @@ tm_torcert_parse (const uint8_t * der, size_t n, tm_torcert * cert)
         }
         pos += ext_len;
         if (i + 1 < n_extensions)
-        { /* jump to the next extension list */
+        {
+            /* This next-list-byte path is not present in the cited Ed25519
+             * layout; multi-extension conformance remains unresolved. */
             if (pos >= n)
                 return -1;
-            n_extensions =
-                der[pos++]; /* next-list byte (legacy chained form); the
-                             * ed-certs of docs/torspec/spec/cert-spec.md
-                             * carry a single N_EXTENSIONS list, so this loop
-                             * runs once */
+            n_extensions = der[pos++];
         }
     }
     if (n < pos + TOR_CERT_SIG_LEN)
@@ -224,13 +223,16 @@ tm_certs_cell_build (tm_buf * out, const tm_cert_wire_item * items, int n)
  * @brief Run certificate chain checks on an already parsed CERTS array.
  * @param items The parsed entries (in: n_certs of them, owned by the caller).
  * @param n_certs How many entries (in).
- * @param tls_der The TLS certificate (in: tls_len bytes).
+ * @param tls_der The DER-encoded TLS certificate (in: tls_len bytes).
  * @param tls_len Its size (in).
  * @param expected_id_ed The consensus identity (in: 32 bytes).
- * @param out_signing_pub The signing key on success (out; may be NULL).
- * @return 0 the chain is valid and unexpired; -1 rejected.
- * @note Checks, in order: scan for duplicate wire types 04 and 05; parse and
- * check cert4's type, key type and Ed25519 extension; verify cert4 with that
+ * @param out_signing_pub The 32-byte signing key on success (out; may be
+ *                        NULL; untouched on failure).
+ * @return 0 when all implemented checks pass; -1 when a check rejects the
+ * chain.
+ * @note Checks, in order: scan for wire types 04 and 05 (repeated entries are
+ * rejected only while the first DER pointer is non-NULL); parse and check
+ * cert4's type, key type and Ed25519 extension; verify cert4 with that
  * extension key and compare it with expected_id_ed; parse and check cert5's
  * type and key type; check both expiry times; verify cert5 with cert4's
  * certified key; and compare SHA-256(tls_der) with cert5's certified key.
@@ -312,7 +314,7 @@ chain_validate (tm_cert_item * items, int n_certs, const uint8_t * tls_der,
 
 int
 tm_verify_relay_identity (const uint8_t * certs_body, size_t certs_len,
-                          const uint8_t * tls_der, size_t tls_len_,
+                          const uint8_t * tls_der, size_t tls_len,
                           const uint8_t expected_id_ed[32],
                           uint8_t       out_signing_pub[32])
 {
@@ -320,7 +322,7 @@ tm_verify_relay_identity (const uint8_t * certs_body, size_t certs_len,
     int          n_certs = 0;
     if (tm_certs_cell_parse(certs_body, certs_len, items, 8, &n_certs))
         return -1;
-    int rc = chain_validate(items, n_certs, tls_der, tls_len_, expected_id_ed,
+    int rc = chain_validate(items, n_certs, tls_der, tls_len, expected_id_ed,
                             out_signing_pub);
     for (int i = 0; i < n_certs; i++)
         tm_cert_item_free(&items[i]);

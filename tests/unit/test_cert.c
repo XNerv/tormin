@@ -25,10 +25,11 @@ static void
 t_build_parse (void)
 {
     /* A type-4 Ed25519 certificate must parse with its checked fields intact
-     * and verify against the identity key carried in its signed-with-ed25519-key
-     * extension. The signature covers every field before SIGNATURE. Normative:
-     * https://spec.torproject.org/cert-spec (cert-spec.md#ed-certs,
-     * #signed-with-ed25519); a wrong signed range invalidates this certificate. */
+     * and verify against the identity key carried in its
+     * signed-with-ed25519-key extension. The signature covers every field
+     * before SIGNATURE. Normative: https://spec.torproject.org/cert-spec
+     * (cert-spec.md#ed-certs, #signed-with-ed25519); a wrong signed range
+     * invalidates this certificate. */
     SCENARIO("a freshly built type 4 Ed25519 certificate parses back intact "
              "and verifies over exactly the fields it signed");
 

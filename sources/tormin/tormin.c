@@ -267,10 +267,12 @@ tormin_resolve (tormin * client, const char * host, char * out, int out_cap,
     }
     uint32_t ip4_be = ((uint32_t) ip4[0] << 24) | ((uint32_t) ip4[1] << 16) |
                       ((uint32_t) ip4[2] << 8) | ip4[3];
-    /* tm_ip4_format reports characters written (snprintf convention), not a
-     * 0-ok code: only a negative is failure (bug found by the 2026-12-11
-     * params pass - tormin_resolve used to read >0 as error and always
-     * failed; live --resolve is now the guard) */
+    /*
+     * tm_ip4_format returns the snprintf length that would have been written,
+     * not a 0-ok code: only a negative is failure (bug found by the 2026-12-11
+     * params pass - tormin_resolve used to read >0 as error and always failed;
+     * live --resolve is now the guard)
+     */
     if (tm_ip4_format(ip4_be, out, (size_t) out_cap) < 0)
         return -1;
     return 0;
@@ -467,10 +469,11 @@ struct tormin_onion
 };
 
 tormin_onion *
-tormin_onion_open (tormin * client, const char * onion_addr, int timeout_ms)
+tormin_onion_open (tormin * client, const char * onion_addr_with_dotonion,
+                   int timeout_ms)
 {
     tormin_onion * rend;
-    if (!client || !onion_addr)
+    if (!client || !onion_addr_with_dotonion)
         return NULL;
     if (tormin_bootstrap(client, timeout_ms > 30000 ? timeout_ms : 30000))
         return NULL;
@@ -484,7 +487,7 @@ tormin_onion_open (tormin * client, const char * onion_addr, int timeout_ms)
         free(rend);
         return NULL;
     }
-    if (tm_hsclient_open(rend->cli, onion_addr, timeout_ms))
+    if (tm_hsclient_open(rend->cli, onion_addr_with_dotonion, timeout_ms))
     {
         char msg[260];
         snprintf(msg, sizeof msg, "onion %s: stage=%s: %s",

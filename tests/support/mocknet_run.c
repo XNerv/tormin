@@ -2,7 +2,9 @@
  * @file
  * @brief Mock directory, relay, and echo TCP threads for integration tests.
  *
- * Depends on mocknet_backend.h for material and document generation.
+ * Depends on tests/support/mocknet_backend.h for material and document
+ * generation.
+ * Specification paths beginning spec/ are relative to docs/torspec/.
  */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -43,16 +45,19 @@
  */
 #define MR_STREAMS 96
 /**
- * @brief Number of descriptor slots in the mock HSDir.
+ * @brief Number of descriptor slots in the mock hidden-service directory
+ * (HSDir).
  */
 #define MOCK_HS_SLOTS 4
 /**
  * @brief Descriptor buffer capacity, including headroom above the protocol
  * accept ceiling.
  *
- * The accept ceiling for a served descriptor is the protocol's own 50k
- * (docs/torspec/spec/rend-spec/hsdesc-outer.md); the buffer is one block
- * bigger so a test can also prove the client refuses anything larger.
+ * The protocol states that HSDirs accept descriptors up to 50k bytes
+ * (spec/rend-spec/hsdesc-outer.md). This buffer adds 1024 bytes of
+ * headroom so a test can serve an over-ceiling document and exercise
+ * client-side rejection; tm_mocknet_hs_serve() permits lengths through this
+ * buffer capacity.
  */
 #define MOCK_HS_DESC_BUF (TM_HS_DESC_MAX + 1024)
 
@@ -78,16 +83,15 @@ typedef struct
  */
 typedef struct
 {
-    int          used;
-    m_relay *    home;
-    mchan *      up;
-    uint32_t     up_cid;
-    tm_circuit * self;
-    mchan *      down;
-    uint32_t     down_cid;
-    int          pending_ext; /* waiting for CREATED2 */
-    uint32_t
-        in_data; /* flow-control: docs/torspec/spec/tor-spec/flow-control.md */
+    int            used;
+    m_relay *      home;
+    mchan *        up;
+    uint32_t       up_cid;
+    tm_circuit *   self;
+    mchan *        down;
+    uint32_t       down_cid;
+    int            pending_ext; /* waiting for CREATED2 */
+    uint32_t       in_data; /* flow-control: spec/tor-spec/flow-control.md */
     tm_ntor_cstate ext_cs;
     int            ext_cs_valid;
 } mcirc;
@@ -122,17 +126,19 @@ struct m_relay
     mchan              chans[MR_CHANS];
     mcirc              circs[MR_CIRCS];
     mstream            streams[MR_STREAMS];
-    tm_policy exit_pol; /* ordered local reject/accept rules and summary state */
+    /* Ordered local reject/accept rules and summary state. */
+    tm_policy exit_pol;
     /* raw wire captures for the byte-exact integration asserts (ADR-009
      * per-field tests; ADR-011 guess-then-learn): written by the relay
      * thread, read by the test only after a client call has returned. The
      * arrays hold 300 bytes for BEGIN and 16 bytes for END; larger incoming
      * bodies are not safely representable by this capture implementation. */
-    uint8_t      last_begin[300];
-    size_t       last_begin_len;
-    uint8_t      last_end[16];
-    size_t       last_end_len;
-    int          exit_denies; /* REASON_EXITPOLICY responses generated (ADR-011) */
+    uint8_t last_begin[300];
+    size_t  last_begin_len;
+    uint8_t last_end[16];
+    size_t  last_end_len;
+    /* REASON_EXITPOLICY responses generated (ADR-011). */
+    int          exit_denies;
     HANDLE       thread;
     volatile int stop;
 };
@@ -163,12 +169,12 @@ struct tm_mocknet
     HANDLE       hs_thread;
     volatile int hs_stop;
     /* descriptor table: fixed buffers with a ready flag. Initial installation
-     * publishes ready after filling a slot; replacing an already-ready slot does
-     * not clear ready before rewriting it. */
+     * publishes ready after filling a slot; replacement does not clear ready
+     * before rewriting the slot. */
     struct mock_hs_slot
     {
         uint8_t      blinded[32]; /* bound key; ignored for wildcard slots */
-        int          bound;       /* 0 = wildcard: answer for every HSDir path */
+        int          bound;       /* 0 = wildcard for all HSDir paths */
         uint8_t *    desc_buf;    /* MOCK_HS_DESC_BUF bytes */
         size_t       len;
         volatile int ready;
@@ -181,10 +187,11 @@ struct tm_mocknet
 };
 
 /**
- * @brief Process-wide active mock used by the relay lookup helpers.
+ * @brief Process-wide active mock used by relay and directory helpers.
  *
- * tm_mocknet_start() sets this pointer; tm_mocknet_stop() clears it on its
- * normal shutdown path.
+ * tm_mocknet_start() sets this pointer before completing setup;
+ * tm_mocknet_stop() clears it on normal shutdown. Some start failure paths
+ * return without clearing it.
  */
 static tm_mocknet * gp_mock;
 
@@ -382,6 +389,7 @@ mock_cli_ctx (void)
  * @param[in] ed Expected 32-byte Ed25519 identity public key.
  * @return New client channel slot, or NULL on allocation, connection, or
  *         channel-creation failure.
+ * @note The TLS session creation result is not checked before channel creation.
  */
 static mchan *
 chan_to (m_relay * relay, const char * ip, uint16_t port, const uint8_t ed[32])
@@ -428,16 +436,17 @@ chan_to (m_relay * relay, const char * ip, uint16_t port, const uint8_t ed[32])
 /**
  * @brief Process an EXTEND2 body by opening the next hop and sending CREATE2.
  *
- * The link specifiers and handshake data are parsed from body; the target must
- * be a mesh member.
+ * The link specifiers (LS) and handshake data (HDATA) are parsed from body; the
+ * target must be a mesh member.
  * @param[in,out] circ Circuit on which the extension is requested.
- * @param[in] body EXTEND2 payload bytes.
+ * @param[in] body EXTEND2 payload bytes; must not be NULL when dl is nonzero.
  * @param[in] dl Payload length in bytes.
- * @return 0 after the CREATE2 send attempt; -1 on malformed input, an unknown
- *         target, or connection/handshake setup failure.
+ * @return 0 after the CREATE2 send attempt, regardless of that send's return
+ *         value; -1 on malformed input, an unknown target, or
+ *         connection/handshake setup failure.
  * @note The downstream handshake polling loop has a 15000 ms budget; blocking
- *       calls can overrun it, and the CREATE2 send return value is not inspected.
- * @see docs/torspec/spec/tor-spec/create-created-cells.md#EXTEND
+ *       calls can overrun it; the CREATE2 send return value is not inspected.
+ * @see spec/tor-spec/create-created-cells.md#EXTEND
  */
 static int
 do_extend (mcirc * circ, const uint8_t * body, size_t dl)
@@ -512,7 +521,7 @@ do_extend (mcirc * circ, const uint8_t * body, size_t dl)
     (void) htype;
     (void) rsa_dig;
     /* CREATE2 with the ORIGINAL HTYPE|HLEN|HDATA (pure transport):
-       docs/torspec/spec/tor-spec/creating-circuits.md */
+       spec/tor-spec/create-created-cells.md#CREATE */
     uint8_t cb[600]; /* HTYPE|HLEN + up to one full cell of hdata */
     size_t  offset = (size_t) (hdata - body) - 4;
     if (hlen + 4 > sizeof cb)
@@ -566,7 +575,8 @@ stream_alloc (m_relay * relay, mcirc * circ, uint16_t sid)
 /**
  * @brief Decode and dispatch one recognized relay cell.
  * @param[in,out] circ Circuit on which the cell arrived.
- * @param[in] body Fixed-size relay body to decode.
+ * @param[in] body Fixed-size relay body to decode; TM_RELAY_BODY_LEN bytes and
+ *                 must not be NULL.
  * @return 0 for handled or ignored cells; -1 when decoding fails or the
  *         dispatcher explicitly reports an error.
  */
@@ -588,13 +598,14 @@ handle_relay_recognized (mcirc * circ, const uint8_t * body)
             return do_extend(circ, payload, dl);
         case TM_RELAY_BEGIN_DIR:
         {
-            /* A directory stream is answered by the FINAL hop out of its own
-             * directory cache, with no address in the body at all
-             * (docs/torspec/spec/tor-spec/opening-streams.md#opening-a-directory-stream);
-             * a relay without the role closes it with REASON_NOTDIRECTORY
-             * (docs/torspec/spec/tor-spec/closing-streams.md#closing-streams). The
-             * request/response itself is served by the mock's directory
-             * listener, which the relay talks to exactly as a client would. */
+            /* A directory stream has an empty body. The HSDir relay connects
+             * to the mock directory listener and exchanges HTTP with it as a
+             * client would
+             * (spec/tor-spec/opening-streams.md#opening-a-directory-stream
+             * and spec/dir-spec/general-use-http-urls.md).
+             * A relay without the role closes it with REASON_NOTDIRECTORY
+             * (spec/tor-spec/closing-streams.md#closing-streams).
+             */
             if (!relay->is_hsdir || gp_mock->hs_port == 0)
             {
                 uint8_t rsn = TM_END_REASON_NOTDIRECTORY;
@@ -630,7 +641,7 @@ handle_relay_recognized (mcirc * circ, const uint8_t * body)
             st->sock = cc.fd;
             /* a directory CONNECTED carries an EMPTY body and the client MUST
              * ignore whatever it gets
-             * (docs/torspec/spec/tor-spec/opening-streams.md#opening-a-directory-stream)
+             * (spec/tor-spec/opening-streams.md#opening-a-directory-stream)
              */
             {
                 uint8_t none = 0;
@@ -640,8 +651,8 @@ handle_relay_recognized (mcirc * circ, const uint8_t * body)
         }
         case TM_RELAY_BEGIN:
         {
-            /* body = "ADDR:PORT" NUL-terminated (+ optional FLAGS):
-               docs/torspec/spec/tor-spec/opening-streams.md#opening */
+            /* body = "ADDR:PORT" null-terminated (+ optional FLAGS):
+               spec/tor-spec/opening-streams.md#opening */
             char   host[256] = {0};
             size_t n         = 0;
             memcpy(relay->last_begin, payload,
@@ -681,8 +692,8 @@ handle_relay_recognized (mcirc * circ, const uint8_t * body)
                 memcpy(&sa.sin_addr, he->h_addr, 4);
             }
             /* exits enforce their own policy and answer REASON_EXITPOLICY
-             * (docs/torspec/spec/dir-spec/server-descriptor-format.md#item:accept,
-             * closing-streams reason table) */
+             * (spec/dir-spec/server-descriptor-format.md#item:accept
+             * and spec/tor-spec/closing-streams.md) */
             if (!tm_policy_allow4(&relay->exit_pol, ntohl(sa.sin_addr.s_addr),
                                   port))
             {
@@ -700,8 +711,8 @@ handle_relay_recognized (mcirc * circ, const uint8_t * body)
             /* assume ok; errors surface on first read/write */
             uint8_t conn[8];
             memset(conn, 0, sizeof conn);
-            /* CONNECTED IPv4 form ADDR(4)|TTL(4):
-               docs/torspec/spec/tor-spec/opening-streams.md#opening */
+            /* CONNECTED IPv4 form ADDR(4)|TTL(4), where TTL means time to live:
+               spec/tor-spec/opening-streams.md#opening */
             memcpy(conn, &sa.sin_addr, 4); /* spec IPv4: ADDR(4)|TTL(4) */
             conn[7] = 60;
             send_back_up(circ, TM_RELAY_CONNECTED, sid, conn, 8, 1);
@@ -730,9 +741,10 @@ handle_relay_recognized (mcirc * circ, const uint8_t * body)
             mstream * st = stream_find(relay, circ, sid);
             memcpy(relay->last_end, payload,
                    dl < sizeof relay->last_end ? dl : sizeof relay->last_end);
-            relay->last_end_len = dl; /* incoming length; closing-streams.md:
-                                       * one reason byte (ADR-009); only 16 bytes
-                                       * are stored */
+            /* Incoming length; the END body starts with one reason byte:
+             * spec/tor-spec/closing-streams.md
+             * Only 16 bytes are stored. */
+            relay->last_end_len = dl;
             if (st)
             {
                 if (st->sock != INVALID_SOCKET)
@@ -743,8 +755,8 @@ handle_relay_recognized (mcirc * circ, const uint8_t * body)
         }
         case TM_RELAY_RESOLVE:
         {
-            /* NUL-terminated hostname; answer = Type|Len|Value|TTL(4) list:
-               docs/torspec/spec/tor-spec/remote-hostname-lookup.md */
+            /* Null-terminated hostname; answer = Type|Len|Value|TTL(4) list:
+               spec/tor-spec/remote-hostname-lookup.md */
             char   host[256] = {0};
             size_t n         = 0;
             while (n < dl && payload[n] && n < 250)
@@ -758,7 +770,8 @@ handle_relay_recognized (mcirc * circ, const uint8_t * body)
             uint8_t          rep[32];
             /* the answer list carries a synthetic IPv6 record (type 0x06,
              * len 16, TTL 5) BEFORE the IPv4 one: the client's walk of
-             * Type|Len|Value|TTL must skip it (remote-hostname-lookup.md;
+             * Type|Len|Value|TTL must skip it
+             * (spec/tor-spec/remote-hostname-lookup.md;
              * ADR-009 per-field coverage) */
             if (he && he->h_addrtype == AF_INET)
             {
@@ -850,13 +863,13 @@ deliver_channel (m_relay * relay, mchan * chan)
                     }
                     else
                     {
-                        /* docs/torspec/spec/tor-spec/create-created-cells.md:
+                        /* spec/tor-spec/create-created-cells.md#CREATE:
                          * a relay that cannot complete the handshake
                          * replies DESTROY (not silence) */
                         if (circ)
                             circ_free(circ);
                         /* reason NONE:
-                           docs/torspec/spec/tor-spec/tearing-down-circuits.md
+                           spec/tor-spec/tearing-down-circuits.md
                          */
                         uint8_t rz = 0; /* reason NONE */
                         tm_chan_send_cell(chan->ch, cell.circid, TM_CMD_DESTROY,
@@ -894,7 +907,7 @@ deliver_channel (m_relay * relay, mchan * chan)
             if (!circ)
                 circ = circ_find_down(relay, chan, cell.circid);
             /* unknown circuit: drop;
-               docs/torspec/spec/tor-spec/routing-relay-cells.md */
+               spec/tor-spec/routing-relay-cells.md */
             if (!circ)
             { /* unknown circuit: drop */
             }
@@ -922,7 +935,7 @@ deliver_channel (m_relay * relay, mchan * chan)
             {
                 /* from below: cipher our Kb layer (digest untouched, the
                  * originator stamped it), then re-forward up
-                 * docs/torspec/spec/tor-spec/routing-relay-cells.md */
+                 * spec/tor-spec/routing-relay-cells.md */
                 uint8_t buf[TM_RELAY_BODY_LEN];
                 memcpy(buf, cell.body.bytes, TM_RELAY_BODY_LEN);
                 if (tm_circuit_relay_send_back(circ->self, buf,
@@ -972,6 +985,9 @@ pump_channel (m_relay * relay, mchan * chan)
 
 /**
  * @brief Poll exit-stream sockets and forward received bytes as RELAY_DATA.
+ *
+ * A receive failure or end-of-file closes the socket and sends RELAY_END with
+ * TM_END_REASON_DONE.
  * @param[in,out] relay Relay whose stream table is polled.
  */
 static void
@@ -1000,7 +1016,7 @@ pump_streams (m_relay * relay)
                 closesocket(st->sock);
                 st->sock = INVALID_SOCKET;
                 /* closing-streams END = 1 byte:
-                   docs/torspec/spec/tor-spec/closing-streams.md */
+                   spec/tor-spec/closing-streams.md */
                 uint8_t rsn = TM_END_REASON_DONE; /* closing-streams: 1 byte */
                 send_back_up(st->circ, TM_RELAY_END, st->sid, &rsn, 1, 1);
             }
@@ -1012,16 +1028,21 @@ pump_streams (m_relay * relay)
  * @brief Look up a descriptor for an HSDir HTTP request path.
  *
  * GET /tor/hs/3/<z> uses z as the base64 of the blinded public key the service
- * was elected to (docs/torspec/spec/rend-spec/deriving-keys.md,
- * general-use-http-urls.md). A bound slot answers only its matching z; a
- * wildcard slot answers any path with the HSDir prefix. If neither kind of slot
- * matches, the response is 404, which moves a client on to the next directory
- * (dir-spec/client-operation.md#download-ns).
- * @param[in] mock Active mock containing the descriptor slots.
- * @param[in] path NUL-terminated request path.
+ * was elected to (spec/rend-spec/deriving-keys.md#urls and
+ * spec/dir-spec/general-use-http-urls.md). A bound slot answers
+ * only its matching z; a wildcard slot answers any path with the HSDir prefix.
+ * If neither kind of slot matches, the response is 404, which moves a client on
+ * to the next directory
+ * (spec/dir-spec/client-operation.md#download-ns).
+ * @param[in] mock Active mock containing the descriptor slots; must not be
+ *                 NULL.
+ * @param[in] path Null-terminated request path; must not be NULL.
  * @param[out] body Receives a pointer to internal descriptor storage on a 200
- *                  response; the caller does not own it.
- * @param[out] blen Receives the descriptor length in bytes on a 200 response.
+ *                  response; the caller does not own it. Must be non-NULL for a
+ *                  successful lookup.
+ * @param[out] blen Receives the descriptor length in bytes on a 200 response;
+ *                  must be non-NULL for a successful lookup. On a 404 response,
+ *                  body and blen are left unchanged.
  * @return 200 when a descriptor is found; 404 otherwise.
  */
 static int
@@ -1067,7 +1088,8 @@ hs_lookup (tm_mocknet * mock, const char * path, const uint8_t ** body,
 
 /**
  * @brief Serve HTTP requests on the mock HSDir listener.
- * @param[in,out] arg Mock handle passed as the thread argument; must not be NULL.
+ * @param[in,out] arg Mock handle passed as the thread argument; must not be
+ *                   NULL.
  * @return 0 when the HSDir thread observes its stop flag.
  */
 static DWORD WINAPI
@@ -1160,7 +1182,7 @@ accept_chans (m_relay * relay)
     chan->tls  = tm_tls_new(relay->srvctx, cn.fd, 1, NULL);
     chan->ch = tm_chan_new_responder(chan->tls, relay->certs, relay->certs_len);
     /* NETINFO other_addr: the peer address (mesh runs on loopback)
-       docs/torspec/spec/tor-spec/negotiating-channels.md#NETINFO-cells;
+       spec/tor-spec/negotiating-channels.md#NETINFO-cells;
        in_addr-style value, same convention as tm_ip4_parse (ADR-001) */
     {
         uint32_t self_ip4 = 0;
@@ -1211,8 +1233,10 @@ relay_thread (void * arg)
 /**
  * @brief Initialize one relay's keys, policy, listener, and certificates.
  * @param[out] relay Relay to initialize; must not be NULL.
- * @param[in] idx Zero-based relay index within material.
- * @param[in,out] material Material key material; relay ORPort is filled in.
+ * @param[in] idx Zero-based relay index within material; must identify an
+ *                initialized relay entry.
+ * @param[in,out] material Material key material; must not be NULL. Relay ORPort
+ *                         (onion router port) is filled in.
  * @param[in] port Requested ORPort in host byte order; 0 selects an ephemeral
  *                 port.
  * @return The initialized relay pointer; listener, TLS, and certificate setup
@@ -1231,8 +1255,9 @@ relay_init (m_relay * relay, int idx, mocknet_material * material,
      * loopback echo this mock hosts (a real operator sets such rules).
      * The explicit reject of 8.8.8.8:53 exercises ADR-011's learn path:
      * the md summary lists 53 (the client's guess passes), the ordered
-     * descriptor-form rules deny anyway (server-descriptor-format.md#item:
-     * accept - first match wins) -> REASON_EXITPOLICY round trip. */
+     * descriptor-form rules deny anyway
+     * (spec/dir-spec/server-descriptor-format.md#item:accept -
+     * first match wins) -> REASON_EXITPOLICY round trip. */
     tm_policy_add(&relay->exit_pol, 0, "8.8.8.8:53");
     tm_policy_add(&relay->exit_pol, 1, "127.0.0.1:1-65535");
     tm_policy_add(&relay->exit_pol, 1, MOCK_MD_ACCEPT);
@@ -1243,8 +1268,8 @@ relay_init (m_relay * relay, int idx, mocknet_material * material,
         tm_tls_server_ctx_selfsigned(&relay->tls_der, &relay->tls_len);
     /* certificate chain: identity->signing, signing->TLS-cert hash
        (cert types 4/5:
-       docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells and
-       docs/torspec/spec/cert-spec.md#list-cert-types) */
+       spec/tor-spec/negotiating-channels.md#CERTS-cells and
+       spec/cert-spec.md#list-cert-types) */
     uint8_t thash[32];
     tm_sha256(relay->tls_der, relay->tls_len, thash);
     tm_buf cert4, cert5, certs;
@@ -1275,7 +1300,8 @@ relay_init (m_relay * relay, int idx, mocknet_material * material,
 
 /**
  * @brief Serve consensus, key, and microdescriptor HTTP requests.
- * @param[in,out] arg Mock handle passed as the thread argument; must not be NULL.
+ * @param[in,out] arg Mock handle passed as the thread argument; must not be
+ *                   NULL.
  * @return 0 when the directory thread observes its stop flag.
  */
 static DWORD WINAPI
@@ -1333,7 +1359,7 @@ dir_thread (void * arg)
                           sizeof TOR_DIR_MICRO_PREFIX - 1))
         {
             /* unpadded BASE64 digests, "-"-separated:
-               docs/torspec/spec/dir-spec/directory-cache-operation.md#download-md-from-auth
+               spec/dir-spec/directory-cache-operation.md#download-md-from-auth
              */
             const char * cur = path + sizeof TOR_DIR_MICRO_PREFIX - 1;
             tm_buf       buf;
@@ -1395,7 +1421,8 @@ dir_thread (void * arg)
 
 /**
  * @brief Serve the local TCP echo service.
- * @param[in,out] arg Mock handle passed as the thread argument; must not be NULL.
+ * @param[in,out] arg Mock handle passed as the thread argument; must not be
+ *                   NULL.
  * @return 0 when the echo thread observes its stop flag.
  */
 static DWORD WINAPI
@@ -1477,7 +1504,7 @@ tm_mocknet_start (const tm_mockcfg * cfg)
     {
         /* the HSDir's own directory port, published in its r-line: created
          * before the consensus so the document can carry the real number
-         * (docs/torspec/spec/dir-spec/consensus-formats.md#item:r) */
+         * (spec/dir-spec/consensus-formats.md#item:r) */
         uint16_t hp          = 0;
         mock->hs_listen      = tm_listen("127.0.0.1", 0, &hp);
         mock->hs_port        = hp;
@@ -1693,7 +1720,8 @@ tm_mocknet_last_begin (tm_mocknet * mock, uint8_t * out, size_t cap)
 size_t
 tm_mocknet_last_end (tm_mocknet * mock, uint8_t * out, size_t cap)
 {
-    /* Copy the first nonzero per-relay END capture: closing-streams.md says
+    /* Copy the first nonzero per-relay END capture:
+     * spec/tor-spec/closing-streams.md says
      * the body begins with a single reason byte (ADR-009). Return its recorded
      * incoming length. */
     for (int i = 0; mock && i < mock->n_relays; i++)
@@ -1724,30 +1752,30 @@ tm_mocknet_n_relays (tm_mocknet * mock)
     return mock ? mock->n_relays : 0;
 }
 uint16_t
-tm_mocknet_relay_port (tm_mocknet * mock, int i)
+tm_mocknet_relay_port (tm_mocknet * mock, int relay_idx)
 {
-    if (!mock || i < 0 || i >= mock->n_relays)
+    if (!mock || relay_idx < 0 || relay_idx >= mock->n_relays)
         return 0;
-    return mock->relays[i].keys->orport;
+    return mock->relays[relay_idx].keys->orport;
 }
 void
-tm_mocknet_relay_ed (tm_mocknet * mock, int i, uint8_t out32[32])
+tm_mocknet_relay_ed (tm_mocknet * mock, int relay_idx, uint8_t out32[32])
 {
-    if (!mock || i < 0 || i >= mock->n_relays)
+    if (!mock || relay_idx < 0 || relay_idx >= mock->n_relays)
         return;
-    memcpy(out32, mock->relays[i].keys->id_pub, 32);
+    memcpy(out32, mock->relays[relay_idx].keys->id_pub, 32);
 }
 void
-tm_mocknet_relay_onion (tm_mocknet * mock, int i, uint8_t out32[32])
+tm_mocknet_relay_onion (tm_mocknet * mock, int relay_idx, uint8_t out32[32])
 {
-    if (!mock || i < 0 || i >= mock->n_relays)
+    if (!mock || relay_idx < 0 || relay_idx >= mock->n_relays)
         return;
-    memcpy(out32, mock->relays[i].keys->onion_pub, 32);
+    memcpy(out32, mock->relays[relay_idx].keys->onion_pub, 32);
 }
 void
-tm_mocknet_relay_signing (tm_mocknet * mock, int i, uint8_t out32[32])
+tm_mocknet_relay_signing (tm_mocknet * mock, int relay_idx, uint8_t out32[32])
 {
-    if (!mock || i < 0 || i >= mock->n_relays)
+    if (!mock || relay_idx < 0 || relay_idx >= mock->n_relays)
         return;
-    memcpy(out32, mock->relays[i].keys->signing_pub, 32);
+    memcpy(out32, mock->relays[relay_idx].keys->signing_pub, 32);
 }

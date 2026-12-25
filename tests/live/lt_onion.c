@@ -70,14 +70,14 @@ void tm_hs_fetch_stats_reset (void);
  * See the budget declaration above for why the prototype is stated here;
  * print_stage_table() walks rows until this function returns -1. Output
  * parameters are written only for a valid row.
- * @param row Zero-based row index (in).
+ * @param idx Zero-based row index (in).
  * @param name Row label (out; may be NULL).
  * @param count Event count (out; may be NULL).
  * @param total_ms Summed milliseconds (out; may be NULL).
  * @param max_ms Worst single-event milliseconds (out; may be NULL).
- * @return 0 when row is filled; -1 when row is negative or past the last row.
+ * @return 0 when idx is filled; -1 when idx is negative or past the last row.
  */
-int tm_hs_fetch_stats (int row, const char ** name, long * count,
+int tm_hs_fetch_stats (int idx, const char ** name, long * count,
                        long long * total_ms, long long * max_ms);
 
 /* Acceptance v3 onion service address used by the live scenario. */
@@ -88,12 +88,10 @@ int tm_hs_fetch_stats (int row, const char ** name, long * count,
 /* Descriptor-fetch probe cap; positive values select ranked candidates. */
 #define LT_PROBE_MAX 3
 /* Timeout cap for each bootstrap attempt. */
-#define LT_BOOTSTRAP_MS                                                        \
-    60000
+#define LT_BOOTSTRAP_MS 60000
 /* Minimum remaining budget required before another bootstrap or onion
  * attempt. */
-#define LT_MIN_START_MS                                                        \
-    15000
+#define LT_MIN_START_MS 15000
 /* Maximum response buffer capacity, including headers. */
 #define LT_PAGE_MAX (1024 * 1024)
 

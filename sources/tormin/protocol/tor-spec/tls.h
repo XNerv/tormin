@@ -12,7 +12,10 @@
  * session-owned and must not be freed by the caller.
  *
  * @par Spec
- * docs/torspec/spec/tor-spec/negotiating-channels.md
+ * - docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells: certificate
+ *   exchange and relay authentication.
+ * - docs/torspec/spec/tor-spec/negotiating-channels.md#Ed25519-SHA256-RFC5705:
+ *   the TLS key exporter used for link authentication.
  */
 #ifndef TORMIN_TLS_H
 #define TORMIN_TLS_H
@@ -38,7 +41,7 @@ typedef struct tm_tlsctx tm_tlsctx;
 typedef struct tm_tls tm_tls;
 
 /**
- * @brief Status values returned by TLS operations and state queries.
+ * @brief Status constants used by TLS operations and state queries.
  */
 enum
 {
@@ -95,7 +98,8 @@ tm_tlsctx * tm_tls_server_ctx_selfsigned (uint8_t ** cert_der_out,
 /**
  * @brief Release a TLS context and, when a backend is registered, its backend
  * context.
- * @param ctx Context to release (in; may be NULL; release sessions first).
+ * @param ctx Context to release (in/out; may be NULL; invalid afterwards;
+ *            release sessions first).
  * @see tm_tls_client_ctx()
  * @see tm_tls_server_ctx_selfsigned()
  */
@@ -118,6 +122,8 @@ void tm_tlsctx_free (tm_tlsctx * ctx);
  * @return New session owned by the caller and released with tm_tls_free(), or
  *         NULL when no backend is registered, ctx is NULL, wrapper allocation
  *         fails, or backend session creation fails.
+ * @note The reference backend does not check SSL_new() or SSL_set_fd(); a
+ *       non-NULL session does not prove that either OpenSSL call succeeded.
  * @see tm_tls_free()
  */
 tm_tls * tm_tls_new (tm_tlsctx * ctx, tm_sock fd, int is_server,
@@ -131,6 +137,7 @@ tm_tls * tm_tls_new (tm_tlsctx * ctx, tm_sock fd, int is_server,
  * @param tls Live session (in/out; must be non-NULL).
  * @return TM_TLS_OK when established; TM_TLS_AGAIN while the handshake is
  *         pending; TM_TLS_ERR on failure or when no backend is registered.
+ *         The backend result is returned unchanged when a backend exists.
  * @see tm_tls_state()
  */
 int tm_tls_handshake (tm_tls * tls);
@@ -140,6 +147,7 @@ int tm_tls_handshake (tm_tls * tls);
  * @param tls Live session (in; must be non-NULL).
  * @return TM_TLS_AGAIN (1) while the handshake is pending; TM_TLS_OK (0) when
  *         established; TM_TLS_ERR (-1) on error or missing backend.
+ *         The backend result is returned unchanged when a backend exists.
  * @see tm_tls_handshake()
  */
 int tm_tls_state (tm_tls * tls);
@@ -221,20 +229,26 @@ const uint8_t * tm_tls_peer_cert_der (tm_tls * tls, size_t * len);
 /**
  * @brief Derive keying material from an established session (TLS key exporter).
  *
- * The reference OpenSSL backend passes useContext=0; ctx is carried through the
- * interface but is not mixed into the exported material by that backend.
+ * The reference OpenSSL backend passes use_context=0; ctx is carried through
+ * the interface but is not mixed into the exported material by that backend.
  *
  * @param tls Live session (in; must be non-NULL).
  * @param label Exporter label (in; NUL-terminated string).
  * @param ctx Context bytes passed to the backend (in; clen octets; may be NULL
- *            when clen is 0).
- * @param clen Context byte count (in; 0 when ctx is NULL).
+ *            when clen is 0; the reference backend does not mix them into the
+ *            export).
+ * @param clen Context byte count (in; passed through; ignored by the reference
+ *             backend because use_context is 0).
  * @param want Requested output size in octets (in).
  * @param out Destination (out; at least want octets; receives want octets on
  *            success).
  * @return 0 when want octets were written; TM_TLS_ERR on export failure,
  *         including a call before handshake completion, or missing backend.
+ *         The backend result is returned unchanged when a backend exists.
  * @see tm_tls_handshake()
+ * @par Spec
+ * - docs/torspec/spec/tor-spec/negotiating-channels.md#Ed25519-SHA256-RFC5705:
+ *   exporter parameters and TLS version rules.
  */
 int tm_tls_exporter (tm_tls * tls, const char * label, const uint8_t * ctx,
                      size_t clen, size_t want, uint8_t * out);
@@ -246,7 +260,7 @@ int tm_tls_exporter (tm_tls * tls, const char * label, const uint8_t * ctx,
  * The socket remains open and caller-owned; release the context separately
  * after the session.
  *
- * @param tls Session to release (in; may be NULL; must not be used afterwards).
+ * @param tls Session to release (in/out; may be NULL; invalid afterwards).
  * @see tm_tlsctx_free()
  */
 void tm_tls_free (tm_tls * tls);

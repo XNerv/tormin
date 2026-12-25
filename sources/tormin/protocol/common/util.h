@@ -3,14 +3,16 @@
  * @brief Shared utility surface declared for every module book.
  * Declares the growable byte buffer (tm_buf), the hex and base64 codecs,
  * constant-time compare and substring search, the clock seams, logging, the
- * netdoc line and object helpers and the fail-closed number and port-list
- * parsers; everything is implemented in util.c. Three house rules apply to
- * every prototype here: allocation follows the raw-grow discipline
- * (for nonzero sizes, tm_realloc leaves ptr intact on failure, ADR-014), the
- * dedicated tm_parse_num() conversion is fail-closed (ADR-015), and protocol
- * code never reads a raw OS clock - time comes through the clock interface
- * (ADR-013). The
- * netdoc helpers implement the line and Object framing of
+ * netdoc line and object helpers, a strict number parser, and a legacy
+ * port-list parser; everything is implemented in util.c. House rules:
+ * allocation follows the raw-grow discipline (for nonzero sizes, tm_realloc
+ * leaves the old allocation intact on failure, ADR-014), strict numeric slices
+ * use the fail-closed tm_parse_num() conversion (ADR-015), and clock access
+ * uses the registered interface when available (ADR-013). The legacy
+ * tm_parse_portlist() parser instead uses strtol() and narrows bounds to
+ * uint16_t without those strict range/overflow checks. The documented C99
+ * clock fallback is in util.c. The netdoc helpers implement the line and
+ * Object framing of
  * docs/torspec/spec/dir-spec/netdoc.md (module map: docs/spec-map.md).
  * Unless a parameter is explicitly documented as nullable, pointer arguments
  * must be valid for the accessed range; the functions do not provide general
@@ -112,7 +114,8 @@ int tm_buf_putc (tm_buf * buf, uint8_t byte);
  * @param value The integer to encode (in; only the low nbytes bytes reach the
  *              payload).
  * @param nbytes The wire width (in; must be 1..8). Other values are not
- *               validated and can overrun the eight-byte staging array.
+ *               validated and can cause out-of-bounds access or other invalid
+ *               memory operations.
  * @return 0 ok; -1 when growth failed.
  */
 int tm_buf_put_be (tm_buf * buf, uint64_t value, int nbytes);
@@ -120,8 +123,8 @@ int tm_buf_put_be (tm_buf * buf, uint64_t value, int nbytes);
 /**
  * @brief Drop the first n payload bytes, clamping n to the readable payload.
  * The counters reset when the payload drains; otherwise storage compacts when
- * off is greater than 4096 and off * 2 is greater than len. The allocation is
- * retained.
+ * off is greater than BUF_COMPACT_MIN (currently 4096) and off * 2 is greater
+ * than len. The allocation is retained.
  * @param buf The buffer (in/out).
  * @param n Bytes to discard (in; clamped to the remaining payload).
  */
@@ -142,7 +145,8 @@ int tm_buf_get (tm_buf * buf, void * dst, size_t n);
  * @param buf The buffer (in/out; consumed only on success).
  * @param value The decoded integer (out; untouched on failure).
  * @param nbytes The wire width (in; must be 1..8). Other values are not
- *               validated and can overrun the eight-byte staging array.
+ *               validated and can cause out-of-bounds access or other invalid
+ *               memory operations.
  * @return 0 ok; -1 with fewer than nbytes bytes buffered.
  */
 int tm_buf_get_be (tm_buf * buf, uint64_t * value, int nbytes);
@@ -174,8 +178,9 @@ char * tm_hex_enc (const uint8_t * src, size_t n);
 /**
  * @brief Decode base64, ignoring embedded whitespace and accepting unpadded
  * input, appending the payload to out.
- * @param text The base64 text (in; spaces, tabs, CR and LF are skipped, and an
- *             equals sign ends the payload and ignores the remaining text).
+ * @param text The base64 text (in; spaces, tabs, CR and LF are skipped, and the
+ *             first equals sign ends the payload and ignores the remaining
+ *             text. Padding placement and unused bits are not validated).
  * @param textlen Bytes of text (in).
  * @param out The buffer to append to (in/out; caller owns init/free).
  * @return 0 ok; -1 on a bad character, a lone 6-bit remnant, or a growth
@@ -226,8 +231,8 @@ int tm_memeq (const void * left, const void * right, size_t n);
  * @param haylen Its size (in).
  * @param needle The pattern (in).
  * @param needlelen Its size (in; must be greater than 0).
- * @return A pointer into hay at the first full match, or NULL when needle is
- * absent or needlelen exceeds haylen.
+ * @return A borrowed pointer into hay at the first full match, valid while hay
+ * remains alive, or NULL when needle is absent or needlelen exceeds haylen.
  */
 const void * tm_memmem (const void * hay, size_t haylen, const char * needle,
                         size_t needlelen);
@@ -241,8 +246,9 @@ const void * tm_memmem (const void * hay, size_t haylen, const char * needle,
 int64_t tm_now_ms (void);
 
 /**
- * @brief Wall clock seconds since the epoch: tm_now_ms() over 1000 through the
- * same seam, so protocol code never reads a raw OS clock (ADR-013).
+ * @brief Wall clock seconds since the epoch: tm_now_ms() divided by 1000
+ * through the same seam. The registered clock is used when available; the
+ * documented C99 fallback is in util.c (ADR-013).
  * @return Seconds since 1970-01-01.
  */
 int64_t tm_now_sec (void);
@@ -268,10 +274,10 @@ int64_t tm_timegm (const struct tm * parts);
 
 /**
  * @brief Sleep through the registered clock interface.
- * @param ms How long to sleep in milliseconds (in; <= 0 does nothing, and
+ * @param millis How long to sleep in milliseconds (in; <= 0 does nothing, and
  *           with no clock bound the call is a no-op).
  */
-void tm_sleep_ms (int ms);
+void tm_sleep_ms (int millis);
 
 /**
  * @brief Print a tagged printf-style line to stderr, silent above the
@@ -342,7 +348,8 @@ const char * tm_line_next (const char * line, const char * end, size_t * llen);
  * @param doc The document (in).
  * @param doclen Its size (in).
  * @param keyword The NUL-terminated keyword to match at line start (in;
- *                accepted when followed by a space, CR, LF or the document end).
+ *                accepted when followed by a space, CR, LF, or the document
+ *                end).
  * @param linelen The matched line length, including its LF when present (out;
  *                may be NULL).
  * @return The line start, or NULL when no line matches.
@@ -370,14 +377,16 @@ int tm_b64_exact (const char * text, size_t n, void * dst, size_t want);
  * netdoc requirement that the two labels match.
  * @param doc The document (in).
  * @param dlen Its size (in).
- * @param from The offset to start at (in; must be <= dlen).
+ * @param from The offset to start at (in; must be <= dlen; this precondition
+ *             is not validated before pointer arithmetic).
  * @param out The buffer the decoded bytes append to (in/out; caller owns
  *            init/free; decode errors inside the Object are not gated, and
  *            already appended bytes remain).
  * @param obj_end Offset just past the END line (out; may be NULL; untouched on
  *                failure).
  * @return 0 when the BEGIN/END prefix pair was consumed, -1 when no END line
- * was reached (truncated).
+ * was reached (truncated). The from <= dlen precondition is required.
+ * See docs/torspec/spec/dir-spec/netdoc.md#netdoc-syntax.
  */
 int tm_netdoc_object (const char * doc, size_t dlen, size_t from, tm_buf * out,
                       size_t * obj_end);
@@ -388,14 +397,19 @@ int tm_netdoc_object (const char * doc, size_t dlen, size_t from, tm_buf * out,
  * starts.
  * @param doc The document (in).
  * @param dlen Its size (in).
- * @param from The first byte to search (in; past doc plus dlen is rejected).
- * @param label The armor keyword both markers must name (in).
- * @param raw The payload start (out; required; points into doc just after the
- *            BEGIN marker and any following CR/LF bytes; untouched on failure).
+ * @param from Pointer to the first byte to search (in; must be within doc[0]
+ *             through doc + dlen; from > doc + dlen is rejected).
+ * @param label The armor keyword both markers must name (in; NUL-terminated;
+ *              at most 47 bytes so the 64-byte BEGIN marker buffer is not
+ *              truncated).
+ * @param raw The payload start (out; required; borrowed from doc just after the
+ *            BEGIN marker and any following CR/LF bytes; doc must outlive raw;
+ *            untouched on failure).
  * @param rawlen Its length up to the END marker (out; required; untouched on
  *               failure).
  * @return 0 when both armor markers were found, -1 when from runs past the end
  * or either marker is missing.
+ * See docs/torspec/spec/dir-spec/netdoc.md#netdoc-syntax.
  */
 int tm_pem_block (const uint8_t * doc, size_t dlen, const uint8_t * from,
                   const char * label, const uint8_t ** raw, size_t * rawlen);
@@ -410,24 +424,26 @@ typedef struct
      * @brief Inclusive port bounds in host byte order.
      * lo is the first port matched; hi is the last port matched.
      */
-    uint16_t lo,
-        hi;
+    uint16_t lo, hi;
 } tm_port_range;
 
 /**
  * @brief Split a port list such as 80,443,600-700 into a freshly allocated
  * range array the caller frees with free(): commas, spaces, CR and LF are
- * skipped between items, a CR/LF immediately after an item ends the list, and
- * an asterisk is skipped rather than adding an all-ports range. Bounds are
- * converted to uint16_t without validating the 0..65535 range.
+ * skipped between items, and a CR/LF immediately after an item ends the list.
+ * This legacy parser uses strtol(), does not check conversion overflow, does
+ * not enforce the specification's 1..65535 port range, and does not reject
+ * lo > hi. Bounds are narrowed to uint16_t. An asterisk is skipped rather than
+ * adding an all-ports range.
  * @param text The list (in; NUL-terminated, or a slice whose last item stops at
  *             CR/LF).
- * @param ranges The range array (out; must be non-NULL; freed by the caller,
- *               untouched on failure).
+ * @param ranges The range array (out; must be non-NULL; on success the caller
+ *               frees it with free(); untouched on failure).
  * @param nout The number of ranges (out; must be non-NULL; set to 0 for an
  *             empty list; untouched on failure).
- * @return 0 ok; -1 when the parser detects malformed input or allocation fails
- * - the array is then freed and nothing is returned.
+ * @return 0 ok; -1 when the parser detects malformed input or allocation fails.
+ * On failure, any allocated array is freed and the outputs remain untouched.
+ * See docs/torspec/spec/dir-spec/server-descriptor-format.md#item:accept.
  */
 int tm_parse_portlist (const char * text, tm_port_range ** ranges,
                        size_t * nout);
@@ -439,7 +455,7 @@ int tm_parse_portlist (const char * text, tm_port_range ** ranges,
  * @param n Its count (in).
  * @param port The port to test, host order (in).
  * @return 1 when some range covers port inclusively, 0 otherwise (including
- * n == 0).
+ * n == 0). Ranges are used as stored; a reversed lo > hi range matches nothing.
  */
 int tm_portlist_allows (const tm_port_range * ranges, size_t n, uint16_t port);
 

@@ -51,7 +51,8 @@ t_hashes (void)
      * used for legacy identity and digest operations, SHA-256 for TLS
      * certificate binding, and SHA3-256 for the modern ntor-v3 construction.
      * Normative: https://spec.torproject.org/tor-spec/preliminaries.md#hash.
-     * A wrong digest invalidates the dependent certificate or handshake check. */
+     * A wrong digest invalidates the dependent certificate or handshake check.
+     */
     SCENARIO("the SHA-1, SHA-256 and SHA3-256 wrappers reproduce the published "
              "NIST vectors");
     uint8_t got[64], want[20];
@@ -144,7 +145,8 @@ t_kdf (void)
 {
     /* The helper performs HKDF-Expand-SHA256. This scenario checks 42 output
      * bytes from an OpenSSL-extracted PRK, not ntor's full 92-byte expansion.
-     * Normative: https://spec.torproject.org/tor-spec/setting-circuit-keys.md#kdf-rfc5869:
+     * Normative:
+     * https://spec.torproject.org/tor-spec/setting-circuit-keys.md#kdf-rfc5869:
      * a divergent Expand means keys that never match the relay's. */
     SCENARIO("our HKDF-SHA256 Expand reproduces the RFC 5869 vector from an "
              "OpenSSL-extracted PRK");
@@ -213,9 +215,10 @@ t_x25519 (void)
 {
     /* The X25519 wrapper must reproduce the RFC 7748 6.1 Alice public-key
      * vector; fresh key pairs check shared-secret agreement used by ntor.
-     * Normative: https://spec.torproject.org/tor-spec/create-created-cells.md#ntor
-     * (RFC 7748 5.1/6.1): a broken scalarmult completes handshakes with
-     * divergent keys. */
+     * Normative:
+     * https://spec.torproject.org/tor-spec/create-created-cells.md#ntor (RFC
+     * 7748 5.1/6.1): a broken scalarmult completes handshakes with divergent
+     * keys. */
     SCENARIO("X25519 scalarmult hits the RFC 7748 vector and both directions "
              "of a fresh pair agree");
     uint8_t apriv[32], apub[32], base[32] = {9}, out[32];
@@ -327,8 +330,8 @@ t_ed25519 (void)
      * uses the SHA3-based handshake construction. The certificate and handshake
      * references provide context; this case directly tests only Ed25519.
      * Normative: https://spec.torproject.org/cert-spec.html#signed-with-ed25519
-     * and docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3. A verifier
-     * that accepts tampering authenticates impostors. */
+     * and docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3. A
+     * verifier that accepts tampering authenticates impostors. */
     SCENARIO("an Ed25519 signature verifies for its message and a "
              "one-bit-tampered signature is rejected");
     uint8_t seed[32], pub[32], sig[64];
@@ -362,7 +365,8 @@ t_ed25519 (void)
  * using a PKCS#1 RSAPublicKey DER key. A tampered signature is rejected, and
  * tm_sha1_der_rsa() returns 0; the fingerprint bytes are not compared. That
  * fingerprint is the legacy identity digest used in consensus r-lines.
- * Normative: docs/torspec/spec/tor-spec/preliminaries.md#rsa-digest and ADR-004.
+ * Normative: docs/torspec/spec/tor-spec/preliminaries.md#rsa-digest and
+ * ADR-004.
  */
 static void
 t_rsa (void)

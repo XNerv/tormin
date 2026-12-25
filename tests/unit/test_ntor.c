@@ -2,12 +2,12 @@
  * @file
  * @brief ntor (v2) handshake and selected refusal paths.
  *
- * Client and server halves run in one process. The scenarios check wire lengths,
- * shared key material and selected wrong-ID, AUTH, Y and key-ID failures against
- * docs/torspec/spec/tor-spec/create-created-cells.md#ntor. ntor-v3 is covered by
- * test_ntor3.c and fixed vectors by test_ntor3_vec.c. A return code does not
- * prove that output buffers remain untouched: the v2 client finish can derive
- * keys before AUTH verification.
+ * Client and server halves run in one process. The scenarios check wire
+ * lengths, shared key material and selected wrong-ID, AUTH, Y and key-ID
+ * failures against docs/torspec/spec/tor-spec/create-created-cells.md#ntor.
+ * ntor-v3 is covered by test_ntor3.c and fixed vectors by test_ntor3_vec.c. A
+ * return code does not prove that output buffers remain untouched: the v2
+ * client finish can derive keys before AUTH verification.
  */
 #include "../test.h"
 #include "../../sources/tormin/protocol/tor-spec/ntor.h"
@@ -24,8 +24,9 @@ static void
 t_handshake (void)
 {
     /* ntor (v2) happy path: CREATE2 data, the router's reply, and both sides
-     * deriving the same 92 key bytes through KEY_SEED and HKDF-SHA256 expansion.
-     * Normative: https://spec.torproject.org/tor-spec/create-created-cells.html
+     * deriving the same 92 key bytes through KEY_SEED and HKDF-SHA256
+     * expansion. Normative:
+     * https://spec.torproject.org/tor-spec/create-created-cells.html
      * (tor-spec/create-created-cells.md#ntor): one byte of divergence makes
      * every cell on the circuit garbage at hop 1. */
     SCENARIO("client and router complete an ntor v2 handshake and derive "
@@ -98,8 +99,10 @@ t_reject (void)
     /* ntor (v2) negative paths: a mismatching router ID, a tampered AUTH, a
      * flipped ephemeral Y or an unknown onion-key ID must return an error. AUTH
      * depends on verify, ID, B, X, Y and the protocol/server fields, not just
-     * RouterID|X|Y. Normative: https://spec.torproject.org/tor-spec/create-created-cells.html
-     * ("ntor"): accepting a forged response would hand an impostor key material. */
+     * RouterID|X|Y. Normative:
+     * https://spec.torproject.org/tor-spec/create-created-cells.html
+     * ("ntor"): accepting a forged response would hand an impostor key
+     * material. */
     SCENARIO("the ntor v2 handshake rejects a wrong router id, a tampered AUTH "
              "and an unknown key id");
     tm_ntor_keys   onion;
@@ -147,7 +150,8 @@ t_reject (void)
          "flipped")
     {
         resp.bytes[40] ^= 1;
-        /* Tamper the server's Y; the return code does not identify which check failed. */
+        /* Tamper the server's Y; the return code does not identify which check
+         * failed. */
         resp.bytes[0] ^= 4;
     }
 
@@ -254,7 +258,8 @@ t_keys_partition (void)
         "set")
     {
         /* A second server run generates a fresh Y, so its reply, AUTH and key
-         * material are not expected to match this run. Check the format only. */
+         * material are not expected to match this run. Check the format only.
+         */
         uint8_t ks2[92];
         tm_buf_init(&resp2);
         T_EQINT(strlen(hex), 184);

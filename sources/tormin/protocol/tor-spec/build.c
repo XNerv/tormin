@@ -2,19 +2,22 @@
  * @file
  * @brief Circuit construction: path-selection drive, guard channel setup and
  * the CREATE2/EXTEND2 state machine with a synchronous retry loop.
- * Implements the client side of creating-circuits.md: pick three weighted
- * consensus relays (guard, middle, exit), negotiate a channel to the guard,
- * CREATE2 the guard, then EXTEND2 through the middle and the exit. The loop
- * retries path-selection, channel, CREATED2, hop-append, and extension failures
- * up to BUILD_MAX_ATTEMPTS; first-hop CREATE2 creation/send failures return
- * immediately. The deadline is checked only after path-selection failures;
- * individual channel and handshake waits use their own fixed budgets
- * (docs/torspec/spec/tor-spec/creating-circuits.md).
- * Caller must know: the session/stream machinery lives in client.c; this
- * file drives it through the pump_once/wait_pred/send_relay helpers of
- * client_internal.h, so every call runs on the caller thread and pumps the
- * channel while waiting. Exit selection applies the full exit-policy engine
- * when want_port is nonzero (ADR-011).
+ * Implements the client side of
+ * docs/torspec/spec/tor-spec/creating-circuits.md#creating-circuits: pick
+ * three weighted consensus relays (guard, middle, exit), negotiate a channel
+ * to the guard, CREATE2 the guard, then EXTEND2 through the middle and the
+ * exit. The loop retries path-selection, channel, CREATED2, hop-append, and
+ * extension failures up to BUILD_MAX_ATTEMPTS; first-hop CREATE2 creation/send
+ * failures return immediately. The deadline is checked only after
+ * path-selection failures; individual channel and handshake waits use their
+ * own fixed budgets.
+ * Caller must know: the session/stream machinery lives in
+ * sources/tormin/protocol/tor-spec/client.c; this file uses helpers declared
+ * in sources/tormin/protocol/tor-spec/client_internal.h and direct channel
+ * pumps, so every call runs on the caller thread and pumps the channel while
+ * waiting. pump_once() is reached through wait_pred(), not called directly
+ * here. Exit selection applies the full exit-policy engine when want_port is
+ * nonzero (docs/decisions/ADR-011-exit-policy.md).
  * @note Handshake and link-specifier tm_buf append results are ignored; growth
  * failure is not reported and can produce partial CREATE2/EXTEND2 payloads.
  */
@@ -33,17 +36,19 @@
 #include "client_internal.h"
 
 /**
- * @brief Connect the guard ORPort and bring up one channel.
- * Performs a non-blocking connect, TLS attach and channel handshake. The connect
- * loop uses CH_CONNECT_TIMEOUT_MS; the setup loop uses CH_SETUP_TIMEOUT_MS as a
- * total elapsed-time budget from the same t0, not a fresh timeout.
+ * @brief Connect the guard ORPort (onion router port) and bring up one
+ * channel.
+ * Performs a non-blocking connect, TLS attach and channel handshake. The
+ * connect loop uses CH_CONNECT_TIMEOUT_MS; the setup loop uses
+ * CH_SETUP_TIMEOUT_MS as a total elapsed-time budget from the same t0, not a
+ * fresh timeout.
  * @note Timeout checks are between polls; a connect or TM_CH_OPEN result that
  * arrives after the budget can still be accepted.
  * @param cli Owns the published channel slot (in/out; cli->chan set only once
  *            the channel reaches TM_CH_OPEN).
  * @param ip Guard address from the consensus (in; dotted IPv4 string).
  * @param port Guard ORPort (in; host order).
- * @param ed Guard ed25519 identity key (in; 32 bytes, bound to the new
+ * @param ed Guard Ed25519 identity key (in; 32 bytes, bound to the new
  *           channel).
  * @return 0 once the channel reaches TM_CH_OPEN; -1 on connect failure, connect
  * or setup timeout, allocation failure, or handshake abort. A channel created
@@ -51,7 +56,7 @@
  * @note tm_chan_free() does not close the underlying socket; a failure after a
  * channel was created currently leaves cn.fd open. This is an implementation
  * issue.
-*/
+ */
 static int
 open_channel (tm_client * cli, const char * ip, uint16_t port,
               const uint8_t ed[32])
@@ -113,25 +118,37 @@ open_channel (tm_client * cli, const char * ip, uint16_t port,
  * @brief EXTEND2 the circuit by one hop: pack the link specifiers and ntor
  * handshake payload, send RELAY_EARLY to the current last hop, wait for
  * EXTENDED2 and append the derived hop keys.
+ * The handshake envelope contains HTYPE (handshake type), HLEN (handshake
+ * data length) and HDATA (handshake data). The EXTEND2 body starts with NSPEC
+ * (number of link specifiers); each entry contains LSTYPE (link specifier
+ * type), LSLEN (link specifier length) and LSPEC (link specifier value).
  * @param cli Circuit extended on success (in/out; gains the hop via
- *            tm_circuit_append_hop).
+ *            tm_circuit_append_hop). ext2_done is reset before sending;
+ *            wrapping, sending and waiting can advance circuit/channel state
+ *            even when this function returns -1.
  * @param hop Final 1-based position of the new hop (in; cells are wrapped
  *            toward hop minus 1).
  * @param target Consensus relay to extend to (in; address, ORPort, identity
  *               digest and nick; borrowed from the consensus).
- * @param tmd Its microdescriptor (in; ntor onion key, ed25519/RSA identity
- *            fields and presence flags; an ed-only md selects ntor-v3).
+ * @param tmd Its microdescriptor (in; ntor onion key, Ed25519/RSA identity
+ *            fields and presence flags; Ed25519 present without an RSA digest
+ *            selects ntor-v3).
  * @return 0 once the hop keys are appended; -1 on ntor-create or send failure,
- * a relay refusal/protocol violation while waiting, malformed or missing
- * EXTENDED2, ntor finish or hop-append failure, or a wait/timeout error.
-*/
+ * a wait/timeout/pump error, malformed or missing EXTENDED2, ntor-finish
+ * failure, or hop-append failure. wait_pred() timeout and pump errors are
+ * mapped to -1.
+ * @note Handshake selection follows
+ * docs/decisions/ADR-003-ntor-v3-mandatory.md.
+ * Version selection uses presence flags alone, not the consensus method.
+ */
 static int
 extend_hop (tm_client * cli, int hop /*1-based*/, tm_cons_relay * target,
             tm_microdesc * tmd)
 {
     tm_ntor_cstate  cs;
     tm_ntor3_cstate cs3;
-    int    use3 = tmd->has_ed && !tmd->has_rsa_digest; /* method>=37: ed only */
+    /* Ed25519 without an RSA digest selects ntor-v3 (ADR-003). */
+    int    use3 = tmd->has_ed && !tmd->has_rsa_digest;
     tm_buf hd;
     tm_buf_init(&hd);
     if (use3 ? tm_ntor3_client_create(&cs3, tmd->ntor_onion, tmd->ed_pub, &hd)
@@ -143,19 +160,21 @@ extend_hop (tm_client * cli, int hop /*1-based*/, tm_cons_relay * target,
     }
     tm_buf body;
     tm_buf_init(&body);
-    /* link specifiers in spec-preferred order [00],[02],[03] —
+    /* Included link specifiers in spec-preferred order [00], [02], [03]:
      * docs/torspec/spec/tor-spec/create-created-cells.md#EXTEND */
-    tm_buf_putc(&body, 3); /* N_LINK_SPECIFIERS */
+    tm_buf_putc(&body, 3); /* NSPEC: number of link specifiers. */
     tm_buf_putc(&body, TOR_LS_IPV4);
     tm_buf_putc(&body, 6);
     uint32_t ipbe = 0;
     tm_ip4_parse(target->address, &ipbe);
-    tm_buf_put(&body, &ipbe, 4); /* raw octets: already network order */
+    /* The IPv4 octets are already in network byte order. */
+    tm_buf_put(&body, &ipbe, 4);
     tm_buf_put_be(&body, target->orport, 2);
     tm_buf_putc(&body, TOR_LS_DIGEST);
     tm_buf_putc(&body, 20);
-    tm_buf_put(&body, target->digest,
-               20); /* r-line identity = SHA1(DER(rsa)) */
+    /* Consensus r-line identity = SHA-1 of the RSA identity key's
+       Distinguished Encoding Rules (DER) encoding. */
+    tm_buf_put(&body, target->digest, 20);
     tm_buf_putc(&body, TOR_LS_ED25519);
     tm_buf_putc(&body, 32);
     tm_buf_put(&body, tmd->ed_pub, 32);
@@ -169,9 +188,9 @@ extend_hop (tm_client * cli, int hop /*1-based*/, tm_cons_relay * target,
     tm_log(TM_LOG_D, "EXTEND2->%s %s:%u htype=%d hlen=%zu (dest=%d)",
            target->nick, target->address, target->orport, use3 ? 3 : 2,
            hlen_saved, dest);
-    /* docs/torspec/spec/tor-spec/relay-early.md: a client MUST use
-     * RELAY_EARLY for the first cells of a circuit under construction;
-     * EXTEND2 is only ever meaningful inside RELAY_EARLY */
+    /* clients MUST use RELAY_EARLY for EXTEND/EXTEND2 while a circuit is
+       under construction:
+       docs/torspec/spec/tor-spec/relay-early.md#handling-relay-early-cells */
     int early = 1;
     if (send_relay(cli, TM_RELAY_EXTEND2, dest, 0, body.bytes, body.len, early))
     {
@@ -186,7 +205,7 @@ extend_hop (tm_client * cli, int hop /*1-based*/, tm_cons_relay * target,
                (long long) (tm_mono_ms() - ts0));
         return -1;
     }
-    /* EXTENDED2 body = HLEN(2)|HDATA */
+    /* EXTENDED2 body = HLEN (2 octets) | HDATA. */
     if (cli->ext2_len < 2)
         return -1;
     size_t hl = (size_t) ((cli->ext2[0] << 8) | cli->ext2[1]);
@@ -256,11 +275,12 @@ tm_client_build (tm_client * cli, uint16_t want_port, int timeout_ms)
             {
                 if (!ms[idx].has_ntor || !ms[idx].has_ed)
                     continue;
-                /* exit eligibility via the full policy engine (policy.h):
-                 * ADR-011 - eligible ONLY if the summary lists the wanted
-                 * port; an md with no p-line fails closed inside the engine
-                 * ("no policy lines: not an exit"). With want_port 0
-                 * (--build-only) there is no port to guess: no filter. */
+                /* exit eligibility via the full policy engine
+                   (../dir-spec/policy.h); ADR-011: eligible ONLY if the
+                   summary lists the wanted port; a microdescriptor with no
+                   p-line (policy line) fails closed inside the engine ("no
+                   policy lines: not an exit"). With want_port 0 (--build-only)
+                   there is no port to guess: no filter. */
                 if (role == 2 && want_port &&
                     !tm_policy_allows_public_port(&ms[idx].pol, want_port))
                     continue;
@@ -293,7 +313,7 @@ tm_client_build (tm_client * cli, uint16_t want_port, int timeout_ms)
                 return -1;
             continue;
         }
-        /* housekeeping: mds transfer to the client */
+        /* housekeeping: microdescriptors transfer to the client */
         cli->hops[0] = sel[0];
         cli->hops[1] = sel[1];
         cli->hops[2] = sel[2];
@@ -313,8 +333,8 @@ tm_client_build (tm_client * cli, uint16_t want_port, int timeout_ms)
         cli->circ   = tm_circuit_new_client();
         cli->circid = tm_chan_new_circid(cli->chan);
 
-        /* CREATE2 hop1 - ntor-v3 whenever only ed25519 exists (method 38):
-         * docs/torspec/spec/tor-spec/create-created-cells.md */
+        /* CREATE2 hop 1: ntor-v3 for an Ed25519-only identity (ADR-003):
+         * docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3 */
         tm_ntor_cstate  cs;
         tm_ntor3_cstate cs3;
         int             use3 = 0;
@@ -368,11 +388,8 @@ tm_client_build (tm_client * cli, uint16_t want_port, int timeout_ms)
                         const uint8_t * dd;
                         size_t          dl2;
                         int             rec2;
-                        /* first-hop create failure: an unrecognized relay cell
-                           (circuit construction:
-                           docs/torspec/spec/tor-spec/creating-circuits.md;
-                             * a DESTROY seen here means some hop refused to
-                           extend) */
+                        /* Inspect a relay payload while awaiting CREATED2.
+                           A DESTROY cell is handled by the branch below. */
                         if (tm_relay_decode(pl, sizeof pl, &rc2, &s2, &dd, &dl2,
                                             &rec2) == 0 &&
                             rc2 == TM_RELAY_DATA && !rec2)
@@ -434,7 +451,7 @@ tm_client_build (tm_client * cli, uint16_t want_port, int timeout_ms)
             continue;
         }
         cli->up = 1;
-        /* docs/torspec/spec/tor-spec/flow-control.md */
+        /* docs/torspec/spec/tor-spec/flow-control.md#flow-control */
         cli->pack_window = cli->deliv_window =
             TM_CIRC_WINDOW; /* flow-control default */
         cli->out_data = cli->in_data = 0;

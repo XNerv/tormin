@@ -6,9 +6,9 @@
  * validation (docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells).
  * The client context sets SSL_VERIFY_NONE; this backend therefore does not
  * provide certificate-chain authentication.
- * A session starts in state 1. Call tl_handshake() until it returns 0; tl_read()
- * and tl_write() return 0 while the handshake is pending, meaning that more
- * socket progress is needed rather than end-of-transfer.
+ * A session starts in state 1. Call tl_handshake() until it returns 0;
+ * tl_read() and tl_write() return 0 while the handshake is pending, meaning
+ * that more socket progress is needed rather than end-of-transfer.
  * @par Invariants
  * - No file-scope mutable state: the only file-scope object is the const
  *   dispatch table in this file.
@@ -16,8 +16,9 @@
  *   tl_write() and tl_state() only read it. Handshake failure latches state -1.
  *   Fatal read/write errors return -1 but do not change the state field.
  * - tls_sess.peer_der remains NULL until a completed handshake exports a peer
- *   certificate. tl_peer_der() can be called earlier and returns NULL; tl_free()
- *   releases the buffer with OPENSSL_free() because i2d_X509() allocated it.
+ *   certificate. tl_peer_der() can be called earlier and returns NULL;
+ *   tl_free() releases the buffer with OPENSSL_free() because i2d_X509()
+ *   allocated it.
  */
 #include <stdlib.h>
 #include <string.h>
@@ -111,8 +112,8 @@ tl_ctx_client (void)
  * non-NULL and export succeeds). When der_out is non-NULL, len_out must be a
  * valid writable pointer; it is not checked.
  * @return Non-NULL server context on success; NULL when key generation,
- * certificate creation, context creation, or certificate/private-key installation
- * fails. A returned context is usable when der_out is NULL.
+ * certificate creation, context creation, or certificate/private-key
+ * installation fails. A returned context is usable when der_out is NULL.
  */
 static void *
 tl_ctx_server_selfsigned (uint8_t ** der_out, size_t * len_out)
@@ -208,7 +209,8 @@ tl_ctx_free (void * self)
  * @param ctx Context from tl_ctx_client() or tl_ctx_server_selfsigned() (in;
  * borrowed, not released by the session; keep it alive until after tl_free()).
  * @param sock Transport handle (in; converted to an int descriptor for
- * SSL_set_fd()). The socket remains caller-owned and is not closed by tl_free().
+ * SSL_set_fd()). The socket remains caller-owned and is not closed by
+ * tl_free().
  * @param is_server Nonzero selects server accept state; zero selects client
  * connect state (in).
  * @param sni TLS SNI name (in; NULL or empty sends no extension; ignored for
@@ -318,8 +320,8 @@ tl_version (void * self)
  * @param n Byte count (in; passed to SSL_write() as an int).
  * @return Bytes accepted (> 0, possibly fewer than n; offer the remainder
  * again); 0 when nothing is accepted for now because the handshake is pending
- * or OpenSSL wants socket progress; -1 for a failed session or fatal SSL_write()
- * error. A fatal write error does not change the state field.
+ * or OpenSSL wants socket progress; -1 for a failed session or fatal
+ * SSL_write() error. A fatal write error does not change the state field.
  */
 static int
 tl_write (void * self, const void * src, size_t n)

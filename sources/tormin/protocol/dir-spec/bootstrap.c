@@ -2,14 +2,19 @@
  * @file
  * @brief Cold-start fetch order: authority key union, live consensus with
  * signature quorum, microdesc batches.
+ * Terminology: HTTPS (HTTP Secure), ORPort (Onion Router Port), netdoc
+ * (Tor's line-oriented document format), and ADR (architecture decision
+ * record) are used below.
  * Implements the client download order of
- * docs/torspec/spec/dir-spec/client-operation.md: authority key certificates
- * first (union of every cached /tor/keys/all view, ADR-005), then a live
- * consensus gated on the validity window and a signature-row majority, then
- * microdescriptors on demand. Fallback dirs (HTTPS on ORPorts)
+ * docs/torspec/spec/dir-spec/client-operation.md#download-ns: authority key
+ * certificates first (union of every cached /tor/keys/all view,
+ * docs/decisions/ADR-005-keys-all-union.md), then a live consensus gated on
+ * the validity window and a signature-row majority, then microdescriptors on
+ * demand. Fallback dirs (HTTPS on ORPorts)
  * are the last-resort transport. Before reading a single prototype: installing
- * tm_dir_set_overrides (dirhttp.h) redirects every fetch to a mock directory
- * and bypasses the cache, the key union and the fallback sweep alike.
+ * tm_dir_set_overrides
+ * (sources/tormin/protocol/dir-spec/dirhttp.h) redirects every fetch to a mock
+ * directory and bypasses the cache, the key union and the fallback sweep alike.
  * @par Invariants
  * The only mutable static storage is the digest scratch in tm_boot_fetch_mds:
  * function-local static uint8_t (*digs)[32] and static int cap, holding rows
@@ -51,7 +56,8 @@ tm_boot_init (tm_bootstrap * boot)
             }
             tm_buf_free(&doc);
         }
-        /* majority = MORE than half (computing-consensus.md) */
+        /* majority = MORE than half
+         * (docs/torspec/spec/dir-spec/computing-consensus.md) */
         int need = tm_n_authorities / 2 + 1;
         if (boot->keys.n >= need)
             return 0;
@@ -63,8 +69,10 @@ tm_boot_init (tm_bootstrap * boot)
  * @brief Fetch a document from the authorities under one requested deadline,
  * then sweep fallback dirs over TLS.
  * @param dst Body buffer (in/out; expected empty; receives the selected body
- *            by append. Fallback failures reset dst->len to 0, but this is
- *            not a general rollback of pre-existing content).
+ *            by append. Each failed fallback attempt sets dst->len to 0,
+ *            discarding the readable length of earlier appended bytes without
+ *            releasing storage. Authority and fallback append results are not
+ *            propagated).
  * @param path Request URL (in; issued unchanged to every authority and
  *             fallback).
  * @param budget_ms Requested schedule budget (in; milliseconds; authority
@@ -119,10 +127,11 @@ fetch_parallel (tm_buf * dst, const char * path, int budget_ms)
     }
     /* fallback dirs: try up to 24 entries from a random offset
      * (privacy: not always the same ones). The list format is
-     * docs/torspec/spec/dir-list-spec.md and fetching guidance is
-     * docs/torspec/spec/dir-spec/client-operation.md; serving HTTPS
-     * on the ORPort is an implementation choice of the mirror, not a
-     * spec requirement */
+     * docs/torspec/spec/dir-list-spec.md#dir-list-spec.txt-2.4.1 and fetching
+     * guidance is docs/torspec/spec/dir-spec/client-operation.md#download-ns;
+     * serving HTTPS on the ORPort is an implementation choice of the mirror,
+     * not a spec requirement
+     */
     {
         unsigned rand_offset = 0;
         tm_rand(&rand_offset, sizeof rand_offset);
@@ -151,14 +160,17 @@ fetch_parallel (tm_buf * dst, const char * path, int budget_ms)
 /**
  * @brief GET the live consensus: test overrides when installed, else the
  * authority/fallback schedule.
- * @param dst Document buffer (in/out; the first accepted 200 body wins. On
- *            override failure it can hold bodies appended by tm_http_get for
- *            non-2xx answers, which are not reset).
+ * @param dst Document buffer (in/out; the first override response with
+ *            tm_http_get == 0 and status == 200 wins. Any failed override
+ *            attempt can leave appended response bytes in dst; they are not
+ *            reset).
  * @param budget_ms Schedule deadline (in; milliseconds; unused on the override
  *                  path, which budgets each try with DIRECT_FETCH_MS).
- * @return 0 when an override answers 200, or when the production schedule
- *         returns a qualifying body; -1 when every try failed (window and
- *         signature gates live in tm_boot_load_consensus).
+ * @return 0 when an override attempt has tm_http_get == 0 and status == 200,
+ *         or when the production schedule returns a qualifying body; -1 when
+ *         every try failed (window and signature gates live in
+ *         tm_boot_load_consensus). Override acceptance does not require
+ *         DIR_BODY_MIN_OK.
  */
 static int
 fetch_consensus (tm_buf * dst, int budget_ms)
@@ -189,7 +201,9 @@ tm_boot_load_consensus (tm_bootstrap * boot, int timeout_ms, int * sigs_ok)
     (void) tm_dir_get_overrides(&n_overrides);
 
     /* 1) cached document still inside its validity window?
-       (live consensus: docs/torspec/spec/dir-spec/client-operation.md) */
+     * (live consensus:
+     * docs/torspec/spec/dir-spec/client-operation.md#download-ns)
+     */
     int from_cache = 0;
     if (!n_overrides)
     {
@@ -201,7 +215,9 @@ tm_boot_load_consensus (tm_bootstrap * boot, int timeout_ms, int * sigs_ok)
             boot->doc_len = doc.len;
             if (tm_consensus_parse(&boot->cons, boot->doc, boot->doc_len) == 0)
             {
-                int64_t now = tm_now_sec(); /* clock interface (ADR-013) */
+                /* clock interface:
+                 * docs/decisions/ADR-013-backend-interfaces.md */
+                int64_t now = tm_now_sec();
                 if (now >= boot->cons.valid_after &&
                     now < boot->cons.valid_until)
                     from_cache = 1;
@@ -235,7 +251,9 @@ tm_boot_load_consensus (tm_bootstrap * boot, int timeout_ms, int * sigs_ok)
             boot->doc_len = doc.len;
             if (tm_consensus_parse(&boot->cons, boot->doc, boot->doc_len))
                 return -1;
-            int64_t now = tm_now_sec(); /* clock interface (ADR-013) */
+            /* clock interface:
+             * docs/decisions/ADR-013-backend-interfaces.md */
+            int64_t now = tm_now_sec();
             if (now < boot->cons.valid_after || now >= boot->cons.valid_until)
             {
                 tm_log(TM_LOG_W, "consensus outside its validity window");
@@ -252,8 +270,10 @@ tm_boot_load_consensus (tm_bootstrap * boot, int timeout_ms, int * sigs_ok)
             boot->keys.n < tm_n_authorities ? boot->keys.n : tm_n_authorities;
         if (!known)
             known = 1;
-        if (valid_sigs * 2 <= known) /* strict majority of the known-row count
-                                      * (computing-consensus.md, netdoc.md) */
+        /* strict majority of the known-row count:
+         * docs/torspec/spec/dir-spec/computing-consensus.md and
+         * docs/torspec/spec/dir-spec/netdoc.md#signing */
+        if (valid_sigs * 2 <= known)
         {
             tm_consensus_free(&boot->cons);
             return -1;

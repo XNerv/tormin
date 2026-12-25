@@ -23,27 +23,33 @@
 #define TOR_CELL_BODY_LEN 509
 
 /**
- * @brief Command-field size (1 octet) for fixed cells on link versions before
- * 4; CircID overhead is separate.
+ * @brief Command-field contribution (1 octet) to fixed-cell overhead before
+ * link version 4; CircID overhead is separate.
+ * For v < 4, CircID is 2 octets and the complete pre-body overhead is 3
+ * octets; this macro is not that complete overhead.
+ * docs/torspec/spec/tor-spec/preliminaries.md#msg-len
  */
 #define TOR_CELL_OVERHEAD_V 1
 /**
- * @brief CircID (4 octets) plus command octet overhead for link 4.
+ * @brief Complete pre-body overhead for link 4: a 4-octet CircID plus the
+ * 1-octet Command field.
+ * docs/torspec/spec/tor-spec/preliminaries.md#msg-len
  */
 #define TOR_CELL_OVERHEAD_4 5
 
 /**
- * @brief Lowest link protocol version spoken in-protocol: 3.
+ * @brief Lowest link protocol version offered by this implementation: 3.
  * Link protocol versions we speak -
- * docs/torspec/spec/tor-spec/negotiating-channels.md
+ * docs/torspec/spec/tor-spec/negotiating-channels.md#VERSIONS-cells
  */
 #define TOR_LINK_VERSION_MIN 3
 
 /**
- * @brief Highest link protocol version spoken in-protocol: 4, with a 4-octet
- * CircID.
+ * @brief Highest link protocol version offered by this implementation: 4,
+ * with a 4-octet CircID. This is the implemented range, not every version in
+ * the specification.
  * Link protocol versions we speak -
- * docs/torspec/spec/tor-spec/negotiating-channels.md
+ * docs/torspec/spec/tor-spec/negotiating-channels.md#VERSIONS-cells
  */
 #define TOR_LINK_VERSION_MAX 4
 
@@ -82,23 +88,25 @@
 #define TOR_RELAY_HDR_LEN 11
 
 /**
- * @brief HDATA handshake type 0x0002: ntor v2 (ntor-curve25519-sha256-1).
- * Handshake types -
- * docs/torspec/spec/tor-spec/create-created-cells.md#CREATE
+ * @brief HDATA handshake type 0x0002: ntor, called ntor-v2 in this repository;
+ * PROTOID is "ntor-curve25519-sha256-1".
+ * Handshake types - docs/torspec/spec/tor-spec/create-created-cells.md#CREATE
+ * and docs/torspec/spec/tor-spec/create-created-cells.md#ntor
  */
 #define TOR_HTYPE_NTOR 0x0002
 
 /**
- * @brief HDATA handshake type 0x0003: ntor-v3, selected when only the ed25519
- * identity is known (ADR-003 rule).
- * Handshake types -
- * docs/torspec/spec/tor-spec/create-created-cells.md#CREATE
+ * @brief HDATA handshake type 0x0003: ntor-v3, ntor with extra data.
+ * The implementation selects it when only the Ed25519 identity is known
+ * (ADR-003); that selection is local policy, not an HTYPE encoding rule.
+ * Handshake types - docs/torspec/spec/tor-spec/create-created-cells.md#CREATE
+ * and docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3
  */
 #define TOR_HTYPE_NTOR_V3 0x0003
 
 /**
- * @brief EXTEND2 link specifier 0x00: TLS over TCP on IPv4, with a 4-byte
- * address and 2-byte ORPort.
+ * @brief EXTEND2 link specifier 0x00: TLS over TCP on IPv4, with a 4-octet
+ * network-order address and a 2-octet big-endian ORPort.
  * Link specifiers for EXTEND2 -
  * docs/torspec/spec/tor-spec/create-created-cells.md#EXTEND
  */
@@ -106,11 +114,12 @@
 
 /**
  * @brief Legacy RSA identity link specifier: SHA1(DER(KP_relayid_rsa)), 20
- * bytes.
+ * octets. See docs/torspec/spec/tor-spec/create-created-cells.md#EXTEND.
  */
 #define TOR_LS_DIGEST 0x02
 /**
- * @brief Ed25519 identity link specifier: KP_relayid_ed, 32 bytes.
+ * @brief Ed25519 identity link specifier: KP_relayid_ed, 32 octets. See
+ * docs/torspec/spec/tor-spec/create-created-cells.md#EXTEND.
  */
 #define TOR_LS_ED25519 0x03
 
@@ -135,7 +144,7 @@
 /**
  * @brief v3 onion service descriptors: GET /tor/hs/3/z with z the base64 of
  * the blinded public key; the .z suffix is not supported on these URLs.
- * See docs/torspec/spec/rend-spec/deriving-keys.md
+ * See docs/torspec/spec/rend-spec/deriving-keys.md#urls
  */
 #define TOR_DIR_HS3_PREFIX "/tor/hs/3/"
 
@@ -143,7 +152,8 @@
  * @brief Digests per /tor/micro/d/ GET: the spec ceiling is 92
  * (directory-cache-operation.md); 64 keeps the conservative 44-char-per-digest
  * URL allocation inside HTTP_REQ_BUF (actual unpadded tokens are 43 chars).
- * See docs/torspec/spec/dir-spec/directory-cache-operation.md
+ * See docs/torspec/spec/dir-spec/directory-cache-operation.md,
+ * anchor #download-md-from-auth.
  */
 #define TOR_MD_BATCH_MAX 64
 
@@ -157,10 +167,10 @@
 /**
  * @brief netdoc keyword: the consensus line declaring the document format
  * version.
- * Netdoc grammar keywords (consensus-formats.md and
- * creating-key-certificates.md): parse sites must match these exactly; the
- * payload of each line starts at (keyword length + 1) bytes past the line
- * start.
+ * Netdoc grammar keywords (docs/torspec/spec/dir-spec/consensus-formats.md and
+ * docs/torspec/spec/dir-spec/creating-key-certificates.md): parse sites must
+ * match these exactly; the payload of each line starts at (keyword length + 1)
+ * bytes past the line start.
  */
 #define TOR_ND_VERSION "network-status-version"
 
@@ -177,20 +187,23 @@
 #define TOR_ND_CONSENSUS_METHOD "consensus-method"
 
 /**
- * @brief Netdoc validity-start timestamp; fewer than six numeric fields reject
- * the document, while numeric field ranges are not validated.
+ * @brief Netdoc validity-start timestamp. Fewer than six numeric fields reject
+ * the document; text after the sixth field is ignored and numeric ranges are
+ * not validated.
  */
 #define TOR_ND_VALID_AFTER "valid-after"
 
 /**
  * @brief Netdoc fresh-until timestamp; parse failures are ignored by the
- * consensus parser, and numeric field ranges are not validated.
+ * consensus parser. Text after the sixth field is ignored and numeric ranges
+ * are not validated.
  */
 #define TOR_ND_FRESH_UNTIL "fresh-until"
 
 /**
- * @brief Netdoc validity-end timestamp; fewer than six numeric fields reject
- * the document, while numeric field ranges are not validated.
+ * @brief Netdoc validity-end timestamp. Fewer than six numeric fields reject
+ * the document; text after the sixth field is ignored and numeric ranges are
+ * not validated.
  */
 #define TOR_ND_VALID_UNTIL "valid-until"
 
@@ -208,27 +221,34 @@
 #define TOR_ND_DIR_SOURCE "dir-source"
 
 /**
- * @brief netdoc keyword: first line of an authority key certificate
- * document.
+ * @brief Netdoc keyword: first line of an authority key certificate document;
+ * version 3, at start, exactly once.
+ * See docs/torspec/spec/dir-spec/creating-key-certificates.md,
+ * anchor #item:dir-key-certificate-version.
  */
 #define TOR_ND_KEY_CERT_VERSION "dir-key-certificate-version"
 
 /**
- * @brief netdoc keyword: the line before which an authority key certificate
- * is signed.
+ * @brief Netdoc keyword: authority key-certificate signature item, at end,
+ * exactly once. The signed prefix includes the newline after this keyword
+ * line.
+ * See docs/torspec/spec/dir-spec/creating-key-certificates.md,
+ * anchor #item:dir-key-certification,
+ * and docs/torspec/spec/dir-spec/netdoc.md#signing.
  */
 #define TOR_ND_KEY_CERTIFICATION "dir-key-certification"
 
 /**
- * @brief netdoc keyword: the expiry timestamp of an authority key
- * certificate.
+ * @brief Netdoc keyword: authority key-certificate expiry date and time.
+ * See docs/torspec/spec/dir-spec/creating-key-certificates.md,
+ * anchor #item:dir-key-expires.
  */
 #define TOR_ND_KEY_EXPIRES "dir-key-expires"
 
 /**
- * @brief Netdoc keyword: a signature line.
- * The signed prefix includes everything through the first directory-signature
- * keyword and its following space. See
+ * @brief Netdoc keyword: a signature line. The signed prefix includes
+ * everything through the first recorded directory-signature keyword and its
+ * following space, not the following newline. See
  * docs/torspec/spec/dir-spec/consensus-formats.md#item:directory-signature.
  */
 #define TOR_ND_SIGNATURE "directory-signature"
@@ -236,19 +256,25 @@
 /**
  * @brief netdoc keyword: the algorithm token after directory-signature
  * naming SHA-256.
+ * The specification also permits sha1 and defaults to sha1 when the token is
+ * omitted. See docs/torspec/spec/dir-spec/consensus-formats.md,
+ * anchor #item:directory-signature.
  */
 #define TOR_ND_ALG_SHA256 "sha256"
 
 /**
- * @brief text marker searched inside w lines; the number following it is
- * the declared bandwidth.
+ * @brief Text marker searched inside w lines; an unsuffixed decimal value is
+ * bandwidth in kilobytes per second. The parser multiplies an M suffix by 1000
+ * and a G suffix by 1000000; it does not convert to kilobits per second.
+ * See docs/torspec/spec/dir-spec/consensus-formats.md#item:w.
  */
 #define TOR_ND_BANDWIDTH "Bandwidth="
 
 /**
  * @brief netdoc keyword: the shared-rand-current-value line (NUM_REVEALS
  * VALUE).
- * See docs/torspec/spec/dir-spec/consensus-formats.md and
+ * See docs/torspec/spec/dir-spec/consensus-formats.md,
+ * anchor #item:shared-rand-current-value, and
  * docs/torspec/spec/rend-spec/shared-random.md
  */
 #define TOR_ND_SR_CURRENT "shared-rand-current-value"
@@ -256,7 +282,8 @@
 /**
  * @brief netdoc keyword: the shared-rand-previous-value line (NUM_REVEALS
  * VALUE).
- * See docs/torspec/spec/dir-spec/consensus-formats.md and
+ * See docs/torspec/spec/dir-spec/consensus-formats.md,
+ * anchor #item:shared-rand-current-value, and
  * docs/torspec/spec/rend-spec/shared-random.md
  */
 #define TOR_ND_SR_PREVIOUS "shared-rand-previous-value"
@@ -279,97 +306,115 @@
 #define TOR_MD_FIRST_ITEM "onion-key"
 
 /**
- * @brief Microdescriptor ntor-onion-key line: a 32-byte key in base64; the
- * trailing space is part of the macro value.
+ * @brief Microdescriptor ntor-onion-key line: the 32-octet Curve25519 key
+ * KP_ntor in base64; padding depends on the consensus method. The trailing
+ * space is part of the macro value.
+ * See docs/torspec/spec/dir-spec/computing-microdescriptors.md,
+ * anchor #item:ntor-onion-key.
  */
 #define TOR_MD_NTOR_ONION_KEY "ntor-onion-key "
 
 /**
- * @brief Microdescriptor Ed25519 identity line: a 32-byte key in base64; the
- * trailing space is part of the macro value.
+ * @brief Microdescriptor Ed25519 identity line: the 32-octet KP_relayid_ed in
+ * base64 without trailing padding; the trailing space is part of the macro
+ * value. See
+ * docs/torspec/spec/dir-spec/computing-microdescriptors.md#item:id:ed25519.
  */
 #define TOR_MD_ID_ED25519 "id ed25519 "
 
 /**
- * @brief Microdescriptor RSA1024 identity line: a 20-byte SHA-1 digest in
- * base64; the trailing space is part of the macro value.
+ * @brief Microdescriptor RSA1024 identity line: the 20-octet SHA-1 digest
+ * SHA1(DER(KP_relayid_rsa)) in base64 without trailing padding; the trailing
+ * space is part of the macro value. See
+ * docs/torspec/spec/dir-spec/computing-microdescriptors.md#item:id:rsa1024.
  */
 #define TOR_MD_ID_RSA1024 "id rsa1024 "
 
 /**
- * @brief Microdescriptor accepted exit-policy ranges line; the trailing space
- * is part of the macro value.
+ * @brief Microdescriptor p accept line with a PortList, at most once; the
+ * trailing space is part of the macro value. See
+ * docs/torspec/spec/dir-spec/computing-microdescriptors.md#item:p.
  */
 #define TOR_MD_P_ACCEPT "p accept "
 
 /**
- * @brief Microdescriptor rejected exit-policy ranges line; the trailing space
- * is part of the macro value.
+ * @brief Microdescriptor p reject line with a PortList, at most once; the
+ * trailing space is part of the macro value. See
+ * docs/torspec/spec/dir-spec/computing-microdescriptors.md#item:p.
  */
 #define TOR_MD_P_REJECT "p reject "
 
 /**
- * @brief v3 onion service descriptor items: the mandatory first line
- * hs-descriptor <version>.
+ * @brief v3 onion service descriptor item: the mandatory first line
+ * hs-descriptor <version>, with version 3 and exactly one occurrence.
  * See docs/torspec/spec/rend-spec/hsdesc-outer.md (outer-wrapper grammar).
  */
 #define TOR_HS_KEYWORD "hs-descriptor"
 
 /**
- * @brief v3 onion service descriptor item: descriptor-lifetime line,
- * minutes 30 to 720, exactly once.
+ * @brief v3 onion service descriptor item: descriptor-lifetime line with
+ * LifetimeMinutes from 30 to 720, exactly once.
+ * See docs/torspec/spec/rend-spec/hsdesc-outer.md.
  */
 #define TOR_HS_LIFETIME "descriptor-lifetime"
 
 /**
- * @brief v3 onion service descriptor item: the signing-key certificate
- * line.
+ * @brief v3 onion service descriptor item: the signing-key certificate line,
+ * exactly once, with an ED25519 CERT Object.
+ * See docs/torspec/spec/rend-spec/hsdesc-outer.md#descriptor-signing-key-cert.
  */
 #define TOR_HS_CERT "descriptor-signing-key-cert"
 
 /**
  * @brief v3 onion service descriptor item: the revision counter, exactly
- * once.
+ * once; implementations must be able to parse 64-bit values.
+ * See docs/torspec/spec/rend-spec/hsdesc-outer.md.
  */
 #define TOR_HS_REV "revision-counter"
 
 /**
- * @brief v3 onion service descriptor item: the superencrypted blob line.
+ * @brief v3 onion service descriptor item: the superencrypted blob line,
+ * exactly once. See docs/torspec/spec/rend-spec/hsdesc-outer.md.
  */
 #define TOR_HS_SUPER "superencrypted"
 
 /**
- * @brief v3 onion service descriptor item: the descriptor signature line.
+ * @brief v3 onion service descriptor item: the descriptor signature line,
+ * exactly once at end. See docs/torspec/spec/rend-spec/hsdesc-outer.md.
  */
 #define TOR_HS_SIG "signature"
 
 /**
  * @brief Prefix of an opening netdoc armor line.
- * A space, label and closing hyphens follow this prefix.
+ * A space, one or more space-separated label keywords, and closing hyphens
+ * follow this prefix; the line ends with LF.
+ * See docs/torspec/spec/dir-spec/netdoc.md#netdoc-syntax.
  */
 #define TOR_PEM_BEGIN "-----BEGIN"
 
 /**
  * @brief Prefix of a closing netdoc armor line.
- * A space, label and closing hyphens follow this prefix.
+ * A space, one or more space-separated label keywords, and closing hyphens
+ * follow this prefix; the line ends with LF. The BEGIN and END labels must
+ * match. See docs/torspec/spec/dir-spec/netdoc.md#netdoc-syntax.
  */
 #define TOR_PEM_END "-----END"
 
 /**
- * @brief cache file name of the stored consensus.
- * Document and cache naming (our state layout; mirrors tor cached-* files).
+ * @brief Document-store key for the stored consensus (local naming; the
+ * reference filesystem store maps the key to a file name).
  */
 #define TOR_DOC_CONSENSUS "consensus.txt"
 
 /**
- * @brief Printf format for one authority key-certificate dump; %d is the
- * authority index.
+ * @brief Printf format for one authority key-certificate store key; %d is the
+ * authority index. The reference filesystem store maps the key to a file name.
  */
 #define TOR_DOC_KEYSALL_FMT "keysall_%d.txt"
 
 /**
- * @brief Printf format for one microdescriptor cache file; %s is the hex
- * digest.
+ * @brief Printf format for one microdescriptor store key; %s is the hex digest.
+ * The reference filesystem store maps the key to a file name.
  */
 #define TOR_DOC_MD_FMT "md_%s.txt"
 
@@ -380,7 +425,7 @@
 #define TOR_CACHE_SUBDIR "tormin-cache"
 
 /**
- * @brief Cache file I/O staging size in bytes.
+ * @brief Cache chunk size in bytes (local engineering constant).
  */
 #define TOR_CACHE_CHUNK 8192
 
@@ -421,7 +466,8 @@
 #define DIR_BODY_MAX 16777216
 
 /**
- * @brief widest uint16 port (wire truth).
+ * @brief Maximum uint16_t numeric value (65535); this is a parser/storage
+ * ceiling, not a claim that port 0 is valid on the wire.
  */
 #define TOR_PORT_MAX 65535u
 
@@ -548,13 +594,15 @@
 #define URL_BUF 512
 
 /**
- * @brief EXTENDED2 hdata capture (bytes).
+ * @brief EXTENDED2 relay-message payload capture (bytes), including the
+ * 2-octet HLEN field and HDATA; this is a local buffer-size choice.
  */
 #define EXT2_BODY_BUF 512
 
 /**
  * @brief tm_buf compaction threshold in consumed bytes; compaction requires
- * off to be strictly greater than this value.
+ * off to be strictly greater than this value and off * 2 to be greater than
+ * len. Draining the payload resets the counters instead.
  */
 #define BUF_COMPACT_MIN 4096
 
@@ -569,8 +617,9 @@
 #define SOCKS_WAIT_MS 15000
 
 /**
- * @brief STREAM_DATA payload per cell: a conservative chunk; spec max 498.
- * See docs/torspec/spec/tor-spec/relay-cells.md
+ * @brief DATA payload per cell (the local name is TOR_STREAM_DATA_CHUNK): a
+ * conservative chunk; the relay envelope leaves at most 498 Data octets.
+ * See docs/torspec/spec/tor-spec/relay-cells.md#relay-cells.
  */
 #define TOR_STREAM_DATA_CHUNK 495
 
@@ -597,18 +646,18 @@
 #define TOR_SECONDS_PER_HOUR 3600
 
 /**
- * @brief Tor Ed25519 certificate signature tail: 64 bytes, taken as the last
- * bytes of the DER and verified over everything before them. This is not the
+ * @brief Tor Ed25519 certificate signature tail: 64 octets, taken as the last
+ * octets of the DER and verified over everything before them. This is not the
  * signature length of every Tor certificate format.
- * See docs/torspec/spec/cert-spec.md
+ * See docs/torspec/spec/cert-spec.md#ed-certs.
  */
 #define TOR_CERT_SIG_LEN 64
 
 /**
- * @brief Implementation length floor in bytes for the Tor Ed25519 certificate
- * parser; inputs below it are rejected before field parsing. This is not the
- * smallest structurally possible certificate, which is far larger.
- * See docs/torspec/spec/cert-spec.md
+ * @brief Local parser precheck floor (40 octets) for Tor Ed25519 certificate
+ * DER; inputs below it are rejected before field parsing. This is not a
+ * normative minimum certificate length.
+ * See docs/torspec/spec/cert-spec.md#ed-certs.
  */
 #define TOR_CERT_MIN_DER 40
 

@@ -5,22 +5,27 @@
  * introduction handshake, the INTRODUCE1 plaintext and the rendezvous
  * end-to-end cipher.
  * Implements [HS-DESC-ENCRYPTION-KEYS]
- * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md), the two-layer
- * plaintext parse
- * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md,216-524), the hs-ntor
- * introduction handshake and INTRODUCE1 plaintext
- * ([NTOR-WITH-EXTRA-DATA] and [PROCESS_INTRO2],
- * docs/torspec/spec/rend-spec/introduction-protocol.md) and the
- * rendezvous key expansion
+ * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md#HS-DESC-ENCRYPTION-KEYS),
+ * the two-layer plaintext parse
+ * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md#HS-DESC-SECOND-LAYER), the
+ * hs-ntor introduction handshake and INTRODUCE1 plaintext
+ * ([NTOR-WITH-EXTRA-DATA] and [PROCESS_INTRO2])
+ * (docs/torspec/spec/rend-spec/introduction-protocol.md#NTOR-WITH-EXTRA-DATA
+ * and #PROCESS_INTRO2), and the rendezvous key expansion
  * (docs/torspec/spec/rend-spec/rendezvous-protocol.md).
  * Nothing here is public API: internal headers sit beside their modules under
  * sources/tormin/protocol/ and are visible to the tormin library and the tests
- * only (docs/CODING_STYLE.md rule 10).
+ * only (docs/CODING_STYLE.md rule 11).
+ * HS means hidden service; e2e means end-to-end; RP means rendezvous point;
+ * KDF means key-derivation function; MAC means message authentication code;
+ * PROTOID means protocol identifier; INT_8 is an eight-byte big-endian
+ * integer. SALT is the hashed-random envelope salt; D_MAC is the envelope
+ * authentication tag.
  * Unless noted otherwise, integer-returning crypto helpers use TM_HS_OK or
  * TM_HS_ERR from rend.h; tm_hs_e2e_open() has its own 1/0/-1 result and the
  * free functions return void. A tm_buf output argument is appended to and
- * remains owned by the caller; every wire length below is fixed by a cited
- * page rather than chosen here.
+ * remains owned by the caller. Wire field widths and local parser limits are
+ * identified separately below.
  */
 #ifndef TORMIN_REND_E2E_H
 #define TORMIN_REND_E2E_H
@@ -31,37 +36,38 @@
 #include "rend.h"               /* tm_hs_desc, TM_HS_OK / TM_HS_ERR */
 
 /**
- * @brief S_KEY_LEN of the descriptor envelope: octets of the AES-256-CTR key
+ * @brief S_KEY_LEN (the STREAM key width): 32 octets of the AES-256-CTR key,
  * taken as the first slice of the derived key block
- * (docs/torspec/spec/rend-spec/overview.md,117).
+ * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md#HS-DESC-ENCRYPTION-KEYS).
  */
 #define TM_HS_ENV_KEY_LEN 32
 
 /**
- * @brief S_IV_LEN of the descriptor envelope: octets of the SECRET_IV used as
- * the initial counter block for envelope STREAM
- * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md).
+ * @brief S_IV_LEN (the STREAM initial-counter-block width): 16 octets of
+ * SECRET_IV, used as the initial counter block for envelope STREAM
+ * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md#HS-DESC-ENCRYPTION-KEYS).
  */
 #define TM_HS_ENV_IV_LEN 16
 
 /**
- * @brief MAC_KEY_LEN: octets of the SHA3-256 key that authenticates SALT
- * together with ENCRYPTED; the D_MAC tag is also 32 octets
- * (docs/torspec/spec/rend-spec/overview.md).
+ * @brief MAC_KEY_LEN (message-authentication-code key width): 32 octets of
+ * the SHA3-256 key used for D_MAC, which authenticates SALT and ENCRYPTED;
+ * the D_MAC tag is also 32 octets
+ * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md#HS-DESC-ENCRYPTION-KEYS).
  */
 #define TM_HS_ENV_MAC_LEN 32
 
 /**
- * @brief SALT_LEN: octets of the random SALT that opens an envelope, hashed
- * into the key block and into D_MAC
- * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md).
+ * @brief SALT_LEN: 16 octets of SALT, the first 16 bytes of
+ * SHA3_256(random), used in the KDF and D_MAC
+ * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md#HS-DESC-ENCRYPTION-KEYS).
  */
 #define TM_HS_ENV_SALT_LEN 16
 
 /**
  * @brief Width of the one KDF call that yields a layer key block: SECRET_KEY,
  * then SECRET_IV, then MAC_KEY, laid out end to end
- * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md).
+ * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md#HS-DESC-ENCRYPTION-KEYS).
  */
 #define TM_HS_ENV_KEYS_LEN                                                     \
     (TM_HS_ENV_KEY_LEN + TM_HS_ENV_IV_LEN + TM_HS_ENV_MAC_LEN)
@@ -76,38 +82,41 @@
 /**
  * @brief STRING_CONSTANT of the outer layer, mixed into the envelope KDF so
  * the two layers of one descriptor can never derive the same keys
- * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md).
+ * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md#HS-DESC-FIRST-LAYER).
  */
 #define TM_HS_L1_STRCONST "hsdir-superencrypted-data"
 
 /**
  * @brief STRING_CONSTANT of the inner layer, the domain separator that
  * keeps its keys apart from the outer layer ones
- * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md).
+ * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md#HS-DESC-SECOND-LAYER).
  */
 #define TM_HS_L2_STRCONST "hsdir-encrypted-data"
 
 /**
- * @brief Required decrypted layer-1 plaintext length is a nonzero multiple of
- * this many octets; trailing NUL padding is ignored by the parser
- * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md).
+ * @brief Layer-1 padding multiple. The specification pads to the nearest
+ * multiple of 10000 octets; tm_hs_desc_decrypt() requires a nonzero decrypted
+ * length that is a multiple of this value and strips trailing NUL padding
+ * before locating the "encrypted" object
+ * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md#HS-DESC-FIRST-LAYER).
  */
 #define TM_HS_L1_PAD_MULTIPLE 10000
 
 /**
- * @brief RENDEZVOUS_COOKIE in octets: 20 arbitrary random bytes, chosen
- * afresh for every connection attempt; the 16 of the retired v2 protocol
- * does not apply here
- * (docs/torspec/spec/rend-spec/rendezvous-protocol.md).
+ * @brief RENDEZVOUS_COOKIE width: 20 arbitrary random bytes. The
+ * specification recommends a fresh value for each new connection attempt
+ * (docs/torspec/spec/rend-spec/rendezvous-protocol.md#EST_REND_POINT).
  */
 #define TM_HS_REND_COOKIE_LEN 20
 
 /**
- * @brief Storage capacity for one NSPEC|LSTYPE|LSLEN|LSPEC block carried for
- * an introduction point. The descriptor block is forwarded verbatim into
- * EXTEND2, and the parser rejects decoded blocks larger than this capacity
- * (docs/torspec/spec/rend-spec/overview.md,
- * docs/torspec/spec/rend-spec/hsdesc-encrypt.md).
+ * @brief Implementation storage capacity for one link-specifier block:
+ * NSPEC (number of specifiers), LSTYPE (type), LSLEN (length), and LSPEC
+ * (value) fields. The decoded block is forwarded verbatim into EXTEND2;
+ * tm_hs_desc_parse_inner() accepts only 1..TM_HS_LINK_MAX octets. This is a
+ * local bound, not a Tor wire maximum
+ * (docs/torspec/spec/rend-spec/overview.md#BUILDING-BLOCKS,
+ * docs/torspec/spec/rend-spec/hsdesc-encrypt.md#HS-DESC-SECOND-LAYER).
  */
 #define TM_HS_LINK_MAX 128
 
@@ -115,15 +124,18 @@
  * @brief One introduction point as the layer-2 plaintext describes it: the
  * link-specifier block a client extends to, plus the keys the introduction
  * needs.
- * @note The block is kept verbatim and every key carries its own has_ flag,
- * because a descriptor may omit any of them.
+ * @note The block is kept verbatim and every key carries its own has_ flag.
+ * The parser permits omitted keys and the client later skips points lacking
+ * keys it requires; this is not a relaxation of the descriptor's "exactly
+ * once" rules
+ * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md#HS-DESC-SECOND-LAYER).
  */
 typedef struct
 {
     /**
      * @brief Decoded NSPEC|LSTYPE|LSLEN|LSPEC block, kept verbatim for the
      * EXTEND2 request
-     * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md).
+     * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md#HS-DESC-SECOND-LAYER).
      */
     uint8_t link[TM_HS_LINK_MAX];
 
@@ -134,8 +146,10 @@ typedef struct
 
     /**
      * @brief Raw four-octet [00] link-specifier IPv4 copied by link_scan into
-     * this uint32_t object; no host-order conversion is performed
-     * (docs/torspec/spec/rend-spec/overview.md).
+     * this uint32_t object; no host-order conversion is performed. The object
+     * representation preserves wire octets; do not interpret it as a host-order
+     * integer
+     * (docs/torspec/spec/tor-spec/create-created-cells.md#EXTEND).
      */
     uint32_t ipv4_be;
 
@@ -204,9 +218,9 @@ typedef struct
     int has_enc_key;
 
     /**
-     * @brief The service demanded "intro-auth-required ed25519"; this build
-     * implements no introduction-layer authentication and skips such an
-     * introduction point
+     * @brief The service demanded "intro-auth-required ed25519"; the client
+     * skips such a point because this build implements no introduction-layer
+     * authentication
      * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md).
      */
     int intro_auth_ed25519;
@@ -216,7 +230,7 @@ typedef struct
  * @brief [NUM_INTRO_POINT] array capacity and parser ceiling for the
  * introduction points of one descriptor. The format permits 0 (default 3) and
  * rejects more than 20; this parser does not synthesize a default
- * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md).
+ * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md#NUM_INTRO_POINT).
  */
 #define TM_HS_MAX_INTROS 20
 
@@ -226,7 +240,7 @@ typedef struct
  * storage when tm_hs_desc_decrypt() owns it.
  * @note ports and, when set by tm_hs_desc_decrypt(), plain are the owned
  * storage released by tm_hs_service_free(). Direct tm_hs_desc_parse_inner()
- * calls do not copy plain.
+ * calls leave plain and plain_len unchanged.
  */
 typedef struct
 {
@@ -242,16 +256,18 @@ typedef struct
     int n_intro;
 
     /**
-     * @brief Ranges parsed from a "ports" line, owned here and released by
-     * tm_hs_service_free(). The vendored second-layer section lists no such
-     * item; live descriptors carry "ports" SP PortList and it is parsed
-     * leniently.
+     * @brief Ranges parsed from an additional "ports" SP PortList line, owned
+     * here and released by tm_hs_service_free(). The vendored second-layer
+     * section does not list this item; the parser accepts it leniently and
+     * leaves has_ports 0 when parsing or allocation fails
+     * (docs/torspec/spec/rend-spec/hsdesc-encrypt.md#HS-DESC-SECOND-LAYER).
      */
     tm_port_range * ports;
+
     /**
      * @brief Number of entries in ports; zero when no ranges were parsed.
      */
-    size_t          n_ports;
+    size_t n_ports;
 
     /**
      * @brief 1 when a "ports" line was present and its port list parsed
@@ -265,11 +281,12 @@ typedef struct
      * copies, not aliases into plain.
      */
     uint8_t * plain;
+
     /**
      * @brief Number of octets at plain; set with plain by
      * tm_hs_desc_decrypt().
      */
-    size_t    plain_len;
+    size_t plain_len;
 } tm_hs_service;
 
 /**
@@ -301,6 +318,9 @@ void tm_hs_service_free (tm_hs_service * service);
  *         or plaintext-allocation failure. The final three tm_buf_put() calls
  *         do not check allocation failure, so TM_HS_OK does not prove that all
  *         envelope bytes were appended and out may be partial.
+ * @note The scratch-buffer appends used for KDF and MAC preimages are
+ *       unchecked; a successful KDF or MAC result does not prove those
+ *       preimages were complete.
  */
 int tm_hs_envelope_seal (const uint8_t * plain, size_t plen,
                          const uint8_t * secret_data, size_t sd_len,
@@ -323,10 +343,13 @@ int tm_hs_envelope_seal (const uint8_t * plain, size_t plen,
  * @param out_plain Initialized recovered-plaintext buffer (in/out; appended;
  *                  caller frees it with tm_buf_free()).
  * @return TM_HS_OK on success; TM_HS_ERR on a missing argument, a blob shorter
- *         than SALT plus MAC, a failed KDF or MAC, a D_MAC mismatch, or a failed
- *         stream. On failure the existing payload and out_plain->len are
+ *         than SALT plus MAC, a failed KDF or MAC, a D_MAC mismatch, or a
+ *         failed stream. On failure the existing payload and out_plain->len are
  *         preserved and no plaintext is appended, although storage may have
  *         been reserved.
+ * @note The scratch-buffer appends used for KDF and MAC preimages are
+ *       unchecked; a successful KDF or MAC result does not prove those
+ *       preimages were complete.
  */
 int tm_hs_envelope_open (const uint8_t * blob, size_t blen,
                          const uint8_t * secret_data, size_t sd_len,
@@ -354,6 +377,9 @@ int tm_hs_envelope_open (const uint8_t * blob, size_t blen,
  *         object, an inner parse failure, or no introduction point. After out
  *         is initialized, failure empties it; an early argument-error return
  *         does not initialize it.
+ * @note This function does not implement restricted discovery: both layers
+ *       use blinded alone as SECRET_DATA, and desc-auth/auth-client fields
+ *       are ignored.
  */
 int tm_hs_desc_decrypt (const tm_hs_desc * desc, const uint8_t blinded[32],
                         const uint8_t subcred[32], tm_hs_service * out);
@@ -370,10 +396,14 @@ int tm_hs_desc_decrypt (const tm_hs_desc * desc, const uint8_t blinded[32],
  *            ranges it allocates are released by tm_hs_service_free()).
  * @return TM_HS_OK when parsing completes, including a plaintext with no
  *         introduction point. TM_HS_ERR on NULL plain or out, detected
- *         malformed introduction-point/key/certificate data, undecodable
- *         required base64, or more than TM_HS_MAX_INTROS introduction points.
- *         Unknown lines are ignored, and an invalid optional ports line leaves
- *         has_ports 0. On failure out may contain partial parsed state.
+ *         malformed introduction-point, onion-key, enc-key, or auth-key data,
+ *         undecodable required base64, or more than TM_HS_MAX_INTROS
+ *         introduction points. Unknown lines are ignored. Failure to parse or
+ *         allocate the optional ports list leaves has_ports 0 and is not a
+ *         parse error. On failure out may contain partial parsed state.
+ * @note The auth-key certificate is parsed only to copy CERTIFIED_KEY; its
+ *       [09] type, signing-key extension, and signature are not validated.
+ *       enc-key-cert objects are skipped without validation.
  */
 int tm_hs_desc_parse_inner (const uint8_t * plain, size_t len,
                             tm_hs_service * out);
@@ -381,7 +411,7 @@ int tm_hs_desc_parse_inner (const uint8_t * plain, size_t len,
 /**
  * @brief PROTOID of the hs-ntor handshake: a domain separator used in tweaks
  * and handshake preimages so a message from another handshake cannot verify
- * (docs/torspec/spec/rend-spec/introduction-protocol.md).
+ * (docs/torspec/spec/rend-spec/introduction-protocol.md#NTOR-WITH-EXTRA-DATA).
  */
 #define TM_HS_NTOR_PROTOID "tor-hs-ntor-curve25519-sha3-256-1"
 
@@ -400,8 +430,7 @@ typedef struct
      * sent in the clear inside the INTRODUCE1 body
      * (docs/torspec/spec/rend-spec/introduction-protocol.md).
      */
-    uint8_t x[32],
-        X[32];
+    uint8_t x[32], X[32];
 
     /**
      * @brief KP_hss_ntor: the service ntor key B for this introduction
@@ -430,9 +459,11 @@ typedef struct
     uint8_t enc_key[32];
 
     /**
-     * @brief hs_keys[32:64]: the MAC key over AUTH_KEY through the end of
-     * ENCRYPTED_DATA. See
-     * docs/torspec/spec/rend-spec/introduction-protocol.md.
+     * @brief hs_keys[32:64]: the MAC key for the INTRODUCE1 body MAC. The
+     * implementation covers the entire accumulated body_out buffer before the
+     * tag; a standalone empty buffer therefore covers LEGACY_KEY_ID through
+     * ENCRYPTED_DATA (G.1's H | X | C)
+     * (docs/torspec/spec/rend-spec/test-vectors.md).
      */
     uint8_t mac_key[32];
 
@@ -457,19 +488,22 @@ typedef struct
  * @param plain_text The INTRODUCE1 plaintext (in; plain_text_len bytes; NULL
  *                   is accepted only when that length is 0).
  * @param plain_text_len Its size in bytes (in).
- * @param body_out Initialized body buffer (in/out; LEGACY_KEY_ID, [02],
- *                 AUTH_KEY_LEN, AUTH_KEY, N_EXTENSIONS, CLIENT_PK,
- *                 ENCRYPTED_DATA and MAC are appended; caller frees it with
- *                 tm_buf_free()).
+ * @param body_out Initialized body buffer (in/out; LEGACY_KEY_ID (20 zero
+ *                octets), AUTH_KEY_TYPE ([02]), AUTH_KEY_LEN (big-endian
+ *                0x0020), AUTH_KEY, N_EXTENSIONS (0), CLIENT_PK,
+ *                ENCRYPTED_DATA and MAC are appended; caller frees it with
+ *                tm_buf_free()).
  * @return TM_HS_OK when the handshake and detected buffer operations succeed;
  *         TM_HS_ERR for a nonzero-length plaintext with a NULL plain_text, a
  *         failed keypair, EXP(B,x) at the point at infinity, or a failed
- *         stream, MAC, or detected append. The
- *         MAC covers the accumulated body_out contents, so a standalone body
- *         requires an empty buffer. Some final tm_buf_put() calls are unchecked
- *         and can leave a partial body despite TM_HS_OK.
- * @note ncstate, B, auth_key, subcred, and body_out are dereferenced without
- *       NULL checks.
+ *         stream, MAC, or detected append. The MAC covers all accumulated
+ *         body_out contents, so a standalone body requires an empty buffer.
+ *         A failure can leave body_out partially appended.
+ * @note The scratch-buffer appends used for intro_secret_hs_input and the KDF
+ *       preimage are unchecked, so TM_HS_OK does not prove those preimages
+ *       were complete. ncstate is zeroed on entry and may contain partial
+ *       state on failure. ncstate, B, auth_key, subcred, and body_out are
+ *       dereferenced without NULL checks.
  */
 int tm_hs_ntor_client_create (tm_hs_ntor_client * ncstate, const uint8_t B[32],
                               const uint8_t   auth_key[32],
@@ -491,18 +525,21 @@ int tm_hs_ntor_client_create (tm_hs_ntor_client * ncstate, const uint8_t B[32],
  * @param plain_text The INTRODUCE1 plaintext (in; plain_text_len bytes; NULL
  *                   is accepted only when that length is 0).
  * @param plain_text_len Its size in bytes (in).
- * @param body_out Initialized body buffer (in/out; appended; caller frees it
- *                 with tm_buf_free()).
+ * @param body_out Initialized body buffer (in/out; same field layout and MAC
+ *                rule as tm_hs_ntor_client_create(); caller frees it with
+ *                tm_buf_free()).
  * @return TM_HS_OK when the handshake and detected buffer operations succeed;
  *         TM_HS_ERR for a nonzero-length plaintext with a NULL plain_text, a
- *         failed scalar multiplication, EXP(B,x) at the point at infinity, or
- *         a failed stream, MAC, or detected append. The MAC covers the
- *         accumulated body_out contents,
- *         so a standalone body requires an empty buffer. Some final
- *         tm_buf_put() calls are unchecked and can leave a partial body despite
- *         TM_HS_OK.
- * @note ncstate, B, auth_key, subcred, and body_out are dereferenced without
- *       NULL checks.
+ *         failed keypair generation or scalar multiplication, EXP(B,x) at the
+ *         point at infinity, or a failed stream, MAC, or detected append. The
+ *         MAC covers all accumulated body_out contents, so a standalone body
+ *         requires an empty buffer. A failure can leave body_out partially
+ *         appended.
+ * @note The scratch-buffer appends used for intro_secret_hs_input and the KDF
+ *       preimage are unchecked, so TM_HS_OK does not prove those preimages
+ *       were complete. ncstate is zeroed on entry and may contain partial
+ *       state on failure. ncstate, B, auth_key, subcred, and body_out are
+ *       dereferenced without NULL checks.
  */
 int tm_hs_ntor_client_create_x (tm_hs_ntor_client * ncstate,
                                 const uint8_t xpriv[32], const uint8_t B[32],
@@ -518,8 +555,9 @@ int tm_hs_ntor_client_create_x (tm_hs_ntor_client * ncstate,
  *                left them. seed is written as soon as it is computed, before
  *                the AUTH check, so a failed finish can leave the computed seed
  *                in ncstate).
- * @param hs_info HANDSHAKE_INFO SERVER_PK|AUTH (in; non-NULL, with hs_len
- *                bytes, at least 64; bytes after the first 64 are ignored).
+ * @param hs_info HANDSHAKE_INFO = SERVER_PK (32 octets) | AUTH (32 octets)
+ *                (in; non-NULL, with hs_len bytes, at least 64; bytes after
+ *                the first 64 are ignored).
  * @param hs_len Its size in bytes (in).
  * @return TM_HS_OK when the AUTH matches. TM_HS_ERR on a missing argument, a
  *         message shorter than SERVER_PK and AUTH, a failed scalar
@@ -537,24 +575,27 @@ int tm_hs_ntor_client_finish (tm_hs_ntor_client * ncstate,
  *                by a successful tm_hs_ntor_client_finish()).
  * @param out128 The key block (out; non-NULL, 128 bytes: Df, Db, Kf, then Kb;
  *               hand it to tm_hs_e2e_new()).
- * @return TM_HS_OK on success; TM_HS_ERR when the KDF failed. Both arguments
- *         are dereferenced without NULL checks.
- * @note The seed-appending tm_buf_put() is unchecked, so TM_HS_OK does not
- *       prove that the complete KDF preimage was built.
+ * @return TM_HS_OK on success; TM_HS_ERR when the KDF failed; out128 is
+ *         undefined after an error. Both arguments are dereferenced without
+ *         NULL checks.
+ * @note All scratch-buffer appends, including the seed and tweak appends, are
+ *       unchecked, so TM_HS_OK does not prove that the complete KDF preimage
+ *       was built.
  */
 int tm_hs_ntor_client_expand (const tm_hs_ntor_client * ncstate,
                               uint8_t                   out128[128]);
 
 /**
- * @brief Assemble the plaintext that goes into the ENCRYPTED_DATA of an
- * INTRODUCE1: the cookie, no encrypted extensions, the ntor onion key type and
- * the rendezvous point link block.
+ * @brief Assemble the INTRODUCE1 plaintext: RENDEZVOUS_COOKIE, N_EXTENSIONS
+ * (0), ONION_KEY_TYPE ([01]), ONION_KEY_LEN (two-byte big-endian 0x0020),
+ * ONION_KEY and the rendezvous-point link-specifier block, followed by optional
+ * zero PAD.
  * @param cookie RENDEZVOUS_COOKIE of this attempt (in; non-NULL, 20 bytes).
- * @param rp_onion RD ntor onion key (in; non-NULL, 32 bytes; the ONION_KEY the
- *                 service must be reachable under).
- * @param rp_link RD link-specifier block (in; non-NULL, rp_link_len bytes,
- *                forwarded verbatim; at least one and at most TM_HS_LINK_MAX
- *                octets).
+ * @param rp_onion Rendezvous-point ntor onion key KP_ntor (in; non-NULL, 32
+ *                bytes; the ONION_KEY the service must be reachable under).
+ * @param rp_link Rendezvous-point link-specifier block (in; non-NULL, with
+ *                rp_link_len bytes, forwarded verbatim; at least one and at
+ *                most TM_HS_LINK_MAX octets).
  * @param rp_link_len Its size in bytes (in).
  * @param body_total Requested whole INTRODUCE1 body size in bytes (in;
  *                   nonpositive values emit the fixed part only). For positive
@@ -581,6 +622,7 @@ int tm_hs_introduce_plaintext (const uint8_t   cookie[20],
  * independent keys, two per direction, each carrying its own rolling state.
  * @note The forward pair (df, kf) is used on send and the backward pair (db,
  * kb) on receive; Db advances only over cells that authenticate.
+ * The handles are owned by this structure and released by tm_hs_e2e_free().
  */
 typedef struct
 {
@@ -599,8 +641,8 @@ typedef struct
 
 /**
  * @brief Arm the end-to-end layer of a joined circuit from an expanded key
- * block: create the four rolling streams and seed Df with k128[0:32] and Db
- * with k128[32:64].
+ * block: create the Df/Db digest contexts and Kf/Kb cipher streams, and seed
+ * Df with k128[0:32] and Db with k128[32:64].
  * @param e2e The layer (out; non-NULL; zeroed then armed; release with
  *            tm_hs_e2e_free()).
  * @param k128 Expanded keys (in; non-NULL, 128 bytes from
@@ -614,20 +656,24 @@ typedef struct
 int tm_hs_e2e_new (tm_hs_e2e * e2e, const uint8_t k128[128]);
 
 /**
- * @brief Release the four rolling streams of a rendezvous layer.
+ * @brief Release the two digest contexts and two cipher streams of a
+ * rendezvous layer.
  * @param e2e The layer (in/out; released and zeroed; NULL is ignored, and an
  *            already-freed zeroed layer is safe to pass again).
  */
 void tm_hs_e2e_free (tm_hs_e2e * e2e);
 
 /**
- * @brief Put one outbound relay cell on the wire: stamp the running Df into
- * the Digest field, then apply the Kf stream to the body.
+ * @brief Put one outbound relay cell on the wire: zero the Digest field,
+ * update Df over all 509 octets, write the first four digest octets at
+ * TOR_RELAY_DIG_OFF, then apply the Kf stream to the whole body
+ * (docs/torspec/spec/tor-spec/relay-cells.md#digest-field).
  * @param e2e The layer (in/out; non-NULL; on success df absorbs the body and kf
  *            consumes it).
- * @param body509 The 509-octet relay body (in/out; non-NULL; its Digest field
- *                is written at TOR_RELAY_DIG_OFF and the whole body is encrypted
- *                in place).
+ * @param body509 The 509-octet relay body (in/out; non-NULL). Its Digest field
+ *                is at TOR_RELAY_DIG_OFF (5), defined in
+ *                sources/tormin/protocol/common/proto.h; the whole body is
+ *                encrypted in place.
  * @return 0 on success; -1 if a digest or stream operation fails. The body may
  *         be partially written and rolling state may already have advanced, so
  *         it must not be sent after failure.
@@ -636,18 +682,21 @@ void tm_hs_e2e_free (tm_hs_e2e * e2e);
 int tm_hs_e2e_seal (tm_hs_e2e * e2e, uint8_t * body509);
 
 /**
- * @brief Take one inbound relay cell off the wire: decrypt the body with Kb,
- * then check its Digest field against a clone of the running Db.
+ * @brief Take one inbound relay cell off the wire: decrypt with Kb, hash a
+ * copy of all 509 octets with the Digest field zeroed, and compare the first
+ * four digest octets with the decrypted Digest field; commit Db only on a
+ * match (docs/torspec/spec/tor-spec/relay-cells.md#digest-field).
  * @param e2e The layer (in/out; non-NULL; kb advances after a successful
  *            decryption, while db advances only when the cell authenticates).
  * @param body509 The 509-octet relay body (in/out; non-NULL; decrypted in place
  *                after a successful stream operation, including on a digest
- *                mismatch).
+ *                mismatch; after a stream failure it may be partially changed).
  * @return 1 when the cell authenticates; 0 on a digest mismatch or a detected
  *         digest update/snapshot failure (the plaintext remains decrypted and
  *         db is unchanged, but kb has advanced); -1 if the digest could not be
- *         cloned or the stream failed. Both arguments are dereferenced without
- *         NULL checks.
+ *         cloned or the stream failed. After a stream failure, do not use the
+ *         body as plaintext. Both arguments are dereferenced without NULL
+ *         checks.
  */
 int tm_hs_e2e_open (tm_hs_e2e * e2e, uint8_t * body509);
 
@@ -659,10 +708,8 @@ int tm_hs_e2e_open (tm_hs_e2e * e2e, uint8_t * body509);
  *              truncation is the caller's responsibility).
  * @return 0 on success; -1 if the digest could not be taken. Both arguments are
  *         dereferenced without NULL checks.
- * @note Seam for the prop289 SENDME trigger on cells forwarded over a joined
- * circuit (docs/torspec/spec/tor-spec/flow-control.md); the DATA-accounting
- * asymmetry it documents is a recorded follow-up in docs/COMPLIANCE.md, so
- * do not delete it before that is decided.
+ * @note For SENDME v1, the wire DIGEST is the first 20 octets of this snapshot
+ * (docs/torspec/spec/tor-spec/flow-control.md#sendme-message-format).
  */
 int tm_hs_e2e_digrecv (const tm_hs_e2e * e2e, uint8_t out32[32]);
 

@@ -8,8 +8,9 @@
  * util.h. Normative home for the netdoc framing:
  * docs/torspec/spec/dir-spec/netdoc.md (module map: docs/spec-map.md). Callers
  * must know the three house rules: raw-grow allocation (for nonzero sizes,
- * tm_realloc leaves ptr intact on failure), fail-closed parsing, and no raw OS
- * clocks - time comes through the clock interface.
+ * tm_realloc leaves the old allocation intact on failure), strict numeric
+ * parsing, and clock access through the registered interface when available.
+ * The documented C99 time()/clock() fallback is confined to this utility.
  * @par Invariants
  * - tm_log_level and tm_trace are the file-scope state: defined here with their
  *   defaults TM_LOG_N and 0, and no teardown ever resets them.
@@ -344,8 +345,8 @@ int64_t
 tm_now_sec (void)
 {
     /*
-     * Same seam as tm_now_ms (ADR-013): protocol code never reads a raw OS
-     * clock.
+     * Same seam as tm_now_ms (ADR-013): use the registered clock when
+     * available; the C99 fallback is confined to this utility.
      */
     return tm_now_ms() / 1000;
 }
@@ -354,7 +355,8 @@ tm_mono_ms (void)
 {
     if (tm_if && tm_if->clock)
         return tm_if->clock->now_ms();
-    return (int64_t) clock() * 1000 / CLOCKS_PER_SEC; /* coarse C-clock fallback */
+    /* coarse C-clock fallback */
+    return (int64_t) clock() * 1000 / CLOCKS_PER_SEC;
 }
 void
 tm_sleep_ms (int millis)
@@ -427,7 +429,8 @@ tm_netdoc_object (const char * doc, size_t dlen, size_t from, tm_buf * out,
      * certificates). Labels are not compared. `from` is the start offset;
      * decoded bytes append to out (caller owns init/free). `*obj_end` is the
      * offset just past the END line. Return 0 for a full pair, or -1 when no
-     * END was reached (truncated).
+     * END was reached (truncated). The caller must keep from <= dlen; this
+     * precondition is not validated before pointer arithmetic.
      */
     const char *cur = doc + from, *end = doc + dlen;
     int         seen = 0;
@@ -501,7 +504,7 @@ tm_find_line (const char * doc, size_t doclen, const char * keyword,
          * The next-line length includes LF when present; final unterminated
          * lines have no LF to include.
          */
-        line_len          = (size_t) (next - cur);
+        line_len = (size_t) (next - cur);
         /*
          * Keyword matches at line start only with an allowed delimiter:
          * docs/torspec/spec/dir-spec/netdoc.md
@@ -633,9 +636,9 @@ tm_parse_num (const char * text, size_t len, uint64_t lo, uint64_t hi,
  * public-domain algorithm, the pure-C99 half of the timegm/_mkgmtime stand-in
  * that keeps protocol code off OS clocks (ADR-013); the y/m/d parameters are
  * that algorithm's canonical form and stay as written.
- * @param y The full year (in).
- * @param m The month, 1..12 (in).
- * @param d The day of month, 1..31 (in).
+ * @param y The full year (in; fields are not range-validated).
+ * @param m The month, canonically 1..12 (in; not range-validated).
+ * @param d The day of month, canonically 1..31 (in; not range-validated).
  * @return Days since 1970-01-01, negative before the epoch.
  */
 static int64_t

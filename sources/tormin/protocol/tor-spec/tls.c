@@ -6,8 +6,8 @@
  * through the registered tormin_tls table (include/tormin/tormin.h section 2);
  * tm_tls_write() and tm_tls_read() map a backend 0 result to TM_TLS_AGAIN and
  * emit wire traces when enabled. tm_tls_fd() only returns the saved socket
- * handle. Handshake sequencing and channel state live in channel.c
- * (docs/torspec/spec/tor-spec/negotiating-channels.md); the OpenSSL reference
+ * handle. Handshake sequencing and channel state live in
+ * sources/tormin/protocol/tor-spec/channel.c; the OpenSSL reference
  * implementation lives in sources/tormin-cli/backends/tls/openssl.c.
  *
  * With no TLS backend registered, handle creation returns NULL and operations
@@ -16,7 +16,10 @@
  * objects.
  *
  * @par Spec
- * docs/torspec/spec/tor-spec/negotiating-channels.md
+ * - docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells: certificate
+ *   exchange and relay authentication.
+ * - docs/torspec/spec/tor-spec/negotiating-channels.md#Ed25519-SHA256-RFC5705:
+ *   the TLS key exporter used for link authentication.
  */
 #include <stdlib.h>
 #include <string.h>
@@ -34,6 +37,9 @@
  */
 #define TLS_DISPATCH() (tm_if && tm_if->tls ? tm_if->tls : NULL)
 
+/**
+ * @brief Wrapper owning one backend TLS context.
+ */
 struct tm_tlsctx
 {
     /**
@@ -43,13 +49,17 @@ struct tm_tlsctx
      */
     void * ctx;
 };
+
+/**
+ * @brief Wrapper owning one backend session and its borrowed socket handle.
+ */
 struct tm_tls
 {
     /**
      * @brief Backend session handle passed to the TLS callbacks; released
      * through the registered backend by tm_tls_free() when available.
      */
-    void *  session;
+    void * session;
 
     /**
      * @brief Socket handle saved from tm_tls_new(); borrowed and not closed by

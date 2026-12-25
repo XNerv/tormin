@@ -20,8 +20,8 @@
 /**
  * @brief Decode exactly n bytes from a hexadecimal literal.
  *
- * Record a failed check when tm_hex_dec() does not return n, including truncated
- * or malformed input.
+ * Record a failed check when tm_hex_dec() does not return n, including
+ * truncated or malformed input.
  */
 static void
 load_hex (const char * hex, uint8_t * out, size_t n)
@@ -47,7 +47,8 @@ tm_tests_run (void)
 
     /* Fixed ntor-v3 vector values: CREATE_DATA built from fixed x/X/B/ID/VER/CM
      * must equal the onionskin byte for byte.
-     * Normative: https://spec.torproject.org/tor-spec/create-created-cells.md#ntor-v3.
+     * Normative:
+     * https://spec.torproject.org/tor-spec/create-created-cells.md#ntor-v3.
      * Golden KAT material below - never edit a single hex digit. */
     SCENARIO("CREATE_DATA built from the official ntor-v3 vector reproduces "
              "the published onionskin byte for byte");

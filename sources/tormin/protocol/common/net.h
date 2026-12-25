@@ -5,7 +5,7 @@
  * ADR-013); no OS type or header appears here. tm_sock mirrors tormin_handle
  * as a uintptr_t and TM_SOCK_BAD marks the no-socket value. Callers must
  * know: with no backend bound the dispatching functions return their documented
- * failure value (or do nothing for tm_sock_close()), and a connect is two-step -
+ * failure value (or do nothing for tm_sock_close()); a connect is two-step -
  * tm_conn_connect_nb, then tm_conn_connect_poll while it reports 0.
  */
 #ifndef TORMIN_NET_H
@@ -137,7 +137,8 @@ int tm_sock_pending_data (tm_sock sock, int timeout_ms);
  * @brief Offer bytes to the socket through the transport without blocking.
  * @param sock The socket (in).
  * @param buf Bytes to write (in; len bytes).
- * @param len Count of bytes of buf (in).
+ * @param len Count of bytes of buf (in; forwarded unchanged; negative values
+ *            are not checked by this wrapper).
  * @return Bytes accepted (> 0), 0 would-block (retry later), -1 error
  * (including no transport bound).
  */
@@ -148,7 +149,8 @@ int tm_send_nb (tm_sock sock, const void * buf, int len);
  * passes through unchanged.
  * @param sock The socket (in).
  * @param buf The destination (out).
- * @param cap Its size in bytes (in).
+ * @param cap Its size in bytes (in; forwarded unchanged; negative values are
+ *            not checked by this wrapper).
  * @return Bytes delivered (> 0), 0 would-block, -1 error or no transport
  * bound, -2 peer closed (orderly EOF).
  */
@@ -157,9 +159,12 @@ int tm_recv_nb (tm_sock sock, void * buf, int cap);
 /* IPv4 utilities */
 
 /**
- * @brief Parse a dotted-quad into the numeric address representation used by
- * the transport.
+ * @brief Parse four scanf-style unsigned fields into the numeric address
+ * representation used by the transport.
  * @param dotted The a.b.c.d text (in; NULL fails like any malformed text).
+ * The format is "%u.%u.%u.%u%c": leading whitespace and scanf-style signs are
+ * accepted when the resulting octets are at most 255, but trailing characters
+ * are rejected.
  * @param out_be The address value (out; required; untouched on failure; first
  *               octet in the low byte).
  * @return 0 ok; -1 for NULL or malformed text, wrong field count, a non-numeric
@@ -174,8 +179,9 @@ int tm_ip4_parse (const char * dotted, uint32_t * out_be);
  *              value from tm_ip4_parse(), with the first octet in the low
  *              byte). A parse/format round trip reverses the octets on a
  *              big-endian system.
- * @param out The destination (out; NUL-terminated when cap > 0 and snprintf
- *            succeeds; may be NULL for a zero-capacity length query).
+ * @param out The destination (out; must be non-NULL when cap > 0; may be NULL
+ *            for a zero-capacity length query. For this format, snprintf writes
+ *            a NUL terminator whenever cap > 0, including on truncation).
  * @param cap Size of out in bytes (in; 0 requests only the required length).
  * @return The snprintf result: the length that would have been written had
  * cap sufficed, so a value >= cap means the output was truncated; a negative
@@ -184,15 +190,17 @@ int tm_ip4_parse (const char * dotted, uint32_t * out_be);
 int tm_ip4_format (uint32_t ip_be, char * out, size_t cap);
 
 /**
- * @brief Walk a link-specifier block and return the value of its first
- * specifier of type with exactly want bytes.
+ * @brief Walk an EXTEND2 link-specifier block and return the value of its
+ * first specifier of type with exactly want bytes.
  * @param block The specifier block (in; block[0] is NSPEC, then type, length
  *              and value triples; may be NULL when len == 0).
  * @param len Bytes of block (in).
  * @param type The specifier type to match (in).
  * @param want The exact value length required (in).
- * @return A pointer into block, or NULL when len == 0, the specifier is absent,
- * the count is exhausted, or an entry runs past the block (fail closed).
+ * @return A borrowed pointer into block, valid while block remains alive, or
+ * NULL when len == 0, the specifier is absent, the count is exhausted, or an
+ * entry runs past the block (fail closed). Bytes after the NSPEC entries are
+ * not validated.
  * The EXTEND link-specifier framing:
  * docs/torspec/spec/tor-spec/create-created-cells.md#EXTEND.
  */

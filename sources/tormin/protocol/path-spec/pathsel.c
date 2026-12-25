@@ -2,12 +2,15 @@
  * @file
  * @brief Path selection: the bandwidth-weighted candidate draw behind
  * guard/middle/exit choice.
- * The sampling engine of pathsel.h: consensus-flag eligibility per role, the
- * optional microdescriptor ntor filter, ban lists, weighted draws and the /16
- * collision retry. Exit-port policy is NOT checked here - with the
- * microdescriptor flavor it lives in the microdescriptor and is enforced by the
- * builder (ADR-002, build.c) - and this file applies no address-family or
- * identity-digest rules either. Only the two entry points in pathsel.h reach
+ * The sampling engine in
+ * sources/tormin/protocol/path-spec/pathsel.h provides consensus-flag
+ * eligibility per role, the optional microdescriptor ntor (onion handshake)
+ * filter, ban lists, weighted draws and the /16 collision retry. Exit-port
+ * policy is NOT checked here; sources/tormin/protocol/tor-spec/build.c
+ * enforces it under docs/decisions/ADR-011-exit-policy.md.
+ * docs/decisions/ADR-002-microdesc-policy.md explains the flag-only split for
+ * the microdescriptor flavor. This file applies no address-family detection or
+ * identity-digest rules either. Only the two entry points in that header reach
  * this code.
  * @par Spec
  * docs/torspec/spec/path-spec/path-selection-constraints.md (module map:
@@ -24,8 +27,10 @@
  */
 #define PATHSEL_BAN_MAX 80
 
-/* Compare textual prefixes through the second octet; both relays are read only.
- * The relay pointers and NUL-terminated address strings must be valid. */
+/*
+ * Compare textual prefixes through the second octet; both relays are read only.
+ * At most 31 address bytes are copied; relay pointers must be non-NULL.
+ */
 int
 tm_same_subnet16 (const tm_cons_relay * left, const tm_cons_relay * right)
 {
@@ -56,10 +61,10 @@ tm_same_subnet16 (const tm_cons_relay * left, const tm_cons_relay * right)
 }
 
 /**
- * @brief Find the first fetched-microdescriptor row with consensus index idx.
- * @param mds Fetched set (in; non-NULL when n > 0).
+ * @brief Find the first fetched-microdescriptor row with relay index idx.
+ * @param mds Microdescriptor set (mds; in; non-NULL when n > 0).
  * @param n Number of rows in mds (in).
- * @param idx Consensus index to find (in).
+ * @param idx Consensus relay index to find (in).
  * @return The first matching slot in mds, or -1 when no row has that index.
  */
 static int
@@ -75,9 +80,10 @@ md_slot (const tm_mdx * mds, int n, int idx)
  * @brief Decide whether consensus relay i may hold role under the flag rules.
  * Running, Valid and Fast are required, and BadExit rejects every role in this
  * implementation. If mds is non-NULL, the first matching row must have
- * has_ntor.
+ * has_ntor (the ntor/onion-handshake key presence flag).
  * Guard requires Guard, Stable and V2Dir; middle requires neither Guard nor
- * Exit; exit requires Exit. Port policy is not checked here (ADR-002).
+ * Exit; exit requires Exit. Port policy is not checked here; the builder
+ * applies it under docs/decisions/ADR-011-exit-policy.md.
  * @param cons Consensus (in; read-only here).
  * @param i Candidate index into cons->relays (in; size_t; must be < cons->n).
  * @param role Hop role (in; 0 guard, 1 middle, 2 exit; other values fail).
@@ -97,8 +103,9 @@ eligible (tm_consensus * cons, size_t i, int role, uint16_t port,
     if (!tm_cons_flag(cons, relay, "Fast"))
         return 0;
     /* docs/torspec/spec/path-spec/path-selection-constraints.md: relays
-     * flagged BadExit are believed unusable; this implementation rejects them
-     * for every role (the cited spec text describes the exit position). */
+     * flagged BadExit are believed unusable; this implementation rejects any
+     * such relay for every role, while the cited spec describes a
+     * majority-based exit rule. */
     if (tm_cons_flag(cons, relay, "BadExit"))
         return 0;
     if (mds)
@@ -123,23 +130,26 @@ eligible (tm_consensus * cons, size_t i, int role, uint16_t port,
 }
 
 /**
- * @brief Draw one relay by cumulative bandwidth weight for a role.
+ * @brief Draw one relay by cumulative raw bandwidth weight for a role.
  * Eligible, non-banned relays contribute their bandwidth, with zero treated as
- * 1. The cumulative table is sampled with a uniform roll; the loop has a
- * 32-attempt cap. /16 collision handling belongs to the caller.
+ * 1. Four random bytes are combined with shifts of 32, 24, 8 and 0 bits and
+ * reduced modulo the total weight; the draw loop is capped at 32 attempts.
+ * Published consensus bandwidth weights are not applied. /16 collision handling
+ * belongs to the caller.
  * @param cons Consensus to sample (in; read-only here).
  * @param role Hop role (in; 0 guard, 1 middle, 2 exit).
  * @param port Wanted port, host order (in; unused here; policies checked
  *             later).
  * @param mds Fetched microdescriptors (in; NULL skips the ntor filter; a
- *            non-NULL array requires a first matching row with ntor).
+ *            non-NULL array requires a first matching row with has_ntor set).
  * @param n_mds Count of mds (in; ignored when mds is NULL).
  * @param banned Consensus indexes ruled out (in; NULL requires nbanned <= 0).
  * @param nbanned Count of banned (in).
- * @param n_sub_ok Reserved for the caller's /16 rule (in; read but no filtering
- *                 is performed here).
+ * @param n_sub_ok Reserved /16 hook (in; a nonzero value enters an empty block
+ *                 and performs no filtering).
  * @return A consensus index, or -1 on allocation failure, no eligible
- *         non-banned relay, or a zero total weight.
+ *         non-banned relay, a zero total weight, or exhaustion of the
+ *         32-attempt draw loop.
  */
 static int
 pick_weighted (tm_consensus * cons, int role, uint16_t port, const tm_mdx * mds,
@@ -195,9 +205,10 @@ pick_weighted (tm_consensus * cons, int role, uint16_t port, const tm_mdx * mds,
 }
 
 /**
- * @brief Tell whether the relay address begins with the loopback prefix "127.".
+ * @brief Tell whether the relay address begins with the text "127.".
+ * This is a textual prefix test, not a complete loopback classification.
  * @param relay Candidate relay (in; read only; must be non-NULL).
- * @return 1 for the loopback prefix, 0 otherwise.
+ * @return 1 when the prefix matches, 0 otherwise.
  */
 static int
 is_loopback (const tm_cons_relay * relay)
@@ -205,7 +216,9 @@ is_loopback (const tm_cons_relay * relay)
     return !strncmp(relay->address, "127.", 4);
 }
 
-/* role 0=guard 1=middle 2=exit; returns consensus index or -1 */
+/*
+ * Role 0 is guard, 1 middle and 2 exit; returns a consensus index or -1.
+ */
 int
 tm_path_pick_one (tm_consensus * cons, int role, uint16_t want_port,
                   const int * already, int n_already)
@@ -222,7 +235,7 @@ tm_path_pick_one (tm_consensus * cons, int role, uint16_t want_port,
             return -1;
         int collided = 0;
         for (int k = 0; k < n_ban; k++)
-            /* Skip the /16 check only when both relays are loopback
+            /* Skip the /16 check only when both addresses begin with "127."
                (docs/torspec/spec/path-spec/path-selection-constraints.md) */
             if (!is_loopback(cons->relays + cand) ||
                 !is_loopback(cons->relays + ban[k]))

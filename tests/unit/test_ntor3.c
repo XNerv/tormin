@@ -4,9 +4,9 @@
  *
  * This file checks HTYPE 0x0003 client/server agreement and selected tampering
  * and identity failures against
- * docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3. Fixed known-answer
- * data is in test_ntor3_vec.c. ADR-003 selects v3 when only an Ed25519 identity
- * is known and v2 for legacy RSA identities.
+ * docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3. Fixed
+ * known-answer data is in test_ntor3_vec.c. ADR-003 selects v3 when only an
+ * Ed25519 identity is known and v2 for legacy RSA identities.
  */
 #include <string.h>
 #include "../test.h"
@@ -110,9 +110,10 @@ tm_tests_run (void)
 
     /* The v3 client validates the SHA3-256-based AUTH over the v3
      * authentication input before deriving the final key blob; VER contributes
-     * through the derived verify value. A tampered tag must abort the handshake.
-     * Normative: https://spec.torproject.org/tor-spec/create-created-cells.md#ntor-v3:
-     * a client that finishes anyway is trading keys with an on-path impostor. */
+     * through the derived verify value. A tampered tag must abort the
+     * handshake. Normative:
+     * https://spec.torproject.org/tor-spec/create-created-cells.md#ntor-v3: a
+     * client that finishes anyway is trading keys with an on-path impostor. */
     SCENARIO("the ntor-v3 client aborts the handshake when the router's AUTH "
              "tag has been tampered with");
 

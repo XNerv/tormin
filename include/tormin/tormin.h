@@ -2,6 +2,8 @@
  * @file
  * @brief tormin - a minimal Tor client library.
  *
+ * Specification paths beginning spec/ are relative to docs/torspec/.
+ *
  * This is the ONLY public header. Everything else in the tree is internal
  * (headers sit beside each module under sources/tormin/protocol/): wire
  * formats, crypto, directory parsing, path selection.
@@ -238,7 +240,9 @@ extern "C"
 
     /**
      * @brief Report whether a live circuit is established.
-     * @param client Client handle (in; NULL reads as not ready).
+     *
+     * An already-up circuit is pumped once; pending cells may be consumed.
+     * @param client Client handle (in/out; NULL reads as not ready).
      * @return 1 if a live circuit is established, else 0.
      */
     int tormin_is_ready (const tormin * client);
@@ -280,8 +284,8 @@ extern "C"
      * @param timeout_ms Flow-control or packing wait budget (in; the regular
      *                   stream checks it between chunks and while stalled).
      * @return 0 when all len bytes were accepted, or when the regular-stream
-     *         deadline passed after at least one chunk was accepted (then
-     *         *written < len); -1 on failure or timeout waiting for
+     *         deadline expires after a chunk is accepted (then *written can be
+     *         less than len); -1 on failure or timeout waiting for
      *         flow-control capacity. The onion-stream variant instead returns
      *         -1 on a packing timeout. After a dispatched failure, *written
      *         reports progress made when written is non-NULL.
@@ -294,7 +298,8 @@ extern "C"
      *
      * A return of 0 with *n > 0 delivers data. A return of 0 with *n == 0
      * means the peer closed (END received) after the receive buffer drained,
-     * but can also mean a zero-cap read while data remains buffered.
+     * or an onion stream was marked dead after its buffer drained; it can also
+     * mean a zero-cap read while data remains buffered.
      * @param stream Stream (in/out; NULL returns -1).
      * @param buf Destination (out; must be valid when cap is nonzero).
      * @param cap Its size (in; negative values fail; zero copies no data and
@@ -304,9 +309,11 @@ extern "C"
      *          unchanged).
      * @param timeout_ms Wait budget (in).
      * @return 0 with data delivered, at peer close, or for a zero-cap read with
-     *         buffered data; -1 on timeout, pump failure, or a dead stream /
-     *         circuit. There is no clean-timeout 0 and no retry-budget
-     *         distinction, and a timeout does not set tormin_last_error().
+     *         buffered data; an onion stream marked dead also returns 0 with
+     *         *n == 0 after its buffer drains. -1 on timeout, pump failure, or
+     *         a dead/missing circuit while the stream is still active. There is
+     *         no clean-timeout 0 and no retry-budget distinction, and a timeout
+     *         does not set tormin_last_error().
      */
     int tormin_stream_read (tormin_stream * stream, void * buf, int cap,
                             int * n, int timeout_ms);
@@ -395,9 +402,10 @@ extern "C"
      * process default action instead of returning. While serving SOCKS, the
      * same client handle must not be used for other API calls (the library
      * creates no threads); use a separate instance for concurrent work.
-     * @return 0 when the serve loop terminates, including a listener/accept
-     *         failure; -1 on NULL client or addr, bind failure, or allocation
-     *         failure.
+     * @note Listener readability failures are converted to a retry result by
+     *       the serving step; only an accept error terminates the loop.
+     * @return 0 when the serve loop terminates after an accept error; -1 on
+     *         NULL client or addr, bind failure, or allocation failure.
      */
     int tormin_serve_socks (tormin * client, const char * addr, uint16_t port);
 
@@ -410,15 +418,15 @@ extern "C"
      * 1. Fetch - resolve the descriptor ANONYMOUSLY over dedicated three-hop
      * BEGIN_DIR circuits (single-hop requests are refused by the network;
      * ADR-012 decision 1,
-     * docs/torspec/spec/tor-spec/opening-streams.md#opening-a-directory-stream,
-     * docs/torspec/spec/rend-spec/deriving-keys.md).
+     * spec/tor-spec/opening-streams.md#opening-a-directory-stream,
+     * spec/rend-spec/deriving-keys.md).
      * 2. Decrypt - decrypt both descriptor layers.
      * 3. Rendezvous - establish a rendezvous circuit
-     * (docs/torspec/spec/rend-spec/rendezvous-protocol.md#EST_REND_POINT).
+     * (spec/rend-spec/rendezvous-protocol.md#EST_REND_POINT).
      * 4. Intro - introduce via an introduction circuit
-     * (docs/torspec/spec/rend-spec/introduction-protocol.md#SEND_INTRO1).
+     * (spec/rend-spec/introduction-protocol.md#SEND_INTRO1).
      * 5. Handshake - finish the hs-ntor handshake
-     * (docs/torspec/spec/rend-spec/rendezvous-protocol.md#JOIN_REND).
+     * (spec/rend-spec/rendezvous-protocol.md#JOIN_REND).
      *
      * The pipeline budget is separate from the on-demand bootstrap, which is
      * given max(timeout_ms, 30000); internal fetch deadlines may shorten it.
@@ -451,7 +459,7 @@ extern "C"
      * @brief Open a stream to the service on port.
      *
      * BEGIN ":<port>" with an empty target address on the joined rendezvous
-     * circuit (docs/torspec/spec/rend-spec/managing-streams.md#send-begin). The
+     * circuit (spec/rend-spec/managing-streams.md#send-begin). The
      * returned handle works with tormin_stream_read/write/close.
      * @param rend The rendezvous (in/out; NULL returns NULL).
      * @param port The service port (in).
@@ -466,7 +474,7 @@ extern "C"
 
     /**
      * @brief Canonical service id: 56 base32 characters + ".onion"
-     * (docs/torspec/spec/rend-spec/encoding-onion-addresses.md).
+     * (spec/rend-spec/encoding-onion-addresses.md).
      * @param rend The rendezvous (in; NULL gives NULL).
      * @return Borrowed, lowercase per-handle text, valid until
      *         tormin_onion_close(); do not free it. NULL when rend is NULL;
@@ -692,7 +700,7 @@ extern "C"
 
     /**
      * @brief Cryptographic primitives, byte-level
-     * (docs/torspec/spec/tor-spec/preliminaries.md).
+     * (spec/tor-spec/preliminaries.md).
      *
      * Everywhere below: msg/n are the message (in: n bytes at msg), out the
      * destination (out), key/pub/priv/sig the key material (roles per member).
@@ -700,10 +708,10 @@ extern "C"
      * undefined unless the member says otherwise.
      *
      * @par Spec
-     * - docs/torspec/spec/tor-spec/preliminaries.md: byte-level primitives,
+     * - spec/tor-spec/preliminaries.md: byte-level primitives,
      *   random values, X25519, RSA digests.
-     * - docs/torspec/spec/tor-spec/setting-circuit-keys.md: HKDF-SHA256.
-     * - docs/torspec/spec/rend-spec/deriving-keys.md: Ed25519 keys.
+     * - spec/tor-spec/setting-circuit-keys.md: HKDF-SHA256.
+     * - spec/rend-spec/deriving-keys.md: Ed25519 keys.
      */
     typedef struct tormin_crypto
     {
@@ -712,7 +720,7 @@ extern "C"
          * @warning Fail-stop contract: a backend that cannot obtain entropy
          * MUST abort the process; it must never return weak material.
          * There is no return code; failure is fatal by contract.
-         * See docs/torspec/spec/tor-spec/preliminaries.md#ciphers.
+         * See spec/tor-spec/preliminaries.md#random-values.
          * @param out Destination (out).
          * @param n Byte count (in).
          */
@@ -773,7 +781,7 @@ extern "C"
 
         /**
          * @brief HKDF-SHA256 Expand only
-         * (docs/torspec/spec/tor-spec/setting-circuit-keys.md#kdf-rfc5869).
+         * (spec/tor-spec/setting-circuit-keys.md#kdf-rfc5869).
          * @param prk The pseudorandom key (in).
          * @param plen Its size (in).
          * @param info Context (in).
@@ -889,7 +897,7 @@ extern "C"
 
         /**
          * @brief X25519 key generation
-         * (docs/torspec/spec/tor-spec/preliminaries.md#ciphers).
+         * (spec/tor-spec/preliminaries.md#ciphers).
          * @param priv Private key (out: 32 bytes).
          * @param pub Public key (out: 32 bytes).
          * @return 0 on success; -1 on failure; neither output may be used
@@ -911,7 +919,7 @@ extern "C"
 
         /**
          * @brief Ed25519 key generation over a 32-byte seed + public key
-         * (docs/torspec/spec/rend-spec/deriving-keys.md).
+         * (spec/rend-spec/deriving-keys.md).
          * @param seed Seed (out: 32 bytes).
          * @param pub Public key (out: 32 bytes).
          * @return 0 on success; -1 on failure; outputs must not be used after
@@ -938,7 +946,7 @@ extern "C"
          * @param msg Message (in).
          * @param n Its size (in).
          * @param sig Signature (in: 64 bytes).
-         * @return 0 valid; -1 rejected or malformed.
+         * @return 0 valid; -1 rejected, malformed, or backend failure.
          */
         int (*ed25519_verify)(const uint8_t pub[32], const void * msg, size_t n,
                               const uint8_t sig[64]);
@@ -955,9 +963,11 @@ extern "C"
          * @param n Its size (in).
          * @param sig Signature (in).
          * @param slen Its size (in).
-         * @return 0 valid; -1 rejected or malformed.
+         * @return 0 valid; -1 rejected, malformed, or backend failure.
          * @par Spec
-         * - docs/torspec/spec/tor-spec/preliminaries.md#rsa-digest
+         * - spec/dir-spec/netdoc.md#signing
+         * - spec/tor-spec/preliminaries.md#rsa-digest
+         *   (DER key encoding)
          */
         int (*rsa_verify)(int hash_alg, const uint8_t * der, size_t dlen,
                           const void * msg, size_t n, const uint8_t * sig,
@@ -965,7 +975,7 @@ extern "C"
 
         /**
          * @brief Ed25519 torsion-free check for onion services: 1 torsion-free
-         * (docs/torspec/spec/rend-spec/deriving-keys.md#addr-validation).
+         * (spec/rend-spec/deriving-keys.md#addr-validation).
          * @param pub Public key (in: 32 bytes).
          * @return 1 torsion-free; 0 carries torsion; -1 the encoding did not
          * decode or a group step failed.
@@ -974,7 +984,7 @@ extern "C"
 
         /**
          * @brief Ed25519 blinding: encode scalar * pub as a 32-byte point
-         * (docs/torspec/spec/rend-spec/keyblinding-scheme.md#scheme).
+         * (spec/rend-spec/keyblinding-scheme.md#scheme).
          * @param pub Public key (in: 32 bytes).
          * @param scalar Blinding scalar (in: exactly 32 bytes, little-endian
          *               and already clamped by the caller; slen is ignored).
@@ -991,7 +1001,7 @@ extern "C"
 
     /**
      * @brief TLS sessions
-     * (docs/torspec/spec/tor-spec/negotiating-channels.md), transport-handle
+     * (spec/tor-spec/negotiating-channels.md), transport-handle
      * based.
      *
      * tls is the session (in/out unless a member says otherwise).
@@ -1108,8 +1118,8 @@ extern "C"
 
         /**
          * @brief TLS key material exporter.
-         * docs/torspec/spec/tor-spec/negotiating-channels.md
-         * works for TLS1.2 PRF and TLS1.3 exporter alike.
+         * (spec/tor-spec/negotiating-channels.md#Ed25519-SHA256-RFC5705)
+         * uses RFC 5705 for TLS 1.2 and RFC 8446 Section 7.5 for TLS 1.3.
          * @param tls The session (in).
          * @param label The NUL-terminated exporter label (in).
          * @param ctx Context bytes (in; may be NULL when clen is 0). The
@@ -1149,19 +1159,19 @@ extern "C"
         /**
          * @brief Required clock table (borrowed).
          */
-        const tormin_clock *     clock;
+        const tormin_clock * clock;
         /**
          * @brief Required key/value document storage table (borrowed).
          */
-        const tormin_store *     store;
+        const tormin_store * store;
         /**
          * @brief Required cryptographic primitives table (borrowed).
          */
-        const tormin_crypto *    crypto;
+        const tormin_crypto * crypto;
         /**
          * @brief Required TLS sessions table (borrowed).
          */
-        const tormin_tls *       tls;
+        const tormin_tls * tls;
     } tormin_interfaces;
 
     /**
@@ -1192,19 +1202,19 @@ extern "C"
     /**
      * @brief Windows QueryPerformanceCounter and FILETIME clock table.
      */
-    extern const tormin_clock     tormin_clock_windows;
+    extern const tormin_clock tormin_clock_windows;
     /**
      * @brief Filesystem-backed key/value store table.
      */
-    extern const tormin_store     tormin_store_fs;
+    extern const tormin_store tormin_store_fs;
     /**
      * @brief OpenSSL cryptographic primitives table.
      */
-    extern const tormin_crypto    tormin_crypto_openssl;
+    extern const tormin_crypto tormin_crypto_openssl;
     /**
      * @brief OpenSSL TLS sessions table.
      */
-    extern const tormin_tls       tormin_tls_openssl;
+    extern const tormin_tls tormin_tls_openssl;
     /**
      * @}
      */

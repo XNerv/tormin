@@ -3,6 +3,11 @@
  * @brief Directory-authority identities, fallback directory mirrors, and the
  * authority key set a consensus is verified against.
  *
+ * Terminology: ORPort (Onion Router Port), DER (Distinguished Encoding
+ * Rules), PKCS#1 (Public-Key Cryptography Standards #1), RSA
+ * (Rivest-Shamir-Adleman), SHA1 (Secure Hash Algorithm 1), and HTTPS
+ * (HTTP Secure) are used below.
+ *
  * Declares the read-only tables tm_authorities and tm_fallback_dirs, the
  * tm_authkey and tm_authkeys types, and their lifecycle: init, parse, find,
  * merge, fetch. Normative home: docs/spec-map.md maps this module to
@@ -10,9 +15,9 @@
  * grammar) and docs/torspec/spec/dir-spec/general-use-http-urls.md (the
  * /tor/keys/all form); decision docs/decisions/ADR-005-keys-all-union.md.
  * A caller must know before any prototype below that tm_authkeys_parse admits
- * a key only after its dir-key-certification signature verifies, while
- * tm_authkeys_merge copies existing rows without re-verification. No code
- * here consults dir-key-expires.
+ * a key only after RSA verification of its dir-key-certification signature
+ * over the parser's signed prefix succeeds, while tm_authkeys_merge copies
+ * existing rows without re-verification. No code here consults dir-key-expires.
  */
 #ifndef TORMIN_AUTHCERTS_H
 #define TORMIN_AUTHCERTS_H
@@ -132,22 +137,29 @@ typedef struct
 
     /**
      * @brief SHA1 recomputed by the parser from id_der (20 bytes).
+     *
+     * The parser ignores tm_sha1's return status, so a backend failure can
+     * leave this field undefined even when the row is counted.
      */
     uint8_t id_digest[20];
 
     /**
      * @brief SHA1 recomputed by the parser from sign_der (20 bytes); matched
      * against the signing-key field of a directory-signature.
+     *
+     * The parser ignores tm_sha1's return status, so a backend failure can
+     * leave this field undefined even when the row is counted.
      */
     uint8_t sign_digest[20];
 
     /**
      * @brief Certificate publication and expiry instants in Unix UTC seconds.
      *
-     * tm_authkeys_parse does not read either dir-key-published or
-     * dir-key-expires, and tm_authkeys_merge copies both values. A
-     * zero-initialized set therefore carries zero here unless a source
-     * supplies other values; no expiry gate is applied.
+     * tm_authkeys_parse leaves both fields unchanged for the row being parsed;
+     * it does not read dir-key-published or dir-key-expires.
+     * tm_authkeys_merge copies both values from src. A zero-initialized set
+     * therefore carries zero here unless a merged row supplies other values;
+     * no expiry gate is applied.
      */
     int64_t published, expires;
 } tm_authkey;
@@ -203,11 +215,21 @@ void tm_authkeys_free (tm_authkeys * auth);
  *       multiplicity, published/expires, cross-certificate, or
  *       fingerprint/digest consistency. Object armor and base64 errors are
  *       not independently rejected.
+ *
+ * @note Implementation caveat: verification covers the bytes from the
+ *       certificate start through one byte after the 21-byte
+ *       dir-key-certification keyword. With no arguments, that byte is NL;
+ *       with arguments, it is the first separator and the arguments and NL
+ *       are excluded. The specification includes the keyword arguments
+ *       through NL in the signed prefix
+ *       (docs/torspec/spec/dir-spec/netdoc.md#signing), so nonempty arguments
+ *       do not follow the specified signing contract.
  */
 int tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len);
 /* tm_authkey_validate is not declared. Certification is verified inside
  * tm_authkeys_parse(); fingerprint/digest consistency and expiry are not
- * checked (docs/torspec/spec/dir-spec/creating-key-certificates.md). */
+ * checked (docs/torspec/spec/dir-spec/creating-key-certificates.md)
+ */
 
 /**
  * @brief Locate a key by the identity fingerprint a directory-signature
@@ -250,7 +272,9 @@ int tm_authkeys_fetch (tm_authkeys * auth);
  *            its rows are not re-verified).
  * @return Number of keys auth holds after the union; the walk stops early
  *         once the 24-row array is full. A DER-copy allocation failure is not
- *         returned and the row remains counted.
+ *         returned and the row remains counted. Each tm_buf_put result is
+ *         ignored, so the pair of DER buffers can be empty or only partially
+ *         populated after such a failure.
  */
 int tm_authkeys_merge (tm_authkeys * auth, const tm_authkeys * src);
 
