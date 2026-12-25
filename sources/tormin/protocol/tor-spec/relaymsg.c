@@ -3,10 +3,12 @@
  * @brief Encode and decode the enveloped relay-message body.
  *
  * tm_relay_encode() appends Command(1), Recognized(2), StreamID(2), Digest(4),
- * Length(2), the payload, and padding to a 509-byte body. tm_relay_decode()
+ * Length(2), Data, and Padding to a 509-octet relay-cell body. tm_relay_decode()
  * extracts Command, Recognized, StreamID, and Length from a decrypted body;
- * Digest is not validated or returned. The header is 11 octets; shorter input
- * is refused, and the Length octets are at zero-based offset 9.
+ * Digest is neither validated nor returned. The envelope is 11 octets; inputs
+ * shorter than that are rejected, and Length starts at zero-based offset 9.
+ * The returned Data pointer refers to body storage and remains valid only while
+ * that storage is alive.
  *
  * Normative home (read-only torspec clone; module map: docs/spec-map.md):
  * docs/torspec/spec/tor-spec/relay-cells.md.
@@ -14,7 +16,7 @@
  * tm_relay_encode() writes Recognized and Digest as zero. The circuit layer
  * stamps Digest before onion encryption; Recognized is not stamped separately.
  * Padding contains up to four zero octets followed by random octets (all zero
- * when fewer than four padding octets remain). When at least the header is
+ * when fewer than four padding octets remain). When at least the envelope is
  * present, tm_relay_decode() clamps an oversized Length to the available bytes
  * after the envelope; it does not validate Digest or Recognized.
  */
