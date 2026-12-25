@@ -1,10 +1,12 @@
 /**
  * @file
- * @brief TCP socket seam: pure dispatch to the transport interface.
- * Every operation looks up tm_if->transport and forwards; the file carries
- * no OS headers (ADR-013) and makes no protocol decision. With no backend
- * bound each entry point reports its error shape: -1, or TM_SOCK_BAD for
- * tm_listen. */
+ * @brief TCP socket seam plus IPv4 and EXTEND link-specifier helpers.
+ * Socket operations look up tm_if->transport and forward to it; the file
+ * carries no OS headers (ADR-013). With no backend bound, dispatching
+ * functions report their error shape: -1, or TM_SOCK_BAD for tm_listen;
+ * tm_sock_close() is a no-op. The IPv4 and tm_ls_find() helpers are local
+ * pure-C utilities and do not require a backend.
+ */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -12,9 +14,11 @@
 #include "util.h"
 #include "ifaces.h"
 
-/** @brief Decide the table to call: the registered bundle's transport when a
+/**
+ * @brief Decide the table to call: the registered bundle's transport when a
  * backend is bound, NULL when none is - and every caller turns that NULL
- * into its own failure value. */
+ * into its own failure value.
+ */
 #define TRANSPORT_DISPATCH() (tm_if ? tm_if->transport : NULL)
 
 int
@@ -34,8 +38,10 @@ tm_ip4_parse (const char * dotted, uint32_t * out_be)
         return -1;
     if (octet[0] > 255 || octet[1] > 255 || octet[2] > 255 || octet[3] > 255)
         return -1;
-    /* same convention as in_addr.s_addr on this platform: the FIRST octet is
-     * the low byte of the value; memmove to sin_addr yields network order */
+    /*
+     * Same convention as in_addr.s_addr on this platform: the first octet is
+     * the low byte of the value; memmove to sin_addr yields network order.
+     */
     *out_be = ((uint32_t) octet[3] << 24) | (octet[2] << 16) | (octet[1] << 8) |
               octet[0];
     return 0;
@@ -151,12 +157,14 @@ tm_recv_nb (tm_sock sock, void * buf, int cap)
 const uint8_t *
 tm_ls_find (const uint8_t * block, size_t len, uint8_t type, size_t want)
 {
-    /* link-specifier block reader (docs/torspec/spec/tor-spec/
+    /*
+     * Link-specifier block reader (docs/torspec/spec/tor-spec/
      * create-created-cells.md#EXTEND): NSPEC-driven walk, returns the value
      * of the first specifier of `type` with length `want`, else NULL.
      * Malformed blocks stop at the first out-of-bounds entry (fail closed).
      * Replaces the hand-rolled walks of link_scan, hs_build_three's digest
-     * copy and pick_rp's intro-point match (ADR-012). */
+     * copy and pick_rp's intro-point match (ADR-012).
+     */
     size_t pos = 1;
     int    n   = len ? (int) block[0] : 0;
     while (n-- > 0 && pos + 2 <= len)

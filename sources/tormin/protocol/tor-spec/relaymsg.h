@@ -1,16 +1,15 @@
 /**
  * @file
- * @brief tormin - the relay-message envelope: the wire constants and the two
- * codec calls every relay cell carries inside its body.
+ * @brief tormin - relay-message wire constants and the envelope codec.
  *
- * Declares the relay command identifiers, the RELAY_END reason codes, the
- * RESOLVED answer types and the legacy flow-control window constants, plus the
- * pair tm_relay_encode()/tm_relay_decode() that relaymsg.c implements. Three
- * things must be known before the first prototype: every relay message is one
- * fixed 509-byte body (11 header octets, Length payload octets, the rest
- * padding); the Digest octets are left zero here for the onion layer to stamp;
- * and the payload a decode hands back points into the caller's own body, so it
- * lives and dies with it.
+ * Declares the relay command identifiers, RELAY_END reason codes, RESOLVED
+ * answer types, legacy flow-control constants, and tm_relay_encode() and
+ * tm_relay_decode(), implemented by relaymsg.c. The codec handles an
+ * unencrypted 509-byte relay-cell body: an 11-octet envelope, Length payload
+ * octets, and padding. tm_relay_encode() writes Recognized and Digest as zero;
+ * the circuit layer stamps Digest before onion encryption. tm_relay_decode()
+ * returns a payload pointer into the caller's body, so the body remains
+ * borrowed and must outlive that pointer.
  *
  * @par Spec
  * - docs/torspec/spec/tor-spec/relay-cells.md: envelope field order, the
@@ -19,223 +18,329 @@
  *   two SENDME versions.
  * - docs/torspec/spec/tor-spec/closing-streams.md: the 1-byte RELAY_END reason.
  * - docs/torspec/spec/tor-spec/remote-hostname-lookup.md: the RESOLVED
- *   answer types. */
+ *   answer types.
+ */
 #ifndef TORMIN_RELAYMSG_H
 #define TORMIN_RELAYMSG_H
 #include <stdint.h>
 #include <stddef.h>
 #include "../common/util.h"
 
-/** @brief The flow-control window a fresh circuit starts both of its
- * counters with: how many DATA-bearing relay cells may be sent, or consumed,
- * before a RELAY_SENDME must credit more - the spec default when the
- * consensus carries no circwindow. */
+/**
+ * @brief Initial circuit-level package (send) and deliver (receive)
+ * flow-control windows, in DATA-bearing relay cells; the default when the
+ * consensus has no circwindow.
+ */
 #define TM_CIRC_WINDOW 1000
 
-/** @brief The DATA-cell count a RELAY_SENDME credits */
+/**
+ * @brief Circuit-level flow-control increment credited by a RELAY_SENDME, in
+ * DATA-bearing relay cells (100).
+ */
 #define TM_SENDME_INCR 100
 
-/** @brief SENDME version 0: the unauthenticated form, whose payload is
- * ignored - the cell only credits the window. */
+/**
+ * @brief SENDME version 0: unauthenticated; the payload is ignored.
+ */
 #define TM_SENDME_VER0 0
 
-/** @brief SENDME version 1: the authenticated form, whose payload carries the
- * 20-byte rolling digest of the cell that triggered it.
- * @note A v1 whose digest does not match the remembered trigger tears the
- * circuit down; this client always emits v1. */
+/**
+ * @brief SENDME version 1: authenticated; its DATA starts with the 20-byte
+ * rolling digest of the triggering DATA-bearing cell.
+ *
+ * @note A mismatch tears down the circuit; this client emits version 1 for
+ * circuit-level SENDMEs.
+ */
 #define TM_SENDME_VER1 1
 
-/** @brief The enveloped-message header: Command(1), Recognized(2),
- * StreamID(2), Digest(4), Length(2) - eleven octets at the front of every
- * relay body, ahead of the payload and the padding. */
+/**
+ * @brief Envelope size in octets: Command(1), Recognized(2), StreamID(2),
+ * Digest(4), Length(2), before Data and Padding.
+ */
 #define TM_RELAY_HEADER_LEN 11
 
-/** @brief Size of the unencrypted relay body in bytes: the envelope plus its
- * padding, fixed for every relay cell in both directions. */
+/**
+ * @brief Fixed unencrypted relay-cell body size in bytes (509), including the
+ * envelope, Data, and Padding.
+ */
 #define TM_RELAY_BODY_LEN 509
 
-/** @brief Relay command 5, the command code the envelope carries: this one
- * acknowledges traffic and credits the flow-control window. */
+/**
+ * @brief Relay command 5: acknowledge DATA-bearing traffic and credit flow
+ * control. Circuit-level SENDMEs use StreamID zero.
+ */
 #define TM_RELAY_SENDME 5
 
-/** @brief Relay command 1: the forward request that opens a stream on the
- * exit. */
+/**
+ * @brief Relay command 1: forward request to open a stream to an exit or onion
+ * service.
+ */
 #define TM_RELAY_BEGIN 1
 
-/** @brief Relay command 2: stream payload, in either direction, and the only
- * command the flow-control windows count. */
+/**
+ * @brief Relay command 2: stream payload in either direction; the only command
+ * counted by the legacy flow-control windows.
+ */
 #define TM_RELAY_DATA 2
 
-/** @brief Relay command 3: closes a stream, in either direction; its body
- * opens with the TM_END_REASON_* octet. */
+/**
+ * @brief Relay command 3: close a stream in either direction. A nonempty
+ * payload starts with a TM_END_REASON_* octet; an empty payload is to be
+ * treated as TM_END_REASON_MISC.
+ */
 #define TM_RELAY_END 3
 
-/** @brief Relay command 4: the backward answer saying a stream opened; it
- * releases data queued behind it. */
+/**
+ * @brief Relay command 4: backward response that a stream opened successfully;
+ * queued DATA may then be delivered.
+ */
 #define TM_RELAY_CONNECTED 4
 
-/** @brief Relay command 6: TAP circuit extension, obsolete - this client
- * extends only with TM_RELAY_EXTEND2. */
+/**
+ * @brief Relay command 6: obsolete TAP circuit-extension request; this client
+ * uses TM_RELAY_EXTEND2 instead.
+ */
 #define TM_RELAY_EXTEND 6
 
-/** @brief Relay command 7: the obsolete TAP reply to an extension; never
- * sent on the circuits this client builds. */
+/**
+ * @brief Relay command 7: obsolete TAP circuit-extension response.
+ */
 #define TM_RELAY_EXTENDED 7
 
-/** @brief Relay command 8: ask a relay to drop nodes from the circuit; no
- * reply is expected. */
+/**
+ * @brief Relay command 8: request partial circuit teardown at StreamID zero;
+ * the relay answers with TM_RELAY_TRUNCATED.
+ */
 #define TM_RELAY_TRUNCATE 8
 
-/** @brief Relay command 9: a relay reports the circuit was truncated; the
- * client treats it as fatal and tears the circuit down. */
+/**
+ * @brief Relay command 9: backward report of partial circuit truncation; the
+ * current client treats it as fatal and marks the circuit down.
+ */
 #define TM_RELAY_TRUNCATED 9
 
-/** @brief Relay command 10: long-range padding - acknowledged by being
- * counted, never answered. */
+/**
+ * @brief Relay command 10: long-range padding dummy; recipients drop it and
+ * send no response.
+ */
 #define TM_RELAY_DROP 10
 
-/** @brief Relay command 11: ask the exit to look up a name; the body is the
- * hostname, or an in-addr.arpa name for a reverse lookup. */
+/**
+ * @brief Relay command 11: forward hostname lookup. The payload is a
+ * NUL-terminated hostname or in-addr.arpa name (the latter for a reverse
+ * lookup).
+ */
 #define TM_RELAY_RESOLVE 11
 
-/** @brief Relay command 12: the lookup answer, carrying the RESOLVE's
- * StreamID and back-to-back Type|Length|Value|TTL records. */
+/**
+ * @brief Relay command 12: backward lookup response with the RESOLVE's
+ * StreamID and consecutive Type(1)|Length(1)|Value(Length)|TTL(4) records.
+ */
 #define TM_RELAY_RESOLVED 12
 
-/** @brief Relay command 13: open a stream to a directory cache instead of to
- * an exit. */
+/**
+ * @brief Relay command 13: forward request to open a stream to a directory
+ * cache instead of an exit; this client sends an empty wire body.
+ */
 #define TM_RELAY_BEGIN_DIR 13
 
-/** @brief Relay command 14: extend the circuit - the forward half of the
- * modern extension. */
+/**
+ * @brief Relay command 14: forward request to extend a circuit with the modern
+ * extension mechanism.
+ */
 #define TM_RELAY_EXTEND2 14
 
-/** @brief Relay command 15: the extension reply; the client keeps the first
- * one it sees for the pending EXTEND2. */
+/**
+ * @brief Relay command 15: backward response to TM_RELAY_EXTEND2, carrying the
+ * extension result in its payload.
+ */
 #define TM_RELAY_EXTENDED2 15
 
-/** @brief A RELAY_END reason code: the 1-byte reason that opens a RELAY_END
- * body, naming why the stream closed. OK is a second spelling of REASON_MISC
- * - both 1. */
+/**
+ * @brief RELAY_END reason value 1; numerically equivalent to
+ * TM_END_REASON_MISC.
+ */
 #define TM_END_OK 1
 
-/** @brief Reason 1, the catch-all: what a peer sends with nothing more
- * specific, and what an empty RELAY_END means. Reasons outside this set must
- * be accepted too. */
+/**
+ * @brief RELAY_END reason 1: catch-all for unlisted reasons; an empty RELAY_END
+ * body is treated as this reason. Implementations must accept unlisted reason
+ * values.
+ */
 #define TM_END_REASON_MISC 1
 
-/** @brief Reason 2: the exit could not look up the hostname. */
+/**
+ * @brief RELAY_END reason 2: the exit could not look up the hostname.
+ */
 #define TM_END_REASON_RESOLVEFAILED 2
 
-/** @brief Reason 3: the remote host refused the connection. */
+/**
+ * @brief RELAY_END reason 3: the remote host refused the connection.
+ */
 #define TM_END_REASON_CONNECTREFUSED 3
 
-/** @brief Reason 4: the relay refuses that host or port; its RELAY_END may
- * carry the address and TTL behind the reason byte. */
+/**
+ * @brief RELAY_END reason 4: the relay refuses the host or port. The payload
+ * may continue with an IPv4 or IPv6 address and a 4-octet TTL.
+ */
 #define TM_END_REASON_EXITPOLICY 4
 
-/** @brief Reason 5: the circuit itself is being destroyed, so the stream
- * goes with it. */
+/**
+ * @brief RELAY_END reason 5: the circuit itself is being destroyed, so the
+ * stream goes with it.
+ */
 #define TM_END_REASON_DESTROY 5
 
-/** @brief Reason 6: the anonymized TCP connection was closed - the ordinary
- * end of a stream. */
+/**
+ * @brief RELAY_END reason 6: the anonymized TCP connection was closed; the
+ * ordinary end of a stream.
+ */
 #define TM_END_REASON_DONE 6
 
-/** @brief Reason 7: the connection timed out, or the relay timed out while
- * connecting. */
+/**
+ * @brief RELAY_END reason 7: the connection timed out, or the relay timed out
+ * while connecting.
+ */
 #define TM_END_REASON_TIMEOUT 7
 
-/** @brief Reason 8: a routing error while the exit tried to reach the
- * destination. */
+/**
+ * @brief RELAY_END reason 8: a routing error while the exit tried to reach the
+ * destination.
+ */
 #define TM_END_REASON_NOROUTE 8
 
-/** @brief Reason 9: the relay is temporarily hibernating. */
+/**
+ * @brief RELAY_END reason 9: the relay is temporarily hibernating.
+ */
 #define TM_END_REASON_HIBERNATING 9
 
-/** @brief Reason 10: an internal error at the relay. */
+/**
+ * @brief RELAY_END reason 10: an internal error at the relay.
+ */
 #define TM_END_REASON_INTERNAL 10
 
-/** @brief Reason 11: the relay has no resources to fulfil the request. */
+/**
+ * @brief RELAY_END reason 11: the relay has no resources to fulfill the
+ * request.
+ */
 #define TM_END_REASON_RESOURCELIMIT 11
 
-/** @brief Reason 12: the connection was unexpectedly reset. */
+/**
+ * @brief RELAY_END reason 12: the connection was unexpectedly reset.
+ */
 #define TM_END_REASON_CONNRESET 12
 
-/** @brief Reason 13: the stream is closed because of a Tor protocol
- * violation. */
+/**
+ * @brief RELAY_END reason 13: the stream is closed because of a Tor protocol
+ * violation.
+ */
 #define TM_END_REASON_TORPROTOCOL 13
 
-/** @brief Reason 14: the client sent a BEGIN_DIR to a relay that is not a
- * directory. */
+/**
+ * @brief RELAY_END reason 14: the client sent RELAY_BEGIN_DIR to a relay that
+ * is not a directory server.
+ */
 #define TM_END_REASON_NOTDIRECTORY 14
 
-/** @brief RESOLVED answer type, the Type octet of a Type|Length|Value|TTL
- * record: an error answer, transient.
- * @note An error answer excludes every other answer and its Value is
- * meaningless - implementations must ignore it; this client maps both error
- * types to the same failure. */
+/**
+ * @brief RESOLVED Type octet 0xF0: transient error answer.
+ *
+ * @note An error answer must not be accompanied by other answers; its Value is
+ * ignored. When encountered by the client's RESOLVED walk, both error types
+ * produce the same failure result.
+ */
 #define TM_RES_TYPE_ERROR 0xF0
 
-/** @brief Nontransient error; same handling */
+/**
+ * @brief RESOLVED Type octet 0xF1: nontransient error answer; handled like
+ * TM_RES_TYPE_ERROR, including ignoring Value.
+ */
 #define TM_RES_TYPE_ERROR_INV 0xF1
 
-/** @brief PTR answer: DNS-order name, no NUL */
+/**
+ * @brief RESOLVED Type octet 0x00: hostname (PTR) answer in DNS presentation
+ * order (for example, www.example.com), without a terminating NUL.
+ */
 #define TM_RES_TYPE_HOSTNAME 0x00
 
-/** @brief A answer: 4 octets, network order */
+/**
+ * @brief RESOLVED Type octet 0x04: IPv4 (A) answer, exactly 4 octets in network
+ * byte order.
+ */
 #define TM_RES_TYPE_IPV4 0x04
 
-/** @brief AAAA answer: 16 octets in network order.
- * @note The client's RESOLVED walk reads IPv4, hostname and error records
- * only, so an IPv6 record is stepped over: a name with nothing but AAAA
- * answers ends as a failure, and the spec's IPv4-first rule is what makes
- * the common answer reachable. */
+/**
+ * @brief RESOLVED Type octet 0x06: IPv6 (AAAA) answer, exactly 16 octets in
+ * network byte order.
+ *
+ * @note The client's RESOLVED walk skips IPv6 records and reads IPv4,
+ * hostname, and error records only. An answer set containing only IPv6 records
+ * therefore ends as a failure; the specification's IPv4-first rule makes the
+ * common IPv4 answer reachable.
+ */
 #define TM_RES_TYPE_IPV6 0x06
 
-/** @brief Append one enveloped relay message to out: 11 header octets with
- * Recognized and Digest zero, dl payload bytes, then the padding that fills the
- * body to 509 bytes.
- * @param out Buffer to append to (in/out; caller owns init/free; the message
- *            starts at its current length).
- * @param cmd The TM_RELAY_* command identifier (in).
- * @param streamid The StreamID of the message (in; 0 when it addresses the
- *                 circuit rather than a stream).
- * @param data The payload (in; dl bytes; read only when dl is nonzero).
- * @param dl Bytes of data (in; at most 498, what the body leaves behind the
- *           header).
- * @return 0 when the message was written; -1 when dl is too large for the body,
- * in which case nothing is appended.
- * @note The padding is four zero octets then random bytes. A buffer that cannot
- * grow is not reported: an allocation failure inside the appends still leaves
- * this call returning 0, so an oversized dl is the only failure a caller can
- * see.
- * @see tm_relay_decode. */
+/**
+ * @brief Append one unencrypted 509-byte relay body to out.
+ *
+ * The appended body contains the 11-octet envelope with Recognized and Digest
+ * zero, the big-endian Length, dl payload octets, and padding to 509 octets.
+ * The circuit layer stamps Digest before onion encryption is applied.
+ *
+ * @param out Initialized growable buffer to append to (in/out; caller owns
+ *            initialization and release; the body starts at out->len).
+ * @param cmd Relay command identifier (in; a TM_RELAY_* value).
+ * @param streamid StreamID in host byte order (in; encoded as 2 big-endian
+ *                 octets; 0 for circuit-level control messages).
+ * @param data Payload bytes (in; dl octets; may be NULL only when dl is 0).
+ * @param dl Payload size in octets (in; at most 498).
+ * @return 0 when dl is within the body limit, even if an append allocation
+ *         fails; -1 when dl exceeds 498, before anything is appended.
+ *
+ * @note Padding is up to four zero octets followed by random octets; if fewer
+ *       than four padding octets remain, all are zero. Append allocation
+ *       failures are not checked, so a partial body can be appended while this
+ *       function still returns 0.
+ * @see tm_relay_decode()
+ */
 int tm_relay_encode (tm_buf * out, uint8_t cmd, uint16_t streamid,
                      const void * data, size_t dl);
 
-/** @brief Read the enveloped header back out of a decrypted 509-byte body.
- * @param body The post-peel body (in; len bytes; read, never written).
- * @param len Bytes present at body (in; below the 11-byte header the call
- *            fails).
- * @param cmd The command octet (out).
- * @param streamid The StreamID, big-endian (out).
- * @param data Payload start (out; eleven octets into body, so it lives only as
- *             long as body does).
- * @param dl Bytes of payload (out; the Length field clamped down to what body
- *           actually holds).
- * @param recognized Whether either Recognized octet is nonzero (out; zero marks
- *                   a cell destined for this hop, nonzero one to forward -
- *                   accidentally zero with P=2^-16).
- * @return 0 when every field was filled; -1 when len is shorter than the
- * 11-byte header, and then no out parameter is written.
- * @see tm_relay_encode. */
+/**
+ * @brief Decode the envelope from a decrypted relay body.
+ *
+ * Normally body is a 509-byte post-decryption body; len may be any available
+ * byte count. The Length field is clamped to the bytes available after the
+ * envelope rather than rejected.
+ *
+ * @param body Decrypted body bytes (in; at least len readable octets; never
+ *             written).
+ * @param len Available byte count at body (in; less than 11 fails).
+ * @param cmd Command octet (out; must be non-NULL).
+ * @param streamid StreamID in host byte order (out; decoded from 2 big-endian
+ *                 octets; must be non-NULL).
+ * @param data Payload start (out; body + TM_RELAY_HEADER_LEN; borrowed and
+ *             valid only while body storage remains alive; must be non-NULL).
+ * @param dl Payload size in octets (out; the wire Length clamped to len - 11;
+ *           must be non-NULL; at most 498 for a 509-byte body).
+ * @param recognized Nonzero when either Recognized octet is nonzero (out; must
+ *                   be non-NULL). Zero does not alone prove local delivery:
+ *                   the digest must be checked; accidental zero has probability
+ *                   2^-16.
+ * @return 0 when len is at least 11 and all outputs were filled; -1 when len is
+ *         less than 11, with every output left untouched.
+ * @see tm_relay_encode()
+ */
 int tm_relay_decode (const uint8_t * body, size_t len, uint8_t * cmd,
                      uint16_t * streamid, const uint8_t ** data, size_t * dl,
                      int * recognized);
 
-/** @brief Offset of the 4 digest octets inside the 509-byte body, at offsets
- * 5..8: the field the onion layer zeroes before hashing the body and stamps
- * with the running digest on the way out. */
+/**
+ * @brief Zero-based offset of the 4-octet Digest field in a relay body; the
+ * field occupies offsets 5 through 8.
+ *
+ * The circuit layer zeros this field before hashing and stamps it with the
+ * running digest before onion encryption.
+ */
 #define TM_RELAY_DIGEST_OFF 5
 #endif

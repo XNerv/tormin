@@ -1,27 +1,29 @@
 /**
  * @file
- * @brief Cell framing: how a cell is put on and taken off the wire.
+ * @brief Cell framing and incremental cell reading.
+ *
  * Fixed- and variable-length framing, the byte-at-a-time reader and the
- * link-version-dependent CircID width, checked against
+ * link-version-dependent CircID width are checked against
  * docs/torspec/spec/tor-spec/cell-packet-format.md#cell-packet-format and
- * docs/torspec/spec/tor-spec/preliminaries.md#msg-len. A caller must know first
- * that a framing mistake is silent: a mis-padded cell still parses, it just
- * parses as a cell of some other circuit. */
+ * docs/torspec/spec/tor-spec/preliminaries.md#msg-len. A caller must know that
+ * framing errors can be silent: fixed-length parsing retains all 509 body bytes
+ * and does not validate padding, so padding errors need not be reported.
+ */
 #include "../test.h"
 #include "../../sources/tormin/protocol/tor-spec/cell.h"
 
-/** @brief Every fixed-length cell is CircID + Command + body NUL-padded to the
- * 509-byte cell body, and the CircID is 2 bytes below link protocol 4 and 4
- * bytes from link protocol 4 up.
- * Round-trips both widths and requires the trailing bytes to be zero rather
- * than
- * whatever the allocator left there. */
+/**
+ * @brief Check fixed-length framing for both CircID widths.
+ *
+ * The link-3 case checks a 509-byte body, preservation of the supplied 100
+ * bytes and zero padding after them. The link-4 case checks the wide CircID and
+ * command after reading; it does not compare the body.
+ */
 static void
 t_fixed (void)
 {
-    /* Every fixed-length cell is framed as CircID + Command + body padded
-     * with NULs to CELL_BODY_LEN (509); CircID is 2 bytes below link proto 4
-     * and 4 bytes from link proto 4 up.
+    /* Fixed cells contain CircID, Command and a 509-byte body padded with NULs.
+     * CircID is 2 bytes below link protocol 4 and 4 bytes from protocol 4 up.
      * Normative: https://spec.torproject.org/tor-spec/cell-packet-format.html
      * (fixed-length cells; tor-spec/preliminaries.md#msg-len for the length).
      */
@@ -86,11 +88,14 @@ t_fixed (void)
     tm_buf_free(&buf);
 }
 
-/** @brief A command of 128 or more carries a 2-byte Length field with the body
- * after it, while VERSIONS - the one variable-length command below 128 - is
- * still framed with the 2-byte CircID of a link-0 cell.
- * Rejects a declared length the buffer cannot supply and accepts the exact
- * length, so a short read is an error rather than a truncated cell. */
+/**
+ * @brief Check variable-length framing and VERSIONS CircID handling.
+ *
+ * Commands of 128 or more carry a 2-byte Length field followed by the body;
+ * VERSIONS is the variable-length command below 128 and always uses the 2-byte
+ * CircID of link-v0 framing. The assertions cover complete CERTS and VERSIONS
+ * cells, not the incomplete-body return path.
+ */
 static void
 t_varlen (void)
 {
@@ -103,9 +108,9 @@ t_varlen (void)
     SCENARIO("a variable-length cell states its body size in the header, and a "
              "VERSIONS cell keeps a 2-byte CircID even on link 4");
 
+    /* Opaque VERSIONS payload; the cell layer does not parse the list. */
     const char * versions =
-        "\x02\x00\x03\x00\x04\x00\x05"; /* opaque bytes: the cell layer does not
-                                           parse the list */
+        "\x02\x00\x03\x00\x04\x00\x05";
     tm_buf  buf;
     tm_cell cell;
     uint8_t body[300];
@@ -143,7 +148,7 @@ t_varlen (void)
         tm_buf_init(&buf);
         T_CHECK(tm_cell_write(&buf, 1, 0x8000, TM_CMD_VERSIONS, versions, 7) ==
                 0);
-        T_EQINT(buf.bytes[0], 0x80); /* high byte of the truncated CircID */
+        T_EQINT(buf.bytes[0], 0x80); /* high byte of the two-byte CircID */
         T_EQINT(buf.len, 2 + 1 + 2 + 7);
     }
 
@@ -158,9 +163,13 @@ t_varlen (void)
     tm_buf_free(&buf);
 }
 
-/** @brief Feeding the reader one byte at a time consumes nothing until the
- * last byte of the cell, then yields exactly one complete cell, and no bytes
- * remain unconsumed. */
+/**
+ * @brief Check incremental reading of one fixed-length cell.
+ *
+ * Feeding the reader one byte at a time consumes nothing until the last byte
+ * arrives; the final call returns one complete cell and leaves no unconsumed
+ * bytes.
+ */
 static void
 t_partial (void)
 {
@@ -206,8 +215,11 @@ t_partial (void)
     tm_buf_free(&part);
 }
 
-/** @brief Run the three cell-framing scenarios of this file in order: fixed
- * length, variable length and the incremental reader. */
+/**
+ * @brief Run the cell-framing scenarios in order.
+ *
+ * The scenarios cover fixed length, variable length and the incremental reader.
+ */
 static void
 tm_tests_run (void)
 {

@@ -1,18 +1,22 @@
 /**
  * @file
- * @brief Debug the one-shot Ed25519 signing path that this OpenSSL build
- * accepts.
- * Prints the rc of every step instead of asserting: keygen, the raw key
- * export, then variant A importing the 64-byte seed and public halves and
- * variant B importing the bare 32-byte seed. Whichever import prints sign=1
- * is the shape the library wants. */
+ * @brief Probe the one-shot Ed25519 signing path in this OpenSSL build.
+ * Prints step results instead of asserting them: key generation and raw key
+ * export, then variant A attempting a 64-byte seed||public-key raw-private-key
+ * import and variant B attempting the bare 32-byte seed import. The reference
+ * backend uses the 32-byte seed form; this tool reports both outcomes.
+ */
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
 #include <openssl/evp.h>
 #include <openssl/err.h>
 
-/** @brief Keygen an Ed25519 key, then sign twice and print every rc. */
+/**
+ * @brief Generate an Ed25519 key and try both raw-private-key import forms.
+ * @return 1 when key generation does not produce a key; otherwise 0, including
+ * when either import or signing probe fails.
+ */
 int
 main (void)
 {
@@ -36,7 +40,7 @@ main (void)
     len = sizeof pub;
     printf("rawpub=%d\n", EVP_PKEY_get_raw_public_key(key, pub, &len));
 
-    /* variant A: 64-byte pkey (seed||pub) via MD_CTX */
+    /* variant A: attempt a 64-byte raw-private-key import (seed||pub). */
     uint8_t keypair[64];
     memcpy(keypair, seed, 32);
     memcpy(keypair + 32, pub, 32);
@@ -56,7 +60,7 @@ main (void)
         ERR_print_errors_fp(stdout);
     EVP_MD_CTX_free(mdctx);
 
-    /* variant B: raw 32-byte seed */
+    /* variant B: import the raw 32-byte Ed25519 seed. */
     EVP_PKEY * kb =
         EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, NULL, seed, 32);
     printf("from32=%p\n", (void *) kb);

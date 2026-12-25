@@ -1,35 +1,39 @@
 /**
  * @file
- * @brief Core-side crypto seam: every tm_* call here forwards to the crypto
- * table the host application installed.
- * The protocol core links no crypto library. Each entry point reads the crypto
- * member of the interface bundle the host registered (include/tormin/tormin.h,
- * ADR-013) and hands the work to it; the OpenSSL implementation of that table
- * is sources/tormin-cli/backends/crypto/openssl.c.
- * What a caller must know first: almost nothing is computed in this file.
- * The framing the spec defines and the backend hooks do not cover is the
- * only code here - the ENCAP-prefixed MAC, the one-shot CTR from a zero
- * counter, the DER digest of an RSA key. With no backend installed the
- * handle creators return NULL and the int entry points return -1 without
- * calling anything, while tm_rand aborts the process instead of handing out
- * weak bytes. */
+ * @brief Core-side crypto seam: the tm_* entry points forward cryptographic
+ * work to the crypto table the host application installed.
+ * The protocol core links no crypto library. Each backend entry point reads the
+ * crypto member of the interface bundle the host registered
+ * (include/tormin/tormin.h, ADR-013) and hands the work to it; the OpenSSL
+ * implementation of that table is sources/tormin-cli/backends/crypto/openssl.c.
+ * What a caller must know first: almost nothing is computed in this file except
+ * the framing the spec defines and the backend hooks do not cover - the
+ * ENCAP-prefixed MAC, the one-shot CTR from a zero counter, and the DER digest
+ * of an RSA key. With no backend installed, handle creators return NULL and int
+ * entry points return -1 without invoking a backend callback. tm_rand aborts
+ * instead of handing out weak bytes, and the release functions do nothing.
+ */
 #include <stdlib.h>
 #include <string.h>
 #include "crypto.h"
 #include "../common/util.h"
 #include "../common/ifaces.h"
 
-/** @brief The shared decision of every dispatcher: the crypto table the host
- * installed, or NULL when interfaces were never registered.
- * That NULL is what turns a handle creator into NULL and an int entry point
- * into -1; only tm_rand refuses it, with abort(). */
+/**
+ * @brief Returns the registered crypto table, or NULL when tm_if or
+ * tm_if->crypto is NULL.
+ * That NULL drives handle creators to NULL and int entry points to -1; tm_rand
+ * aborts instead, and the release functions do nothing.
+ */
 #define CRYPTO_DISPATCH() (tm_if && tm_if->crypto ? tm_if->crypto : NULL)
 
+/* Parameter-name cross-reference: the header calls this parameter dst; this
+ * definition uses out. */
 void
 tm_rand (void * out, size_t n)
 {
     /* docs/torspec/spec/tor-spec/preliminaries.md#ciphers: fail-stop contract
-     * — the backend aborts on CSPRNG failure; a missing backend aborts likewise. */
+     * - the backend aborts on CSPRNG failure; a missing backend aborts likewise. */
     const tormin_crypto * crypto = CRYPTO_DISPATCH();
     if (!crypto)
         abort();

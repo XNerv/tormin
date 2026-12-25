@@ -13,8 +13,8 @@
  * and docs/torspec/spec/tor-spec/closing-streams.md for the stream shapes
  * (ADR-009), and docs/torspec/spec/socks-extensions.md over RFC 1928 for the
  * proxy. A caller must know first that the scenarios share one circuit: they
- * run
- * in order and each depends on the state the previous one built. */
+ * run in order and each depends on the state the previous one built.
+ */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -32,19 +32,42 @@
 #include "../../sources/tormin/protocol/ext-spec/socks.h"
 #include "../../sources/tormin/protocol/common/net.h"
 
+/**
+ * @brief Arguments shared with the local SOCKS server thread.
+ */
 typedef struct
 {
+    /**
+     * @brief Request text buffer; currently unused by this scenario.
+     */
     char         req[64];
+    /**
+     * @brief Expected-response buffer; currently unused by this scenario.
+     */
     char         expect[64];
+    /**
+     * @brief SOCKS server instance used by the thread; must outlive it.
+     */
     tm_socks *   socks;
+    /**
+     * @brief Listening socket passed to tm_socks_serve_once().
+     */
     tm_sock      listener;
+    /**
+     * @brief Stop flag; set by the thread after a request or by the test.
+     */
     volatile int done;
 } socks_arg;
 
-/** @brief Serve the local SOCKS proxy on its own thread: one request at a time,
- * at most 2000 rounds of 5 ms each, stopping as soon as the expected request
- * has
- * been answered so the scenario cannot hang on a proxy nobody is talking to. */
+/**
+ * @brief Serve the local SOCKS proxy on its own thread.
+ *
+ * Serve one request at a time, for at most 2000 rounds of 5 ms each, stopping
+ * as soon as the expected request has been answered so the scenario cannot hang
+ * on a proxy nobody is talking to.
+ * @param[in,out] arg Pointer to socks_arg; must not be NULL.
+ * @return 0 when the polling budget is exhausted or done is set.
+ */
 static DWORD WINAPI
 socks_thread (void * arg)
 {
@@ -58,17 +81,22 @@ socks_thread (void * arg)
     return 0;
 }
 
-/** @brief The mock network integration scenarios, in order: three relays plus a
- * directory override; bootstrap through the mock directory with a valid
- * signature; a guard/middle/exit circuit chained from CREATE2 and two
- * RELAY_EARLY EXTEND2 cells with an ntor handshake per hop; an echo stream
- * whose payload returns byte for byte; RESOLVE returning the exit answer, with
- * a synthetic IPv6 record skipped on the way; the guess-then-learn exit-policy
- * refusal (the stream is NULL and the mock exit records a denial); the BEGIN
- * body as addr:port plus one NUL and the END body as exactly one byte; and a
- * SOCKS5 CONNECT that tunnels an HTTP request end to end.
+/**
+ * @brief Run the mock network integration scenarios in order.
+ *
+ * The scenarios cover three relays plus a directory override; bootstrap through
+ * the mock directory with a valid signature; a guard/middle/exit circuit
+ * chained from CREATE2 and two RELAY_EARLY EXTEND2 cells with an ntor handshake
+ * per hop; an echo stream whose payload returns byte for byte; RESOLVE
+ * returning the exit answer, with a synthetic IPv6 record skipped on the way;
+ * the guess-then-learn exit-policy refusal (the stream is NULL and the mock exit
+ * records a denial); the BEGIN body as addr:port plus one NUL and the END body
+ * as exactly one byte; and a SOCKS5 CONNECT that tunnels an HTTP request end to
+ * end.
+ *
  * The shared state is deliberate - the circuit built early is the one every
- * later scenario uses. */
+ * later scenario uses.
+ */
 static void
 tm_tests_run (void)
 {
@@ -132,7 +160,8 @@ tm_tests_run (void)
 
     GIVEN("the mock directory override installed by the scenario above")
     {
-        /* tm_dir_set_overrides already points the client at the mock net */
+        /* tm_dir_set_overrides installs the mock directory for the client
+         * created below. */
     }
 
     WHEN("the client fetches its key certificates and a consensus")
@@ -160,7 +189,7 @@ tm_tests_run (void)
     GIVEN(
         "a bootstrapped client whose view of the network is the mock consensus")
     {
-        /* b and its relay set come from the bootstrap scenario above */
+        /* boot and its relay set come from the bootstrap scenario above */
     }
 
     WHEN("the client extends through a guard, a middle and an exit")
@@ -181,7 +210,7 @@ tm_tests_run (void)
 
     GIVEN("the live three-hop circuit built by the scenario above")
     {
-        /* c reports itself up and the mock echo service is listening */
+        /* client reports itself up and the mock echo service is listening */
     }
 
     WHEN("a stream is opened to the mock echo port")
@@ -219,7 +248,7 @@ tm_tests_run (void)
 
     GIVEN("the same live circuit and stream machinery")
     {
-        /* c is still up after the echo-stream scenario above */
+        /* client is still up after the echo-stream scenario above */
     }
 
     WHEN("the client asks the exit to resolve a hostname")

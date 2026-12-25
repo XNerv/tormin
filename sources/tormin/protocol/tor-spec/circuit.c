@@ -9,17 +9,20 @@
  *   stamped and checked in each layer.
  * - docs/torspec/spec/tor-spec/routing-relay-cells.md: how a relay forwards
  *   what it recognises.
- * The keystreams are ROLLING: the AES-CTR counter advances 509 bytes per
- * cell crossing a hop and is never reset per cell (ADR-007), which is what
- * makes a second hop work. */
+ * The keystreams are ROLLING: each successful AES-CTR call advances the counter
+ * by 509 bytes for a cell crossing a hop and is never reset per cell (ADR-007),
+ * which is what makes a second hop work.
+*/
 #include <string.h>
 #include <stdlib.h>
 #include "circuit.h"
 #include "crypto.h"
 #include "ntor.h"
 
-/** @brief One hop's key material: the two cipher streams, the four digest
- * states derived from two seeds, and the hop's identity digest. */
+/**
+ * @brief One hop's key material: the two cipher streams, the four digest
+ * states derived from two seeds, and the hop's identity digest.
+*/
 typedef struct
 {
     uint8_t kf[16]; /* Kf: client->hop */
@@ -51,12 +54,15 @@ struct tm_circuit
     struct tm_circuit * down;
 };
 
-/** @brief Derive one hop's state from an ntor keys blob.
+/**
+ * @brief Derive one hop's state from an ntor keys blob.
  * @param keys The blob (in: Df(20)|Db(20)|Kf(16)|Kb(16)|nonce(20)).
- * @param hop Storage to fill (out: zeroed, then filled in place).
+ * @param hop Storage for the new hop (in/out: zeroed at entry, then used as the
+ *            destination; a NULL return does not denote a valid hop).
  * @return hop, or NULL when a stream or digest could not be allocated.
  * @note Df seeds both d_send and d_recv_fwd, Db seeds both d_recv and
- * d_bwd_send: the four states are two chains instantiated twice. */
+ * d_bwd_send: the four states are two chains instantiated twice.
+*/
 static hopsec *
 hop_from_keys (const uint8_t keys[TM_NTOR_KEYS_LEN], hopsec * hop)
 {
@@ -180,10 +186,15 @@ tm_circuit_digest_at (const tm_circuit * circ, int hop, int dir,
     return tm_md_digest_now(md, out, 20);
 }
 
-/** @brief Zero the digest field of a body and stamp it with the running digest.
- * @param md The digest state (inout: advanced by the whole body).
- * @param body509 The cell body (inout: 4 digest bytes written in place).
- * @return 0 stamped; -1 the hash failed (the field stays zero). */
+/**
+ * @brief Zero the digest field of a body and stamp it with the running digest.
+ * @param md The digest state (inout: advanced by the whole body when the update
+ *           succeeds; a later snapshot failure does not rewind it).
+ * @param body509 The 509-byte cell body (inout: its 4 digest bytes are zeroed
+ *                first and then replaced with the first four digest bytes on
+ *                success).
+ * @return 0 stamped; -1 the hash failed (the field stays zero).
+*/
 static int
 stamp_digest (tm_md * md, uint8_t * body509)
 {
@@ -197,12 +208,16 @@ stamp_digest (tm_md * md, uint8_t * body509)
     return 0;
 }
 
-/** @brief Test a body's digest without disturbing the state unless it matches.
- * @param md The digest state (inout: advanced to the clone only on a match).
- * @param body509 The cell body (in: the 4 digest bytes are read, never
- *                written).
- * @return 1 matched (and advanced), 0 mismatch or a hash failure (state
- * untouched, the clone discarded), -1 only when the clone itself fails. */
+/**
+ * @brief Test a body's digest without disturbing the state unless it matches.
+ * @param md The digest state (inout: replaced by the advanced clone only on a
+ *           match).
+ * @param body509 The 509-byte cell body (in: the 4 digest bytes are read from
+ *                the original, never written).
+ * @return 1 matched (and advanced), 0 on mismatch or a digest update/snapshot
+ * failure (state untouched, the clone discarded), -1 only when the clone itself
+ * fails.
+*/
 static int
 check_digest (tm_md ** md, const uint8_t * body509)
 {

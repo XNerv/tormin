@@ -9,13 +9,13 @@
  * @par Invariants
  * tm_if holds the registered backend tables. Its only writer is
  * tormin_set_interfaces(), which stores the table only after all five subtables
- * (transport, clock, store, crypto, tls) are present; nothing ever resets it,
- * so registration is one-shot per process.
- * Readers dispatch through NULL-safe accessors across the protocol modules,
- * so calling a backend-using function before registration fails cleanly
- * instead of dereferencing NULL -- though the public header still requires
- * registration before use. The library spawns no threads: read and write
- * tm_if from the single thread that drives the client. */
+ * (transport, clock, store, crypto, tls) are present. Each accepted call
+ * replaces tm_if with the supplied bundle; there is no reset hook.
+ * Several protocol modules use NULL-safe dispatch helpers, but each entry
+ * point defines its own missing-backend behavior. The public header still
+ * requires registration before backend-using calls. The library spawns no
+ * threads: read and write tm_if from the single thread that drives the client.
+ */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -42,9 +42,11 @@ struct tormin
     char         err[200];
 };
 
-/** @brief The registered backend tables bundle: written only by
- * tormin_set_interfaces(), read through NULL-safe dispatch macros across the
- * protocol modules. */
+/**
+ * @brief The registered backend tables bundle: NULL until registration;
+ * written only by tormin_set_interfaces() and read through NULL-safe dispatch
+ * macros across the protocol modules. The bundle and its tables are borrowed.
+ */
 const tormin_interfaces * tm_if;
 
 int
@@ -87,11 +89,12 @@ tormin_set_trace (int bits)
     tm_trace |= bits;
 }
 
-/** @brief Record the cause of the last failure on a client, for
- * tormin_last_error() to hand back.
+/**
+ * @brief Record a failure message for tormin_last_error() to hand back.
  * @param client Client whose err buffer is written (in/out; NULL is ignored).
- * @param msg Failure message (in; NUL-terminated, truncated to fit the
- *            200-byte buffer). */
+ * @param msg Failure message (in; non-NULL and NUL-terminated, truncated to
+ *            199 bytes plus a terminating NUL).
+ */
 static void
 fail (tormin * client, const char * msg)
 {

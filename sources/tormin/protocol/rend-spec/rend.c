@@ -1,19 +1,20 @@
-/** @file sources/tormin/protocol/rend-spec/rend.c
+/**
+ * @file sources/tormin/protocol/rend-spec/rend.c
  * @brief v3 onion services PHASE A: address codec, key blinding, HSDir
- * selection, descriptor fetch.
+ * selection, descriptor fetch planning and outer-descriptor parsing.
  * Implements [ONIONADDRESS] [SUBCRED] [TIME-PERIODS] [WHERE-HSDESC]
  * [CLIENTFETCH],
  * [urls], [addr-validation] and [DESC-OUTER] from the vendored torspec clone
  * (docs/spec-map.md).
- * Descriptor decryption is PHASE B: nothing here touches the encrypted layers.
- * The caller must know: results are TM_HS_OK, TM_HS_ERR or TM_HS_ERR_NOBLIND
- * (rend.h),
- * and every time value comes from the consensus valid-after, never the local
- * clock.
+ * Descriptor decryption is PHASE B: nothing here decrypts the encrypted
+ * layers. Status-returning functions use TM_HS_OK, TM_HS_ERR or
+ * TM_HS_ERR_NOBLIND (rend.h); other functions have their own return contracts.
+ * Fetch-phase time values come from the consensus valid-after, never the local
+ * clock; the period helpers accept explicit times.
  * @par Invariants
- * The only file-scope state is the const tables B32 and BLIND_B_STR: written at
- * load time,
- * never reset, and readable by any thread once the program starts. */
+ * The only file-scope data objects are the const tables B32 and BLIND_B_STR:
+ * initialized statically, never reset, and readable by any thread.
+ */
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -25,14 +26,19 @@
 #include "../common/proto.h"
 #include "../common/ifaces.h"
 
-/** @brief Lower-case RFC 4648 base32 alphabet, padding omitted; the index is
- * the 5-bit value. */
+/**
+ * @brief Lower-case RFC 4648 base32 alphabet used for encoding, with padding
+ * omitted; the index is the 5-bit value. Decoding also accepts upper-case
+ * letters.
+ */
 static const char B32[] = "abcdefghijklmnopqrstuvwxyz234567";
 
-/** @brief [KEYBLIND] preimage element B: the ed25519 base point as its quoted
- * ASCII decimal-coordinate tuple.
+/**
+ * @brief [KEYBLIND] preimage element B: the ed25519 base point as its ASCII
+ * decimal-coordinate tuple.
  * These tuple bytes enter the blinding hash, not a 32-byte point encoding;
- * the Edwards-group product fixes the x sign. */
+ * the Edwards-group product fixes the x sign.
+ */
 static const char BLIND_B_STR[] =
     "(1511222134953540077250115140958853151145401269304185720604611328394984776"
     "2202, 46316835694926478169428394003475163141307993866256225615783033603165"
@@ -53,9 +59,11 @@ static const uint8_t * line_arg (const uint8_t * line, size_t line_step,
 
 /* --- addresses --------------------------------------------------------- */
 
-/** @brief Map one base32 character to its 5-bit value.
+/**
+ * @brief Map one base32 character to its 5-bit value.
  * @param ch One character of an onion address (in).
- * @return 0..31 for a-z, A-Z and 2-7; -1 for any other byte. */
+ * @return 0..31 for a-z, A-Z and 2-7; -1 for any other byte.
+ */
 static int
 b32_val (char ch)
 {
@@ -68,10 +76,12 @@ b32_val (char ch)
     return -1;
 }
 
-/** @brief Extract the i-th 5-bit group of a big-endian bit string.
+/**
+ * @brief Extract the i-th 5-bit group of a big-endian bit string.
  * @param buf Big-endian bit string (in).
  * @param i Zero-based 5-bit group index (in).
- * @return The group value, 0..31. */
+ * @return The group value, 0..31.
+ */
 static unsigned
 b5_at (const uint8_t * buf, size_t i)
 {
@@ -86,11 +96,13 @@ b5_at (const uint8_t * buf, size_t i)
     return value;
 }
 
-/** @brief Write a 5-bit value into the i-th group of a big-endian bit string,
+/**
+ * @brief Write a 5-bit value into the i-th group of a big-endian bit string,
  * leaving the other bits untouched.
  * @param buf Big-endian bit string (in/out: only the 5 bits of group i change).
  * @param i Zero-based 5-bit group index (in).
- * @param value Group value to write, 0..31 (in). */
+ * @param value Group value to write, 0..31 (in).
+ */
 static void
 b5_put (uint8_t * buf, size_t i, unsigned value)
 {
@@ -105,14 +117,16 @@ b5_put (uint8_t * buf, size_t i, unsigned value)
     }
 }
 
-/** @brief Compute the two-byte onion-address CHECKSUM of a 32-byte identity
+/**
+ * @brief Compute the two-byte onion-address CHECKSUM of a 32-byte identity
  * key.
  * CHECKSUM = SHA3_256(prefix | PUBKEY | VERSION)[:2]
  * docs/torspec/spec/rend-spec/encoding-onion-addresses.md
  * @param pubkey32 KP_hs_id identity key (in: 32 bytes).
  * @param out2 Two leading digest bytes (out: 2 bytes).
  * @return TM_HS_OK on success; TM_HS_ERR when the hash context or a digest
- * step failed. */
+ * step failed.
+ */
 static int
 hs_checksum (const uint8_t pubkey32[32], uint8_t out2[2])
 {
@@ -156,13 +170,16 @@ tm_hs32_encode (const uint8_t pubkey32[32], char * out57)
     return TM_HS_OK;
 }
 
-/** @brief Validate the decoded 35-byte onion payload: version byte, checksum,
+/**
+ * @brief Validate the decoded 35-byte onion payload: version byte, checksum,
  * torsion-free key.
  * @param raw PUBKEY | CHECKSUM | VERSION payload (in: 35 bytes).
- * @param pubkey32 The identity key, copied out once version and checksum pass
- *                 (out: 32 bytes).
+ * @param pubkey32 The identity key, copied after version and checksum pass but
+ *                 before the torsion check (out: 32 bytes; it may be written
+ *                 even when validation fails).
  * @return TM_HS_OK only when version, checksum and torsion check all pass;
- * TM_HS_ERR otherwise. */
+ * TM_HS_ERR otherwise.
+ */
 static int
 hs_payload_verify (const uint8_t raw[35], uint8_t pubkey32[32])
 {
@@ -220,9 +237,11 @@ tm_hs_no_torsion (const uint8_t pubkey[32])
 }
 /* --- SUBCRED / KEYBLIND -------------------------------------------------- */
 
-/** @brief Encode a 64-bit integer as the big-endian INT_8 wire form.
+/**
+ * @brief Encode a 64-bit integer as the big-endian INT_8 wire form.
  * @param out8 Eight output bytes (out: 8 bytes).
- * @param value Integer to encode (in). */
+ * @param value Integer to encode (in).
+ */
 static void
 put_int8 (uint8_t out8[8], uint64_t value)
 {
@@ -232,11 +251,13 @@ put_int8 (uint8_t out8[8], uint64_t value)
         out8[i] = (uint8_t) (value >> (8 * (7 - i)));
 }
 
-/** @brief SHA3-256 of a byte blob, in house result-code form.
+/**
+ * @brief SHA3-256 of a byte blob, in house result-code form.
  * @param buf Input bytes (in).
  * @param n Input length in bytes (in).
  * @param out Digest (out: 32 bytes).
- * @return TM_HS_OK on success; TM_HS_ERR when the provider failed. */
+ * @return TM_HS_OK on success; TM_HS_ERR when the provider failed.
+ */
 static int
 sha3_blob (const uint8_t * buf, size_t n, uint8_t out[32])
 {
@@ -315,8 +336,9 @@ tm_hs_blind_len (const uint8_t pubkey[32], uint64_t period,
         rc = TM_HS_OK;
     } while (0);
     tm_buf_free(&scratch);
-    /* a failure inside the blinding step itself reports NOBLIND: the caller
-     * must degrade rather than ship a document indexed by a wrong key */
+    /* a failure before or inside the blinding step reports NOBLIND: the caller
+     * must degrade rather than ship a document indexed by a wrong key; a later
+     * subcredential failure remains TM_HS_ERR */
     if (rc == TM_HS_ERR && !blind_ok)
         rc = TM_HS_ERR_NOBLIND;
     return rc;
@@ -356,18 +378,29 @@ tm_hs_period_of_time (int64_t unix_seconds, uint32_t period_minutes)
 
 /* --- HSDir selection ----------------------------------------------------- */
 
-/** @brief One entry of the HSDir ring pool: the relay node-index digest plus
- * its consensus slot. */
+/**
+ * @brief One entry of the HSDir ring pool: the relay node-index digest plus
+ * its consensus slot.
+ */
 typedef struct
 {
+    /**
+     * @brief Node-index digest used for ring ordering.
+     */
     uint8_t idx[32];
+
+    /**
+     * @brief Zero-based index into cons->relays.
+     */
     int     relay;
 } hs_node;
 
-/** @brief qsort comparator ordering the ring pool by node-index digest.
- * @param a First ring entry (in).
- * @param b Second ring entry (in).
- * @return memcmp of the two 32-byte index digests. */
+/**
+ * @brief qsort comparator ordering the ring pool by node-index digest.
+ * @param a Pointer to the first hs_node (in).
+ * @param b Pointer to the second hs_node (in).
+ * @return memcmp of the two 32-byte index digests.
+ */
 static int
 node_cmp (const void * a, const void * b)
 {
@@ -431,16 +464,20 @@ tm_hs_hsdirs_fetch_anon (const tm_consensus * cons, uint64_t period,
     return hsdirs_rank(cons, period, blinded, sr32, 1, NULL, out);
 }
 
-/** @brief tm_hs_hsdirs_fetch_anon with an explicit ed25519 identity table.
- * @param cons Parsed consensus (in).
+/**
+ * @brief Rank anonymous-route HSDir candidates with an explicit ed25519
+ * identity table.
+ * @param cons Parsed consensus (in; must be non-NULL).
  * @param period Time period to rank for (in).
- * @param blinded Blinded service key (in: 32 bytes).
- * @param sr32 Shared-random value (in; may be NULL for the disaster value).
+ * @param blinded Blinded service key (in: 32 bytes; must be non-NULL).
+ * @param sr32 Shared-random value (in: 32 bytes; may be NULL for the disaster
+ *             value).
  * @param eds Consensus-indexed KP_relayid_ed rows (in; may be NULL; an all-zero
  *            row means unknown, NULL keeps the consensus has_ed rule).
- * @param out Ranked candidate set (out).
+ * @param out Ranked candidate set (out: must be non-NULL).
  * @return TM_HS_OK when the set was built (out->n may be 0); TM_HS_ERR on
- * bad arguments or digest failure. */
+ * NULL required arguments, digest failure, or allocation failure.
+ */
 int
 tm_hs_hsdirs_fetch_anon_ed (const tm_consensus * cons, uint64_t period,
                             const uint8_t blinded[32], const uint8_t * sr32,
@@ -451,20 +488,23 @@ tm_hs_hsdirs_fetch_anon_ed (const tm_consensus * cons, uint64_t period,
 
 /* --- hsdirs_rank helpers -------------------------------------------------- */
 
-/** @brief Decide whether a consensus relay may hold descriptors: the HSDir flag
- * and, when the pr lines speak, the HSDir=2 subprotocol.
+/**
+ * @brief Decide whether a consensus relay may hold descriptors: the HSDir flag
+ * and, when the pr lines advertise a subprotocol below 2, rejection of that
+ * relay.
  * A consensus whose pr lines say nothing (hsdir_proto 0) is taken at the flag's
  * word.
- * @param cons Parsed consensus (in).
- * @param i Consensus relay index (in).
- * @return 1 when the relay is an HSDir, 0 otherwise. */
+ * @param cons Parsed consensus (in; must be non-NULL).
+ * @param i Zero-based consensus relay index (in).
+ * @return 1 when the relay is an HSDir, 0 otherwise.
+ */
 static int
 hs_hsdir_eligible (const tm_consensus * cons, size_t i)
 {
     if (!tm_cons_flag((tm_consensus *) cons, &cons->relays[i], "HSDir"))
         return 0;
-    /* [HSDIR]: descriptors live on servers with the HSDir flag AND the
-     * HSDir=2 subprotocol (docs/torspec/spec/rend-spec/hsdesc.md);
+    /* [HSDIR]: descriptors live on servers with the HSDir flag; a nonzero pr
+     * subprotocol below 2 is rejected (docs/torspec/spec/rend-spec/hsdesc.md);
      * a consensus whose pr lines say nothing (hsdir_proto 0) is taken
      * at the flag's word. */
     if (cons->relays[i].hsdir_proto && cons->relays[i].hsdir_proto < 2)
@@ -472,13 +512,16 @@ hs_hsdir_eligible (const tm_consensus * cons, size_t i)
     return 1;
 }
 
-/** @brief Decide whether relay i can be placed on the ring: its ed25519
+/**
+ * @brief Decide whether relay i can be placed on the ring: its ed25519
  * identity must be known.
- * @param cons Parsed consensus (in).
+ * @param cons Parsed consensus (in; must be non-NULL).
  * @param eds Identity table (in; may be NULL).
- * @param i Consensus relay index (in).
- * @return 1 when the identity is known, 0 when unknown (all-zero eds row, or
- * has_ed unset). */
+ * @param i Zero-based consensus relay index (in).
+ * @return Nonzero when the identity is known, 0 when unknown. With eds NULL,
+ *         the consensus has_ed flag is used; otherwise only the eds row is
+ *         inspected, and a nonzero row is required.
+ */
 static int
 hs_node_known (const tm_consensus * cons, const uint8_t (*eds)[32], size_t i)
 {
@@ -490,12 +533,14 @@ hs_node_known (const tm_consensus * cons, const uint8_t (*eds)[32], size_t i)
     return acc != 0;
 }
 
-/** @brief Scan the first count entries of a ranked set for one relay (the
+/**
+ * @brief Scan the first count entries of a ranked set for one relay (the
  * already-chosen test of the replica skip rule).
  * @param out Candidate set built so far (in).
  * @param count Entries filled so far (in).
  * @param idx Consensus relay index sought (in).
- * @return 1 when idx appears among the first count entries, 0 otherwise. */
+ * @return 1 when idx appears among the first count entries, 0 otherwise.
+ */
 static int
 hs_out_has (const tm_hs_hsdirs * out, int count, int idx)
 {
@@ -505,7 +550,8 @@ hs_out_has (const tm_hs_hsdirs * out, int count, int idx)
     return 0;
 }
 
-/** @brief Derive the [client-disaster] shared-random value used when the
+/**
+ * @brief Derive the [client-disaster] shared-random value used when the
  * consensus carries no SRV.
  * SRV = SHA3_256(literal | INT_8(period_length) | INT_8(period_num))
  * docs/torspec/spec/rend-spec/shared-random.md
@@ -514,7 +560,8 @@ hs_out_has (const tm_hs_hsdirs * out, int count, int idx)
  * @param pl INT_8 period length (in: 8 bytes).
  * @param pn INT_8 period number (in: 8 bytes).
  * @param out32 Derived value (out: 32 bytes).
- * @return TM_HS_OK on success; TM_HS_ERR when the digest failed. */
+ * @return TM_HS_OK on success; TM_HS_ERR when the digest failed.
+ */
 static int
 hs_disaster_value (tm_buf * scratch, const uint8_t pl[8], const uint8_t pn[8],
                    uint8_t out32[32])
@@ -527,7 +574,8 @@ hs_disaster_value (tm_buf * scratch, const uint8_t pl[8], const uint8_t pn[8],
     return sha3_blob(scratch->bytes, scratch->len, out32);
 }
 
-/** @brief Compute hs_relay_index(node) for one relay on the ring.
+/**
+ * @brief Compute hs_relay_index(node) for one relay on the ring.
  * SHA3_256(node-idx | node_identity | shared_random_value | INT_8(period_num) |
  * INT_8(period_length))
  * docs/torspec/spec/rend-spec/deriving-keys.md
@@ -538,7 +586,8 @@ hs_disaster_value (tm_buf * scratch, const uint8_t pl[8], const uint8_t pn[8],
  * @param pn INT_8 period number (in: 8 bytes).
  * @param pl INT_8 period length (in: 8 bytes).
  * @param out32 Index digest (out: 32 bytes).
- * @return TM_HS_OK on success; TM_HS_ERR when the digest failed. */
+ * @return TM_HS_OK on success; TM_HS_ERR when the digest failed.
+ */
 static int
 hs_node_index (tm_buf * scratch, const uint8_t node_id[32],
                const uint8_t srv[32], const uint8_t pn[8], const uint8_t pl[8],
@@ -553,18 +602,20 @@ hs_node_index (tm_buf * scratch, const uint8_t node_id[32],
     return sha3_blob(scratch->bytes, scratch->len, out32);
 }
 
-/** @brief Compute hs_service_index(replicanum) for one replica of the service.
+/**
+ * @brief Compute hs_service_index(replicanum) for one replica of the service.
  * SHA3_256(store-at-idx | blinded | INT_8(replicanum) | INT_8(period_length) |
  * INT_8(period_num))
  * docs/torspec/spec/rend-spec/deriving-keys.md
  * @param scratch Reused SHA3 accumulator (in/out: length reset, bytes
  *                appended).
- * @param blinded Blinded service key (in: 32 bytes).
+ * @param blinded Blinded service key (in: 32 bytes; must be non-NULL).
  * @param rn INT_8 replica number (in: 8 bytes).
  * @param pl INT_8 period length (in: 8 bytes).
  * @param pn INT_8 period number (in: 8 bytes).
  * @param out32 Index digest (out: 32 bytes).
- * @return TM_HS_OK on success; TM_HS_ERR when the digest failed. */
+ * @return TM_HS_OK on success; TM_HS_ERR when the digest failed.
+ */
 static int
 hs_service_index (tm_buf * scratch, const uint8_t blinded[32],
                   const uint8_t rn[8], const uint8_t pl[8], const uint8_t pn[8],
@@ -579,7 +630,8 @@ hs_service_index (tm_buf * scratch, const uint8_t blinded[32],
     return sha3_blob(scratch->bytes, scratch->len, out32);
 }
 
-/** @brief Build the indexed ring pool: the hs_relay_index of every eligible
+/**
+ * @brief Build the indexed ring pool: the hs_relay_index of every eligible
  * HSDir with a known identity, in consensus order.
  * node_identity is the ed25519 identity key: the eds row when given, else the
  * consensus id line.
@@ -590,7 +642,8 @@ hs_service_index (tm_buf * scratch, const uint8_t blinded[32],
  * @param pl INT_8 period length (in: 8 bytes).
  * @param scratch Reused SHA3 accumulator (in/out).
  * @param nodes Pool filled in consensus order (out).
- * @return Number of pool entries filled; -1 when a digest failed. */
+ * @return Number of pool entries filled; -1 when a digest failed.
+ */
 static int
 hs_ring_index (const tm_consensus * cons, const uint8_t (*eds)[32],
                const uint8_t srv[32], const uint8_t pn[8], const uint8_t pl[8],
@@ -612,9 +665,11 @@ hs_ring_index (const tm_consensus * cons, const uint8_t (*eds)[32],
     return n;
 }
 
-/** @brief Fill the ranked replicas: each replica takes the first spread-fetch
- * relays whose indices immediately follow hs_service_index(replica), skipping
- * relays already chosen for a lower replica.
+/**
+ * @brief Fill the ranked replicas: each replica takes up to spread-fetch
+ * relays starting at the first ring index greater than or equal to
+ * hs_service_index(replica), wrapping to the first entry when necessary and
+ * skipping relays already chosen for a lower replica.
  * docs/torspec/spec/rend-spec/deriving-keys.md
  * @param scratch Reused SHA3 accumulator (in/out).
  * @param nodes Ring pool sorted by index (in).
@@ -625,7 +680,8 @@ hs_ring_index (const tm_consensus * cons, const uint8_t (*eds)[32],
  * @param out Candidate set (out: entries appended, replica
  *            1..TM_HS_N_REPLICAS).
  * @param chosen Running entry count (in/out).
- * @return TM_HS_OK; TM_HS_ERR when a service-index digest failed. */
+ * @return TM_HS_OK; TM_HS_ERR when a service-index digest failed.
+ */
 static int
 hs_ring_pick_replicas (tm_buf * scratch, const hs_node * nodes, int n,
                        const uint8_t blinded[32], const uint8_t pl[8],
@@ -665,17 +721,20 @@ hs_ring_pick_replicas (tm_buf * scratch, const hs_node * nodes, int n,
     return TM_HS_OK;
 }
 
-/** @brief Append the remaining HSDir relays as fetch fallback, in ring order,
+/**
+ * @brief Append the remaining HSDir relays as fetch fallback, in ring order,
  * marked replica 0.
- * Without anon only relays publishing a DirPort are kept; over the anonymous
- * BEGIN_DIR route every HSDir answers.
+ * Without anon only eligible, known-identity relays publishing a DirPort are
+ * kept; over the anonymous BEGIN_DIR route every eligible, known-identity relay
+ * in the ring is considered, DirPort or not.
  * @param cons Parsed consensus (in).
  * @param nodes Ring pool sorted by index (in).
  * @param n Pool entry count (in).
  * @param anon Anonymous-route sweep flag (in; nonzero lifts the DirPort
  *             filter).
  * @param out Candidate set (out: entries appended with replica 0).
- * @param chosen Running entry count (in/out). */
+ * @param chosen Running entry count (in/out).
+ */
 static void
 hs_ring_sweep (const tm_consensus * cons, const hs_node * nodes, int n,
                int anon, tm_hs_hsdirs * out, int * chosen)
@@ -692,14 +751,16 @@ hs_ring_sweep (const tm_consensus * cons, const hs_node * nodes, int n,
     }
 }
 
-/** @brief Append the HSDir relays whose identity no microdescriptor supplied,
+/**
+ * @brief Append the HSDir relays whose identity no microdescriptor supplied,
  * as unranked fallback entries marked replica 0.
  * They may still hold a copy; a 404 costs one dedicated three-hop BEGIN_DIR
  * circuit.
  * @param cons Parsed consensus (in).
  * @param eds Identity table (in: relays whose identity is known are skipped).
  * @param out Candidate set (out: entries appended with replica 0).
- * @param chosen Running entry count (in/out). */
+ * @param chosen Running entry count (in/out).
+ */
 static void
 hs_ring_sweep_unranked (const tm_consensus * cons, const uint8_t (*eds)[32],
                         tm_hs_hsdirs * out, int * chosen)
@@ -718,14 +779,15 @@ hs_ring_sweep_unranked (const tm_consensus * cons, const uint8_t (*eds)[32],
     }
 }
 
-/** @brief Rank the HSDir candidate set for one (period, blinded key, SRV)
+/**
+ * @brief Rank the HSDir candidate set for one (period, blinded key, SRV)
  * triple.
  * Zeroes out, derives the disaster value when sr32 is NULL, indexes and sorts
  * the ring, picks the replicas, then sweeps the fallback. The unranked sweep
  * runs only with an eds table.
- * @param cons Parsed consensus (in).
+ * @param cons Parsed consensus (in; must be non-NULL).
  * @param period Time period (in).
- * @param blinded Blinded service key (in: 32 bytes).
+ * @param blinded Blinded service key (in: 32 bytes; must be non-NULL).
  * @param sr32 Shared-random value (in, may be NULL for the [client-disaster]
  *             value).
  * @param anon Anonymous-route flag (in, 0 filters the fallback by DirPort).
@@ -735,7 +797,9 @@ hs_ring_sweep_unranked (const tm_consensus * cons, const uint8_t (*eds)[32],
  *            non-NULL, then filled).
  * @return TM_HS_OK when the set was built (out->n may be 0 when no HSDir
  * qualifies). TM_HS_ERR on NULL cons, blinded or out, digest or allocation
- * failure. On a NULL cons or blinded, out is left untouched. */
+ * failure. When out is non-NULL but another required pointer is NULL, out is
+ * left untouched.
+ */
 static int
 hsdirs_rank (const tm_consensus * cons, uint64_t period,
              const uint8_t blinded[32], const uint8_t * sr32, int anon,
@@ -832,25 +896,33 @@ tm_hs_fetch_phase (tm_bootstrap * boot, const char * onion_address, int phase,
                                 subcred, NULL, out);
 }
 
-/** @brief One [CLIENTFETCH] fetch phase: derive blinded key, subcredential and
+/**
+ * @brief One [CLIENTFETCH] fetch phase: derive blinded key, subcredential and
  * ranked candidate set for the phase period, with an explicit ed25519 identity
  * table.
  * Phase 0 is the current consensus period with the paired SRV, 1 the same
  * period with the neighbour SRV, 2 the previous period, 3 the next; time comes
  * from the consensus valid-after, never the clock.
  * docs/torspec/spec/rend-spec/deriving-keys.md
- * @param boot Bootstrap state (in: must be loaded with a non-empty consensus).
- * @param onion_address Service address, 56 characters, optional .onion (in).
+ * @param boot Bootstrap state (in: must be non-NULL and loaded with a
+ *             non-empty consensus).
+ * @param onion_address NUL-terminated service address, 56 base32 characters,
+ *                      optional exact .onion suffix (in; must be non-NULL).
  * @param phase Fetch phase number (in: 0..3).
- * @param period_out Period actually used (out; may be NULL).
- * @param blinded Blinded service key (out: 32 bytes).
- * @param subcred Subcredential (out: 32 bytes).
- * @param eds Consensus-indexed identity rows (in; may be NULL).
- * @param out Ranked candidate set (out).
- * @return TM_HS_OK on success; the blinding code TM_HS_ERR or
- * TM_HS_ERR_NOBLIND when blinding fails; TM_HS_ERR on NULL arguments, phase
- * outside 0..3, undecodable address, unloaded bootstrap, phase 2 at period
- * 0, or fetch failure. */
+ * @param period_out Period actually used (out: written only on success; may be
+ *                  NULL).
+ * @param blinded Blinded service key (out: 32 bytes; must be non-NULL).
+ * @param subcred Subcredential (out: 32 bytes; must be non-NULL).
+ * @param eds Consensus-indexed identity rows (in: 32 bytes per row; may be
+ *            NULL, in which case consensus has_ed is used; an all-zero row
+ *            means unknown).
+ * @param out Ranked candidate set (out: must be non-NULL).
+ * @return TM_HS_OK on success; TM_HS_ERR_NOBLIND when blinding cannot be
+ *         performed; TM_HS_ERR for other blinding failures, NULL arguments,
+ *         phase outside
+ *         0..3, undecodable address, unloaded bootstrap, phase 2 at period 0,
+ *         or candidate-selection failure.
+ */
 int
 tm_hs_fetch_phase_ed (tm_bootstrap * boot, const char * onion_address,
                       int phase, uint64_t * period_out, uint8_t blinded[32],
@@ -904,15 +976,17 @@ tm_hs_fetch_phase_ed (tm_bootstrap * boot, const char * onion_address,
 
 /* --- outer descriptor ([DESC-OUTER]) -------------------------------------- */
 
-/** @brief Extract one PEM-armed Object from the descriptor document, in
+/**
+ * @brief Extract one PEM-armed Object from the descriptor document, in
  * result-code form.
  * @param doc Whole document (in).
  * @param len Document length in bytes (in).
- * @param from Scan start (in).
+ * @param from Scan start (in: a pointer into doc).
  * @param label Armor keyword (in).
- * @param out_raw Raw base64 payload (out: aliases doc).
- * @param out_len Payload length in bytes (out).
- * @return TM_HS_OK when the Object was extracted; TM_HS_ERR otherwise. */
+ * @param out_raw Raw base64 payload (out: aliases doc; must be non-NULL).
+ * @param out_len Payload length in bytes (out; must be non-NULL).
+ * @return TM_HS_OK when the Object was extracted; TM_HS_ERR otherwise.
+ */
 static int
 pem_object (const uint8_t * doc, size_t len, const uint8_t * from,
             const char * label, const uint8_t ** out_raw, size_t * out_len)
@@ -921,15 +995,17 @@ pem_object (const uint8_t * doc, size_t len, const uint8_t * from,
                                                                  : TM_HS_OK;
 }
 
-/** @brief Skip a descriptor line's keyword and whitespace and return its single
+/**
+ * @brief Skip a descriptor line's keyword and whitespace and return its single
  * argument.
  * @param line Input line (in).
  * @param line_step Total span of the line in bytes, terminator included (in).
  * @param skip Bytes of keyword to step over before the argument (in).
  * @param arg_len Argument length in bytes (out: always written, 0 when NULL is
- * returned).
+ *                returned; must be non-NULL).
  * @return Pointer to the first argument byte inside line, or NULL when the
- * line holds no argument. */
+ * line holds no argument.
+ */
 static const uint8_t *
 line_arg (const uint8_t * line, size_t line_step, size_t skip, size_t * arg_len)
 {
@@ -944,17 +1020,18 @@ line_arg (const uint8_t * line, size_t line_step, size_t skip, size_t * arg_len)
     return end > cur ? line + cur : NULL;
 }
 
-/** @brief Return the first line after the Object whose payload ends at raw +
- * rawlen.
- * Steps over the closing END line; label is accepted for call symmetry and
- * unused.
+/**
+ * @brief Advance past the line containing the end of an Object payload.
+ * The scan starts at raw + rawlen and normally steps over the closing END
+ * line; label is accepted for call symmetry and unused.
  * @param doc Whole document (in: bounds the scan).
  * @param len Document length in bytes (in).
  * @param raw Payload start (in: the END line is searched from raw + rawlen).
  * @param rawlen Payload length in bytes (in).
  * @param label Armor keyword (in; unused).
- * @return Pointer just past the closing END line, or doc + len when none
- * remains. */
+ * @return Pointer just past the closing END line, or doc + len when no
+ * newline remains.
+ */
 static const uint8_t *
 skip_object (const uint8_t * doc, size_t len, const uint8_t * raw,
              size_t rawlen, const char * label)
@@ -982,7 +1059,7 @@ tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
     end          = doc + len;
     while (pos < end && (*pos == '\r' || *pos == '\n'))
         pos++;
-    /* "hs-descriptor" SP version-number NL, at start exactly once; "Current
+    /* The first item must be "hs-descriptor" SP version-number NL; "Current
      * version is 3" (docs/torspec/spec/rend-spec/hsdesc-outer.md) */
     {
         size_t          arg_len = 0;
@@ -1010,8 +1087,8 @@ tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
         if (ll >= sizeof TOR_HS_LIFETIME - 1 &&
             !memcmp(pos, TOR_HS_LIFETIME, sizeof TOR_HS_LIFETIME - 1))
         {
-            /* "descriptor-lifetime" SP LifetimeMinutes NL, exactly once, and
-             * LifetimeMinutes is between 30 and 720
+            /* "descriptor-lifetime" SP LifetimeMinutes NL; LifetimeMinutes
+             * must be between 30 and 720
              * (docs/torspec/spec/rend-spec/hsdesc-outer.md) */
             size_t          arg_len = 0;
             const uint8_t * arg =
@@ -1031,7 +1108,8 @@ tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
         if (ll >= sizeof TOR_HS_CERT - 1 &&
             !memcmp(pos, TOR_HS_CERT, sizeof TOR_HS_CERT - 1))
         {
-            /* "descriptor-signing-key-cert" NL certificate NL, exactly once
+            /* "descriptor-signing-key-cert" NL certificate NL; a second
+             * certificate is rejected
              * (docs/torspec/spec/rend-spec/hsdesc-outer.md) */
             tm_buf          der;
             tm_torcert      cert;
@@ -1087,8 +1165,9 @@ tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
         if (ll >= sizeof TOR_HS_SUPER - 1 &&
             !memcmp(pos, TOR_HS_SUPER, sizeof TOR_HS_SUPER - 1))
         {
-            /* "superencrypted" NL encrypted-string, exactly once; the blob is
-             * base64 inside BEGIN/END MESSAGE armor (hsdesc-outer.md).
+            /* "superencrypted" NL encrypted-string; a second blob is rejected.
+             * The blob is base64 inside BEGIN/END MESSAGE armor
+             * (hsdesc-outer.md).
              * PHASE B decrypts; we keep the served bytes only. */
             const uint8_t * raw    = NULL;
             size_t          rawlen = 0;
@@ -1107,7 +1186,7 @@ tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
             !memcmp(pos, TOR_HS_SIG, sizeof TOR_HS_SIG - 1) &&
             (ll == sizeof TOR_HS_SIG - 1 || pos[sizeof TOR_HS_SIG - 1] == ' '))
         {
-            /* "signature" SP signature NL, exactly once, at end
+            /* "signature" SP signature NL; a second signature is rejected
              * (docs/torspec/spec/rend-spec/hsdesc-outer.md). The payload
              * is base64 either on the line or in a SIGNATURE Object; an
              * "ed25519" key-type argument is accepted but not required, since
@@ -1153,8 +1232,8 @@ tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
         pos += line_step; /* unknown item: ignore it (dir-spec/netdoc.md
                       #netdoc-extensibility) */
     }
-    /* multiplicity: version at start once, lifetime, cert, revision-counter,
-     * superencrypted and signature exactly once
+    /* Required items: a valid lifetime, cert, revision-counter, superencrypted
+     * blob and signature; a repeated revision-counter uses the last value.
      * (docs/torspec/spec/rend-spec/hsdesc-outer.md,18,32,44,63,73) */
     if (out->lifetime_minutes == 0 || !saw_cert || !saw_rev || !saw_super ||
         !saw_sig)
@@ -1180,8 +1259,8 @@ tm_hs_desc_check_cert (const tm_hs_desc * desc, const uint8_t blinded32[32])
     if (!desc || !blinded32 || !desc->cert_der)
         return TM_HS_ERR;
     /* The certificate cross-certifies the short-term descriptor signing key
-     * with the blinded public key; the type must be [08] and the blinded
-     * public key must be present as the signing-key extension
+     * with the blinded public key; the type must be [08]. The extension is
+     * compared when present, but this function accepts a missing extension
      * (docs/torspec/spec/rend-spec/hsdesc-outer.md,
      * docs/torspec/spec/cert-spec.md) */
     if (desc->cert_der_len < TOR_CERT_MIN_DER ||
@@ -1209,7 +1288,7 @@ tm_hs_desc_verify_sig (const tm_hs_desc * desc)
      * descriptor-signing-key-cert line, prefixed by the string 'Tor onion
      * service descriptor sig v3'". The page gives a prefix string and no other
      * framing, so the signed message is the prefix followed by every document
-     * byte up to and including the signature keyword line
+     * byte up to but excluding the signature keyword line
      * (docs/torspec/spec/rend-spec/hsdesc-outer.md). */
     do
     {

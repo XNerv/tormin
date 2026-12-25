@@ -1,14 +1,15 @@
 /**
  * @file
- * @brief tormin command line: SOCKS5 server, page fetch, name resolve, circuit
- * probe.
- * An embedder view of the library: it includes only tormin/tormin.h and
- * registers the reference bundle before creating the client (ADR-013).
- * With no mode flag it serves SOCKS5 on 127.0.0.1:9150. --fetch and
- * --resolve select their respective branches; --build-only is used only when
- * neither is set. --socks is independent and runs after any of them. A
- * successful --build-only loops forever and never frees the client; every
- * other path that leaves the dispatch block frees it once. */
+ * @brief tormin command line: SOCKS5 server, page fetch, name resolve and
+ * circuit probe.
+ * The CLI includes the public tormin/tormin.h interface and registers the
+ * reference bundle before creating the client (ADR-013). With no mode flag it
+ * serves SOCKS5 on 127.0.0.1:9150. --fetch and --resolve select their branches;
+ * --build-only is used only when neither is set. --socks is independent and
+ * runs after a fetch or resolve branch. A successful --build-only loops
+ * forever and never frees the client; other paths leaving the dispatch block
+ * free it once.
+ */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -20,16 +21,19 @@
 #include <errno.h>
 #include "tormin/tormin.h"
 
-/** @brief Strict unsigned decimal for argv knobs: digits only, no sign,
- * bounded.
- * The core parser is not visible to a public-API-only consumer
- * (ADR-013), so the CLI keeps its own.
- * @param text The token to read (in; must begin with a digit).
+/**
+ * @brief Parse a bounded unsigned decimal argument.
+ * The token must start with a digit and strtol() must consume it completely;
+ * signs, trailing characters and values above max are rejected. The core parser
+ * is not visible to a public-API-only consumer (ADR-013), so the CLI keeps its
+ * own.
+ * @param text Token to read (in; must begin with a digit).
  * @param max Largest value accepted, such as 65535 for a port (in).
- * @param out The value (out; written only on success).
- * @return 0 when out holds a value in range; -1 on a non-digit first
- * character, a strtol overflow, trailing characters, a negative value,
- * or anything above max. */
+ * @param out Parsed value (out; written only on success).
+ * @return 0 when out holds an in-range value; -1 on a non-digit first
+ * character, strtol() overflow, trailing characters, a negative value, or a
+ * value above max.
+ */
 static int
 cli_num (const char * text, long max, long * out)
 {
@@ -45,22 +49,25 @@ cli_num (const char * text, long max, long * out)
     return 0;
 }
 
-/** @brief Split an http://host[:port][/path] URL into its parts.
- * The rules the file already stated, unchanged: the scheme must be exactly
- * http://, the port defaults to 80, and a missing path becomes the root
- * (see url_split()).
- * @param url The URL as typed (in; anything not starting with http:// fails).
- * @param host Host portion (out; NUL-terminated, a .onion suffix left for
- * the caller to notice).
- * @param host_cap Size of the host buffer (in; a host of host_cap
- * characters or longer is refused).
- * @param port Port (out; 80 when the URL carries none, never 0).
- * @param path Path with its leading slash (out; the root when absent).
- * @param path_cap Size of the path buffer (in; a longer path is truncated
- * by snprintf, never reported).
- * @return 0 on success; -1 when the scheme is missing, the host is empty or
- * too long, or an explicit port is not a decimal between 1 and 65535
- * (see url_split()). */
+/**
+ * @brief Split an http://host[:port][/path] URL into its parts.
+ * The scheme must be exactly http://, the default port is 80, and a missing
+ * path becomes /. Outputs are not transactional: host and port can be written
+ * before a later port parse fails.
+ * @param url URL text (in; must start with http://).
+ * @param host Host portion (out; NUL-terminated on the successful host-copy
+ * path; a .onion suffix is left for the caller).
+ * @param host_cap Host buffer size in bytes (in; a host of host_cap bytes or
+ * longer is refused).
+ * @param port Port in host byte order (out; initialized to 80, then replaced by
+ * an explicit nonzero decimal port on success).
+ * @param path Path including its leading slash (out; / when absent).
+ * @param path_cap Path buffer size in bytes (in; longer paths are truncated by
+ * snprintf and truncation is not reported).
+ * @return 0 on success; -1 for a missing scheme, an empty or oversized host,
+ * or an invalid explicit port. An explicit port followed by /path is rejected
+ * because cli_num() receives the rest of the URL, including the path.
+ */
 static int
 url_split (const char * url, char * host, size_t host_cap, uint16_t * port,
            char * path, size_t path_cap)
@@ -89,14 +96,15 @@ url_split (const char * url, char * host, size_t host_cap, uint16_t * port,
     return 0;
 }
 
-/** @brief Drop the HTTP header block from a response, in place.
- * The block ends at the first bare LF LF or at CRLF CRLF, whichever comes
- * first; the body is moved over it and the length shrinks by what was
- * dropped. With no terminator at all the buffer is
- * left exactly as read. The facade applies the same rule to its own
- * clearnet GETs.
+/**
+ * @brief Drop the HTTP header block from a response in place.
+ * The first bare LF LF or CRLF CRLF terminator ends the block; the body is
+ * moved to the start and *len is reduced by the dropped byte count. With no
+ * terminator the buffer is unchanged. The public clearnet GET facade applies
+ * the same delimiter rule.
  * @param buf Response buffer (in/out; body moved to its start).
- * @param len Buffer length (in/out; shortened by the bytes dropped). */
+ * @param len Buffer length in bytes (in/out; shortened by the bytes dropped).
+ */
 static void
 strip_headers (char * buf, size_t * len)
 {
@@ -117,10 +125,12 @@ strip_headers (char * buf, size_t * len)
     }
 }
 
-/** @brief Print the flag summary to stderr.
- * Names only options main() actually parses, including the onion form and
- * the 120000 ms default. See main() and usage() for flag handling and
- * defaults. It is called for an unknown flag or a bad --trace word. */
+/**
+ * @brief Print the command-line flag summary to stderr.
+ * Lists the options parsed by main(), including the onion URL form and the
+ * 120000 ms default. It is called for an unknown flag or an invalid --trace
+ * value.
+ */
 static void
 usage (void)
 {
@@ -137,18 +147,21 @@ usage (void)
             "  -q / -v           quiet / verbose\n");
 }
 
-/** @brief Entry point: parse the flags, bootstrap, run one mode, then an
- * optional SOCKS5 server, report.
- * Registers the reference bundle, parses the flags, defaults to SOCKS5 when
- * no mode was named, bootstraps for --fetch and --resolve, then runs the
- * selected fetch, resolve, or build-only branch, followed by SOCKS5 when
- * requested. Shared cleanup frees the client.
- * @param argc Count of arguments (in).
- * @param argv Arguments (in; valued flags take the next slot).
- * @return 0 when the chosen mode finished cleanly; 1 when init, client
- * allocation, bootstrap, or serve_socks failed; 2 for a bad --timeout or
- * --trace value, an unknown flag, a malformed --fetch URL, or a bad --socks
- * port. */
+/**
+ * @brief Parse flags, bootstrap, run a mode, and optionally serve SOCKS5.
+ * Registers the reference bundle, defaults to SOCKS5 when no mode is named,
+ * bootstraps for --fetch and --resolve, and runs the selected branch. Shared
+ * cleanup frees the client except on the intentional infinite --build-only
+ * path.
+ * @param argc Argument count (in).
+ * @param argv Argument vector (in; valued flags consume the next slot).
+ * @return 0 when a selected path reaches its success assignment; 1 for init,
+ * client allocation, bootstrap, fetch, resolve, circuit or SOCKS5 failure; 2
+ * for a bad --timeout or --trace value, an unknown flag, a malformed --fetch
+ * URL, or a bad --socks port.
+ * @note The onion receive loop currently breaks on a stream read error without
+ * setting err, so a partial response can still reach the success assignment.
+ */
 int
 main (int argc, char ** argv)
 {
@@ -214,8 +227,7 @@ main (int argc, char ** argv)
         fprintf(stderr, "out of memory\n");
         return 1;
     }
-    /* Option dispatch. A failed step breaks out of the block and falls
-       through to the shared cleanup below (the old jump-to-done label). */
+    /* Option dispatch: a failed step breaks to the shared cleanup below. */
     do
     {
         if (fetch_url || resolve_host)
@@ -287,7 +299,7 @@ main (int argc, char ** argv)
                     if (tormin_stream_read(stream, body + total,
                                            (int) (sizeof body - 1 - total),
                                            &got, timeout))
-                        break; /* read error: print what arrived */
+                        break; /* read error: stop the receive loop */
                     if (got <= 0)
                         break; /* EOF */
                     total += (size_t) got;
@@ -321,8 +333,7 @@ main (int argc, char ** argv)
                 }
                 fputs(body, stdout);
                 fflush(stdout);
-                rc = 0; /* the fetch/resolve success paths must report 0
-                         * (audit fix 1a: rc stayed 1 even on a good page) */
+                rc = 0; /* report a successful clearnet fetch */
             }
         }
         else if (resolve_host)
@@ -337,7 +348,7 @@ main (int argc, char ** argv)
                 break;
             }
             printf("%s\n", ip);
-            rc = 0; /* resolve success reports 0 (audit fix 1a) */
+            rc = 0; /* report a successful resolve */
         }
         else if (build_only)
         {
@@ -363,7 +374,7 @@ main (int argc, char ** argv)
                 memcpy(ip, socks_ep, ip_len);
                 ip[ip_len] = 0;
                 long port_value;
-                if (cli_num(colon + 1, 0xFFFF /* max uint16 port */,
+                if (cli_num(colon + 1, 0xFFFF /* maximum uint16_t port */,
                             &port_value))
                 {
                     fprintf(stderr, "bad --socks port\n");

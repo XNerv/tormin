@@ -1,11 +1,12 @@
 /**
  * @file
- * @brief Full HKDF, extract plus expand, against the RFC 5869 vectors.
- * Feeds OpenSSL EVP_KDF HKDF the RFC 5869 test-case 1 inputs - 22 bytes of
- * 0x0b as IKM, a 13-byte incrementing salt, ten bytes of 0xf0 upward as info
- * - and prints the 42-byte OKM then the extract-only PRK. That KDF is the
- * one the circuit keys use
- * (docs/torspec/spec/tor-spec/setting-circuit-keys.md#kdf-rfc5869). */
+ * @brief Exercise HKDF-SHA256 Extract and Expand with RFC 5869 test case 1.
+ * Feeds OpenSSL EVP_KDF HKDF 22 bytes of 0x0b as IKM, the 13-byte salt
+ * 00..0c, and ten info bytes f0..f9. It prints the 42-byte OKM and then an
+ * extract-only PRK. The circuit backend uses HKDF Expand only with an
+ * already-extracted PRK, not this probe's combined mode
+ * (docs/torspec/spec/tor-spec/setting-circuit-keys.md#kdf-rfc5869).
+ */
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -15,7 +16,11 @@
 #include <openssl/core_names.h>
 #include <openssl/err.h>
 
-/** @brief Derive 42 bytes of HKDF-SHA256 OKM and print them, then the PRK. */
+/**
+ * @brief Derive and print the RFC 5869 OKM and extract-only PRK.
+ * @return 0 after both derivations and printouts; 1 when either OpenSSL
+ * derivation fails.
+ */
 int
 main (void)
 {
@@ -51,7 +56,7 @@ main (void)
     for (int i = 0; i < 42; i++)
         printf("%02x", okm[i]);
     printf("\n");
-    /* PRK for reference */
+    /* Extract-only PRK for comparison with the combined-mode result. */
     mode = EVP_KDF_HKDF_MODE_EXTRACT_ONLY;
     uint8_t prk[32];
     params[4] = OSSL_PARAM_construct_end();

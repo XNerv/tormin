@@ -1,34 +1,23 @@
 /**
  * @file
- * @brief v3 onion service scenarios: the two-layer descriptor envelope,
- * the hs-ntor vectors, the per-cell end-to-end cipher and the offline fetch.
+ * @brief v3 onion service scenarios: descriptor envelopes, hs-ntor vectors,
+ * the per-cell end-to-end cipher, public API guards and mocknet fetch cases.
  * The envelope of [HS-DESC-ENCRYPTION-KEYS] is cross-validated against a second
- * implementation written in this file, the hs-ntor handshake runs against the
- * G.1
- * test vectors, and the INTRODUCE1 plaintext builder, the per-cell end-to-end
- * cipher and the public onion API argument guards are exercised here; the fetch
- * path is proven OFFLINE by a mocknet HSDir that answers GET /tor/hs/3/<z> with
- * a
- * real descriptor for the mesh fixed test service (tests/support/mocknet_run.c,
- * tests/support/mocknet_build.c), so fetch plus decrypt plus introduction-point
- * parse needs no Tor network.
+ * implementation written in this file, and the hs-ntor handshake runs against
+ * the G.1 test vectors. The INTRODUCE1 plaintext builder, per-cell cipher and
+ * public onion API argument guards are exercised here. The fetch path uses a
+ * mocknet HSDir on localhost and does not use the public Tor network; it is a
+ * test-local HTTP fetch helper, not the full hsclient pipeline.
  * Normative pages (read-only vendored clone):
  * docs/torspec/spec/rend-spec/hsdesc-encrypt.md,
  * docs/torspec/spec/rend-spec/introduction-protocol.md,
  * docs/torspec/spec/rend-spec/rendezvous-protocol.md,
  * docs/torspec/spec/rend-spec/test-vectors.md [G.1], and
  * docs/torspec/spec/rend-spec/overview.md.
- * The descriptor the mock serves is fabricated by a SECOND implementation of
- * [HS-DESC-ENCRYPTION-KEYS], of the [KEYBLIND] signing scalar and of the type
- * [08]
- * certificate, all below and all written from the pages rather than from
- * sources/tormin/protocol/rend-spec/rend_intro.c: the point of the duplication
- * is
- * that the decryptor in sources/tormin/protocol/rend-spec/rend.c and
- * sources/tormin/protocol/rend-spec/rend_intro.c is then checked against the
- * specification instead of against itself. The one place the library own seal
- * is
- * used on purpose is t_envelope(), where both directions are compared. */
+ * The mock descriptor uses the file's envelope and type-[08] certificate
+ * builders. t_envelope_crossval() compares the two envelope implementations in
+ * both directions; t_envelope() also exercises the library's own seal.
+ */
 #include <string.h>
 #include <stdlib.h>
 #include <time.h>
@@ -50,16 +39,20 @@
 #include "../../sources/tormin/protocol/dir-spec/consensus.h"
 #include "../support/mocknet.h"
 
-/** @brief Decode a hex literal into out and fail the case unless all n bytes
- * arrived, so a truncated golden constant cannot pass as a shorter one. */
+/**
+ * @brief Decode a hex literal into out and fail the case unless all n bytes
+ * arrived, so a truncated golden constant cannot pass as a shorter one.
+ */
 static void
 load_hex (const char * hex, uint8_t * out, size_t n)
 {
     T_CHECK(tm_hex_dec(hex, strlen(hex), out, n) == (int) n);
 }
 
-/** @brief Append a NUL-terminated literal to a tm_buf, the shorthand the
- * descriptor builder below uses to write its lines. */
+/**
+ * @brief Append a NUL-terminated literal to a tm_buf, the shorthand the
+ * descriptor builder below uses to write its lines.
+ */
 static void
 putstr (tm_buf * buf, const char * text)
 {
@@ -82,7 +75,7 @@ static const char G1_AUTH[65] =
 static const char G1_SEED[65] =
     "4D0C72FE8AFF35559D95ECC18EB5A36883402B28CDFD48C8A530A5A3D7D578DB";
 /* the INTRODUCE1 body, test-vectors.md (310 bytes, the pre-padding
- * length C Tor had at the time: see the descriptor-lifetime note. */
+ * length C Tor had at the time: see the test-vector padding note. */
 #define G1_BODY                                                                \
     "000000000000000000000000000000000000000002002034E171E4358E501B"           \
     "FF21ED907E96AC6BFEF697C779D040BBAF49ACC30FC5D21F00BF04348B46D0"           \
@@ -104,10 +97,14 @@ static const char G1_SEED[65] =
     "00000000000000000000000000000000000000000000000000000000000000"           \
     "00000000"
 
-/** @brief The hs-ntor client reproduces the G.1 INTRODUCE1 body byte for
- * byte, AUTH verifies and NTOR_KEY_SEED equals the vector value, the key
- * expansion is deterministic, and a tampered AUTH is rejected without
- * touching the seed. */
+/**
+ * @brief Check the G.1 hs-ntor vector and authentication failure.
+ * The client reproduces the INTRODUCE1 body byte for byte, AUTH verifies and
+ * NTOR_KEY_SEED equals the vector value, and key expansion is deterministic.
+ * A tampered AUTH is rejected. The implementation computes the seed before
+ * checking AUTH, so this test checks the error return rather than claiming
+ * that a failed finish leaves the seed unchanged.
+ */
 static void
 t_g1 (void)
 {
@@ -164,17 +161,22 @@ t_g1 (void)
     tm_buf_free(&body);
 }
 
-/** @brief The per-cell end-to-end cipher is mutually invertible: sealing then
- * opening returns the plaintext with the digest stamped, and a single flipped
- * byte in the ciphertext yields no plaintext at all.
+/**
+ * @brief Check per-cell end-to-end sealing, opening and tamper rejection.
+ * Sealing then opening restores the plaintext apart from the Digest handling
+ * normalized by the test. A flipped ciphertext byte makes tm_hs_e2e_open
+ * return 0; the test does not claim that no plaintext is produced, because
+ * opening decrypts the body in place before checking the digest.
  * Normative: docs/torspec/spec/rend-spec/introduction-protocol.md and
- * docs/torspec/spec/rend-spec/rendezvous-protocol.md. */
+ * docs/torspec/spec/rend-spec/rendezvous-protocol.md.
+ */
 static void
 t_e2e_roundtrip (void)
 {
-    /* rendezvous-protocol.md: Df/Db are the SHA3-256 rolling digests,
-     * Kf/Kb the AES-256-CTR streams; seal/open must be mutually inverse and
-     * authenticate. */
+    /* rendezvous-protocol.md: Df/Db are the SHA3-256 rolling digests and
+     * Kf/Kb the AES-256-CTR streams. The test checks the round trip and the
+     * digest-check return value; it does not inspect plaintext after a failed
+     * authentication. */
     uint8_t k128[128], kb_swap[128], body[TM_RELAY_BODY_LEN],
         orig[TM_RELAY_BODY_LEN];
     tm_hs_e2e sealer, opener;
@@ -233,15 +235,16 @@ t_e2e_roundtrip (void)
     }
 }
 
-/** @brief Build a minimal but complete v3 descriptor the way the spec says -
- * sealed with the library own envelope helper, on purpose - then parse the
- * outer
- * layer, decrypt both layers and require byte equality on the recovered
- * plaintext.
- * The layer-1 plaintext is NUL-padded to a multiple of 10k, and both negative
- * cases are required: a wrong subcredential fails to open it and a flipped
- * ciphertext byte fails the MAC before any decryption.
- * Normative: docs/torspec/spec/rend-spec/hsdesc-encrypt.md [HS-DESC-ENCRYPTION-KEYS]. */
+/**
+ * @brief Build and decrypt a two-layer descriptor with the library envelope.
+ * The test deliberately uses the library's own envelope helper, parses the
+ * outer layer, decrypts both layers and requires byte equality on the recovered
+ * layer-2 plaintext. The layer-1 plaintext is NUL-padded to a multiple of 10k.
+ * A wrong subcredential must fail to open the envelope. The tampered-document
+ * case accepts either outer-parse failure or decryption failure; it does not
+ * prove that a particular byte is a ciphertext/MAC failure before decryption.
+ * Normative: docs/torspec/spec/rend-spec/hsdesc-encrypt.md [HS-DESC-ENCRYPTION-KEYS].
+ */
 static void
 t_envelope (void)
 {
@@ -265,7 +268,8 @@ t_envelope (void)
         memset(&svc, 0, sizeof svc);
         memset(&desc, 0, sizeof desc);
         tm_ed25519_keygen(id_seed, id_pub);
-        /* real KEYBLIND blinding for the current period: blinded + N_hs_subcred
+        /* derive the current-period N_hs_subcred with KEYBLIND; the blinded
+         * public value is replaced with synthetic material below
          * (docs/torspec/spec/rend-spec/deriving-keys.md) */
         T_EQINT(tm_hs_blind_len(id_pub, period, TM_HS_PERIOD_MINUTES, blinded,
                                 subcred),
@@ -468,15 +472,18 @@ t_envelope (void)
     tm_hs_service_free(&svc);
 }
 
-/** @brief The PROCESS_INTRO2 plaintext is exactly its 370-byte layout: the
- * fields
- * in spec order, the PAD region zero-filled and the whole cell inside the size
- * cap, so an introduction cell the network accepts is one the service
- * intended. */
+/**
+ * @brief Check INTRODUCE1 plaintext construction and its size limit.
+ * With a 9-byte link block and body_total 490, tm_hs_introduce_plaintext
+ * returns a 370-byte plaintext containing the cookie, N_EXTENSIONS, onion key
+ * type and length, RP key, link block and zero PAD. The test checks field order
+ * and zero fill; body_total 100 is rejected.
+ */
 static void
 t_intro_plain (void)
 {
-    /* [PROCESS_INTRO2] plaintext layout (introduction-protocol.md) */
+    /* [PROCESS_INTRO2] plaintext layout (introduction-protocol.md);
+     * body_total includes the other INTRODUCE1 fields. */
     uint8_t cookie[20], rp[32], link[1 + 2 + 6];
     tm_buf  pt;
     tm_buf_init(&pt);
@@ -521,11 +528,13 @@ t_intro_plain (void)
     tm_buf_free(&pt);
 }
 
-/** @brief The public onion API refuses to crash or to invent: every NULL
- * argument
- * yields NULL rather than a handle, tormin_onion_close(NULL) is 0, a malformed
- * address fails at the fetch stage, and a handle from another instance is not
- * accepted as a stream. */
+/**
+ * @brief Check selected onion API argument guards.
+ * NULL open arguments return NULL, close(NULL) returns 0, and service_id(NULL)
+ * and connect(NULL) return NULL. The test also checks malformed-address failure
+ * at TM_HSSTAGE_FETCH through tm_hsclient_open and foreign-handle rejection by
+ * tm_hsstream_is; it does not exercise every public API argument combination.
+ */
 static void
 t_public_api (void)
 {
@@ -574,16 +583,15 @@ t_public_api (void)
 }
 
 /* ============ independent v3-descriptor fabricator (this file) ============
- * The service side of a v3 descriptor, written a second time straight from the
- * vendored spec instead of calling the library's own encryptor:
+ * The envelope and type-[08] certificate are built independently here; the
+ * type-[09] certificate and outer signature use the library helpers:
  *   - [HS-DESC-ENCRYPTION-KEYS]  rend-spec/hsdesc-encrypt.md
  *   - the two plaintext layers    hsdesc-encrypt.md, second-layer plaintext items
  *   - the blinded signing scalar  rend-spec/keyblinding-scheme.md
  *   - the type [08] certificate   cert-spec.md, hsdesc-outer.md
- * A mock that reused sources/tormin/protocol/rend-spec/rend_intro.c's seal
- * could never catch a misreading of the KDF there, so the descriptor on the
- * fetch path is sealed by hs_env_seal() below; t_envelope_crossval() then runs
- * the two implementations against each other in both directions. */
+ * The descriptor on the fetch path is sealed by hs_env_seal() below;
+ * t_envelope_crossval() compares the two envelope implementations in both
+ * directions. */
 
 /* the ed25519 group order appendix A assumes of B (keyblinding-scheme.md) */
 #define HS_L_HEX                                                               \
@@ -595,6 +603,9 @@ static const char HS_BLIND_B[] =
     "2202, 46316835694926478169428394003475163141307993866256225615783033603165"
     "251855960)";
 
+/**
+ * @brief Test-local service identity, blinding and descriptor-signing material.
+ */
 typedef struct
 {
     uint8_t id_seed[32], id_pub[32];  /* the master pair (a, A) of [KEYBLIND] */
@@ -604,10 +615,12 @@ typedef struct
     uint64_t period, revision;
 } hs_service;
 
-/* one introduction point, exactly as [second-layer-plaintext] names it */
+/**
+ * @brief Test-local introduction-point keys, address and link block.
+ */
 typedef struct
 {
-    uint8_t  ed[32];    /* KP_relayid_ed: the [03] link specifier, AUTH_KEY */
+    uint8_t  ed[32];    /* KP_relayid_ed: the [03] link specifier */
     uint8_t  onion[32]; /* KP_ntor of the relay: "onion-key ntor" */
     uint8_t  sid[32];   /* KP_hs_ipt_sid: the [09] certificate's subject */
     uint8_t  sid_seed[32];
@@ -619,8 +632,10 @@ typedef struct
     size_t link_len;
 } hs_intro;
 
-/** @brief Write a 64-bit value big-endian into 8 bytes, the INT_8 encoding the
- * spec preimages are built from. */
+/**
+ * @brief Write a 64-bit value big-endian into 8 bytes, the INT_8 encoding the
+ * spec preimages are built from.
+ */
 static void
 hs_be8 (uint8_t out[8], uint64_t value)
 {
@@ -628,9 +643,11 @@ hs_be8 (uint8_t out[8], uint64_t value)
         out[i] = (uint8_t) (value >> (8 * (7 - i)));
 }
 
-/** @brief One-shot SHA-512 over a buffer, returning 0 only when the digest
+/**
+ * @brief One-shot SHA-512 over a buffer, returning 0 only when the digest
  * really
- * came back 64 bytes, as the blinded signing below needs. */
+ * came back 64 bytes, as the blinded signing below needs.
+ */
 static int
 hs_sha512 (const void * m, size_t n, uint8_t out[64])
 {
@@ -639,13 +656,15 @@ hs_sha512 (const void * m, size_t n, uint8_t out[64])
                                                                           : -1;
 }
 
-/** @brief Compute the blinding factor h = SHA3_256(BLIND_STRING | INT_1(0) | A
+/**
+ * @brief Compute the blinding factor h = SHA3_256(BLIND_STRING | INT_1(0) | A
  * |
  * B | "key-blind" | INT_8(period) | INT_8(period_length)) with the ed25519
  * clamp,
  * as the second implementation of [KEYBLIND]; the optional secret s of
  * keyblinding-scheme.md is empty for v3 services.
- * Returns 0 on success with the scalar in h, -1 on any failure. */
+ * Returns 0 on success with the scalar in h, -1 on any failure.
+ */
 static int
 hs_blinding_factor (const hs_service * svc, BIGNUM * h)
 {
@@ -671,7 +690,8 @@ hs_blinding_factor (const hs_service * svc, BIGNUM * h)
     return BN_lebin2bn(dig, 32, h) ? 0 : -1;
 }
 
-/** @brief Produce an ed25519 signature with the blinded private scalar
+/**
+ * @brief Produce an ed25519 signature with the blinded private scalar
  * a-prime = h a mod l that any plain Ed25519 verifier accepts under A-prime
  * (second implementation of the [KEYBLIND] signing scalar).
  * This harness has no raw-scalar signer, so R is taken from a deterministic
@@ -684,7 +704,8 @@ hs_blinding_factor (const hs_service * svc, BIGNUM * h)
  * signer happens to use is invisible to the verifier, and the point of doing it
  * here is that a wrong h, a wrong clamp or a wrong A-prime makes the very next
  * check fail. Returns 0 on success, -1 on any allocation or arithmetic
- * failure. */
+ * failure.
+ */
 static int
 hs_blinded_sign (const hs_service * svc, const uint8_t * m, size_t n,
                  uint8_t sig[64])
@@ -761,12 +782,15 @@ hs_blinded_sign (const hs_service * svc, const uint8_t * m, size_t n,
     return rc;
 }
 
-/** @brief Seal a plaintext with the second implementation of [HS-DESC-ENC]:
+/**
+ * @brief Seal a plaintext with the second implementation of [HS-DESC-ENC]:
  * keys = SHAKE256(secret_input | subcred | INT_8(revision) | salt |
  * STRING_CONSTANT, 80), ENCRYPTED = STREAM(SECRET_IV, SECRET_KEY) XOR plain and
  * blob = SALT | ENCRYPTED | D_MAC (hsdesc-encrypt.md).
- * Returns 0 on success, -1 on failure; the blob is handed to the library
- * opener in the cross-validation case. */
+ * Returns 0 when the helper reaches the end and -1 on an explicitly checked
+ * KDF, allocation, cipher or MAC failure. Buffer growth results are not
+ * propagated; the blob is handed to the library opener in cross-validation.
+ */
 static int
 hs_env_seal (const uint8_t * plain, size_t plen, const uint8_t * secret_input,
              size_t secret_input_len, const uint8_t subcred[32], uint64_t rev,
@@ -813,11 +837,13 @@ hs_env_seal (const uint8_t * plain, size_t plen, const uint8_t * secret_input,
     return rc;
 }
 
-/** @brief The same scheme backwards, for the cross-check against the library
- * seal:
- * the MAC is verified on the received blob before anything is decrypted, so a
- * tampered blob yields no plaintext rather than garbage.
- * Returns 0 on success, -1 on any authentication or length failure. */
+/**
+ * @brief Open an envelope with the file's independent implementation.
+ * The MAC is verified before decryption, so a MAC mismatch returns -1 before
+ * allocating or appending plaintext. Returns 0 on success and -1 on
+ * authentication, length, KDF, allocation or stream failure. The final output
+ * append result is not checked by this test helper.
+ */
 static int
 hs_env_open (const uint8_t * blob, size_t blen, const uint8_t * secret_input,
              size_t secret_input_len, const uint8_t subcred[32], uint64_t rev,
@@ -872,9 +898,11 @@ hs_env_open (const uint8_t * blob, size_t blen, const uint8_t * secret_input,
     return rc;
 }
 
-/** @brief Emit one base64 Object as netdoc wraps them, with the label lines and
+/**
+ * @brief Emit one base64 Object as netdoc wraps them, with the label lines and
  * the body lines the meta-format prescribes.
- * Normative: docs/torspec/spec/dir-spec/netdoc.md. */
+ * Normative: docs/torspec/spec/dir-spec/netdoc.md.
+ */
 static void
 hs_object (tm_buf * buf, const char * label, const uint8_t * src, size_t n)
 {
@@ -895,12 +923,14 @@ hs_object (tm_buf * buf, const char * label, const uint8_t * src, size_t n)
     free(b64);
 }
 
-/** @brief Build the type [08] cross-certificate, field by field per
+/**
+ * @brief Build the type [08] cross-certificate, field by field per
  * cert-spec.md, binding the descriptor signing key to the blinded key.
  * The builder in sources/tormin/protocol/tor-spec/cert.c cannot be used: it
  * signs
  * from an ed25519 seed, and a blinded key has none - its scalar is h a mod l.
- * Returns 0 on success, -1 on failure. */
+ * Returns 0 on success, -1 on failure.
+ */
 static int
 hs_cert08 (const hs_service * svc, tm_buf * der)
 {
@@ -922,13 +952,15 @@ hs_cert08 (const hs_service * svc, tm_buf * der)
     return 0;
 }
 
-/** @brief Fabricate a whole v3 descriptor: the layer-2 plaintext of the intro
- * points sealed with "hsdir-encrypted-data", wrapped in the layer-1 plaintext
- * (fake restricted-discovery lines, NUL padding to 10k) sealed with
- * "hsdir-superencrypted-data", and the [DESC-OUTER] cleartext around it.
- * Returns 0 on success, -1 on failure. Everything here comes from the spec
- * pages,
- * not from the library builders, which is the point. */
+/**
+ * @brief Fabricate a whole v3 descriptor for the mock fetch tests.
+ * The layer-2 plaintext is sealed with "hsdir-encrypted-data", wrapped in a
+ * layer-1 plaintext with fake restricted-discovery lines and NUL padding to
+ * 10k, sealed with "hsdir-superencrypted-data", and surrounded by the
+ * [DESC-OUTER] cleartext. The envelope and type-[08] certificate are built
+ * here; type-[09] certificates and the outer signature use library helpers.
+ * Returns 0 on success and -1 on failure.
+ */
 static int
 hs_build_doc (const hs_service * svc, const hs_intro * ips, int n_ips,
               tm_buf * doc)
@@ -1085,10 +1117,14 @@ hs_build_doc (const hs_service * svc, const hs_intro * ips, int n_ips,
     return rc;
 }
 
-/** @brief Dress the three mesh relays up as introduction points, emitting their
- * link specifiers in the [BUILDING-BLOCKS] order so the descriptor the mock
- * serves carries introduction points a client can actually extend to.
- * Normative: docs/torspec/spec/rend-spec/overview.md. */
+/**
+ * @brief Fill introduction-point records from the requested mock relays.
+ * For each relay, copy its identity, onion key and signing key, synthesize its
+ * encryption key, and emit a link block in [BUILDING-BLOCKS] order: NSPEC 2,
+ * the [00] IPv4/port specifier and then the
+ * [03] ed25519 specifier. The test compares the parsed link blocks with these
+ * mock values. Normative: docs/torspec/spec/rend-spec/overview.md.
+ */
 static void
 hs_intros_from_mock (tm_mocknet * m, hs_intro * ips, int n)
 {
@@ -1127,23 +1163,27 @@ hs_intros_from_mock (tm_mocknet * m, hs_intro * ips, int n)
 
 /* ==================== offline fetch + decrypt over the mocknet ============ */
 
-/* The whole PHASE A + PHASE B client chain, on localhost only: bootstrap on the
- * mock directory, plan a fetch phase with the library's own [CLIENTFETCH]
- * planner, fabricate the descriptor the mock HSDir then serves for that blinded
- * key, and require the bytes to come back and decrypt into the mesh's own
- * relays. Normative homes:
+/* The localhost mock chain: bootstrap on the mock directory, plan a fetch
+ * phase with the library's own [CLIENTFETCH] planner, fabricate the descriptor
+ * the mock HSDir then serves for that blinded key, and require the bytes to
+ * come back and decrypt into the mesh's own relays. test_hs_fetch_desc() uses
+ * plain HTTP GETs; it does not invoke the full hsclient pipeline. Normative
+ * homes:
  *   docs/torspec/spec/rend-spec/deriving-keys.md  [TIME-PERIODS] [WHERE-HSDESC]
  *                                                 [CLIENTFETCH] [urls]
  *   docs/torspec/spec/rend-spec/hsdesc-outer.md   [DESC-OUTER]
  *   docs/torspec/spec/rend-spec/hsdesc-encrypt.md [HS-DESC-ENC]
- * A regression here means a real client stops being able to reach a real
- * service: the fetch would 404, or the envelope would open to garbage. */
+ * A regression here means this test fetch/decrypt path stops working: the
+ * fetch would 404, or the envelope would open to garbage. */
 
-/** @brief Fetch a descriptor through the real client pipeline against the mock
- * HSDir on its DirPort: address validation runs first, before any socket or
- * directory is used, and a 404 moves the fetch on to the next directory instead
- * of ending the attempt.
- * Returns the fetch result for the caller assertions; ADR-012 pipeline. */
+/**
+ * @brief Fetch a descriptor with the test-local plain-HTTP helper.
+ * Address validation and bootstrap/consensus checks run before any socket.
+ * The helper tries four fetch phases and continues to the next candidate after
+ * a 404. It returns TM_HS_OK only for a 200 response within the descriptor size
+ * cap whose outer document parses and whose certificate matches; otherwise it
+ * returns TM_HS_ERR. This is not the ADR-012 hsclient/BEGIN_DIR pipeline.
+ */
 static int
 test_hs_fetch_desc (const char * addr, tm_bootstrap * boot, tm_buf * out)
 {
@@ -1212,15 +1252,17 @@ test_hs_fetch_desc (const char * addr, tm_bootstrap * boot, tm_buf * out)
     return TM_HS_ERR;
 }
 
-/** @brief Offline end-to-end fetch: the mock HSDir answers GET /tor/hs/3/<z>
- * and
- * the client must do the whole job. The fetch planner blinded key equals the
- * [KEYBLIND] formula, the blinded signature verifies under the blinded public
- * key
- * and NOT under the identity key, the wire fetch is byte-for-byte the served
- * bytes in under 5 s, and parsing and decrypting yields the intro points and
- * ports the mock itself published - while a different service is not
- * interchangeable with this one. */
+/**
+ * @brief Exercise the mocknet fetch, parse and decrypt chain.
+ * The mock HSDir answers GET /tor/hs/3/<z>. The test compares the fetch
+ * planner's blinded key and subcredential with tm_hs_blind_len, checks a
+ * file-side blinded signature under the blinded public key and not the
+ * identity key, and verifies the served bytes and a 404 for an unknown z. It
+ * then uses test_hs_fetch_desc() to retrieve the exact document and parse and
+ * decrypt it, checking introduction points, ports, the 5 s budget and rejection
+ * of a different service. This is a test-local HTTP path, not the full hsclient
+ * pipeline. [KEYBLIND] and [WHERE-HSDESC] are the referenced formulas.
+ */
 static void
 t_mocknet_fetch (void)
 {
@@ -1488,9 +1530,11 @@ t_mocknet_fetch (void)
     tm_dir_set_overrides(NULL, 0);
 }
 
-/** @brief An unknown service gets nothing: the fetch reports TM_HS_ERR, the
+/**
+ * @brief An unknown service gets nothing: the fetch reports TM_HS_ERR, the
  * resulting buffer stays empty and at least one request was actually made, so a
- * missing descriptor is a failure and never an invented document (ADR-015). */
+ * missing descriptor is a failure and never an invented document (ADR-015).
+ */
 static void
 t_mocknet_404 (void)
 {
@@ -1549,12 +1593,14 @@ t_mocknet_404 (void)
     tm_dir_set_overrides(NULL, 0);
 }
 
-/** @brief Cross-validate the two envelope implementations in both directions:
- * what this file seals the library opens, and what the library seals this file
- * opens, byte for byte; a flipped MAC byte yields no plaintext in either
- * direction. This is the case that makes the duplicated implementation worth
- * its
- * cost (hsdesc-encrypt.md). */
+/**
+ * @brief Cross-validate the two envelope implementations in both directions.
+ * The file's sealer is opened by the library, and the library's sealer is
+ * opened here, with byte-exact plaintext in both directions. The tamper case
+ * flips a MAC byte only in the file's blob and checks that both openers reject
+ * it without producing output; it does not tamper with the library's blob.
+ * (hsdesc-encrypt.md).
+ */
 static void
 t_envelope_crossval (void)
 {
@@ -1636,12 +1682,13 @@ t_envelope_crossval (void)
     tm_buf_free(&back);
 }
 
-/** @brief No sockets: drive a fabricated descriptor straight through parse,
- * check_cert, verify_sig and decrypt, and require the two intro points to come
- * back byte-exact while the previous-period blinded key is rejected.
- * The whole chain is exercised against the spec-derived document, so a stage
- * that
- * silently accepts the wrong period cannot hide behind a network. */
+/**
+ * @brief Drive a fabricated descriptor through parse, certificate, signature
+ * and decrypt checks without sockets.
+ * The test checks both introduction points' link blocks, keys and ports, and
+ * rejects a different-period blinded key. The chain uses the file's fabricated
+ * document directly, so no network stage can hide a wrong-period acceptance.
+ */
 static void
 t_desc_chain_direct (void)
 {
@@ -1763,11 +1810,13 @@ t_desc_chain_direct (void)
     tm_hs_service_free(&svc);
 }
 
-/** @brief Run the nine onion-service scenarios: the G.1 hs-ntor vectors, the
- * end-to-end cipher round-trip, the envelope self-KAT, the INTRODUCE1
- * plaintext,
- * the public API guards, the envelope cross-validation, the direct descriptor
- * chain and the two mocknet fetch cases. */
+/**
+ * @brief Run the nine onion-service scenarios.
+ * The calls cover public API guards, INTRODUCE1 plaintext, the G.1 hs-ntor
+ * vector, the end-to-end round trip, the envelope KAT, envelope
+ * cross-validation, the direct descriptor chain, the mocknet fetch and the
+ * mocknet 404 case.
+ */
 static void
 tm_tests_run (void)
 {

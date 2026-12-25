@@ -7,10 +7,13 @@
  * closing-streams.md, flow-control.md, remote-hostname-lookup.md and
  * tearing-down-circuits.md (module map: docs/spec-map.md); circuit construction
  * lives in build.c and shares this state through client_internal.h.
- * Caller must know: every call pumps the channel on the caller thread -- no
- * threads, no locks -- and protocol violations kill the circuit (cli->up =
- * 0): DATA on an unknown stream, a SENDME v1 whose trigger digest does not
- * match, an unknown SENDME version, or an inbound RELAY_EARLY. */
+ * Caller must know: calls that wait or send through the channel run on the
+ * caller thread -- no threads, no locks. Protocol violations can clear the
+ * circuit liveness flag (cli->up = 0): DATA on an unknown stream, a SENDME v1
+ * whose trigger digest does not match, an unknown circuit-level SENDME version
+ * in a body of at least three bytes, or an inbound RELAY_EARLY on the current
+ * circuit.
+*/
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -63,10 +66,12 @@ tm_client_free (tm_client * cli)
 
 static void flow_sendme_v1 (tm_client * cli);
 
-/** @brief Scan the client stream list for the stream carrying this StreamID.
- * @param cli Stream list walked (in; not modified).
+/**
+ * @brief Scan the client stream list for the stream carrying this StreamID.
+ * @param cli Stream list walked (in; the list is read, not modified).
  * @param sid StreamID to match (in; the circuit-level id 0 never matches).
- * @return The matching stream, or NULL when no stream on cli carries sid. */
+ * @return The matching stream, or NULL when no stream on cli carries sid.
+*/
 static tm_stream *
 find_stream (tm_client * cli, uint16_t sid)
 {
@@ -76,20 +81,25 @@ find_stream (tm_client * cli, uint16_t sid)
     return NULL;
 }
 
-/** @brief Decode one unwrapped relay body and apply it: queue DATA with
- * deliver-window accounting (sending a SENDME v1 when the window empties), mark
- * streams CONNECTED or ENDed, tear the circuit down on TRUNCATED, and capture
- * EXTENDED2 and RESOLVED payloads for the builder and the RESOLVE driver.
+/**
+ * @brief Decode one unwrapped relay body and apply it.
+ * DATA is queued with deliver-window accounting (sending a SENDME v1 when the
+ * window empties), streams are marked CONNECTED or ENDed, TRUNCATED clears the
+ * liveness flag, and EXTENDED2 and RESOLVED payloads are captured for the
+ * builder and the RESOLVE driver.
  * @param cli Circuit state updated (in/out; up, windows, counters and capture
  *            fields written).
  * @param plain Decrypted relay frame body (in; exactly TM_RELAY_BODY_LEN bytes
  *              as unwrapped by tm_circuit_unwrap_back).
- * @param from_hop Origin hop of the cell (in; seeds the backward trigger digest
- *                 on DATA).
- * @return 1 when the cell was consumed (including payloads silently dropped:
- * END for a foreign stream, RESOLVED of another StreamID, stream-level
- * SENDME); -1 when the circuit must be torn down: undecodable body, DATA on
- * an unknown stream, SENDME v1 trigger mismatch, or unknown SENDME version. */
+ * @param from_hop Origin hop of the cell (in; selects the periodic backward
+ *                 digest snapshot on DATA and is used in TRUNCATED diagnostics).
+ * @return 1 when the cell was handled, including END for a foreign stream,
+ * RESOLVED of another StreamID, stream-level SENDME, and TRUNCATED (which
+ * clears up); -1 for an undecodable body, DATA on an unknown stream, a
+ * circuit-level SENDME v1 length/trigger failure, or an unknown version in a
+ * circuit-level body of at least three bytes. Unknown-stream DATA and invalid
+ * circuit-level SENDME clear up; a decode failure does not itself clear up.
+*/
 static int
 handle_relay_cell (tm_client * cli, const uint8_t * plain, int from_hop)
 {
@@ -354,10 +364,13 @@ next_stream_id (tm_client * cli)
     return id;
 }
 
-/** @brief Account one outgoing DATA cell: burn a package-window credit and
- * refresh the forward trigger digest every TM_SENDME_INCR (100th) DATA cell.
- * @param cli Windows and trigger updated (in/out; pack_window, out_data,
- *            trig_fwd). */
+/**
+ * @brief Account one outgoing DATA cell whose channel send succeeded.
+ * Decrements pack_window when it is nonzero, increments out_data, and captures
+ * the forward rolling-digest snapshot every TM_SENDME_INCR (100th) DATA cell.
+ * @param cli Windows, counter and trigger updated (in/out; pack_window,
+ *            out_data and trig_fwd).
+*/
 static void
 flow_note_sent_data (tm_client * cli)
 {
@@ -369,10 +382,13 @@ flow_note_sent_data (tm_client * cli)
                              cli->trig_fwd);
 }
 
-/** @brief Credit the remote side: wrap a StreamID-0 SENDME v1 carrying the
- * backward trigger digest and send it to the last hop.
- * @param cli Client whose deliver window was re-armed (in/out; trig_bwd
- *            echoed, channel consumed). */
+/**
+ * @brief Attempt to credit the remote side with a StreamID-0 SENDME v1.
+ * Wraps a cell carrying the backward trigger digest and attempts to send it to
+ * the last hop; wrapping and channel-send return values are ignored.
+ * @param cli Client whose deliver window was re-armed (in/out; trig_bwd is
+ *            echoed and the channel send is attempted).
+*/
 static void
 flow_sendme_v1 (tm_client * cli)
 {
@@ -629,18 +645,27 @@ tm_stream_close (tm_stream * stream)
     free(stream);
 }
 
-/** @brief Shared RESOLVE driver: send RELAY_RESOLVE for name on a fresh
+/**
+ * @brief Shared RESOLVE driver: send RELAY_RESOLVE for name on a fresh
  * StreamID, wait for the matching RESOLVED and check the captured answer kind.
- * @param cli Client driving the lookup (in/out; res_sid, res_done, res_type and
- *            answer captures written).
+ * @param cli Client driving the lookup (in/out; on the send path res_sid is
+ *            set before sending; res_done, res_type and res_name_len are
+ *            initialized after a successful send and can be unchanged on earlier
+ *            failure; answer buffers are written only for a parsed answer).
  * @param name Query string (in; NUL-terminated hostname or in-addr.arpa name;
  *             the wire NUL is appended here).
  * @param wants_type Answer kind required (in; 4 for an A record, 0 for a PTR
  *                   hostname).
- * @param timeout_ms Blocking budget (in; milliseconds).
+ * @param timeout_ms Wait budget (in; milliseconds; checked after each pump).
  * @return 0 when the captured answer kind equals wants_type; -1 when the
- * circuit is down, the send fails, the wait times out, or the captured
- * answer has another kind. */
+ * circuit is down before a matching answer, the send or wait fails, the wait
+ * times out, or the captured answer has another kind.
+ * @note wait_pred() tests pred before another pump; a matching answer can thus
+ * return 0 even if the same pump cleared cli->up. Success is not a liveness
+ * guarantee.
+ * @note The query tm_buf append results are ignored; growth failure is not
+ * reported and can send a partial query.
+*/
 static int
 resolve_want (tm_client * cli, const char * name, int wants_type,
               int timeout_ms)

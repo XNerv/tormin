@@ -1,23 +1,26 @@
 /**
  * @file
- * @brief The ntor-v3 handshake (HTYPE 0x0003): self-consistency and refusal of
- * tampering.
- * The spec publishes no vectors for ntor-v3, so the client and server halves
- * are
- * run as a pair and their outputs compared, and the negative cases carry the
- * weight (docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3); the
- * officially published vectors are replayed in test_ntor3_vec.c. A caller must
- * know first that v3 is mandatory here - ADR-003 - so falling back to v2 is not
- * an acceptable answer to a failed v3 handshake. */
+ * @brief ntor-v3 handshake agreement and selected refusal paths.
+ *
+ * This file checks HTYPE 0x0003 client/server agreement and selected tampering
+ * and identity failures against
+ * docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3. Fixed known-answer
+ * data is in test_ntor3_vec.c. ADR-003 selects v3 when only an Ed25519 identity
+ * is known and v2 for legacy RSA identities.
+ */
 #include <string.h>
 #include "../test.h"
 #include "../../sources/tormin/protocol/tor-spec/ntor.h"
 #include "../../sources/tormin/protocol/tor-spec/crypto.h"
 
-/** @brief Run the three ntor-v3 scenarios: client and server agree on the
- * same 92 key bytes, a server handling the handshake DATA under a different
- * identity writes nothing back, and a tampered AUTH created cell aborts the
- * handshake. */
+/**
+ * @brief Run ntor-v3 agreement and refusal scenarios.
+ *
+ * The scenarios check the DATA and reply lengths, KEYID = B, equal 92-byte key
+ * material, rejection of a different expected Ed25519 identity, and rejection
+ * of a tampered AUTH. The identity case asserts the server return code; it does
+ * not assert the reply buffer or output key bytes.
+ */
 static void
 tm_tests_run (void)
 {
@@ -28,11 +31,10 @@ tm_tests_run (void)
     tm_buf          hd, rep, rep2;
     uint8_t         keys_s[92], keys_c[92];
 
-    /* ntor-v3 (HTYPE 0x0003) is mandatory per ADR-003; it adds the VER blob
-     * and an authenticated MSG to the v2 flow, and both halves must agree on
-     * all 92 key bytes with KEYID = B. Normative: https://spec.torproject.org/
-     * tor-spec/create-created-cells.md#ntor-v3: keys that disagree mean the
-     * circuit carries nothing but garbage. */
+    /* ntor-v3 (HTYPE 0x0003) adds encrypted CM/MSG and VER to the v2 flow;
+     * both halves must agree on all 92 key bytes with KEYID = B. Normative:
+     * https://spec.torproject.org/tor-spec/create-created-cells.md#ntor-v3:
+     * keys that disagree mean the circuit carries nothing but garbage. */
     SCENARIO("client and router complete an ntor-v3 handshake and derive the "
              "same 92 bytes of key material");
 
@@ -77,11 +79,12 @@ tm_tests_run (void)
         T_EQBIN(keys_c, keys_s, 92);
     }
 
-    /* A v3 router signs the handshake with its ed25519 identity; answering
-     * under a different identity would break that binding, so the server half
-     * must refuse outright. Normative: https://spec.torproject.org/tor-spec/
-     * create-created-cells.md#ntor-v3 (the ID is inside the server-side MAC):
-     * ignoring it lets any router trade places with any other. */
+    /* The v3 handshake binds the Ed25519 identity into its MAC inputs. The
+     * server compares ID_expected before generating a reply; a different
+     * identity returns an error. Normative:
+     * https://spec.torproject.org/tor-spec/create-created-cells.md#ntor-v3
+     * (the ID is inside the server-side MAC): ignoring it lets any router trade
+     * places with any other. */
     SCENARIO("an ntor-v3 router refuses to answer when its identity is not the "
              "one the client signed for");
 
@@ -101,14 +104,15 @@ tm_tests_run (void)
 
     THEN("the refusal leaves nothing behind in the reply buffer")
     {
-        tm_buf_free(&rep2); /* nothing was written: no keys were produced */
+        tm_buf_free(&rep2); /* the mismatched-ID path returns before writing a
+                               reply or deriving keys */
     }
 
-    /* The v3 client validates AUTH - an HMAC covering the router id, both
-     * ephemeral keys, VER and MSG - before deriving any key, so a tampered
-     * tag must abort the handshake. Normative: https://spec.torproject.org/
-     * tor-spec/create-created-cells.md#ntor-v3: a client that finishes anyway
-     * is trading keys with an on-path impostor. */
+    /* The v3 client validates the SHA3-256-based AUTH over the v3
+     * authentication input before deriving the final key blob; VER contributes
+     * through the derived verify value. A tampered tag must abort the handshake.
+     * Normative: https://spec.torproject.org/tor-spec/create-created-cells.md#ntor-v3:
+     * a client that finishes anyway is trading keys with an on-path impostor. */
     SCENARIO("the ntor-v3 client aborts the handshake when the router's AUTH "
              "tag has been tampered with");
 

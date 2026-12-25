@@ -3,19 +3,20 @@
  * @brief PHASE B live acceptance on the real Tor network: reach the acceptance
  * onion service over v3 and read an HTTP page through it.
  * The client connects to the published acceptance service on port 80, sends
- * "GET / HTTP/1.0" and requires an HTTP response line plus a non-empty body;
- * the
- * pipeline contract is the onion API in include/tormin/tormin.h and the failing
- * stage (fetch, decrypt, rendezvous, intro, handshake, stream) is printed
- * verbatim. Registered with ctest only under -DTORMIN_LIVE=ON, like lt_live.
- * Two rules keep a live cycle cheap and legible: the run spends AT MOST
- * LT_PROBE_MAX HSDir attempts - the ranked ring of [WHERE-HSDESC], never the
- * fallback sweep (docs/torspec/spec/rend-spec/deriving-keys.md) - and
- * at
- * most LT_BUDGET_MS of wall clock in total; and at exit it prints the per-stage
- * table the engine accumulated, so the last thing a run says is where its
- * milliseconds went. With -v the engine also narrates every attempt stage by
- * stage on stderr, which is what tells a stall from a refusal. */
+ * "GET / HTTP/1.0" and checks for an HTTP response, a header delimiter and a
+ * non-empty body containing '<'. The pipeline contract is the onion API in
+ * include/tormin/tormin.h. Diagnostics include the engine stage and reason when
+ * available. Registered with ctest only under -DTORMIN_LIVE=ON, like lt_live.
+ *
+ * A positive LT_PROBE_MAX cap limits descriptor-fetch attempts and enables
+ * ranked-only candidate selection in the engine. This is an engineering
+ * control; [WHERE-HSDESC] in docs/torspec/spec/rend-spec/deriving-keys.md
+ * describes HSDir placement. The test requests a nominal LT_BUDGET_MS engine
+ * budget and uses the same value for its remaining-time calculations. It is
+ * not a hard watchdog; blocking calls and sleeps can overrun it. The test
+ * prints the engine's per-stage counters. With any command-line argument it
+ * enables debug logging, which emits attempt-stage diagnostics to stderr.
+ */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -24,64 +25,93 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+/* The test harness defines tm_argc and tm_argv. */
 #include "../test.h"
 #include "tormin/tormin.h"
-#include "../../sources/tormin/protocol/common/util.h" /* tm_argc via test.h */
+/* Shared utility declarations. */
+#include "../../sources/tormin/protocol/common/util.h"
 
-/** @brief Declare the fetch-budget setter of the library: one wall-clock
- * deadline
- * in milliseconds for every attempt of this run.
- * The definition lives in sources/tormin/protocol/rend-spec/rend_client.c;
- * these
- * fetch diagnostics are library-internal by docs/CODING_STYLE.md rule 10 and
- * their home rend_client.h is not owned by the author of this file, so the
- * prototypes are stated here instead of edited in there. Returns 0 when the
- * engine accepts the value. */
+/**
+ * @brief Arm one monotonic deadline for descriptor-fetch attempts.
+ *
+ * The definition lives in sources/tormin/protocol/rend-spec/rend_client.c.
+ * These fetch diagnostics are library-internal by docs/CODING_STYLE.md rule 11;
+ * the prototype is stated here because include/tormin/tormin.h is the public
+ * surface.
+ * @param ms Deadline in milliseconds from the call; must be greater than zero.
+ * @return 0 when the deadline is armed and the probe counter is reset; -1 when
+ *         ms is not positive.
+ */
 int tm_hs_fetch_set_budget (int ms);
 
-/** @brief Declare the probe-cap setter of the library: how many HSDir attempts
- * a run may make, ranked candidates only, never the fallback sweep.
- * See the block above for why the prototype is stated here; it returns the
- * cap now in force (0 = uncapped), not 0 on success. */
+/**
+ * @brief Set the internal descriptor-fetch probe cap.
+ *
+ * A positive value limits attempts per budget window and enables ranked-only
+ * candidate selection; zero or a negative value restores the uncapped sweep.
+ * See the budget declaration above for why the prototype is stated here.
+ * @param n Maximum attempts per budget window (in).
+ * @return The cap now in force; 0 means uncapped.
+ */
 int tm_hs_fetch_set_probe_cap (int n);
 
-/** @brief Declare the stats reset of the library: forget the stage counters of
- * a
- * previous run before starting a new one.
- * See the block above for why the prototype is stated here. */
+/**
+ * @brief Reset the internal fetch statistics and probe counters.
+ *
+ * Clears every stage count, total and maximum, and resets the probe ordinal
+ * and attempt counter. The budget and probe cap are left unchanged.
+ * See the budget declaration above for why the prototype is stated here.
+ */
 void tm_hs_fetch_stats_reset (void);
 
-/** @brief Declare the stats reader of the library: row i of the per-stage
- * table,
- * name, count, total milliseconds and worst-case milliseconds, returning -1
- * past
- * the last row so the caller can iterate to exhaustion.
- * See the block above for why the prototype is stated here; this is what
- * print_stage_table() walks at exit. */
+/**
+ * @brief Read one row of the internal per-stage fetch statistics.
+ *
+ * See the budget declaration above for why the prototype is stated here;
+ * print_stage_table() walks rows until this function returns -1. Output
+ * parameters are written only for a valid row.
+ * @param row Zero-based row index (in).
+ * @param name Row label (out; may be NULL).
+ * @param count Event count (out; may be NULL).
+ * @param total_ms Summed milliseconds (out; may be NULL).
+ * @param max_ms Worst single-event milliseconds (out; may be NULL).
+ * @return 0 when row is filled; -1 when row is negative or past the last row.
+ */
 int tm_hs_fetch_stats (int row, const char ** name, long * count,
                        long long * total_ms, long long * max_ms);
 
+/* Acceptance v3 onion service address used by the live scenario. */
 #define ONION_ADDR                                                             \
     "torchdeedp3i2jigzjdmfpn5ttjhthh5wbmda2rr3jvqjg5p77c54dqd.onion"
-/* 210 s for the whole cycle: the watchdog gets 240 */
+/* Nominal test and engine budget in milliseconds; not a hard watchdog. */
 #define LT_BUDGET_MS 210000
-#define LT_PROBE_MAX 3 /* HSDirs probed per run, top-ranked candidates only */
+/* Descriptor-fetch probe cap; positive values select ranked candidates. */
+#define LT_PROBE_MAX 3
+/* Timeout cap for each bootstrap attempt. */
 #define LT_BOOTSTRAP_MS                                                        \
-    60000 /* one bootstrap attempt, still inside the budget */
+    60000
+/* Minimum remaining budget required before another bootstrap or onion
+ * attempt. */
 #define LT_MIN_START_MS                                                        \
-    15000 /* never start a phase with less than this left                      \
-           */
-#define LT_PAGE_MAX (1024 * 1024) /* the delimited page may grow to 1 MiB */
+    15000
+/* Maximum response buffer capacity, including headers. */
+#define LT_PAGE_MAX (1024 * 1024)
 
-static char * http_resp; /* accumulating response; grown as pages arrive */
+/* Accumulated response bytes; grown as reads arrive. */
+static char * http_resp;
+/* Allocated capacity of http_resp in bytes. */
 static size_t http_resp_cap;
 
-static int64_t g_run0; /* GetTickCount64() at the start of the run */
+/* GetTickCount64() at the start of the run. */
+static int64_t g_run0;
 
-/** @brief Milliseconds of the run budget that are still unspent, never below 1
- * so
- * a caller can hand the value to a timeout without turning a dead run into an
- * infinite one. */
+/**
+ * @brief Return the test-side budget remaining in milliseconds.
+ *
+ * Computes LT_BUDGET_MS minus the elapsed GetTickCount64() time and clamps the
+ * result to at least 1 ms. This is a timeout hint, not a hard run watchdog.
+ * @return Remaining budget, or 1 ms when the nominal budget is exhausted.
+ */
 static int64_t
 lt_left_ms (void)
 {
@@ -90,11 +120,14 @@ lt_left_ms (void)
     return left < 1 ? 1 : left;
 }
 
-/** @brief A timeout to pass to one blocking call: the lesser of the cap and
- * what
- * is left of the run budget, so no phase is ever started with less time than
- * the
- * run has left. */
+/**
+ * @brief Bound one blocking-call timeout by the remaining test budget.
+ * @param cap_ms Requested timeout cap in milliseconds (in).
+ * @return The smaller of cap_ms and lt_left_ms(), converted to int.
+ *
+ * For positive cap_ms values, the result is at least 1 ms; this does not make
+ * the overall run a hard watchdog.
+ */
 static int
 lt_ms (int cap_ms)
 {
@@ -102,12 +135,15 @@ lt_ms (int cap_ms)
     return (int) (left < (int64_t) cap_ms ? left : (int64_t) cap_ms);
 }
 
-/** @brief Print the exit report: what each stage of the fetch attempts cost in
- * total, on average and at its worst, how many attempts ran against the budget
- * and probe cap, and the wall clock the run consumed.
- * This is the last thing a live cycle prints, so a stall is attributable
- * without
- * rerunning under -v. */
+/**
+ * @brief Print the engine's per-stage fetch statistics and run timing.
+ *
+ * Prints the nominal budget and probe cap in the header, each row's count,
+ * total, average and maximum milliseconds, and elapsed wall-clock time at the
+ * end.
+ * @param attempts Outer attempt-loop value to print (in); it is not a verified
+ *                 count of completed attempts.
+ */
 static void
 print_stage_table (int attempts)
 {
@@ -129,13 +165,18 @@ print_stage_table (int attempts)
            (long long) (GetTickCount64() - g_run0));
 }
 
-/** @brief Live acceptance: bootstrap a consensus, then attempt the v3
- * rendezvous to the acceptance service within the budget, and require an HTTP
- * response line plus a non-empty body; a second scenario splits the captured
- * response at its header delimiter and requires real markup in the page.
- * A bootstrap failure SKIPS, while onion attempts that fail print the stage
- * that failed and the final T_CHECK(ok) fails if no attempt succeeded. The
- * per-stage table is printed at the end whatever happened. */
+/**
+ * @brief Run the live onion-service acceptance scenarios.
+ *
+ * Bootstraps a consensus, then tries the v3 rendezvous and an HTTP request
+ * within the nominal budget. A captured response must start with "HTTP/" and
+ * contain more than six bytes; the second scenario requires a header
+ * delimiter, a non-empty body and a '<' byte in that body.
+ *
+ * Bootstrap failure calls SKIPPED(). If no attempt captures a response, the
+ * final T_CHECK(ok) fails and the available error is printed. The stage table
+ * is printed before that assertion and on the bootstrap-skip path.
+ */
 static void
 tm_tests_run (void)
 {
@@ -151,7 +192,8 @@ tm_tests_run (void)
     GIVEN("the local network is reachable and the cycle is bounded")
     {
         WSAStartup(MAKEWORD(2, 2), &wsa_data);
-        tormin_set_log_level(tm_argc > 1 ? 3 : 2); /* lt_onion.exe -v: debug */
+        /* Any command-line argument selects debug logging. */
+        tormin_set_log_level(tm_argc > 1 ? 3 : 2);
         setvbuf(stdout, NULL, _IONBF, 0);
         g_run0 = (int64_t) GetTickCount64();
         tm_hs_fetch_stats_reset();
@@ -208,10 +250,8 @@ tm_tests_run (void)
         }
         printf("   --- onion attempt %d (budget left %lld ms) ---\n", attempts,
                (long long) lt_left_ms());
-        /* 90 s per onion attempt: a fetch is md_fetch 1.5s x3 + circuit build
-         * + 20 s INTRODUCE_ACK wait + the RENDEZVOUS2 leg, and live17 showed
-         * the 60 s cap expiring mid-intro (due_in went negative). The global
-         * LT_BUDGET_MS stays 210 s; only the per-attempt ceiling moves. */
+        /* Pass at most 90 s, or the remaining test budget, as the onion-open
+         * timeout; the nominal LT_BUDGET_MS is unchanged. */
         onion = tormin_onion_open(client, ONION_ADDR,
                                   lt_left_ms() > 90000 ? 90000
                                                        : (int) lt_left_ms());
@@ -257,7 +297,8 @@ tm_tests_run (void)
             {
                 int n = 0;
                 if (total + 8192 + 1 > http_resp_cap)
-                { /* room for the next read */
+                {
+                    /* Make room for the next read. */
                     size_t want = http_resp_cap ? http_resp_cap * 2 : 16384;
                     char * more;
                     if (want > (size_t) LT_PAGE_MAX)
@@ -275,9 +316,10 @@ tm_tests_run (void)
                 if (n <= 0)
                     break;
                 total += (size_t) n;
+                /* Stop at the page cap; the report notes truncation. */
                 if ((int64_t) total + 2 >= (int64_t) http_resp_cap &&
                     http_resp_cap >= (size_t) LT_PAGE_MAX)
-                    break; /* page exceeds the 1 MiB cap: stop, say so */
+                    break;
             }
             http_resp[total] = 0;
             tormin_stream_close(stream);
@@ -322,13 +364,16 @@ tm_tests_run (void)
         size_t      i, blen;
         GIVEN("the rendezvous attempt captured one full HTTP/1.0 response")
         {
-            for (i = 0; i + 3 < total; i++) /* RFC 7230 CRLF-CRLF header end */
+            /* RFC 7230 CRLF-CRLF header end. */
+            for (i = 0; i + 3 < total; i++)
                 if (!memcmp(http_resp + i, "\r\n\r\n", 4))
                 {
                     sep = http_resp + i + 4;
                     break;
                 }
-            if (!sep) /* tolerate bare-LF servers, still an HTTP framing fact */
+            /* Also accept a bare-LF delimiter when no CRLF delimiter was
+             * found. */
+            if (!sep)
                 for (i = 0; i + 1 < total; i++)
                     if (http_resp[i] == '\n' && http_resp[i + 1] == '\n')
                     {
@@ -355,7 +400,8 @@ tm_tests_run (void)
             THEN("the page is markup, not an error or an empty block")
             {
                 T_CHECK(blen > 0);
-                T_CHECK(memchr(body, '<', blen) != NULL); /* markup present */
+                /* Check only for a '<' byte; this is not an HTML parser. */
+                T_CHECK(memchr(body, '<', blen) != NULL);
             }
         }
     }

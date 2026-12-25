@@ -1,33 +1,37 @@
 /**
  * @file
- * @brief Consensus and authority key-certificate parsing over the captured
- * fixtures from tm_fixture_dir().
- * The document is a real v3 consensus, so these cases are the conformance check
- * for docs/torspec/spec/dir-spec/consensus-formats.md and the signature rule of
- * ADR-004: a consensus is trusted only with a quorum of valid directory
- * signatures over the bytes before the signature section. A caller must know
- * that the fixtures are the specification here - editing one silently retires a
- * requirement. */
+ * @brief Consensus and authority key-certificate fixture tests.
+ *
+ * The captured v3 consensus and keys/all fixtures are parsed, their signature
+ * counts are checked, and tampered or truncated inputs are refused. The document
+ * references docs/torspec/spec/dir-spec/consensus-formats.md and ADR-004.
+ * tm_consensus_verify() counts valid signatures; the majority assertion is
+ * separate from the parser. Fixture contents are test inputs, not a general
+ * trust contract.
+ */
 #include "../test.h"
 #include "../../sources/tormin/protocol/dir-spec/consensus.h"
 #include "../../sources/tormin/protocol/dir-spec/authcerts.h"
 #include "../../sources/tormin/protocol/tor-spec/crypto.h"
 
-/** @brief Parsing the captured v3 consensus yields the numbers the document
- * states: method 38, 9500 relays, a validity window that runs forward, 8
- * signature blocks, and the first relay as BaumiMiddleRelays with its published
- * identity digest.
- * The s-lines must populate the pools path selection depends on - more than
- * 100 Exit, more than 500 Guard, an ed25519 id on most relays - and the
- * first relay has a positive bandwidth. */
+/**
+ * @brief Parse the captured consensus and check selected fields.
+ *
+ * The assertions check method 38, 9500 relays, a forward validity window, eight
+ * signature blocks, the first relay's nickname and identity digest, Exit/Guard
+ * thresholds, a nonzero first microdescriptor-digest byte on most relays, and
+ * positive first-relay bandwidth. The microdescriptor check does not test
+ * Ed25519 IDs.
+ */
 static void
 t_parse (void)
 {
     /* The captured v3 consensus must parse end to end: preamble numbers, the
      * validity window, one signature block per authority, and r-lines with
-     * nickname plus raw identity digest (ADR-004). Normative: https://spec.
-     * torproject.org/dir-spec/consensus-formats.html: bootstrap, pathsel and
-     * circuits all consume exactly this parse. */
+     * nickname plus raw identity digest (ADR-004). Normative:
+     * https://spec.torproject.org/dir-spec/consensus-formats.html: bootstrap,
+     * pathsel and circuits all consume exactly this parse. The flag loop checks
+     * mdigest[0], not the Ed25519 ID fields. */
     SCENARIO("the captured live consensus parses with its preamble, relays and "
              "flags intact");
     size_t       len = 0;
@@ -72,7 +76,7 @@ t_parse (void)
     AND("the s-lines populate Exit and Guard pools and most relays carry an "
         "ed25519 id")
     {
-        /* flags: there must be some with Exit and some with Guard */
+        /* Count Exit and Guard flags and nonzero mdigest[0] values. */
         int nexit = 0, nguard = 0, nm = 0;
         for (size_t i = 0; i < cons.n; i++)
         {
@@ -90,26 +94,29 @@ t_parse (void)
 
     AND("the first relay has a positive bandwidth")
     {
-        /* bandwidth of one relay */
+        /* The first relay's parsed Bandwidth value must be positive. */
         T_CHECK(cons.relays[0].bandwidth > 0);
     }
     tm_consensus_free(&cons);
     free(doc);
 }
 
-/** @brief The keys/all document yields at least one entry per hardcoded
- * authority, and every hardcoded v3ident digest is found among them.
- * A missing authority means the quorum can never be reached, so the case fails
- * rather than reporting a short list.
- * Union behaviour across authorities follows ADR-005. */
+/**
+ * @brief Check keys/all coverage for hardcoded authority identities.
+ *
+ * The assertions require at least tm_n_authorities entries and find every
+ * hardcoded v3ident with tm_authkeys_find(). They check presence, not a
+ * recomputation of SHA-1 over the RSA DER. This single-document parse does not
+ * exercise the ADR-005 merge/fetch union.
+ */
 static void
 t_authkeys (void)
 {
-    /* The keys/all certificate union must yield one entry per authority, and
-     * every hardcoded v3ident must appear there matching its fingerprint
-     * (SHA-1 over the RSA DER). Normative: https://spec.torproject.org/dir-
-     * spec/creating-key-certificates.html + key-certs.md: quorum checks
-     * trust exactly these keys, so a wrong entry is a wrong trust root. */
+    /* The keys/all document must yield one entry per authority, and every
+     * hardcoded v3ident must be found. tm_authkeys_find() compares the parsed
+     * fingerprint field; it does not recompute SHA-1 over the RSA DER.
+     * Normative: https://spec.torproject.org/dir-spec/creating-key-certificates.html
+     * + key-certs.md: quorum checks trust exactly these keys. */
     SCENARIO("the keys/all fixture yields one entry per authority and every "
              "hardcoded v3ident matches its fingerprint");
     size_t      len = 0;
@@ -139,7 +146,7 @@ t_authkeys (void)
 
     AND("every hardcoded v3ident exists in the parsed set")
     {
-        /* all hardcoded v3idents must exist and match their fingerprints */
+        /* Every hardcoded v3ident must be present in the parsed set. */
         for (int i = 0; i < tm_n_authorities; i++)
             T_CHECK(tm_authkeys_find(&auth, tm_authorities[i].v3ident) >= 0);
     }
@@ -147,18 +154,22 @@ t_authkeys (void)
     tm_authkeys_free(&auth);
 }
 
-/** @brief All 8 RSA PKCS#1-SHA1 directory signatures over the captured
- * consensus
- * verify against the authority keys, and the count reaches the quorum a client
- * may accept. */
+/**
+ * @brief Check signature verification and the majority count.
+ *
+ * The captured fixture contains eight SHA-256 directory signatures. The test
+ * checks that tm_consensus_verify() counts every row as valid and that the
+ * count reaches the hardcoded-authority majority.
+ */
 static void
 t_verify (void)
 {
     /* Every signature block in the captured consensus must validate as RSA
-     * PKCS#1-SHA1 over the document body against a keys/all authority key;
-     * all 8 are expected to pass. Normative: https://spec.torproject.org/
-     * dir-spec/consensus-formats.md#section:signature + ADR-004: a failing
-     * quorum means bootstrap would refuse the real network outright. */
+     * PKCS#1 using the algorithm named by its row; this fixture uses SHA-256
+     * against a keys/all authority key, and all 8 are expected to pass.
+     * Normative: https://spec.torproject.org/dir-spec/consensus-formats.md#section:signature
+     * + ADR-004: a failing quorum means bootstrap would refuse the real network
+     * outright. */
     SCENARIO("all eight directory signatures on the captured consensus "
              "validate against authority keys");
     size_t       clen = 0, klen = 0;
@@ -203,16 +214,17 @@ t_verify (void)
     free(keys);
 }
 
-/** @brief Flipping one byte inside the signed prefix of the consensus leaves
- * zero
- * valid signatures: verification is over the bytes as received, not over a
- * repaired copy.
- * This is the case that makes the quorum above mean something. */
+/**
+ * @brief Check that editing the signed consensus prefix invalidates signatures.
+ *
+ * The scenario changes one nickname byte in an r-line, reparses the document,
+ * and requires tm_consensus_verify() to return zero.
+ */
 static void
 t_verify_tamper (void)
 {
-    /* ADR-004 negative guard (the missing one): a signature is RSA PKCS#1
-     * over the RAW digest of the document prefix ending at the
+    /* ADR-004 negative guard: a signature is RSA PKCS#1 over the RAW digest of
+     * the document prefix ending at the
      * "directory-signature" keyword (docs/torspec/spec/dir-spec/netdoc.md,
      * signature objects; consensus-formats.md#item:directory-signature).
      * One flipped byte inside the signed region must invalidate EVERY
@@ -257,19 +269,20 @@ t_verify_tamper (void)
     free(keys);
 }
 
-/** @brief A key-certificate document cut off before its dir-key-certification
- * is
- * refused by the parser and leaves the authority list empty, rather than
- * reporting the entries that did arrive.
- * Fail-closed parsing per ADR-015: a half-read authority certificate must not
- * count toward the quorum. */
+/**
+ * @brief Check rejection of a truncated first authority certificate.
+ *
+ * The fixture is cut before its first dir-key-certification item. The parser
+ * must return an error and this case requires auth.n == 0; it does not establish
+ * that entries from earlier complete certificates would be discarded.
+ */
 static void
 t_authkeys_trunc (void)
 {
     /* netdoc.md#signing: a key certificate without a verified
-     * dir-key-certification is NOT a certificate. Cutting the fixture just
-     * before that line must fail the whole parse (fail closed, ADR-015
-     * family; regression guard for the 2026-12-11 authcerts fix). */
+     * dir-key-certification is NOT a certificate. Cutting at the first item
+     * exercises fail-closed parsing (ADR-015 family); it is not a general
+     * whole-document rollback contract for earlier complete certificates. */
     SCENARIO("a key certificate truncated before its certification line is "
              "refused whole");
     tm_authkeys auth;
@@ -298,8 +311,12 @@ t_authkeys_trunc (void)
     free(keys);
 }
 
-/** @brief Run the five consensus scenarios: parse, keys/all coverage,
- * signature quorum, tamper rejection and truncated-certification refusal. */
+/**
+ * @brief Run the consensus scenarios in order.
+ *
+ * The scenarios cover parsing, keys/all coverage, signature quorum, tamper
+ * rejection and truncated-certification refusal.
+ */
 static void
 tm_tests_run (void)
 {

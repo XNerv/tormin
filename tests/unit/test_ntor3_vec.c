@@ -1,35 +1,41 @@
 /**
  * @file
- * @brief ntor-v3 against the official Tor vectors (src/test/test_ntor_v3.c,
- * "from python implementation, confirmed with rust").
- * The hex below is official KAT data: keep it bit-exact and change only
- * comments
- * and step structure. It checks the CREATE_DATA the client puts on the wire and
- * the 92 key bytes the server derives from a replayed reply, against
- * docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3. A caller must
- * know
- * first that a failure here is a primitive bug, not a flaky expectation: the
- * golden bytes are not ours to edit. */
+ * @brief Fixed ntor-v3 known-answer tests.
+ *
+ * Unverified citation retained for review: src/test/test_ntor_v3.c,
+ * "from python implementation, confirmed with rust". The hex below is fixed KAT
+ * data: keep it bit-exact and
+ * change only comments and step structure. It checks the CREATE_DATA built by
+ * the client and the 92 key bytes derived by the client from a recorded server
+ * reply, against docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3.
+ * The upstream source and the Rust confirmation are not present in this tree;
+ * the fixed values are treated as known-answer data.
+ */
 #include <string.h>
 #include "../test.h"
 #include "../../sources/tormin/protocol/tor-spec/ntor.h"
 #include "../../sources/tormin/protocol/tor-spec/crypto.h"
 #include "../../sources/tormin/protocol/common/util.h"
 
-/** @brief Decode a hex literal into out and require that all n bytes arrived,
- * failing the case if the literal was truncated while editing. */
+/**
+ * @brief Decode exactly n bytes from a hexadecimal literal.
+ *
+ * Record a failed check when tm_hex_dec() does not return n, including truncated
+ * or malformed input.
+ */
 static void
 load_hex (const char * hex, uint8_t * out, size_t n)
 {
     T_CHECK(tm_hex_dec(hex, strlen(hex), out, n) == (int) n);
 }
 
-/** @brief Replay the official ntor-v3 vectors: the CREATE_DATA the client
- * builds
- * equals the 139-byte golden onionskin byte for byte, and the server deriving
- * keys from the golden reply yields the golden 92-byte keystream.
- * These are golden known-answer tests - the hex is official and must not be
- * edited to make a run pass. */
+/**
+ * @brief Replay fixed ntor-v3 known-answer data.
+ *
+ * The client CREATE_DATA must equal the 139-byte golden onionskin, and the
+ * client finish must derive the golden 92-byte key material from the recorded
+ * 74-byte server reply. The server half is not run.
+ */
 static void
 tm_tests_run (void)
 {
@@ -39,11 +45,9 @@ tm_tests_run (void)
     tm_buf          hd, rep;
     uint8_t         keys[92];
 
-    /* Tor's official ntor-v3 vector (upstream src/test/test_ntor_v3.c, python
-     * implementation confirmed with rust): CREATE_DATA built from fixed
-     * x/X/b/ID/VER/CM must equal the published onionskin byte for byte.
-     * Normative:
-     * https://spec.torproject.org/tor-spec/create-created-cells.md#ntor-v3.
+    /* Fixed ntor-v3 vector values: CREATE_DATA built from fixed x/X/B/ID/VER/CM
+     * must equal the onionskin byte for byte.
+     * Normative: https://spec.torproject.org/tor-spec/create-created-cells.md#ntor-v3.
      * Golden KAT material below - never edit a single hex digit. */
     SCENARIO("CREATE_DATA built from the official ntor-v3 vector reproduces "
              "the published onionskin byte for byte");
@@ -96,10 +100,9 @@ tm_tests_run (void)
         T_EQBIN(hd.bytes, want_skin, 139);
     }
 
-    /* The other half of the same official vector: replaying the recorded
-     * Y | AUTH | ENC(SM) against the fixed client state must yield the
-     * published KEYSTREAM prefix, AUTH validated before anything is used.
-     * Normative:
+    /* Replay the recorded Y | AUTH | ENC(SM) against the fixed client state.
+     * The first 92 bytes of the proposal's KEYSTREAM are compared, and AUTH is
+     * validated before the final key derivation. Normative:
      * https://spec.torproject.org/tor-spec/create-created-cells.md#ntor-v3.
      * Golden KAT material below - never edit a single hex digit. */
     SCENARIO("replaying the vector's recorded server reply yields the official "
@@ -107,14 +110,14 @@ tm_tests_run (void)
 
     GIVEN("the client state, VER and CM produced from the vector above")
     {
-        /* st, ver and cm still hold the official fixed values */
+        /* st, ver and cm still hold the fixed vector values */
     }
 
     WHEN("the recorded server reply Y | AUTH | ENC(SM) is replayed to finish "
          "the handshake")
     {
-        /* replay of the server side of the handshake — from the same Tor test
-         */
+        /* Recorded server reply from the fixed vector; no server function is
+         * called. */
         uint8_t server_hsk[74];
         tm_buf_init(&rep);
         load_hex(

@@ -1,18 +1,19 @@
 /**
  * @file
  * @brief BDD-style scenario harness shared by every tormin test binary.
+ *
  * Scenarios are written as SCENARIO("name") followed by GIVEN/WHEN/THEN/AND
- * steps, which nest as ordinary blocks thanks to the for-once trick in STEP,
- * and
- * are checked with T_CHECK, T_EQBIN, T_EQSTR and the T_EQINT family. A failed
- * assertion names the file, line and scenario and marks the run failed without
- * aborting it, so one binary reports every case; T_MAIN() supplies main(),
- * wires
- * the reference backend, calls tm_tests_run() and prints the verdict through
- * T_REPORT(). A case that cannot run in this environment calls SKIPPED(), which
- * reports PASSED(skipped) instead of failing. House convention: every SCENARIO
- * carries a comment naming the normative clause it pins, and scenario names are
- * plain ASCII - no localized strings. */
+ * steps. STEP provides a for-once loop so each step body can own local
+ * variables. Assertions use T_CHECK, T_EQBIN, T_EQSTR and the T_EQINT family.
+ * A failed assertion prints the file, line and scenario, with assertion-specific
+ * details, and increments the failure count without aborting the run. T_MAIN()
+ * selects the reference interfaces, calls tm_tests_run() and prints the
+ * verdict through T_REPORT().
+ * SKIPPED() marks the current scenario as skipped and returns from its test
+ * function; T_REPORT() then reports PASSED(skipped) if there were no failures.
+ * Scenario names are plain ASCII. Comments identify the normative clause or
+ * behavior exercised where applicable.
+ */
 #ifndef TM_TEST_H
 #define TM_TEST_H
 #include <stdio.h>
@@ -20,39 +21,63 @@
 #include <stdlib.h>
 #include "tormin/tormin.h"
 
+/* Per-binary state shared by the scenario and assertion macros. */
 static int          tm_t_fails = 0, tm_t_checks = 0;
 static const char * tm_t_case    = "";
 static int          tm_t_skipped = 0;
 
+/**
+ * @brief Begin a named scenario and print its heading.
+ */
 #define SCENARIO(name)                                                         \
     do                                                                         \
     {                                                                          \
         tm_t_case = name;                                                      \
         printf("-- %s\n", name);                                               \
     } while (0)
-#define T_CASE(name) SCENARIO(name) /* legacy alias */
 
-/** @brief Announce one scenario step: count it as a check and print it as
- * "kind: text", so the log reads as a Given/When/Then narrative.
- * The step never asserts - the assertion belongs to the T_* macro inside its
- * block, and STEP wraps this call in a for-once so the block may own locals. */
+/**
+ * @brief Legacy alias for SCENARIO().
+ */
+#define T_CASE(name) SCENARIO(name)
+
+/**
+ * @brief Announce one scenario step.
+ *
+ * Increment the check count and print the step kind and text. The step itself
+ * does not assert; the T_* macro in its body performs the assertion. STEP wraps
+ * the call in a for-once loop so the body can declare local variables.
+ */
 static void
 tm_step (const char * kind, const char * text)
 {
     tm_t_checks++;
     printf("   %s: %s\n", kind, text);
 }
+/* Token-pasting helpers used to give each STEP loop a distinct variable name. */
 #define TM_CAT2(a, b) a##b
 #define TM_CAT(a, b) TM_CAT2(a, b)
-/* for-once trick: each step may own a block —  GIVEN("x") { setup; }  */
+/**
+ * @brief Run one BDD step body once and emit its narrative label.
+ *
+ * The loop variable is unique to the source line, giving each step its own
+ * scope for local declarations.
+ */
 #define STEP(kind, text)                                                       \
     for (int TM_CAT(tm_step_, __LINE__) = (tm_step(kind, text), 1);            \
          TM_CAT(tm_step_, __LINE__); TM_CAT(tm_step_, __LINE__) = 0)
+/* BDD step labels; each expands to STEP with its printed kind. */
 #define GIVEN(text) STEP("Given", text)
 #define WHEN(text) STEP("When", text)
 #define THEN(text) STEP("Then", text)
 #define AND(text) STEP("  And", text)
 
+/**
+ * @brief Check a condition and record a failure when it is false.
+ *
+ * Increment the check count and print the source location, scenario and
+ * expression on failure.
+ */
 #define T_CHECK(cond)                                                          \
     do                                                                         \
     {                                                                          \
@@ -64,6 +89,11 @@ tm_step (const char * kind, const char * text)
             tm_t_fails++;                                                      \
         }                                                                      \
     } while (0)
+/**
+ * @brief Compare n bytes and report differing offsets and byte values.
+ *
+ * Increment the check count and record a failure when the byte strings differ.
+ */
 #define T_EQBIN(a, b, n)                                                       \
     do                                                                         \
     {                                                                          \
@@ -78,6 +108,11 @@ tm_step (const char * kind, const char * text)
             tm_t_fails++;                                                      \
         }                                                                      \
     } while (0)
+/**
+ * @brief Compare two integer expressions as long long values.
+ *
+ * Increment the check count and print both values and expressions on mismatch.
+ */
 #define T_EQINT(a, b)                                                          \
     do                                                                         \
     {                                                                          \
@@ -90,6 +125,11 @@ tm_step (const char * kind, const char * text)
             tm_t_fails++;                                                      \
         }                                                                      \
     } while (0)
+/**
+ * @brief Compare two NUL-terminated strings.
+ *
+ * Increment the check count and print both strings on mismatch.
+ */
 #define T_EQSTR(a, b)                                                          \
     do                                                                         \
     {                                                                          \
@@ -102,7 +142,12 @@ tm_step (const char * kind, const char * text)
         }                                                                      \
     } while (0)
 
-/* environment-dependent scenarios (live network): report, don't fail */
+/**
+ * @brief Mark the current scenario as skipped and return from its test function.
+ *
+ * T_REPORT() selects PASSED(skipped) when the skip flag is set and no failure
+ * was recorded.
+ */
 #define SKIPPED(reason)                                                        \
     do                                                                         \
     {                                                                          \
@@ -111,6 +156,12 @@ tm_step (const char * kind, const char * text)
         return;                                                                \
     } while (0)
 
+/**
+ * @brief Print test totals and return the process exit status.
+ *
+ * Return 1 when failures were recorded and 0 otherwise, including the skip
+ * status in the printed verdict when applicable.
+ */
 #define T_REPORT()                                                             \
     do                                                                         \
     {                                                                          \
@@ -127,14 +178,13 @@ tm_step (const char * kind, const char * text)
 #include <windows.h>
 #include <crtdbg.h>
 
-/** @brief Never raise a modal debug dialog in an automated run.
- * Suppresses the Windows error box and the open-file error box, redirects the
- * MSVC CRT assertion and error reports to stderr and drops the abort message,
- * so
- * a crashing test binary dies with a nonzero exit and a log line instead of
- * blocking CI on a dialog nobody is there to dismiss. MSVC only; the POSIX
- * build
- * compiles TM_NOCRASHUI() away. */
+/**
+ * @brief Suppress modal Windows diagnostics in automated test runs.
+ *
+ * SetErrorMode suppresses the Windows error and open-file error boxes. The MSVC
+ * CRT assertion and error reports go to stderr, and the abort message is
+ * suppressed. TM_NOCRASHUI() is a no-op on non-MSVC builds.
+ */
 static void
 tm_nocrashui (void)
 {
@@ -154,11 +204,13 @@ tm_nocrashui (void)
 static int     tm_argc;
 static char ** tm_argv;
 
-/** @brief Directory holding the captured fixture files the tests read.
- * Returns argv[1] when the runner was given one, otherwise "tests/fixtures";
- * the
- * answer is computed once into a static buffer, so every caller sees the same
- * path and none of them owns it. */
+/**
+ * @brief Return the directory containing the test fixture files.
+ *
+ * Use argv[1] when T_MAIN() received an argument; otherwise use
+ * "tests/fixtures". The path is cached in a static buffer and truncated to fit
+ * that buffer; the caller does not own it.
+ */
 static const char *
 tm_fixture_dir (void)
 {
@@ -174,6 +226,13 @@ tm_fixture_dir (void)
         snprintf(dir, sizeof dir, "%s", "tests/fixtures");
     return dir;
 }
+/**
+ * @brief Define main() for a test binary.
+ *
+ * Select the reference interfaces, apply platform crash-UI suppression, save
+ * argc/argv for fixture lookup, invoke tm_tests_run() and report through
+ * T_REPORT().
+ */
 #define T_MAIN()                                                               \
     int main(int argc, char ** argv)                                           \
     {                                                                          \
@@ -185,13 +244,15 @@ tm_fixture_dir (void)
         T_REPORT();                                                            \
     }
 
-/** @brief Read one whole fixture file from dir/name into memory.
- * Returns a malloc()ed NUL-terminated buffer whose length is stored in *len;
- * the
- * caller frees it. A missing file or a failed allocation is reported as NULL
- * with
- * *len set to 0, never as a partially filled buffer, so a fixture the author
- * forgot to commit fails the case that asked for it. */
+/**
+ * @brief Load a fixture file from dir/name into a newly allocated buffer.
+ *
+ * When the file is opened and the allocation succeeds, the returned buffer is
+ * NUL-terminated, *len receives the number of bytes read, and the caller frees
+ * the buffer. A missing file or failed allocation returns NULL with *len set to
+ * 0. Seek and read errors are not checked, so a short read can be returned as a
+ * partial buffer.
+ */
 static char *
 tm_load_file (const char * dir, const char * name, size_t * len)
 {

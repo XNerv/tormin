@@ -1,27 +1,30 @@
 /**
  * @file
- * @brief The "ntor" (v2) circuit-extension handshake, client and server halves
- * in one process.
- * The happy path, the wire lengths and every documented refusal are exercised
- * against docs/torspec/spec/tor-spec/create-created-cells.md#ntor; ntor-v3 is
- * covered by test_ntor3.c and its official vectors by test_ntor3_vec.c. A
- * caller must know first that a handshake that merely completes proves nothing:
- * the cases below insist that a wrong server identity, a tampered AUTH or an
- * unknown key id all abort without leaving key material behind. */
+ * @brief ntor (v2) handshake and selected refusal paths.
+ *
+ * Client and server halves run in one process. The scenarios check wire lengths,
+ * shared key material and selected wrong-ID, AUTH, Y and key-ID failures against
+ * docs/torspec/spec/tor-spec/create-created-cells.md#ntor. ntor-v3 is covered by
+ * test_ntor3.c and fixed vectors by test_ntor3_vec.c. A return code does not
+ * prove that output buffers remain untouched: the v2 client finish can derive
+ * keys before AUTH verification.
+ */
 #include "../test.h"
 #include "../../sources/tormin/protocol/tor-spec/ntor.h"
 #include "../../sources/tormin/protocol/tor-spec/crypto.h"
 
-/** @brief The v2 handshake completes with the published wire lengths, both
- * sides
- * derive the same 92 key bytes, and the forward and backward keys differ.
- * Shared Df and Db would let a hop read its own replies, so the inequality is
- * asserted, not assumed. */
+/**
+ * @brief Check the ntor-v2 happy path and key partition differences.
+ *
+ * The client and server HDATA lengths are checked, both sides must derive the
+ * same 92 bytes, and Df is compared with Db and Kf with Kb. The checks do not
+ * compare every pairwise partition.
+ */
 static void
 t_handshake (void)
 {
-    /* ntor (v2) happy path: CREATE data, the router's reply, and both sides
-     * deriving the same 92 key bytes through KDF_TOR over the KEY_SEED.
+    /* ntor (v2) happy path: CREATE2 data, the router's reply, and both sides
+     * deriving the same 92 key bytes through KEY_SEED and HKDF-SHA256 expansion.
      * Normative: https://spec.torproject.org/tor-spec/create-created-cells.html
      * (tor-spec/create-created-cells.md#ntor): one byte of divergence makes
      * every cell on the circuit garbage at hop 1. */
@@ -74,7 +77,7 @@ t_handshake (void)
 
     AND("the forward and backward parts really differ")
     {
-        /* Df != Db != Kf != Kb (probabilistic sanity) */
+        /* Compare Df with Db and Kf with Kb; other pairs are not asserted. */
         T_CHECK(memcmp(kc, kc + 20, 20) != 0);
         T_CHECK(memcmp(kc + 40, kc + 56, 16) != 0);
     }
@@ -82,20 +85,21 @@ t_handshake (void)
     tm_buf_free(&resp);
 }
 
-/** @brief Every documented way to break the ntor handshake is refused: a
- * CREATE2
- * addressed to the wrong router id, a tampered AUTH created cell, a flipped
- * byte
- * in the client nonce Y, and a key id the server does not hold all abort the
- * handshake. */
+/**
+ * @brief Check selected ntor-v2 refusal paths.
+ *
+ * The cases cover a router-ID mismatch, a tampered AUTH, a flipped server Y and
+ * an unknown onion key ID. Each call must return an error; the tests do not
+ * establish that output key buffers remain untouched.
+ */
 static void
 t_reject (void)
 {
-    /* ntor (v2) negative paths: a mismatching router id, a tampered AUTH, a
-     * flipped ephemeral Y or an unknown onion-key id must abort the handshake,
-     * since the AUTH is an HMAC over RouterID|X|Y. Normative: https://spec.
-     * torproject.org/tor-spec/create-created-cells.html ("ntor"): accepting
-     * any of them hands an impostor intact key material. */
+    /* ntor (v2) negative paths: a mismatching router ID, a tampered AUTH, a
+     * flipped ephemeral Y or an unknown onion-key ID must return an error. AUTH
+     * depends on verify, ID, B, X, Y and the protocol/server fields, not just
+     * RouterID|X|Y. Normative: https://spec.torproject.org/tor-spec/create-created-cells.html
+     * ("ntor"): accepting a forged response would hand an impostor key material. */
     SCENARIO("the ntor v2 handshake rejects a wrong router id, a tampered AUTH "
              "and an unknown key id");
     tm_ntor_keys   onion;
@@ -143,7 +147,7 @@ t_reject (void)
          "flipped")
     {
         resp.bytes[40] ^= 1;
-        /* tamper the reply's Y: must fail AUTH, not just derivation */
+        /* Tamper the server's Y; the return code does not identify which check failed. */
         resp.bytes[0] ^= 4;
     }
 
@@ -175,17 +179,23 @@ t_reject (void)
     tm_buf_free(&resp);
 }
 
-/** @brief With fixed, clamped key material the handshake is deterministic:
- * client and server produce the same 92-byte key block, whose hex form is
- * 184 characters. No golden key values or partition fields are compared. */
+/**
+ * @brief Check fixed-input agreement and hexadecimal formatting.
+ *
+ * Fixed x and b values make the client/router inputs reproducible, but the
+ * server still generates a fresh Y. The assertions check equal 92-byte results
+ * and a 184-character hex encoding; no golden key bytes or partition fields are
+ * compared, and the result is not deterministic across server runs.
+ */
 static void
 t_keys_partition (void)
 {
-    /* With fixed clamped engineering keys the ntor derivation is a pure
-     * function of (RouterID, B, X, Y): the printed 92 bytes are a regression
-     * golden. Normative: https://spec.torproject.org/tor-spec/create-created-
-     * cells.md#ntor (KEY_SEED, then KDF_TOR): a non-deterministic derivation
-     * would pass locally and fail against real routers. */
+    /* Fixed clamped engineering keys make one run's inputs reproducible. The
+     * server generates a fresh Y, so the printed key block is a log value, not
+     * a cross-run golden. Normative:
+     * https://spec.torproject.org/tor-spec/create-created-cells.md#ntor
+     * (KEY_SEED, then HKDF-SHA256 expansion): a divergent derivation would fail
+     * against real routers. */
     SCENARIO("with fixed clamped keys the ntor key derivation is deterministic "
              "and both sides agree");
     tm_ntor_keys   onion;
@@ -197,8 +207,8 @@ t_keys_partition (void)
     GIVEN("fixed engineering keys for the router and the client (clamped x and "
           "b sequences)")
     {
-        /* known fixed keys: x = 0x01.., router priv = clamped sequence
-         * (engineering sanity) */
+        /* Fixed clamped x and router-private sequences; x starts at 200 and
+         * decreases, while router private bytes use 3*i+1 before clamping. */
         for (int i = 0; i < 32; i++)
             onion.priv[i] = (uint8_t) (i * 3 + 1);
         onion.priv[0] &= 248;
@@ -234,8 +244,8 @@ t_keys_partition (void)
     THEN("both sides derive identical 92-byte keys")
     {
         T_EQBIN(kc, ks, 92);
-        /* deterministic golden value (printed for the log; any change =
-         * regression) */
+        /* Log only: a fresh server Y makes this unsuitable as a cross-run
+         * golden value. */
         hex = tm_hex_enc(kc, 92);
         printf("   deterministic ntor keys: %s\n", hex);
     }
@@ -243,9 +253,8 @@ t_keys_partition (void)
     AND("the derived material prints as 184 hex chars, the full 92-byte key "
         "set")
     {
-        /* Re-running the server is not comparable: the server's Y is random, so
-           AUTH (and a second run's ks2) differ each time even though KEY_SEED
-           depends only on the fixed values. Check the format only: */
+        /* A second server run generates a fresh Y, so its reply, AUTH and key
+         * material are not expected to match this run. Check the format only. */
         uint8_t ks2[92];
         tm_buf_init(&resp2);
         T_EQINT(strlen(hex), 184);
@@ -256,9 +265,12 @@ t_keys_partition (void)
     tm_buf_free(&resp);
 }
 
-/** @brief Run the three ntor-v2 scenarios: the happy-path handshake, the
- * refusal
- * cases and the deterministic key partition. */
+/**
+ * @brief Run the ntor-v2 scenarios in order.
+ *
+ * The scenarios cover the happy path, selected refusals and fixed-input
+ * agreement and hex-length checks.
+ */
 static void
 tm_tests_run (void)
 {

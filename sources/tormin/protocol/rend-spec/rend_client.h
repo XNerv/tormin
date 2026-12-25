@@ -17,129 +17,209 @@
  * Library-internal (docs/CODING_STYLE.md rule 10): the public surface is
  * include/tormin/tormin.h. Drive one engine from one thread;
  * tm_hsclient_open runs the whole pipeline and tm_hsclient_stage plus
- * tm_hsclient_stage_msg say where a failure happened. */
+ * tm_hsclient_stage_msg say where a failure happened.
+ */
 #ifndef TORMIN_REND_CLIENT_H
 #define TORMIN_REND_CLIENT_H
 #include "../dir-spec/bootstrap.h"
 #include "rend.h"
 #include "rend_e2e.h"
 
-/** @brief one engine instance over the bootstrap state (consensus): the
+/**
+ * @brief one engine instance over the bootstrap state (consensus): the
  * fetch, RP, intro and joined circuits, the service descriptor and the
- * streams on them. */
+ * streams on them.
+ */
 typedef struct tm_hsclient tm_hsclient;
 
-/** @brief one stream to the service over the joined rendezvous circuit. */
+/**
+ * @brief one stream to the service over the joined rendezvous circuit.
+ */
 typedef struct tm_hsstream tm_hsstream;
 
-/* Failure stages, reported by tm_hsclient_stage(); every stage names the
- * protocol step that failed (task deliverable). */
+/**
+ * @brief Pipeline failure stages reported by tm_hsclient_stage().
+ */
 enum
 {
-    TM_HSSTAGE_NONE = 0,   /**< no pipeline failure recorded yet. */
-    TM_HSSTAGE_FETCH,      /**< no descriptor from any HSDir ([CLIENTFETCH]). */
-    TM_HSSTAGE_DECRYPT,    /**< envelope or inner parse failed. */
-    TM_HSSTAGE_RENDEZVOUS, /**< RP circuit or ESTABLISH_RENDEZVOUS failed. */
-    TM_HSSTAGE_INTRO,      /**< intro circuit, INTRODUCE1 or ACK failed. */
-    TM_HSSTAGE_HANDSHAKE,  /**< RENDEZVOUS2 verification failed. */
-    TM_HSSTAGE_STREAM      /**< BEGIN/CONNECTED or stream IO failed. */
+    /**
+     * @brief No pipeline failure has been recorded.
+     */
+    TM_HSSTAGE_NONE = 0,
+    /**
+     * @brief Descriptor fetch or address validation failed ([CLIENTFETCH]).
+     */
+    TM_HSSTAGE_FETCH,
+    /**
+     * @brief Descriptor envelope or inner plaintext parsing failed.
+     */
+    TM_HSSTAGE_DECRYPT,
+    /**
+     * @brief RP circuit construction or ESTABLISH_RENDEZVOUS failed.
+     */
+    TM_HSSTAGE_RENDEZVOUS,
+    /**
+     * @brief Introduction circuit, INTRODUCE1, or INTRODUCE_ACK failed.
+     */
+    TM_HSSTAGE_INTRO,
+    /**
+     * @brief RENDEZVOUS2 verification or end-to-end key setup failed.
+     */
+    TM_HSSTAGE_HANDSHAKE,
+    /**
+     * @brief Stream setup, BEGIN/CONNECTED, or stream I/O failed.
+     */
+    TM_HSSTAGE_STREAM
 };
 
-/** @brief fixed label for one TM_HSSTAGE_* value.
+/**
+ * @brief Return the fixed label for one TM_HSSTAGE_* value.
  * @param stage A TM_HSSTAGE_* value (in).
- * @return A static string naming the stage, the none label for anything
- * else; never NULL. */
+ * @return A static string naming the stage; negative and out-of-range values
+ *         produce "none". The result is never NULL.
+ */
 const char * tm_hsclient_stage_name (int stage);
 
-/** @brief create one engine over the bootstrap state.
- * @param boot Loaded bootstrap (in; the consensus the engine fetches over).
- * @return A new engine ready to open; NULL when allocation or the TLS client
- * context fails. */
+/**
+ * @brief Create one engine over a bootstrap state.
+ * @param boot Bootstrap state (in; borrowed and retained by the engine). It
+ *             is not freed by tm_hsclient_free() and must remain alive with a
+ *             loaded consensus for tm_hsclient_open(). The constructor does
+ *             not validate it.
+ * @return A new engine ready to open; NULL only when engine allocation or TLS
+ *         client context creation fails.
+ */
 tm_hsclient * tm_hsclient_new (tm_bootstrap * boot);
 
-/** @brief destroy every circuit and stream of the engine and release it.
- * @param cli The engine (in; NULL is ignored). */
+/**
+ * @brief Destroy every circuit and stream owned by the engine and release it.
+ * @param cli The engine (in/out; NULL is ignored). Service data, identity
+ *            tables, and the TLS context are released as well.
+ */
 void tm_hsclient_free (tm_hsclient * cli);
 
-/** @brief run the whole open pipeline: validate the address, fetch and decrypt
- * the descriptor anonymously, establish the RP circuit, introduce, finish the
- * hs-ntor handshake.
- * @param cli The engine (in/out; onion, descriptor, stage and stage_msg are
- *            written).
- * @param onion_address_with_dot_onion Service address (in; any case, the .onion
- *                                     suffix optional; validated before
- *                                     anything is sent).
+/**
+ * @brief Run the whole open pipeline: validate the address, fetch and decrypt
+ * the descriptor anonymously, establish the RP circuit, introduce, and finish
+ * the hs-ntor handshake.
+ * @param cli The engine (in/out; must be non-NULL; onion, descriptor, stage,
+ *            and stage_msg may be updated).
+ * @param onion_address_with_dot_onion Service address (in; non-NULL; base32
+ *                                     letters may be any case, with an optional
+ *                                     exact lowercase .onion suffix; validated
+ *                                     before anything is sent).
  * @param timeout_ms Wall-clock budget of the pipeline in ms (in; 0 or less
- *                   means the 60 s default; the global fetch budget and probe
- *                   cap outrank it).
- * @return 0 when the joined circuit is ready for streams; -1 with
- * tm_hsclient_stage and tm_hsclient_stage_msg naming the failing step. */
+ *                   selects the 60000 ms default). The global fetch deadline
+ *                   and per-attempt/probe limits can shorten it.
+ * @return 0 when the joined circuit is ready for streams; -1 on failure.
+ *         Reported pipeline failures set tm_hsclient_stage() and
+ *         tm_hsclient_stage_msg(); NULL cli or address returns -1 directly
+ *         without updating either field. Address-normalization failures can
+ *         leave both fields unchanged. Slot-allocation failures may return -1
+ *         after the stage has changed, without setting a new stage message.
+ */
 int tm_hsclient_open (tm_hsclient * cli,
                       const char *  onion_address_with_dot_onion,
                       int           timeout_ms);
 
-/** @brief open one stream to the service on the joined circuit.
- * @param cli The engine (in/out; must be open; the stream registry advances).
- * @param port Service port (in; checked against the descriptor ports list when
- *             present).
- * @param timeout_ms Milliseconds to wait for CONNECTED (in).
- * @return The connected stream; NULL with stage STREAM and stage_msg saying
- * why (no joined circuit, port refused, BEGIN send failure or no CONNECTED). */
+/**
+ * @brief Open one stream to the service on the joined circuit.
+ * @param cli The engine (in/out; must be non-NULL and already joined; the
+ *            stream registry advances).
+ * @param port Service port (in; host order; checked against the descriptor
+ *             port ranges when has_ports is set).
+ * @param timeout_ms Maximum time to wait for CONNECTED in ms (in; zero or a
+ *                   negative value performs no wait).
+ * @return The connected stream, owned by the caller and released with
+ *         tm_hsstream_close(); NULL on failure. No joined circuit, a refused
+ *         port, a BEGIN send failure, or no CONNECTED sets stage STREAM and a
+ *         stage message. Allocation or address-formatting failure can return
+ *         NULL without changing the stage.
+ * @note cli is dereferenced before the joined-circuit check and must be
+ *       non-NULL.
+ */
 tm_hsstream * tm_hsclient_connect (tm_hsclient * cli, uint16_t port,
                                    int timeout_ms);
 
-/** @brief read up to cap bytes into buf, pumping the circuit until data, EOF or
- * the timeout.
- * @param st The stream (in/out; the receive buffer drains).
- * @param buf Destination (out; at most cap bytes).
+/**
+ * @brief Read up to cap bytes into buf, pumping the circuit until data, EOF,
+ * or the timeout.
+ * @param st The stream (in/out; must be non-NULL; the receive buffer drains).
+ * @param buf Destination (out; non-NULL and at least cap bytes).
  * @param cap Size of buf in bytes (in).
- * @param n Bytes delivered (out; 0 at EOF).
- * @param timeout_ms Milliseconds before giving up (in).
- * @return 0 with *n above 0 when data arrived; 0 with *n 0 on the remote END
- * (EOF, docs/torspec/spec/tor-spec/closing-streams.md); -1 on timeout, dead
- * stream or circuit loss. */
+ * @param n Bytes delivered (out; non-NULL; set to 0 on entry).
+ * @param timeout_ms Maximum time to pump and wait in ms (in); expiration
+ *                   returns -1.
+ * @return 0 with *n set to the number of bytes copied; *n is 0 on remote END
+ *         or a stream marked dead (EOF, docs/torspec/spec/tor-spec/closing-streams.md),
+ *         or for a zero-length read with buffered data. Returns -1 on timeout
+ *         or a missing/dead circuit while the stream is still active.
+ * @note st and n are dereferenced without NULL checks.
+ */
 int tm_hsstream_read (tm_hsstream * st, void * buf, size_t cap, size_t * n,
                       int timeout_ms);
 
-/** @brief write len bytes of buf as DATA cells, window-paced.
- * @param st The stream (in/out; DATA cells consume buf).
- * @param buf Bytes to send (in).
+/**
+ * @brief Write len bytes of buf as DATA cells, paced by the circuit window.
+ * @param st The stream (in/out; must be non-NULL and have a live joined
+ *           circuit; remote-END and dead streams are rejected).
+ * @param buf Bytes to send (in; non-NULL when len is nonzero; not modified).
  * @param len Size of buf in bytes (in).
- * @param n Bytes actually sent (out; shows partial progress on failure).
- * @param timeout_ms Milliseconds to wait for packing capacity (in).
- * @return 0 when everything is sent; -1 on a dead stream, lost circuit or
- * window timeout, with *n showing the progress made. */
+ * @param n Bytes actually sent (out; non-NULL; set to 0 on entry and shows
+ *          partial progress on failure).
+ * @param timeout_ms Maximum time to wait for packing capacity in ms (in);
+ *                   expiration returns -1.
+ * @return 0 after all len bytes are sent (including a zero-length write on a
+ *         live stream); -1 on an invalid/dead state, send or pump failure, or
+ *         window timeout, with *n showing the progress made.
+ * @note st and n are dereferenced without NULL checks; the !st branch occurs
+ *       only after *n has been written.
+ */
 int tm_hsstream_write (tm_hsstream * st, const void * buf, size_t len,
                        size_t * n, int timeout_ms);
 
-/** @brief send END with reason MISC when the stream still lives on a joined
- * circuit, unlink it from every registry and free the handle.
- * @param st The stream (in; NULL is ignored). */
+/**
+ * @brief Send END with reason MISC when the stream still lives on a joined
+ * circuit, unlink it from every registry, and free the handle.
+ * @param st The stream (in/out; NULL is ignored). The handle must not be used
+ *           after this call.
+ */
 void tm_hsstream_close (tm_hsstream * st);
 
-/** @brief dispatch test for the public API: is this handle one of the module
+/**
+ * @brief Dispatch test for the public API: is this handle one of the module's
  * onion streams?
  * @param handle Candidate stream pointer (in; never dereferenced).
- * @return 1 when the handle is a live tm_hsstream of this module; 0
- * otherwise. */
+ * @return 1 when the handle is currently registered as a live tm_hsstream of
+ *         this module; 0 otherwise.
+ */
 int tm_hsstream_is (const void * handle);
 
-/** @brief the canonical service name of the engine.
+/**
+ * @brief Return the canonical service name of the engine.
  * @param cli The engine (in).
- * @return The lowercase 56-character base32 name plus the .onion suffix set
- * by tm_hsclient_open
- * (docs/torspec/spec/rend-spec/encoding-onion-addresses.md); NULL when
- * cli is NULL. */
+ * @return The engine-owned lowercase 56-character base32 name plus the .onion
+ *         suffix after successful normalization by tm_hsclient_open()
+ *         (docs/torspec/spec/rend-spec/encoding-onion-addresses.md); NULL when
+ *         cli is NULL. Before normalization the string is empty; a failed reuse
+ *         can retain the previous value. The pointer remains valid until the
+ *         engine is freed.
+ */
 const char * tm_hsclient_service_id (const tm_hsclient * cli);
 
-/** @brief the last failure stage reached by this engine.
+/**
+ * @brief Return the last failure stage reached by this engine.
  * @param cli The engine (in).
- * @return A TM_HSSTAGE_* value; NONE (0) when cli is NULL or nothing failed. */
+ * @return A TM_HSSTAGE_* value; NONE (0) when cli is NULL or nothing failed.
+ */
 int tm_hsclient_stage (const tm_hsclient * cli);
 
-/** @brief human-readable reason of the engine last failure.
+/**
+ * @brief Return the human-readable reason of the engine's last failure.
  * @param cli The engine (in).
- * @return A static string; the empty string when cli is NULL or nothing
- * failed. */
+ * @return The engine-owned message buffer; the empty string when cli is NULL
+ *         or no message has been recorded. The pointer remains valid until the
+ *         next failure update or engine destruction.
+ */
 const char * tm_hsclient_stage_msg (const tm_hsclient * cli);
 #endif /* TORMIN_REND_CLIENT_H */

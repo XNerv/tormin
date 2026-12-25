@@ -2,26 +2,26 @@
  * @file
  * @brief Buffer, encoding and parsing helpers used across the whole stack.
  * Growth, big-endian putters, hex, base64, line search, port lists and unsigned
- * decimal parsing are checked here once, because every parser in
- * sources/tormin/protocol takes its answers from these and a lenient helper
- * would make every caller lenient. A caller must know first that the parsing
- * helpers fail closed - an odd hex length, a bad base64 length or a malformed
- * number is an error return, never a partial value (ADR-015) - and that the
- * buffer owns its memory until freed (ADR-014). */
+ * decimal parsing are checked here once. The tests distinguish successful
+ * results from error returns: malformed numeric input leaves the output value
+ * untouched (ADR-015), while codec failures may follow partial output and must
+ * be inspected by the caller. A tm_buf owns its storage until freed (ADR-014).
+ */
 #include "../test.h"
 #include "../../sources/tormin/protocol/common/util.h"
 
-/** @brief A tm_buf appends across its capacity without losing bytes, the
- * big-endian putters write the width they name, and consumed bytes compact
- * so the live length stays small. */
+/**
+ * @brief Check buffer growth, big-endian reads and writes, exhausted reads,
+ * and compaction of consumed data.
+ */
 static void
 t_buf (void)
 {
     /* The shared byte buffer must append and read N-octet big-endian integers
-     * in wire order, fail cleanly past the end, and compact so consumed bytes
-     * never grow the live region. Normative: https://spec.torproject.org/tor-
-     * spec/preliminaries.md#notation-and-encoding: byte-order mistakes
-     * misparse every wire field in the stack. */
+     * in wire order, return -1 for a read past the end without consuming data,
+     * and compact so consumed bytes do not grow the live region. Normative:
+     * https://spec.torproject.org/tor-spec/preliminaries.md#notation-and-encoding:
+     * byte-order mistakes misparse every wire field in the stack. */
     SCENARIO("the byte buffer stores big-endian integers in wire order and "
              "compacts consumed data");
     tm_buf   buf;
@@ -75,14 +75,17 @@ t_buf (void)
     tm_buf_free(&buf);
 }
 
-/** @brief Hex encoding and decoding round-trip, upper case is accepted on
- * input, and an invalid or odd-length input returns -1. */
+/**
+ * @brief Hex encoding and decoding round-trip, upper case is accepted on
+ * input, and an invalid or odd-length input returns -1.
+ */
 static void
 t_hex (void)
 {
     /* Base-16 digests appear in descriptors and netdocs: decoding must accept
      * mixed case, encoding must emit lowercase, and malformed input (odd
-     * length, non-hex digits) must be refused, never truncated. Normative:
+     * length, non-hex digits) must return -1. Any bytes written before an
+     * error are not a valid decoded result. Normative:
      * https://spec.torproject.org/dir-spec/server-descriptor-format.md#item:
      * fingerprint + tor-spec/preliminaries.md#notation-and-encoding. */
     SCENARIO("the hex codec round-trips mixed-case input to lowercase output "
@@ -114,17 +117,20 @@ t_hex (void)
     }
 }
 
-/** @brief Base64 matches the RFC 4648 vectors including padding, unpadded
- * input also decodes, wrapped lines decode too, and the wrapped-case decoded
- * output can be used as a string. */
+/**
+ * @brief Check RFC 4648 base64 vectors in padded and unpadded forms, plus a
+ * 64-column wrapped input. Each vector is encoded and decoded in both forms;
+ * the wrapped case decodes "foobar" into a NUL-terminated tm_buf.
+ */
 static void
 t_b64 (void)
 {
     /* Netdoc bodies are RFC 4648 base64, sometimes unpadded (Tor style) and
-     * wrapped at 64 columns; all three shapes must decode to identical
-     * bytes. Normative: https://spec.torproject.org/dir-spec/netdoc.html
-     * ("netdoc-syntax"; dir-spec/netdoc.md#netdoc-syntax; RFC 4648 vectors).
-     * A padding bug here drops the last byte of every digest it touches. */
+     * wrapped at 64 columns. Padded and unpadded forms must decode to each
+     * vector's bytes; the wrapped case must decode to "foobar". Normative:
+     * https://spec.torproject.org/dir-spec/netdoc.html ("netdoc-syntax";
+     * dir-spec/netdoc.md#netdoc-syntax; RFC 4648 vectors). A padding bug here
+     * drops the last byte of every digest it touches. */
     SCENARIO(
         "base64 matches the RFC 4648 vectors and decodes padded, unpadded and "
         "line-wrapped input");
@@ -186,8 +192,11 @@ t_b64 (void)
     }
 }
 
-/** @brief Line search finds a keyword at the start of a line, so a keyword
- * inside another word does not match; no match returns NULL. */
+/**
+ * @brief Find a keyword only at line start with a following space, CR, LF or
+ * end of line; a keyword inside another word does not match. No match returns
+ * NULL.
+ */
 static void
 t_findline (void)
 {
@@ -245,9 +254,11 @@ t_findline (void)
     }
 }
 
-/** @brief The port-list parser accepts single ports and ranges, and the
- * parsed list admits listed ports and range members and refuses unlisted
- * ports. */
+/**
+ * @brief Parse a valid mixed port list and check inclusive range matching.
+ * Single ports and ranges are stored as ranges; the test checks that listed
+ * ports and range members are allowed and unlisted ports are refused.
+ */
 static void
 t_portlist (void)
 {
@@ -280,18 +291,19 @@ t_portlist (void)
     free(range);
 }
 
-/** @brief Unsigned decimal parsing is exact: it accepts only a full run of
- * digits, rejects an empty string, a sign, hex or floating-point syntax, and
- * overflow fails closed rather than saturating - the rule every consensus and
- * descriptor number goes through. */
+/**
+ * @brief Check strict unsigned-decimal parsing with optional surrounding
+ * blanks. Digits are accepted within [lo, hi]; empty input, signs, hex,
+ * floating-point syntax, trailing garbage and overflow are rejected. The
+ * output is written only on success.
+ */
 static void
 t_num (void)
 {
-    /* Every decimal number the stack takes (Content-Length, ports, CIDR bits,
-     * consensus method) crosses from hostile text into a machine value here.
-     * A permissive parser silently invents zeros or wraps overflows.
-     * Normative: CERT INT32-C / CWE-475 - garbage must fail closed, never be
-     * guessed. */
+    /* Strict numeric slices include Content-Length, CIDR bits and consensus
+     * method; each call supplies its own bounds. A permissive parser can
+     * silently invent zeros or wrap overflows. Normative: CERT INT32-C /
+     * CWE-475 - garbage must fail closed, never be guessed. */
     SCENARIO("the decimal parser accepts bounded unsigned slices and refuses "
              "sign, garbage and "
              "overflow");
@@ -330,8 +342,10 @@ t_num (void)
     }
 }
 
-/** @brief Run the six utility scenarios: buffer growth and big-endian putters,
- * hex, base64, line search, port lists and unsigned decimal. */
+/**
+ * @brief Run the six utility scenarios: buffer growth and big-endian putters,
+ * hex, base64, line search, port lists and unsigned decimal.
+ */
 static void
 tm_tests_run (void)
 {

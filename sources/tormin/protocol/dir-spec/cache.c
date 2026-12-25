@@ -5,10 +5,10 @@
  * Same role as tor cached-* state files: survive restarts and spare the
  * rate-limited directory ports
  * (docs/torspec/spec/dir-spec/client-operation.md retry discipline). No caching
- * policy lives here - one
- * put, one get, keyed by caller convention (cache.h names). With no store
- * interface registered, both
- * verbs fail with -1 without touching the network (ADR-013). */
+ * policy lives here - one put, one get, keyed by caller convention (cache.h
+ * names). With no store interface registered, both verbs fail with -1 without
+ * touching the network (ADR-013).
+ */
 #include <stdlib.h>
 #include <string.h>
 #include "cache.h"

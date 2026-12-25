@@ -1,17 +1,17 @@
 /**
  * @file
- * @brief Reference clock backend: QPC for monotonic time, FILETIME for the wall
- * clock.
- * Implements the tormin_clock table (include/tormin/tormin.h): now_ms
- * counts
- * from an origin that carries no meaning, so only the difference between
- * two calls is contract, and wall_ms follows the system clock.
+ * @brief Reference clock backend: QPC for monotonic time and FILETIME for
+ * wall time.
+ * Implements the tormin_clock table (include/tormin/tormin.h). now_ms counts
+ * from an origin with no meaning, so only differences between calls are
+ * contract; wall_ms follows the system clock.
  * @par Invariants
- * static LARGE_INTEGER freq caches the counter frequency: the first
- * clk_now_ms() caller initializes it after checking that it is zero, and
- * nothing resets it. No lock guards it, so two threads entering clk_now_ms()
- * for the first time can both run QueryPerformanceFrequency; they write the
- * same value, and the return expression only divides by it. */
+ * static LARGE_INTEGER freq caches the counter frequency. The first caller
+ * initializes it after checking that it is zero; no lock protects it, so
+ * concurrent first callers can both call QueryPerformanceFrequency().
+ * @warning The Windows query return values are ignored; query failures are
+ * not converted into an error result.
+ */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -19,11 +19,14 @@
 #include <stdint.h>
 #include "tormin/tormin.h"
 
-/** @brief Monotonic milliseconds since an origin that carries no meaning.
- * Scales QueryPerformanceCounter by the cached frequency (see clk_now_ms());
- * the division is integer, so the value truncates toward zero.
- * @return Milliseconds from an unspecified origin; only differences
- * between calls mean anything, and there is no failure value. */
+/**
+ * @brief Monotonic milliseconds from an origin with no meaning.
+ * Scales QueryPerformanceCounter() by the cached frequency (see clk_now_ms());
+ * integer division truncates toward zero.
+ * @return Milliseconds from an unspecified origin; only differences between
+ * calls are meaningful. There is no error return; Windows query failures are
+ * ignored.
+ */
 static int64_t
 clk_now_ms (void)
 {
@@ -35,11 +38,13 @@ clk_now_ms (void)
     return (int64_t) (counter.QuadPart * 1000 / freq.QuadPart);
 }
 
-/** @brief Wall clock in milliseconds since the Unix epoch.
- * GetSystemTimeAsFileTime yields 100 ns ticks since 1601; the wall-clock
- * conversion subtracts the epoch bias and divides to milliseconds.
- * @return Milliseconds since 1970-01-01T00:00:00Z; it moves with the
- * system clock, so a clock jump looks like elapsed time to the caller. */
+/**
+ * @brief Wall clock in milliseconds since the Unix epoch.
+ * GetSystemTimeAsFileTime() yields 100 ns ticks since 1601; the conversion
+ * subtracts the epoch bias and divides to milliseconds.
+ * @return Milliseconds since 1970-01-01T00:00:00Z. The value moves with the
+ * system clock and is not monotonic.
+ */
 static int64_t
 clk_wall_ms (void)
 {
@@ -48,13 +53,15 @@ clk_wall_ms (void)
     GetSystemTimeAsFileTime(&ft);
     stamp.LowPart  = ft.dwLowDateTime;
     stamp.HighPart = ft.dwHighDateTime;
-    /* 100ns ticks since 1601 -> ms since 1970 */
+    /* 100 ns ticks since 1601 -> milliseconds since 1970 */
     return (int64_t) ((stamp.QuadPart - 116444736000000000ULL) / 10000ULL);
 }
 
-/** @brief Block the calling thread.
- * @param millis How long to sleep (in; zero or negative returns at once
- * without calling Sleep (see clk_sleep_ms()). */
+/**
+ * @brief Sleep the calling thread for a positive millisecond count.
+ * @param millis Sleep duration in milliseconds (in; zero or negative returns
+ * immediately without calling Sleep()).
+ */
 static void
 clk_sleep_ms (int millis)
 {
@@ -62,6 +69,8 @@ clk_sleep_ms (int millis)
         Sleep((DWORD) millis);
 }
 
-/** @brief The Windows tormin_clock: clk_now_ms, clk_wall_ms, clk_sleep_ms. */
+/**
+ * @brief The Windows tormin_clock: clk_now_ms, clk_wall_ms, clk_sleep_ms.
+ */
 const tormin_clock tormin_clock_windows = {clk_now_ms, clk_wall_ms,
                                            clk_sleep_ms};

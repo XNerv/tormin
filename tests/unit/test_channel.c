@@ -1,13 +1,15 @@
 /**
  * @file
- * @brief Channel negotiation: VERSIONS, CERTS, AUTH_CHALLENGE, AUTHENTICATE and
- * NETINFO up to OPEN, and the cells that cross an open channel.
- * Both halves of a link-protocol-4 link run in-process against each other, so
- * the cases state what each side must send and what it must refuse
- * (docs/torspec/spec/tor-spec/negotiating-channels.md#negotiating,
- * docs/torspec/spec/tor-spec/channels.md#channels). A caller must know first
- * that reaching OPEN is not the same as trusting the peer: the identity checks
- * are separate scenarios here on purpose. NETINFO bodies follow ADR-001. */
+ * @brief Channel negotiation and open-channel cell exchange.
+ *
+ * VERSIONS, CERTS, AUTH_CHALLENGE and NETINFO are driven to OPEN in-process;
+ * the scenarios also check wrong-identity refusal, RELAY/DESTROY exchange and
+ * NETINFO body layout. AUTHENTICATE is not exercised because the mock client
+ * does not authenticate itself. References:
+ * docs/torspec/spec/tor-spec/negotiating-channels.md#negotiating and
+ * docs/torspec/spec/tor-spec/channels.md#channels. NETINFO bodies follow
+ * ADR-001.
+ */
 #include "../test.h"
 #include <stdlib.h>
 #include "../../sources/tormin/protocol/tor-spec/channel.h"
@@ -20,19 +22,23 @@
 #include <winsock2.h>
 #endif
 
-/** @brief Drive VERSIONS, CERTS, AUTH_CHALLENGE and NETINFO until both sides
- * report OPEN on link protocol 4, then send a RELAY cell through the open
- * channel and round-trip a DESTROY.
- * Also pins that the initiator allocates circuit IDs with the high bit set
- * (docs/torspec/spec/tor-spec/create-created-cells.md#choosing-circid). */
+/**
+ * @brief Drive an in-process channel to OPEN and exchange cells.
+ *
+ * The scenario checks both channel states and the client's negotiated link
+ * version, then checks a high-bit circuit ID, RELAY delivery and DESTROY
+ * delivery. It does not exercise AUTHENTICATE. The circuit-ID check refers to
+ * docs/torspec/spec/tor-spec/create-created-cells.md#choosing-circid.
+ */
 static void
 t_channel_handshake (void)
 {
-    /* Client and responder negotiate the channel over TLS with VERSIONS, CERTS,
-     * AUTH_CHALLENGE and NETINFO, settle on the highest link version both
-     * offer, and only then carry cells. Normative: https://spec.torproject.org/
-     * tor-spec/negotiating-channels.html + tor-spec/channels.md#channels.
-     * A channel stuck short of OPEN drops every circuit at hop 1. */
+    /* Client and responder negotiate over TLS with VERSIONS, CERTS,
+     * AUTH_CHALLENGE and NETINFO, select the highest common link version and
+     * carry cells after OPEN. Normative:
+     * https://spec.torproject.org/tor-spec/negotiating-channels.html +
+     * tor-spec/channels.md#channels. The assertions check the resulting states
+     * and exchanged cells. */
     SCENARIO("an in-protocol channel opens on the highest common link version "
              "and then carries cells both ways");
 
@@ -128,7 +134,7 @@ t_channel_handshake (void)
         T_EQINT(tm_chan_state(cchan), TM_CH_OPEN);
         T_EQINT(tm_chan_state(schan), TM_CH_OPEN);
         T_EQINT(tm_chan_link_ver(cchan),
-                4); /* highest version in both lists:
+                4); /* the client reports link version 4:
                        negotiating-channels.md#VERSIONS-cells */
     }
 
@@ -209,16 +215,21 @@ t_channel_handshake (void)
     tm_sock_close(srv.fd);
 }
 
-/** @brief A peer presenting a certificate whose identity key is not the one
- * the client expects never reaches OPEN: the handshake ends in TM_CH_ERR. */
+/**
+ * @brief Check client faulting for an unexpected responder identity.
+ *
+ * The responder's CERTS chain names a different identity from the one expected
+ * by the client. The assertion checks that the client reaches TM_CH_ERR; it
+ * does not assert the responder's final state.
+ */
 static void
 t_bad_identity (void)
 {
-    /* If the CERTS chain proves an identity other than the one the client
-     * expected from the consensus, the channel must be faulted at once (hand-
-     * shake step 3 is fatal). Normative: https://spec.torproject.org/tor-spec/
-     * negotiating-channels.html (auth-responder) and channels.md#channels: a
-     * client that proceeds anyway is the in-protocol-trust MITM. */
+    /* The client validates the CERTS chain against the identity expected from
+     * the consensus and faults on a mismatch. Normative:
+     * https://spec.torproject.org/tor-spec/negotiating-channels.html
+     * (auth-responder) and channels.md#channels. The loop also has an
+     * early-exit diagnostic; only the client state is asserted. */
     SCENARIO("a channel whose responder proves an identity other than the "
              "expected one never reaches OPEN");
 
@@ -311,24 +322,26 @@ t_bad_identity (void)
     tm_sock_close(listener);
 }
 
-/** @brief The NETINFO cell is exactly its 11-byte body: 4-byte TIME zeroed on
- * the client side, one byte each for address family and length, the 4-byte
- * address and a 2-byte n_other, plus the 7-byte empty form when no address is
- * known.
- * The server-side clock is checked too, so a body the peer cannot parse is not
- * mistaken for a working clock sync.
- * Normative: docs/torspec/spec/tor-spec/negotiating-channels.md#NETINFO-cells
- * and ADR-001 for OTHER_ADDR. */
+/**
+ * @brief Check NETINFO body layout for known and unknown IPv4 addresses.
+ *
+ * With an address, the builder returns 11 bytes: TIME(4), ATYPE(1), ALEN(1),
+ * ADDRESS(4) and NMYADDR(1). Client TIME is zero; server TIME is big-endian.
+ * The no-address case in this scenario returns seven zero bytes. The server
+ * assertions check selected TIME and address bytes, not a complete
+ * clock-synchronization exchange. Normative:
+ * docs/torspec/spec/tor-spec/negotiating-channels.md#NETINFO-cells and ADR-001
+ * for OTHER_ADDR.
+ */
 static void
 t_netinfo_body (void)
 {
-    /* ADR-001 regression: the exact 11-byte NETINFO body. Layout:
-     * TIME(4)|ATYPE(1)|ALEN(1)|ADDRESS(ALEN)|N_OTHER(1) —
+    /* ADR-001 regression: the exact NETINFO body layout:
+     * TIME(4)|ATYPE(1)|ALEN(1)|ADDRESS(ALEN)|NMYADDR(1).
      * docs/torspec/spec/tor-spec/negotiating-channels.md#NETINFO-cells:
-     * clients zero the TIME (anti-fingerprinting), other_addr carries the
-     * real peer address, octets in textual order (the ADR's whole point:
-     * a zeroed — or, as a tamper probe shows, a reordered — address
-     * defeats the relay's canonical-connection check). */
+     * clients zero TIME to avoid fingerprinting, other_addr carries the peer
+     * address and its octets are emitted in textual order. The assertions
+     * compare the complete client body and selected server bytes. */
     SCENARIO("the NETINFO body is the exact 11 bytes with the peer address "
              "in wire order (ADR-001)");
     uint8_t  out[11];
@@ -354,7 +367,7 @@ t_netinfo_body (void)
             want[7]  = 31;
             want[8]  = 0;
             want[9]  = 39;
-            want[10] = 0; /* n_other */
+            want[10] = 0; /* NMYADDR */
             T_EQBIN(out, want, 11);
         }
     }
@@ -384,8 +397,12 @@ t_netinfo_body (void)
     }
 }
 
-/** @brief Run the three channel scenarios: the full handshake to OPEN, the
- * wrong-identity refusal and the NETINFO body layout. */
+/**
+ * @brief Run the channel scenarios in order.
+ *
+ * The scenarios cover the handshake to OPEN, wrong-identity refusal and the
+ * NETINFO body layout.
+ */
 static void
 tm_tests_run (void)
 {

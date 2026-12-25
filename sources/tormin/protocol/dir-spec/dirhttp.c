@@ -3,19 +3,19 @@
  * @brief Directory transport: minimal HTTP/1.0 GET on dir ports, HTTPS GET on
  * fallback ORPorts, test overrides.
  *
- * Serves every dir-spec fetch. Requests are deliberately minimal (GET plus
- * Host;
- * docs/torspec/spec/dir-spec/standards-compliance.md requires only HTTP/1.0)
- * and response integrity comes
- * from the signed documents, never from the channel - the TLS path verifies no
- * certificate chain.
+ * Serves every dir-spec fetch. Requests use HTTP/1.0 GET with Host (and
+ * Connection: close for HTTPS);
+ * docs/torspec/spec/dir-spec/standards-compliance.md requires HTTP/1.0.
+ * Response integrity comes from the signed documents, never from the channel -
+ * the TLS path verifies no certificate chain.
  * @par Invariants g_ovr and g_n_overrides form one pair, the installed
- * test-directory set: written only by tm_dir_set_overrides, read by
- * tm_dir_get_overrides and by every fetch choosing a directory. They start
- * NULL/0 (production authorities), so every reader is safe before any setter
- * call. n == 0 restores production for the fetch paths, yet the array
- * pointer stays visible through get (dirhttp.h: caller owns it and must
- * outlive the install). */
+ * test-directory set: written only by tm_dir_set_overrides and read through
+ * tm_dir_get_overrides by fetch paths choosing a directory. They start NULL/0
+ * (production authorities), so readers with a valid count pointer are safe
+ * before any setter call. n == 0 restores production for fetch paths, yet the
+ * array pointer stays visible through get; the caller owns it and must keep it
+ * alive while it can be returned.
+ */
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -24,16 +24,23 @@
 #include "../tor-spec/tls.h"
 #include "../common/proto.h"
 
-/** @brief Content-length sentinel: no usable Content-Length - read the body
- * until the connection closes. */
+/**
+ * @brief Internal sentinel for a response body delimited by connection close
+ * rather than by Content-Length.
+ */
 #define HTTP_READ_UNTIL_EOF 0x7FFFFFFF
 
-/** @brief Installed test-directory array; NULL while production authorities
- * are used. */
+/**
+ * @brief Borrowed installed test-directory array; may be NULL.
+ *
+ * Production selection is determined by g_n_overrides, not by this pointer.
+ */
 static const tm_dir * g_ovr;
 
-/** @brief Element count of the installed override pair; 0 means production
- * authorities. */
+/**
+ * @brief Element count of the installed override array; 0 selects production
+ * authorities in fetch paths.
+ */
 static int g_n_overrides;
 void
 tm_dir_set_overrides (const tm_dir * dirs, int n)
@@ -48,13 +55,16 @@ tm_dir_get_overrides (int * n)
     return g_ovr;
 }
 
-/** @brief Find the first occurrence of a byte needle that may contain NUL (C99
+/**
+ * @brief Find the first occurrence of a byte needle that may contain NUL (C99
  * has no memmem).
  * @param hay Buffer to scan (in).
  * @param hay_len Byte count (in).
  * @param needle Bytes to find (in; may contain NUL - no strlen).
- * @param needle_len Byte count (in; longer than hay_len never matches).
- * @return Pointer into hay at the first full match; NULL when absent. */
+ * @param needle_len Byte count (in; must be nonzero; longer than hay_len never
+ *                   matches).
+ * @return Pointer into hay at the first full match; NULL when absent.
+ */
 static const uint8_t *
 dh_memmem (const uint8_t * hay, size_t hay_len, const char * needle,
            size_t needle_len)
@@ -68,21 +78,27 @@ dh_memmem (const uint8_t * hay, size_t hay_len, const char * needle,
     return NULL;
 }
 
-/** @brief Parse response headers once the blank line arrives and decide how the
+/**
+ * @brief Parse response headers once the blank line arrives and decide how the
  * body terminates.
  * @param raw Buffered response bytes (in; scanned for the header block).
- * @param hdr_end Body start (out; offset just past the blank line once parsed).
- * @param content_len Body length (in/out; caller seeds -1; set from the header,
- *                    or to the close-delimited sentinel).
- * @param http_status Status code (out; the three-digit code of the status
- *                    line).
- * @param header_done Parse latch (in/out; 1 means already consumed, later calls
- *                    are no-ops).
- * @param assume_close_delimited TLS-mode hint (in; 1 treats a missing
- *                               Content-Length as close-delimited).
- * @return 0 when done or still incomplete; -1 on a junk status line or an
- * unparseable/oversized Content-Length - the caller aborts the fetch instead
- * of guessing a length (fail closed). */
+ * @param hdr_end Body start (out; offset just past the blank line when the
+ *                separator is found).
+ * @param content_len Body length (in/out; caller seeds -1; set from
+ *                    Content-Length when present; Connection: close or the
+ *                    missing-length rules may select the EOF sentinel).
+ * @param http_status Status code (out; parsed status value, accepted range
+ *                    100..999).
+ * @param header_done Parse latch (in/out; set once header processing starts;
+ *                    later calls are no-ops).
+ * @param assume_close_delimited TLS-mode hint (in; nonzero treats a missing
+ *                               Content-Length as close-delimited; HTTP/1.0
+ *                               does so regardless).
+ * @return 0 when the header block is absent, incomplete, or already consumed;
+ *         -1 on allocation failure, a junk status line, or an unparseable or
+ *         oversized Content-Length - the caller aborts instead of guessing a
+ *         length (fail closed).
+ */
 static int
 http_headers (tm_buf * raw, size_t * hdr_end, int * content_len,
               int * http_status, int * header_done, int assume_close_delimited)
@@ -103,7 +119,7 @@ http_headers (tm_buf * raw, size_t * hdr_end, int * content_len,
         *http_status < 100 || *http_status > 999)
     {
         free(headers);
-        return -1; /* status line is not "<proto> <3-digit code>" */
+        return -1; /* invalid status line or status outside 100..999 */
     }
     char * content_len_hdr = strstr(headers, "\r\nContent-Length:");
     if (content_len_hdr)
@@ -153,8 +169,8 @@ tm_http_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
         return -1;
     }
 
-    char req[HTTP_REQ_BUF]; /* batched microdesc URLs (64x43 b64 chars) beat
-                             * 512 */
+    /* Batched microdesc URLs need more than the old 512-byte staging size. */
+    char req[HTTP_REQ_BUF];
     /* Tor dirports are minimal: GET + Host
      * docs/torspec/spec/dir-spec/standards-compliance.md (HTTP/1.0, GET);
      * URLs: docs/torspec/spec/dir-spec/general-use-http-urls.md */
@@ -253,9 +269,14 @@ tm_http_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
     return 0;
 }
 
-/* plain HTTPS for mirrored fallbacks (ORPort speaks TLS+HTTP).
-   No chain verification: integrity comes from signed documents.
-   Fallback list (orport): docs/torspec/spec/dir-list-spec.md */
+/**
+ * @brief HTTPS GET for mirrored fallback ORPorts.
+ *
+ * The ORPort speaks TLS+HTTP. No chain verification: integrity comes from
+ * signed documents.
+ * Fallback list (orport): docs/torspec/spec/dir-list-spec.md
+ * @see tm_http_get
+ */
 int
 tm_https_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
               int * status, int timeout_ms)

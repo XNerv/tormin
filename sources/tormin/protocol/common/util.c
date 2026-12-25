@@ -7,9 +7,9 @@
  * clock seams (ADR-013) and the netdoc line and object helpers declared in
  * util.h. Normative home for the netdoc framing:
  * docs/torspec/spec/dir-spec/netdoc.md (module map: docs/spec-map.md). Callers
- * must know the three house rules: raw-grow allocation (tm_realloc leaves ptr
- * intact on failure), fail-closed parsing, and no raw OS clocks - time comes
- * through the clock interface.
+ * must know the three house rules: raw-grow allocation (for nonzero sizes,
+ * tm_realloc leaves ptr intact on failure), fail-closed parsing, and no raw OS
+ * clocks - time comes through the clock interface.
  * @par Invariants
  * - tm_log_level and tm_trace are the file-scope state: defined here with their
  *   defaults TM_LOG_N and 0, and no teardown ever resets them.
@@ -17,7 +17,8 @@
  *   tormin_set_trace(), on the calling thread; the library spawns no threads.
  * - Reads may happen before any setter ran: tm_log() filters on tm_log_level
  *   and the cell and wire trace sites test tm_trace from the calling thread,
- *   plain int reads taking the defaults above. */
+ *   plain int reads taking the defaults above.
+ */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -28,12 +29,16 @@
 #include "proto.h"
 #include "ifaces.h"
 
-/** @brief Verbosity floor in force: tm_log() prints at or below it; default
- * TM_LOG_N. */
+/**
+ * @brief Verbosity floor in force: tm_log() prints at or below it; default
+ * TM_LOG_N.
+ */
 int tm_log_level = TM_LOG_N;
 
-/** @brief Trace-stream bitmask in force (TM_TRACE_*); default 0 keeps every
- * trace silent. */
+/**
+ * @brief Trace-stream bitmask in force (TM_TRACE_*); default 0 keeps every
+ * trace silent.
+ */
 int tm_trace = 0;
 
 void *
@@ -147,9 +152,11 @@ tm_buf_get_be (tm_buf * buf, uint64_t * value, int nbytes)
     return 0;
 }
 
-/** @brief Decode one hexadecimal digit to its value.
+/**
+ * @brief Decode one hexadecimal digit to its value.
  * @param ch The character to decode (in).
- * @return 0..15 for 0-9, a-f and A-F; -1 for anything else. */
+ * @return 0..15 for 0-9, a-f and A-F; -1 for anything else.
+ */
 static int
 hexval (int ch)
 {
@@ -194,15 +201,19 @@ tm_hex_enc (const uint8_t * src, size_t n)
     return text;
 }
 
-/** @brief The standard base64 encode alphabet: A-Z a-z 0-9 then + and / (no
- * URL-safe variant). */
+/**
+ * @brief The standard base64 encode alphabet: A-Z a-z 0-9 then + and / (no
+ * URL-safe variant).
+ */
 static const char b64c[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-/** @brief Decode one base64 digit of the standard alphabet to its 6-bit value.
+/**
+ * @brief Decode one base64 digit of the standard alphabet to its 6-bit value.
  * @param ch The character to decode (in).
  * @return 0..63 for A-Z, a-z, 0-9, + and /; -1 for anything else -
- * whitespace and padding belong to the callers. */
+ * whitespace and padding belong to the callers.
+ */
 static int
 b64v (int ch)
 {
@@ -321,8 +332,10 @@ tm_memmem (const void * hay, size_t haylen, const char * needle,
 int64_t
 tm_now_ms (void)
 {
-    /* wall clock through the clock interface (ADR-013); C clock fallback
-     * keeps seconds resolution when no backend is registered yet */
+    /*
+     * Wall clock through the clock interface (ADR-013); the C clock fallback
+     * keeps seconds resolution when no clock is registered.
+     */
     if (tm_if && tm_if->clock)
         return tm_if->clock->wall_ms();
     return (int64_t) time(NULL) * 1000;
@@ -330,15 +343,18 @@ tm_now_ms (void)
 int64_t
 tm_now_sec (void)
 {
-    return tm_now_ms() / 1000; /* same seam as tm_now_ms (ADR-013):
-                                * protocol code never reads a raw OS clock */
+    /*
+     * Same seam as tm_now_ms (ADR-013): protocol code never reads a raw OS
+     * clock.
+     */
+    return tm_now_ms() / 1000;
 }
 int64_t
 tm_mono_ms (void)
 {
     if (tm_if && tm_if->clock)
         return tm_if->clock->now_ms();
-    return (int64_t) clock() * 1000 / CLOCKS_PER_SEC; /* coarse, no backend */
+    return (int64_t) clock() * 1000 / CLOCKS_PER_SEC; /* coarse C-clock fallback */
 }
 void
 tm_sleep_ms (int millis)
@@ -366,8 +382,10 @@ tm_log (int level, const char * fmt, ...)
 size_t
 tm_line_len (const char * line, const char * end)
 {
-    /* bytes to the LF (excluding), or to end: netdoc line walker
-     * (docs/torspec/spec/dir-spec/netdoc.md) */
+    /*
+     * Bytes to the LF (excluding), or to end: netdoc line walker
+     * (docs/torspec/spec/dir-spec/netdoc.md).
+     */
     const char * newline =
         (const char *) memchr(line, '\n', (size_t) (end - line));
     return newline ? (size_t) (newline - line) : (size_t) (end - line);
@@ -383,9 +401,11 @@ tm_line_next (const char * line, const char * end, size_t * llen)
 int
 tm_b64_exact (const char * text, size_t n, void * dst, size_t want)
 {
-    /* base64 into a fixed-size wire field: the decoded LENGTH is the gate,
+    /*
+     * Base64 into a fixed-size wire field: the decoded length is the gate,
      * matching the hand-rolled sites this helper replaced (a decode error
-     * that still yielded exactly `want` bytes is accepted, as before). */
+     * that still yielded exactly `want` bytes is accepted, as before).
+     */
     tm_buf scratch;
     tm_buf_init(&scratch);
     (void) tm_b64_dec(text, n, &scratch);
@@ -400,12 +420,15 @@ int
 tm_netdoc_object (const char * doc, size_t dlen, size_t from, tm_buf * out,
                   size_t * obj_end)
 {
-    /* One PEM-style base64 OBJECT of a netdoc (or descriptor) block: the
-     * lines between the -----BEGIN ...----- and -----END ...----- labels
-     * carry it (docs/torspec/spec/dir-spec/netdoc.md; rend-spec uses the
-     * same framing for key certificates). from = start offset; decoded
-     * bytes append to out (caller owns init/free); *obj_end = offset just
-     * past the END line. 0 = full pair consumed, -1 = no END (truncated). */
+    /*
+     * One PEM-style base64 Object of a netdoc (or descriptor) block: lines
+     * between BEGIN/END prefixes carry it
+     * (docs/torspec/spec/dir-spec/netdoc.md; see also rend-spec key
+     * certificates). Labels are not compared. `from` is the start offset;
+     * decoded bytes append to out (caller owns init/free). `*obj_end` is the
+     * offset just past the END line. Return 0 for a full pair, or -1 when no
+     * END was reached (truncated).
+     */
     const char *cur = doc + from, *end = doc + dlen;
     int         seen = 0;
     while (cur < end)
@@ -435,11 +458,13 @@ int
 tm_pem_block (const uint8_t * doc, size_t dlen, const uint8_t * from,
               const char * label, const uint8_t ** raw, size_t * rawlen)
 {
-    /* The labeled armor pair of descriptor key-certificates: raw bytes of
+    /*
+     * The labeled armor pair of descriptor key-certificates: raw bytes of
      * the base64 payload between -----BEGIN label----- and
      * -----END label----- (begin and end name the same keyword:
      * docs/torspec/spec/dir-spec/netdoc.md). Unifies the
-     * previously duplicated pem_object/pem_block of rend.c/rend_intro.c. */
+     * previously duplicated pem_object/pem_block of rend.c/rend_intro.c.
+     */
     char           head[64];
     const uint8_t *end = doc + dlen, *cur, *payload, *armor_end;
     if (from > end)
@@ -472,11 +497,15 @@ tm_find_line (const char * doc, size_t doclen, const char * keyword,
     {
         size_t       line_len;
         const char * next = tm_line_next(cur, end, &line_len);
-        line_len          = (size_t) (next - cur); /* INCLUDING the LF: the
-                                                    * contract tm_find_line has
-                                                    * always returned */
-        /* keyword matches at line start, space-terminated:
-           docs/torspec/spec/dir-spec/netdoc.md */
+        /*
+         * The next-line length includes LF when present; final unterminated
+         * lines have no LF to include.
+         */
+        line_len          = (size_t) (next - cur);
+        /*
+         * Keyword matches at line start only with an allowed delimiter:
+         * docs/torspec/spec/dir-spec/netdoc.md
+         */
         if (line_len >= klen && !memcmp(cur, keyword, klen) &&
             (line_len == klen || cur[klen] == ' ' || cur[klen] == '\r' ||
              cur[klen] == '\n'))
@@ -498,7 +527,7 @@ tm_parse_portlist (const char * text, tm_port_range ** ranges, size_t * nout)
     if (!arr)
         return -1;
     const char * cur = text;
-    /* accepts non-NUL slices: CR/LF also delimit items */
+    /* CR/LF can terminate a slice after the final item */
     for (;;)
     {
         while (*cur &&
@@ -512,7 +541,7 @@ tm_parse_portlist (const char * text, tm_port_range ** ranges, size_t * nout)
             {
                 cur++;
                 continue;
-            } /* "*" = all ports, ignored */
+            } /* '*' is skipped; it does not create an all-ports range */
             free(arr);
             return -1;
         }
@@ -582,7 +611,7 @@ tm_parse_num (const char * text, size_t len, uint64_t lo, uint64_t hi,
     while (i < len && text[i] >= '0' && text[i] <= '9')
     {
         if (value > (UINT64_MAX - 9) / 10)
-            return -1; /* decimal overflow: fail closed */
+            return -1; /* conservative decimal overflow guard: fail closed */
         value = value * 10u + (uint64_t) (text[i] - '0');
         i++;
     }
@@ -599,14 +628,16 @@ tm_parse_num (const char * text, size_t len, uint64_t lo, uint64_t hi,
     return 0;
 }
 
-/** @brief Convert a civil UTC date to days since 1970-01-01: Howard Hinnant's
+/**
+ * @brief Convert a civil UTC date to days since 1970-01-01: Howard Hinnant's
  * public-domain algorithm, the pure-C99 half of the timegm/_mkgmtime stand-in
  * that keeps protocol code off OS clocks (ADR-013); the y/m/d parameters are
  * that algorithm's canonical form and stay as written.
  * @param y The full year (in).
  * @param m The month, 1..12 (in).
  * @param d The day of month, 1..31 (in).
- * @return Days since 1970-01-01, negative before the epoch. */
+ * @return Days since 1970-01-01, negative before the epoch.
+ */
 static int64_t
 days_from_civil (int64_t y, int m, int d)
 {

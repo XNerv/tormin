@@ -1,30 +1,34 @@
 /**
  * @file
- * @brief Ed25519 cross-certificates: building, parsing and refusing them.
- * Type 4 (link key certified by the identity key) and type 5 (TLS certificate
- * signed by the link key) per docs/torspec/spec/cert-spec.md#ed-certs, plus the
- * CERTS cell that carries them during channel negotiation
- * (docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells). A caller
- * must know first that a certificate is trusted only after it verifies against
- * the identity key the directory already knows, so every case here also tries
- * to
- * break the certificate and requires the break to be caught. */
+ * @brief Ed25519 cross-certificates and CERTS cell handling.
+ *
+ * Type 4 certifies a signing key with an identity key, and type 5 certifies a
+ * SHA-256 digest of a TLS certificate with that signing key, per
+ * docs/torspec/spec/cert-spec.md#ed-certs and
+ * docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells. The
+ * verification scenarios also exercise tampering and identity mismatches; the
+ * CERTS round-trip scenario uses opaque blobs and does not verify a chain.
+ */
 #include "../test.h"
 #include "../../sources/tormin/protocol/tor-spec/cert.h"
 #include "../../sources/tormin/protocol/tor-spec/crypto.h"
 
-/** @brief A type-4 certificate built from an Ed25519 identity key parses back
- * with the same fields and verifies against the signer named in its own
- * extension; flipping one byte of the EXPIRATION_DATE makes verification fail.
- * Pins the extension that names the signing key (cert-spec.md). */
+/**
+ * @brief Build, parse and verify a type-4 Ed25519 certificate.
+ *
+ * The certificate type, key type, certified key and signed-with-ed25519-key
+ * extension are checked. Verification succeeds with the extension key and with
+ * the explicitly supplied identity key; flipping an EXPIRATION_DATE byte makes
+ * verification fail.
+ */
 static void
 t_build_parse (void)
 {
-    /* A type-4 Ed25519 certificate must parse back with its fields intact and
-     * verify against the identity key carried in its signed-with-ed25519-key
-     * extension, every byte before the AUTH being signed. Normative:
+    /* A type-4 Ed25519 certificate must parse with its checked fields intact
+     * and verify against the identity key carried in its signed-with-ed25519-key
+     * extension. The signature covers every field before SIGNATURE. Normative:
      * https://spec.torproject.org/cert-spec (cert-spec.md#ed-certs,
-     * #signed-with-ed25519); a wrong signed range breaks every CERTS chain. */
+     * #signed-with-ed25519); a wrong signed range invalidates this certificate. */
     SCENARIO("a freshly built type 4 Ed25519 certificate parses back intact "
              "and verifies over exactly the fields it signed");
 
@@ -85,12 +89,14 @@ t_build_parse (void)
     tm_buf_free(&c4);
 }
 
-/** @brief A type-4 certificate chained to a type-5 certificate yields the TLS
- * signing key the channel authenticates with, and a chain built on a foreign
- * TLS
- * certificate, a foreign identity key or a tampered field is refused.
- * This is the path that binds a channel to a relay identity, so an accepted
- * forgery here is a transparent man-in-the-middle. */
+/**
+ * @brief Verify a type-4/type-5 relay identity chain and selected failures.
+ *
+ * A valid chain returns the signing key certified by the identity. The failure
+ * cases use a truncated TLS certificate length, a different expected identity,
+ * and a tampered type-4 certificate; they do not construct a foreign TLS
+ * certificate.
+ */
 static void
 t_chain (void)
 {
@@ -173,16 +179,21 @@ t_chain (void)
     tm_buf_free(&certs);
 }
 
-/** @brief A CERTS cell round-trips: the certificates it was built from come
- * back as the same type and DER bytes in order. */
+/**
+ * @brief Check CERTS cell item types and selected DER round-trip fields.
+ *
+ * The scenario checks two wire types, the first item's DER length and the
+ * second item's exact 200-byte DER payload; it does not compare the first
+ * item's DER bytes.
+ */
 static void
 t_certs_parse (void)
 {
-    /* A CERTS cell is a sequence of 1-octet cert type + 2-octet big-endian
-     * length + DER, and each entry must round-trip with its declared type and
-     * exact bytes. Normative: https://spec.torproject.org/tor-spec/
-     * negotiating-channels.html (CERTS cells; negotiating-channels.md#CERTS-
-     * cells): truncated or mis-typed items fail an honest chain's check. */
+    /* A CERTS cell payload starts with N and contains Type(1), Len(2) and DER
+     * entries. This scenario checks the declared types, the first length and
+     * the second item's exact bytes; the parser ignores trailing bytes.
+     * Normative: https://spec.torproject.org/tor-spec/negotiating-channels.html
+     * (CERTS cells; negotiating-channels.md#CERTS-cells). */
     SCENARIO("a CERTS cell round-trips every certificate with its declared "
              "type and exact bytes");
 
@@ -226,8 +237,12 @@ t_certs_parse (void)
     tm_buf_free(&der2);
 }
 
-/** @brief Run the three certificate scenarios: single type-4 build and parse,
- * the type-4 to type-5 chain, and the CERTS cell round-trip. */
+/**
+ * @brief Run the certificate scenarios in order.
+ *
+ * The scenarios cover a single type-4 certificate, a type-4 to type-5 chain,
+ * and CERTS cell parsing.
+ */
 static void
 tm_tests_run (void)
 {

@@ -1,12 +1,13 @@
 /**
  * @file
- * @brief Toolchain sanity: OpenSSL headers, libs and runtime DLLs via MSVC.
- * Not a unit test: it prints what the toolchain produced, so a build that
- * links against the wrong DLLs is visible in the first lines - the
- * compiled-against and runtime versions, a SHA3-256 digest, an X25519
- * agreement, an Ed25519 sign and verify and a live TLS exporter against
- * github.com:443, whose label is the one the tls interface preserves (see
- * docs/torspec/spec/tor-spec/negotiating-channels.md). */
+ * @brief OpenSSL toolchain and runtime probe for the MSVC build.
+ * This is not a unit test. It prints compiled-against and runtime versions, a
+ * SHA3-256 digest, an X25519 agreement, an Ed25519 sign/verify probe, and a
+ * live TLS exporter attempt against github.com:443. The exporter label is the
+ * one associated with the TLS interface (see
+ * docs/torspec/spec/tor-spec/negotiating-channels.md), but the call currently
+ * passes 40 rather than the label's full 44-byte length.
+ */
 #include <stdio.h>
 #include <string.h>
 #include <openssl/ssl.h>
@@ -21,7 +22,13 @@
 #pragma comment(lib, "ws2_32.lib")
 #endif
 
-/** @brief Print n bytes as hex on one line, labelled with tag. */
+/**
+ * @brief Print n bytes as lowercase hexadecimal on one labelled line.
+ * @param tag Label printed before the bytes (in; NUL-terminated).
+ * @param bytes Bytes to print (in; n bytes).
+ * @param n Byte count (in).
+ * @return 0 unconditionally; output errors are not reported.
+ */
 static int
 hexdump (const char * tag, const unsigned char * bytes, int n)
 {
@@ -32,11 +39,19 @@ hexdump (const char * tag, const unsigned char * bytes, int n)
     return 0;
 }
 
-/** @brief Print the OpenSSL version pair, then the result of each crypto and
- * TLS probe.
- * The verdict is in the output, not the exit status: x25519 prints OK or
- * FAILED, ed25519 prints OK or FALHOU, the tls line carries the negotiated
- * version and the exporter rc, and 0 is returned whatever happened. */
+/**
+ * @brief Print OpenSSL versions and the results of the crypto and TLS probes.
+ * The verdicts are in the output rather than the exit status: x25519 prints
+ * OK or FAILED, ed25519 prints OK or its failure marker, and the TLS line
+ * carries the negotiated version and exporter result. The function returns 0
+ * after the probes regardless of their reported outcomes.
+ * @note The Ed25519 verdict is computed as ok > 0 && vok == 0. OpenSSL returns
+ * 1 for a valid EVP_DigestVerify() result, so this condition is not a reliable
+ * verification verdict.
+ * @note The exporter call uses a 40-byte label length although the literal is
+ * 44 bytes; OpenSSL therefore receives a truncated label. TLS certificate
+ * verification is disabled for this probe.
+ */
 int
 main (void)
 {
@@ -47,7 +62,7 @@ main (void)
     unsigned char md[32];
     unsigned int  mlen = 0;
     EVP_Digest("abc", 3, md, &mlen, EVP_sha3_256(), NULL);
-    hexdump("sha3_256(abc)", md, (int) mlen); /* esperado c17a...d0d1 */
+    hexdump("sha3_256(abc)", md, (int) mlen); /* expected 3a985da7...11431532 */
 
     /* X25519 */
     EVP_PKEY *     key_a = NULL, *key_b = NULL;

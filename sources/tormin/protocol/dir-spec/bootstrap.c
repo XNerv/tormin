@@ -5,18 +5,18 @@
  * Implements the client download order of
  * docs/torspec/spec/dir-spec/client-operation.md: authority key certificates
  * first (union of every cached /tor/keys/all view, ADR-005), then a live
- * consensus gated on the validity window and a majority of authority
- * signatures, then microdescriptors on demand. Fallback dirs (HTTPS on ORPorts)
+ * consensus gated on the validity window and a signature-row majority, then
+ * microdescriptors on demand. Fallback dirs (HTTPS on ORPorts)
  * are the last-resort transport. Before reading a single prototype: installing
  * tm_dir_set_overrides (dirhttp.h) redirects every fetch to a mock directory
  * and bypasses the cache, the key union and the fallback sweep alike.
  * @par Invariants
- * The only file-scope mutable state is the digest scratch in
- * tm_boot_fetch_mds: static uint8_t (*digs)[32] and static int cap, holding
- * rows for the last fetch_mds call. Only tm_boot_fetch_mds writes them,
- * growing the array by realloc and setting cap to n when n exceeds cap; no
- * teardown resets them and they are read only by that function, on the
- * calling thread. */
+ * The only mutable static storage is the digest scratch in tm_boot_fetch_mds:
+ * function-local static uint8_t (*digs)[32] and static int cap, holding rows
+ * for the last fetch_mds call. Only tm_boot_fetch_mds writes them, growing
+ * the array by tm_realloc and setting cap to n when n exceeds cap; no teardown
+ * resets them and they are read only by that function, on the calling thread.
+ */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -59,20 +59,25 @@ tm_boot_init (tm_bootstrap * boot)
     return tm_authkeys_fetch(&boot->keys);
 }
 
-/** @brief Fetch a document from the authorities under one global deadline, then
- * sweep fallback dirs over TLS.
- * @param dst Body (out; receives the first qualifying 200 body; its length
- *            stays 0 on failure).
+/**
+ * @brief Fetch a document from the authorities under one requested deadline,
+ * then sweep fallback dirs over TLS.
+ * @param dst Body buffer (in/out; expected empty; receives the selected body
+ *            by append. Fallback failures reset dst->len to 0, but this is
+ *            not a general rollback of pre-existing content).
  * @param path Request URL (in; issued unchanged to every authority and
  *             fallback).
- * @param budget_ms Global deadline (in; milliseconds; per-attempt slices are
- *                  capped at DIR_ATTEMPT_MAX_MS).
- * @return 0 on the first 200 whose body exceeds DIR_BODY_MIN_OK (a 200 with
- * an empty body is an error, standards-compliance); -1 when the authority
- * rounds and the fallback sweep come up empty, including an early return
- * after the first round when at most 1000 ms remain before the deadline. The
- * fallback sweep tries at most 24 entries, capped by tm_n_fallbacks and by
- * the deadline. */
+ * @param budget_ms Requested schedule budget (in; milliseconds; authority
+ *                  attempt slices are capped at DIR_ATTEMPT_MAX_MS. Fallback
+ *                  slices have DIR_ATTEMPT_FLOOR_MS and can extend past the
+ *                  requested deadline).
+ * @return 0 on the first qualifying 200: an authority body or the fallback
+ *         accumulated buffer whose length is greater than DIR_BODY_MIN_OK.
+ *         -1 when the authority rounds and fallback sweep come up empty,
+ *         including an early return after the first round when at most 1000 ms
+ *         remain before the deadline. The fallback sweep tries at most 24
+ *         entries, capped by tm_n_fallbacks and by the deadline.
+ */
 static int
 fetch_parallel (tm_buf * dst, const char * path, int budget_ms)
 {
@@ -115,7 +120,7 @@ fetch_parallel (tm_buf * dst, const char * path, int budget_ms)
     /* fallback dirs: try up to 24 entries from a random offset
      * (privacy: not always the same ones). The list format is
      * docs/torspec/spec/dir-list-spec.md and fetching guidance is
-     * docs/torspec/spec/dir-spec/client-operation.md; serving plain HTTPS
+     * docs/torspec/spec/dir-spec/client-operation.md; serving HTTPS
      * on the ORPort is an implementation choice of the mirror, not a
      * spec requirement */
     {
@@ -143,15 +148,18 @@ fetch_parallel (tm_buf * dst, const char * path, int budget_ms)
     return -1;
 }
 
-/** @brief GET the live consensus: test overrides when installed, else the
+/**
+ * @brief GET the live consensus: test overrides when installed, else the
  * authority/fallback schedule.
- * @param dst Document (out; first 200 body wins; on failure it may hold bodies
- *            appended by tm_http_get for non-2xx answers in the override path,
- *            which does not reset it).
+ * @param dst Document buffer (in/out; the first accepted 200 body wins. On
+ *            override failure it can hold bodies appended by tm_http_get for
+ *            non-2xx answers, which are not reset).
  * @param budget_ms Schedule deadline (in; milliseconds; unused on the override
  *                  path, which budgets each try with DIRECT_FETCH_MS).
- * @return 0 when some directory answered 200; -1 when every try failed
- * (window and signature gates live in tm_boot_load_consensus). */
+ * @return 0 when an override answers 200, or when the production schedule
+ *         returns a qualifying body; -1 when every try failed (window and
+ *         signature gates live in tm_boot_load_consensus).
+ */
 static int
 fetch_consensus (tm_buf * dst, int budget_ms)
 {
@@ -236,7 +244,7 @@ tm_boot_load_consensus (tm_bootstrap * boot, int timeout_ms, int * sigs_ok)
             }
         }
     }
-    { /* quorum of authority signatures over the document we settled on */
+    { /* verified signature rows over the document we settled on */
         int valid_sigs = tm_consensus_verify(&boot->cons, &boot->keys);
         if (sigs_ok)
             *sigs_ok = valid_sigs;
@@ -244,7 +252,7 @@ tm_boot_load_consensus (tm_bootstrap * boot, int timeout_ms, int * sigs_ok)
             boot->keys.n < tm_n_authorities ? boot->keys.n : tm_n_authorities;
         if (!known)
             known = 1;
-        if (valid_sigs * 2 <= known) /* majority = more than half
+        if (valid_sigs * 2 <= known) /* strict majority of the known-row count
                                       * (computing-consensus.md, netdoc.md) */
         {
             tm_consensus_free(&boot->cons);

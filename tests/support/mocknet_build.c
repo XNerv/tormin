@@ -1,5 +1,7 @@
-/** @file
- * @brief Synthetic consensus, key-certificate, and microdescriptor documents. */
+/**
+ * @file
+ * @brief Synthetic consensus, key-certificate, and microdescriptor documents.
+ */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -13,6 +15,12 @@
 #include "../../sources/tormin/protocol/common/util.h"
 #include "mocknet_backend.h"
 
+/**
+ * @brief Append the unpadded base64 encoding of a byte sequence to a buffer.
+ * @param[in,out] buf Destination buffer.
+ * @param[in] src Source bytes.
+ * @param[in] n Number of source bytes.
+ */
 static void
 b64_nopad (tm_buf * buf, const uint8_t * src, size_t n)
 {
@@ -23,6 +31,13 @@ b64_nopad (tm_buf * buf, const uint8_t * src, size_t n)
     tm_buf_put(buf, b64, len);
     free(b64);
 }
+/**
+ * @brief Append a labeled RSA PUBLIC KEY PEM object to a buffer.
+ * @param[in,out] buf Destination buffer.
+ * @param[in] label Text written before the PEM header.
+ * @param[in] src DER public-key bytes.
+ * @param[in] n Number of DER bytes.
+ */
 static void
 pem_obj (tm_buf * buf, const char * label, const uint8_t * src, size_t n)
 {
@@ -43,6 +58,13 @@ pem_obj (tm_buf * buf, const char * label, const uint8_t * src, size_t n)
     tm_buf_put(buf, hdr, strlen(hdr));
     free(b64);
 }
+/**
+ * @brief Append a base64 signature object with the requested PEM marker.
+ * @param[in,out] buf Destination buffer.
+ * @param[in] sig Signature bytes.
+ * @param[in] n Number of signature bytes.
+ * @param[in] marker Text used in the BEGIN and END markers.
+ */
 static void
 sig_obj (tm_buf * buf, const uint8_t * sig, size_t n, const char * marker)
 {
@@ -62,6 +84,11 @@ sig_obj (tm_buf * buf, const uint8_t * sig, size_t n, const char * marker)
     tm_buf_put(buf, hdr, strlen(hdr));
     free(b64);
 }
+/**
+ * @brief Format the current UTC time plus an offset as YYYY-MM-DD HH:MM:SS.
+ * @param[out] out Destination for the 19-character timestamp and its NUL.
+ * @param[in] offset Offset from the current time in seconds.
+ */
 static void
 iso_time (char out[20], int64_t offset)
 {
@@ -75,6 +102,13 @@ iso_time (char out[20], int64_t offset)
     strftime(out, 20, "%Y-%m-%d %H:%M:%S", &cal);
 }
 
+/**
+ * @brief Generate an RSA key using the RSA_F4 public exponent.
+ * @param[in] bits Requested RSA key size in bits.
+ * @return RSA object from RSA_new(). Allocation results are not checked before
+ *         RSA_generate_key_ex(), so a NULL allocation is not handled safely and
+ *         key-generation errors are not reported.
+ */
 static RSA *
 gen_rsa (int bits)
 {
@@ -86,6 +120,16 @@ gen_rsa (int bits)
     return rsa;
 }
 
+/**
+ * @brief Encode an RSA public key as DER.
+ * @param[in] rsa RSA key to encode.
+ * @param[out] out Destination for the DER bytes.
+ * @param[in] cap Capacity of out in bytes.
+ * @return DER length in bytes, or 0 when encoding fails or the result exceeds
+ *         cap.
+ * @note The current implementation calls i2d_RSAPublicKey before checking cap;
+ *       the destination must have sufficient storage for the DER result.
+ */
 static size_t
 rsa_pub_der (RSA * rsa, uint8_t * out, size_t cap)
 {
@@ -94,6 +138,9 @@ rsa_pub_der (RSA * rsa, uint8_t * out, size_t cap)
     return len > 0 && (size_t) len <= cap ? (size_t) len : 0;
 }
 
+/**
+ * @brief Append a NUL-terminated string to a buffer.
+ */
 #define PUT(b, s) tm_buf_put(b, s, strlen(s))
 
 int
@@ -123,10 +170,17 @@ mocknet_build_material (mocknet_material * material, int n_relays)
     return 0;
 }
 
-/* the fixed onion service the mock HSDir serves: a fresh ed25519 identity and
- * its base32 address (docs/torspec/spec/rend-spec/encoding-onion-addresses.md).
+/**
+ * @brief Generate the fixed onion service identity and base32 address.
+ *
  * Everything the service publishes is fabricated by the test that asks for it,
- * so the mock stays a transport and never a second implementation. */
+ * so the mock stays a transport and never a second implementation.
+ * @param[in,out] material Material whose hs member is populated; must not be
+ *                         NULL.
+ * @return 0 on success; -1 when address encoding fails. Ed25519 key-generation
+ *         failures are not checked.
+ * @see docs/torspec/spec/rend-spec/encoding-onion-addresses.md
+ */
 int
 mocknet_hs_material (mocknet_material * material)
 {
@@ -136,7 +190,16 @@ mocknet_hs_material (mocknet_material * material)
     return 0;
 }
 
-/* microdescriptor for relay i; writes its digest out */
+/**
+ * @brief Build a microdescriptor and write its SHA-256 digest.
+ * @param[in] relay Relay key material to encode.
+ * @param[out] out Destination for the NUL-terminated document.
+ * @param[in] cap Capacity of out in bytes, including the terminating NUL.
+ * @param[out] digest Destination for the 32-byte document digest.
+ * @return Document length excluding the terminating NUL, or 0 when cap is too
+ *         small.
+ * @see docs/torspec/spec/dir-spec/computing-microdescriptors.md
+ */
 size_t
 mocknet_microdesc (const mock_relay_keys * relay, char * out, size_t cap,
                    uint8_t digest[32])
@@ -169,7 +232,22 @@ mocknet_microdesc (const mock_relay_keys * relay, char * out, size_t cap,
     return len;
 }
 
-/* full synthetic consensus; *out is malloc'd */
+/**
+ * @brief Build the full synthetic consensus document.
+ *
+ * The returned document is allocated with malloc; *out_len receives its length
+ * excluding the terminating NUL.
+ * @param[in] material Initialized mock material.
+ * @param[in] md_len Microdescriptor lengths; accepted but not read currently.
+ * @param[in] md_digest Array of 32-byte microdescriptor digests.
+ * @param[in] ports Array of ORPorts in host byte order.
+ * @param[out] out_len Receives the document length in bytes excluding the
+ *                     terminating NUL.
+ * @return Newly allocated, NUL-terminated document, or NULL when RSA signing
+ *         fails. The caller frees a successful result. Allocation failures are
+ *         not uniformly checked.
+ * @see docs/torspec/spec/dir-spec/consensus-formats.md
+ */
 char *
 mocknet_consensus (const mocknet_material * material, const size_t * md_len,
                    const uint8_t (*md_digest)[32], const uint16_t *  ports,
@@ -256,8 +334,8 @@ mocknet_consensus (const mocknet_material * material, const size_t * md_len,
         b64_nopad(&cons, md_digest[i], 32);
         tm_buf_put(&cons, "\n", 1);
     }
-    /* signed part = everything up to "directory-signature " (keyword + space;
-       the literal token "sha256" stays OUT of the hash)
+    /* signed part includes "directory-signature " (keyword + space); the
+       literal token "sha256" stays OUT of the hash)
        docs/torspec/spec/dir-spec/consensus-formats.md#item:directory-signature
      */
     PUT(&cons, TOR_ND_SIGNATURE " ");
@@ -295,6 +373,16 @@ mocknet_consensus (const mocknet_material * material, const size_t * md_len,
     return doc;
 }
 
+/**
+ * @brief Build a /tor/keys/all key-certificate document.
+ * @param[in] material Initialized fake-authority key material.
+ * @param[out] out_len Receives the document length in bytes excluding the
+ *                     terminating NUL.
+ * @return Newly allocated, NUL-terminated document; the caller frees a
+ *         successful result. Allocation and RSA signing failures are not
+ *         checked.
+ * @see docs/torspec/spec/dir-spec/creating-key-certificates.md
+ */
 char *
 mocknet_keys_all (const mocknet_material * material, size_t * out_len)
 {

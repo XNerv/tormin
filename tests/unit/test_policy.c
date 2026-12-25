@@ -1,20 +1,22 @@
 /**
  * @file
- * @brief Exit policy engine: the published summary and the ordered exact rules.
- * Every scenario states which clause of which page it pins down; the paths
- * resolve into the vendored clone, chiefly
+ * @brief Exit policy engine: published summaries and ordered exact rules.
+ * The scenarios cite the relevant clauses, chiefly
  * docs/torspec/spec/dir-spec/server-descriptor-format.md for accept/reject
  * and docs/torspec/spec/dir-spec/computing-microdescriptors.md for the
- * IPv4 summary, with ADR-011 for the guess-then-learn behaviour. Getting these
- * wrong silently mis-routes streams or leaks them to private space, so the
- * private, bogon and TEST-NET ranges are asserted closed rather than
- * assumed. */
+ * IPv4 summary, with ADR-011 for the guess-then-learn behaviour. The tests
+ * check the asserted public, private, bogon and TEST-NET cases rather than
+ * assuming every address has the same treatment.
+ */
 #include <string.h>
 #include "../test.h"
 #include "../../sources/tormin/protocol/dir-spec/policy.h"
 
-/** @brief Build a 4-octet IPv4 address in network order from four decimal
- * strings, so the policy tables below read as addresses rather than hex. */
+/**
+ * @brief Build the big-endian-valued IPv4 value used by the policy tests.
+ * The four decimal strings are converted with atoi; the helper does not
+ * validate them.
+ */
 static uint32_t
 ip (const char * oct1, const char * oct2, const char * oct3, const char * oct4)
 {
@@ -22,20 +24,25 @@ ip (const char * oct1, const char * oct2, const char * oct3, const char * oct4)
            ((uint32_t) atoi(oct3) << 8) | (uint32_t) atoi(oct4);
 }
 
-/** @brief An accept-summary opens exactly the listed ports and closes
- * everything
- * else, keeps private, bogon and RFC 5737 TEST-NET space closed even when a
- * summary line names it, and still treats 192.2.0.0 as public; a reject-summary
- * closes only what it lists.
+/**
+ * @brief Check accept and reject summaries on public and special-use IPv4
+ * space.
+ * An accept summary opens its listed ports only on public addresses and
+ * closes unlisted ports. Private, bogon and RFC 5737 TEST-NET space remains
+ * closed even for listed ports; the test also checks that 192.2.0.1 is not
+ * treated as special. A reject summary closes its listed ports on public
+ * addresses, leaves other public ports open, and keeps special-use space
+ * closed.
  * The published p line is a hint the client may guess with, never an authority
- * (ADR-011), which is why the exact-rule cases live separately. */
+ * (ADR-011), which is why the exact-rule cases live separately.
+ */
 static void
 t_summaries (void)
 {
     /* docs/torspec/spec/dir-spec/computing-microdescriptors.md#item:p:
      * the md "p" line is a port SUMMARY for "most addresses" - accept
-     * lists open ports (default closed); reject lists closed ports over
-     * an open default (item:p:approximate). */
+     * lists open ports on public space (default closed); reject lists closed
+     * ports on public space over an open default (item:p:approximate). */
     SCENARIO("an accept-summary microdescriptor opens exactly its listed ports "
              "to public space");
     tm_policy pol;
@@ -64,10 +71,10 @@ t_summaries (void)
             T_CHECK(!tm_policy_allow4(&pol, ip("10", "0", "0", "5"), 80));
             T_CHECK(!tm_policy_allow4(&pol, ip("127", "0", "0", "1"), 443));
             T_CHECK(!tm_policy_allow4(&pol, ip("192", "168", "1", "1"), 8080));
-            /* the documentation spaces, RFC5737 TEST-NET-1/2/3: each one is
-             * private for this computation - a past table held 192.2.0.0 and
-             * 198.18.0.0 instead of TEST-NET-1/2 and silently treated the
-             * real documentation nets as public */
+            /* RFC 5737 TEST-NET-1/2/3 are private for this computation.
+             * The benchmarking range 198.18.0.0/15 is private too. The
+             * distinct 192.2.0.0/24 range is not TEST-NET-1 (192.0.2.0/24),
+             * so 192.2.0.1 remains public in the assertion below. */
             T_CHECK(!tm_policy_allow4(&pol, ip("192", "0", "2", "123"), 80));
             T_CHECK(!tm_policy_allow4(&pol, ip("198", "51", "100", "7"), 80));
             T_CHECK(!tm_policy_allow4(&pol, ip("203", "0", "113", "9"), 443));
@@ -101,16 +108,22 @@ t_summaries (void)
     tm_policy_free(&pol);
 }
 
-/** @brief The ordered exitpatterns answer by first match: host bits outside the
- * prefix are disregarded and port 0 is accepted as a literal.
+/**
+ * @brief Check ordered first-match exitpatterns and host-bit masking.
+ * Host bits outside the prefix are disregarded. A portspec of 0 is accepted
+ * by the parser and stored as zero lower and upper bounds. In the current
+ * rule representation, port_hi == 0 is the wildcard case; this test checks
+ * only parsing and stored bounds, not a port-0 connection.
  * This is the authority the summary may only guess at
- * (docs/torspec/spec/dir-spec/server-descriptor-format.md). */
+ * (docs/torspec/spec/dir-spec/server-descriptor-format.md).
+ */
 static void
 t_exact_rules (void)
 {
     /* docs/torspec/spec/dir-spec/server-descriptor-format.md#item:accept:
      * ordered exitpatterns, first match decides; addrspecs with host bits
-     * set MUST be accepted with the bits disregarded; port 0 accepted. */
+     * set MUST be accepted with the bits disregarded. The port 0 case is a
+     * parser and stored-bounds check only. */
     SCENARIO(
         "explicit address rules win over the summary in first-match order");
     tm_policy pol;
@@ -156,7 +169,7 @@ t_exact_rules (void)
     {
         tm_policy_free(&pol);
         tm_policy_init(&pol);
-        /* the note under portspec: accept 0, never generate it */
+        /* the note under portspec: accept 0 for parsing, never generate it */
         T_CHECK(tm_policy_add(&pol, 1, "0") == 0);
     }
     THEN("port 0 parses without error")
@@ -167,9 +180,13 @@ t_exact_rules (void)
     tm_policy_free(&pol);
 }
 
-/** @brief The engine defaults to deny: unparsable patterns and out-of-range
- * ports or masks are rejected, and an empty policy closes every port.
- * Fail-closed per ADR-015. */
+/**
+ * @brief Check parser rejection and the empty-policy default.
+ * Unparsable patterns and out-of-range ports or masks return an error, and a
+ * newly initialized policy with no p-line denies every destination. The test
+ * checks those error returns and the empty-policy default; callers must still
+ * apply the fail-closed rule after a failed tm_policy_add call (ADR-015).
+ */
 static void
 t_safety (void)
 {
@@ -209,9 +226,11 @@ t_safety (void)
     tm_policy_free(&pol);
 }
 
-/** @brief Run the three exit-policy scenarios: published summaries, ordered
+/**
+ * @brief Run the three exit-policy scenarios: published summaries, ordered
  * exact
- * rules and the default-deny safety properties. */
+ * rules and the default-deny safety properties.
+ */
 void
 tm_tests_run (void)
 {

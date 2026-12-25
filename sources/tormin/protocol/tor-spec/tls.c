@@ -1,16 +1,23 @@
 /**
  * @file
- * @brief TLS session seam: pure dispatch to the embedder's tls backend table.
- * No SSL_* call happens here (ADR-013): each entry point routes to the
- * registered tormin_tls table (include/tormin/tormin.h section 2), remaps the
- * backend's 0-would-block to TM_TLS_AGAIN and adds the wire trace. In-protocol
- * handshake sequencing and channel state are protocol and live in channel.c
+ * @brief Dispatch TLS session operations to the embedder's backend table.
+ *
+ * No SSL_* call happens here (ADR-013). Operations that need a backend route
+ * through the registered tormin_tls table (include/tormin/tormin.h section 2);
+ * tm_tls_write() and tm_tls_read() map a backend 0 result to TM_TLS_AGAIN and
+ * emit wire traces when enabled. tm_tls_fd() only returns the saved socket
+ * handle. Handshake sequencing and channel state live in channel.c
  * (docs/torspec/spec/tor-spec/negotiating-channels.md); the OpenSSL reference
- * lives in sources/tormin-cli/backends/tls/openssl.c. With no tls backend
- * registered every dispatcher fails closed: NULL for handles, TM_TLS_ERR for
- * calls.
+ * implementation lives in sources/tormin-cli/backends/tls/openssl.c.
+ *
+ * With no TLS backend registered, handle creation returns NULL and operations
+ * requiring a backend fail with TM_TLS_ERR (the peer-certificate query returns
+ * NULL and sets *len to 0). The free functions still release their wrapper
+ * objects.
+ *
  * @par Spec
- * docs/torspec/spec/tor-spec/negotiating-channels.md */
+ * docs/torspec/spec/tor-spec/negotiating-channels.md
+ */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -18,18 +25,36 @@
 #include "../common/util.h"
 #include "../common/ifaces.h"
 
-/** @brief Decide whether the tls backend is usable: its table when both the
- * interface table and the tls slot are present, else NULL - and every
- * dispatcher in this file then fails closed. */
+/**
+ * @brief Return the registered TLS backend table when both tm_if and
+ * tm_if->tls are non-NULL; otherwise return NULL.
+ *
+ * Backend-dependent dispatchers fail closed on NULL; the free functions still
+ * release their wrapper objects.
+ */
 #define TLS_DISPATCH() (tm_if && tm_if->tls ? tm_if->tls : NULL)
 
 struct tm_tlsctx
 {
+    /**
+     * @brief Backend context created by ctx_client or ctx_server_selfsigned;
+     * released through the registered backend by tm_tlsctx_free() when
+     * available.
+     */
     void * ctx;
 };
 struct tm_tls
 {
+    /**
+     * @brief Backend session handle passed to the TLS callbacks; released
+     * through the registered backend by tm_tls_free() when available.
+     */
     void *  session;
+
+    /**
+     * @brief Socket handle saved from tm_tls_new(); borrowed and not closed by
+     * this module.
+     */
     tm_sock fd;
 };
 
@@ -108,7 +133,7 @@ tm_tls_handshake (tm_tls * tls)
     const tormin_tls * disp = TLS_DISPATCH();
     if (!disp)
         return TM_TLS_ERR;
-    /* 0 ok, 1 again, -1 err — same coding */
+    /* Backend handshake coding: 0 complete, 1 pending, -1 error. */
     return disp->handshake(tls->session);
 }
 

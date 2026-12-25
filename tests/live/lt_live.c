@@ -2,13 +2,14 @@
  * @file
  * @brief Validation on the real Tor network: bootstrap, a live three-hop
  * circuit, and the public address seen through Tor versus the direct one.
- * A difference proves the tunnel hides the origin from the destination; the
- * directory fetch is docs/torspec/spec/dir-spec/client-operation.md and the
- * circuit and stream shapes are the tor-spec pages cited in it_mocknet.c. The
- * whole run is environment-dependent: an unreachable network, a rate-limiting
- * authority or blocked orports SKIPS the case, it never fails it, and ctest
- * only
- * registers this binary under -DTORMIN_LIVE=ON. */
+ * When both answers are available, the test requires them to differ. The
+ * comparison does not by itself prove that the origin is hidden. The directory
+ * fetch is docs/torspec/spec/dir-spec/client-operation.md and the circuit and
+ * stream shapes are the tor-spec pages cited in it_mocknet.c.
+ * Directory-authority, consensus-fetch and circuit-setup failures call
+ * SKIPPED(); response and assertion failures still fail the test. CTest
+ * registers this binary only under -DTORMIN_LIVE=ON.
+ */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -25,9 +26,10 @@
 #include "../../sources/tormin/protocol/common/net.h"
 #include "../../sources/tormin/protocol/common/util.h"
 
-/** @brief Strip leading and trailing spaces, CR and LF from a string in place,
- * so
- * an address echoed by an HTTP service can be compared exactly. */
+/**
+ * @brief Strip leading and trailing spaces, CR and LF from a string in place.
+ * @param text NUL-terminated string to trim (in/out).
+ */
 static void
 trim (char * text)
 {
@@ -42,11 +44,18 @@ trim (char * text)
         memmove(text, text + i, strlen(text + i) + 1);
 }
 
-/** @brief Copy the HTTP body after the CRLFCRLF delimiter into out,
- * NUL-terminated
- * and trimmed; when no delimiter is present the first 60 bytes of the response
- * are copied instead, so a malformed reply is still visible in the log rather
- * than silently empty. */
+/**
+ * @brief Copy an HTTP response body into a NUL-terminated buffer.
+ *
+ * The body starts after the first CRLFCRLF delimiter. If no delimiter is
+ * present, copy at most 60 bytes of the response instead and do not trim that
+ * fallback. The fallback uses a C string conversion, so resp must be
+ * NUL-terminated in that case.
+ * @param resp Response bytes (in; len bytes are available).
+ * @param len Response length (in).
+ * @param out Destination buffer (out).
+ * @param cap Destination capacity in bytes (in; greater than zero).
+ */
 static void
 body_of (char * resp, size_t len, char * out, size_t cap)
 {
@@ -64,9 +73,17 @@ body_of (char * resp, size_t len, char * out, size_t cap)
     trim(out);
 }
 
-/** @brief Resolve a hostname through the system resolver and format the first
- * address as dotted-quad into ip; returns -1 when the name does not resolve, so
- * the caller skips rather than compares against nothing. */
+/**
+ * @brief Resolve a hostname with the system resolver and format its first
+ * address as a dotted quad.
+ * @param host Hostname to resolve (in).
+ * @param ip Destination for the dotted-quad text (out).
+ * @param cap Capacity of ip in bytes (in).
+ * @return 0 when an address was returned; -1 when resolution fails.
+ *
+ * A resolution failure leaves the caller's direct-address result empty; the
+ * caller then performs only the Tor-side format check.
+ */
 static int
 resolve_first (const char * host, char * ip, size_t cap)
 {
@@ -78,22 +95,27 @@ resolve_first (const char * host, char * ip, size_t cap)
     return 0;
 }
 
-/** @brief End-to-end on the real network: bootstrap a consensus with at least a
- * quorum of valid signatures, build a live three-hop circuit, then read the
- * public address of this host twice - once over Tor, once direct - and require
- * the two to differ, with the Tor-side answer a bare dotted address rather than
- * HTML or JSON.
- * Environment-dependent: no authority access, rate limiting or no usable path
- * SKIPS the scenario, and a missing direct answer degrades to the Tor-side
- * format check only. */
+/**
+ * @brief Run the live bootstrap, circuit and public-address scenarios.
+ *
+ * Bootstrap requires a valid consensus and at least four valid signatures,
+ * then builds a three-hop circuit. The Tor-side response is checked only for
+ * a dot and a maximum length of 15 characters. When both direct and Tor-side
+ * answers are non-empty, the test requires them to differ; otherwise it prints
+ * that only the Tor-side check was performed.
+ *
+ * Directory-authority, consensus-fetch and circuit-setup failures call
+ * SKIPPED(). Other assertion failures are reported normally.
+ */
 static void
 tm_tests_run (void)
 {
-    /* End-to-end on the real network: bootstrap, a live 3-hop circuit, then
-     * read this host's public address twice - once over Tor, once direct -
-     * and require a difference: circuits must hide the origin from
-     * destinations. Normative: https://spec.torproject.org/tor-spec/index.html.
-     * Environment-dependent: an unreachable network SKIPS, never fails. */
+    /*
+     * Bootstrap and build a live three-hop circuit, then compare the public
+     * address returned through Tor with the direct answer when both exist.
+     * Normative: https://spec.torproject.org/tor-spec/index.html.
+     * Setup failures call SKIPPED(); assertion failures still count.
+     */
     SCENARIO("the public address a live three-hop Tor circuit reveals differs "
              "from this host's direct address");
     WSADATA             wsa_data;
@@ -199,7 +221,8 @@ tm_tests_run (void)
     THEN("the Tor-side answer is a bare dotted address, not an HTML or JSON "
          "body")
     {
-        /* the address-echo service answers with just the IP on one line */
+        /* The assertion checks for a dot and at most 15 characters; it does
+         * not parse or validate a dotted-quad address. */
         T_CHECK(strchr(via_tor, '.') != NULL && strlen(via_tor) <= 15);
     }
 

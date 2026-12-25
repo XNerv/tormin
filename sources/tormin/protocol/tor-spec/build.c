@@ -4,14 +4,20 @@
  * the CREATE2/EXTEND2 state machine with a synchronous retry loop.
  * Implements the client side of creating-circuits.md: pick three weighted
  * consensus relays (guard, middle, exit), negotiate a channel to the guard,
- * CREATE2 the guard, then EXTEND2 through the middle and the exit, retrying the
- * whole path under one blocking budget
+ * CREATE2 the guard, then EXTEND2 through the middle and the exit. The loop
+ * retries path-selection, channel, CREATED2, hop-append, and extension failures
+ * up to BUILD_MAX_ATTEMPTS; first-hop CREATE2 creation/send failures return
+ * immediately. The deadline is checked only after path-selection failures;
+ * individual channel and handshake waits use their own fixed budgets
  * (docs/torspec/spec/tor-spec/creating-circuits.md).
  * Caller must know: the session/stream machinery lives in client.c; this
  * file drives it through the pump_once/wait_pred/send_relay helpers of
  * client_internal.h, so every call runs on the caller thread and pumps the
  * channel while waiting. Exit selection applies the full exit-policy engine
- * when want_port is nonzero (ADR-011). */
+ * when want_port is nonzero (ADR-011).
+ * @note Handshake and link-specifier tm_buf append results are ignored; growth
+ * failure is not reported and can produce partial CREATE2/EXTEND2 payloads.
+ */
 
 #include <stdlib.h>
 #include <string.h>
@@ -26,17 +32,26 @@
 #include "../common/proto.h"
 #include "client_internal.h"
 
-/** @brief Connect the guard ORPort and bring up one channel: non-blocking
- * connect, TLS attach, channel handshake, each under a fixed timeout budget.
+/**
+ * @brief Connect the guard ORPort and bring up one channel.
+ * Performs a non-blocking connect, TLS attach and channel handshake. The connect
+ * loop uses CH_CONNECT_TIMEOUT_MS; the setup loop uses CH_SETUP_TIMEOUT_MS as a
+ * total elapsed-time budget from the same t0, not a fresh timeout.
+ * @note Timeout checks are between polls; a connect or TM_CH_OPEN result that
+ * arrives after the budget can still be accepted.
  * @param cli Owns the published channel slot (in/out; cli->chan set only once
  *            the channel reaches TM_CH_OPEN).
  * @param ip Guard address from the consensus (in; dotted IPv4 string).
  * @param port Guard ORPort (in; host order).
  * @param ed Guard ed25519 identity key (in; 32 bytes, bound to the new
  *           channel).
- * @return 0 once the channel reaches TM_CH_OPEN; -1 on connect failure,
- * connect or setup timeout, or handshake abort -- the channel is freed and
- * cli->chan left untouched. */
+ * @return 0 once the channel reaches TM_CH_OPEN; -1 on connect failure, connect
+ * or setup timeout, allocation failure, or handshake abort. A channel created
+ * for the attempt is freed on failure and cli->chan is left untouched.
+ * @note tm_chan_free() does not close the underlying socket; a failure after a
+ * channel was created currently leaves cn.fd open. This is an implementation
+ * issue.
+*/
 static int
 open_channel (tm_client * cli, const char * ip, uint16_t port,
               const uint8_t ed[32])
@@ -94,19 +109,22 @@ open_channel (tm_client * cli, const char * ip, uint16_t port,
     return -1;
 }
 
-/** @brief EXTEND2 the circuit by one hop: pack the link specifiers and ntor
- * honeypacket, send RELAY_EARLY to the current last hop, wait for EXTENDED2 and
- * append the derived hop keys.
+/**
+ * @brief EXTEND2 the circuit by one hop: pack the link specifiers and ntor
+ * handshake payload, send RELAY_EARLY to the current last hop, wait for
+ * EXTENDED2 and append the derived hop keys.
  * @param cli Circuit extended on success (in/out; gains the hop via
  *            tm_circuit_append_hop).
  * @param hop Final 1-based position of the new hop (in; cells are wrapped
  *            toward hop minus 1).
- * @param target Consensus relay to extend to (in; address, identity digest and
- *               nick).
- * @param tmd Its microdescriptor (in; ntor onion key and ed25519 id; an ed-only
- *            md selects ntor-v3).
- * @return 0 once the hop keys are appended; -1 on CREATE_FAILED-style
- * refusal, malformed or missing EXTENDED2, ntor finish error, or timeout. */
+ * @param target Consensus relay to extend to (in; address, ORPort, identity
+ *               digest and nick; borrowed from the consensus).
+ * @param tmd Its microdescriptor (in; ntor onion key, ed25519/RSA identity
+ *            fields and presence flags; an ed-only md selects ntor-v3).
+ * @return 0 once the hop keys are appended; -1 on ntor-create or send failure,
+ * a relay refusal/protocol violation while waiting, malformed or missing
+ * EXTENDED2, ntor finish or hop-append failure, or a wait/timeout error.
+*/
 static int
 extend_hop (tm_client * cli, int hop /*1-based*/, tm_cons_relay * target,
             tm_microdesc * tmd)

@@ -1,15 +1,14 @@
 /**
  * @file
- * @brief Cryptographic primitives as the Tor specs require them, checked
- * against published standard vectors.
- * Hashes, HMAC, HKDF, X25519, AES-CTR, Ed25519 and RSA PKCS#1-SHA1 are each
- * checked against a NIST, RFC or Tor vector - never against our own output - so
- * a wrong primitive is caught where it is defined rather than three layers up
- * in
- * a handshake. A caller must know first that these cases pin the algorithms and
- * digests listed in docs/torspec/spec/tor-spec/preliminaries.md#hash and
- * docs/torspec/spec/tor-spec/preliminaries.md#ciphers: substituting a stronger
- * one here is a spec violation, not an improvement. */
+ * @brief Cryptographic primitive and consistency tests.
+ *
+ * Published vectors are used for hashes, HMAC, HKDF and the X25519 public-key
+ * vector. Other cases check fresh-key round trips, tamper rejection, chunked
+ * AES-CTR consistency and RSA verification. References:
+ * docs/torspec/spec/tor-spec/preliminaries.md#hash and
+ * docs/torspec/spec/tor-spec/preliminaries.md#ciphers. Not every case compares
+ * against an independent vector.
+ */
 #include "../test.h"
 #include "../../sources/tormin/protocol/tor-spec/crypto.h"
 #include "../../sources/tormin/protocol/common/util.h"
@@ -19,9 +18,12 @@
 #include <openssl/rsa.h>
 #include <openssl/core_names.h>
 
-/** @brief Decode an ASCII hex literal into out, writing at most cap bytes.
- * Used only to load the golden vectors below; it stops at cap rather than
- * writing past the array the caller supplied. */
+/**
+ * @brief Decode hexadecimal digit pairs into out, up to cap bytes.
+ *
+ * The input is expected to contain valid, even-length hexadecimal text. The
+ * helper truncates to cap bytes and does not report malformed input.
+ */
 static void
 unhex (const char * hex, uint8_t * out, size_t cap)
 {
@@ -36,19 +38,20 @@ unhex (const char * hex, uint8_t * out, size_t cap)
     }
 }
 
-/** @brief SHA-1, SHA-256 and SHA3-256 of "abc" equal the published vectors, so
- * the digests used for cell digests, fingerprints and onion-address checksums
- * are the ones the spec names.
- * Normative: docs/torspec/spec/tor-spec/preliminaries.md#hash. */
+/**
+ * @brief Check SHA-1, SHA-256 and SHA3-256 of "abc" against published vectors.
+ *
+ * The expected digests are the standard values for the 3-byte message.
+ * Normative: docs/torspec/spec/tor-spec/preliminaries.md#hash.
+ */
 static void
 t_hashes (void)
 {
-    /* The hash wrappers must reproduce the published FIPS vectors: SHA-1
-     * feeds identity digests and consensus signatures, SHA-256 the TLS cert
-     * binding, SHA3-256 the modern KDFs. Normative:
-     * https://spec.torproject.org/tor- spec/preliminaries.md#hash: one wrong
-     * round constant and no certificate, descriptor or handshake AUTH would
-     * ever verify again. */
+    /* The hash wrappers must reproduce the published FIPS vectors. SHA-1 is
+     * used for legacy identity and digest operations, SHA-256 for TLS
+     * certificate binding, and SHA3-256 for the modern ntor-v3 construction.
+     * Normative: https://spec.torproject.org/tor-spec/preliminaries.md#hash.
+     * A wrong digest invalidates the dependent certificate or handshake check. */
     SCENARIO("the SHA-1, SHA-256 and SHA3-256 wrappers reproduce the published "
              "NIST vectors");
     uint8_t got[64], want[20];
@@ -88,16 +91,20 @@ t_hashes (void)
     }
 }
 
-/** @brief HMAC-SHA256 with the RFC 4231 case-2 key "Jefe" reproduces the
- * published tag - the construction the ntor key derivation reuses. */
+/**
+ * @brief Check HMAC-SHA256 against RFC 4231 case 2.
+ *
+ * The key "Jefe" and 28-byte message produce the published tag. This checks the
+ * primitive used by ntor's HMAC-based construction, not the complete ntor KDF.
+ */
 static void
 t_hmac (void)
 {
-    /* KDF_TOR builds circuit keys from HMAC-SHA256, whose tag must equal RFC
-     * 4231 case 2 (key "Jefe", 28-byte message). Normative: https://spec.
-     * torproject.org/tor-spec/setting-circuit-keys.md#kdf-tor; RFC 4231. A
-     * one-bit-off tag makes both sides derive disjoint keys and kills the
-     * circuit on its very first cell. */
+    /* ntor uses HMAC-SHA256 for KEY_SEED, verify and MAC operations; KDF_TOR
+     * itself is a different construction. This vector checks RFC 4231 case 2
+     * (key "Jefe", 28-byte message). Normative:
+     * https://spec.torproject.org/tor-spec/setting-circuit-keys.md#kdf-tor;
+     * RFC 4231. A one-bit-off tag makes both sides derive disjoint keys. */
     SCENARIO("the HMAC-SHA256 primitive reproduces RFC 4231 test case 2, the "
              "vector KDF_TOR builds on");
     uint8_t got[32];
@@ -124,20 +131,21 @@ t_hmac (void)
     }
 }
 
-/** @brief Our HKDF-SHA256 Expand step, fed the PRK that OpenSSL computed for
- * RFC 5869 A.1 case 1, produces the published OKM, so the KDF that splits the
- * 92 ntor key bytes into Df, Db and the AES keys is the RFC construction.
- * Normative: docs/torspec/spec/tor-spec/setting-circuit-keys.md#kdf-rfc5869 and
- * #kdf-tor for how the output is cut up. */
+/**
+ * @brief Check HKDF-SHA256 Expand against RFC 5869 A.1 case 1.
+ *
+ * OpenSSL extracts the PRK from the RFC inputs, and tm_kdf_rfc5869() expands it
+ * with the RFC info value to 42 bytes. The expected OKM is compared; the ntor
+ * 92-byte partition is not exercised. Normative:
+ * docs/torspec/spec/tor-spec/setting-circuit-keys.md#kdf-rfc5869 and #kdf-tor.
+ */
 static void
 t_kdf (void)
 {
-    /* KDF_RFC5869 (HKDF-SHA256) expands the ntor KEY_SEED into 92 bytes of
-     * circuit key material; our Expand must equal RFC 5869 A.1 case 1 when
-     * the PRK comes from OpenSSL's Extract. Normative:
-     * https://spec.torproject.org/tor-
-     * spec/setting-circuit-keys.md#kdf-rfc5869: a divergent Expand means keys
-     * that never match the relay's. */
+    /* The helper performs HKDF-Expand-SHA256. This scenario checks 42 output
+     * bytes from an OpenSSL-extracted PRK, not ntor's full 92-byte expansion.
+     * Normative: https://spec.torproject.org/tor-spec/setting-circuit-keys.md#kdf-rfc5869:
+     * a divergent Expand means keys that never match the relay's. */
     SCENARIO("our HKDF-SHA256 Expand reproduces the RFC 5869 vector from an "
              "OpenSSL-extracted PRK");
     uint8_t ikm[22],
@@ -193,17 +201,21 @@ t_kdf (void)
     }
 }
 
-/** @brief X25519 on the RFC 7748 section 6.1 vector gives the published shared
- * secret, and both key orders agree, which is the property the ntor handshake
- * relies on when client and server derive the same key independently. */
+/**
+ * @brief Check X25519 public-key derivation and Diffie-Hellman agreement.
+ *
+ * The RFC 7748 section 6.1 Alice private/basepoint vector must produce her
+ * published public key. Fresh key pairs must also produce the same shared
+ * secret in both orders.
+ */
 static void
 t_x25519 (void)
 {
-    /* Every ntor handshake secrets its shared point with X25519 scalarmult: it
-     * must hit the RFC 7748 6.1 vector and both orders of a fresh pair must
-     * agree. Normative: https://spec.torproject.org/tor-spec/create-created-
-     * cells.md#ntor (RFC 7748 5.1/6.1): a broken scalarmult completes
-     * handshakes with divergent keys. */
+    /* The X25519 wrapper must reproduce the RFC 7748 6.1 Alice public-key
+     * vector; fresh key pairs check shared-secret agreement used by ntor.
+     * Normative: https://spec.torproject.org/tor-spec/create-created-cells.md#ntor
+     * (RFC 7748 5.1/6.1): a broken scalarmult completes handshakes with
+     * divergent keys. */
     SCENARIO("X25519 scalarmult hits the RFC 7748 vector and both directions "
              "of a fresh pair agree");
     uint8_t apriv[32], apub[32], base[32] = {9}, out[32];
@@ -236,18 +248,22 @@ t_x25519 (void)
     THEN("both shared secrets agree") { T_EQBIN(s1, s2, 32); }
 }
 
-/** @brief AES-128-CTR counter continues across calls: two 16-byte chunks on
- * one context equal one 32-byte call, and a fresh context decrypts the
- * result back to the plaintext. */
+/**
+ * @brief Check AES-128-CTR counter continuity and round-trip decryption.
+ *
+ * Two 16-byte chunks on one context must equal one 32-byte call, and a fresh
+ * context must decrypt the result. The plaintext is generated for this test;
+ * no NIST ciphertext vector is compared.
+ */
 static void
 t_aesctr (void)
 {
-    /* Circuit streams are AES-128-CTR over a free-running counter: chunked
+    /* Circuit streams use AES-128-CTR with a free-running counter: chunked
      * and one-shot encryption in one context must agree, and a fresh context
      * must undo them. Normative:
      * https://spec.torproject.org/tor-spec/setting-circuit-keys.md (stream
-     * ciphers; preliminaries.md#ciphers): without rollover across calls the
-     * rolling keystream (ADR-007) garbles every cell after the first. */
+     * ciphers; preliminaries.md#ciphers): resetting the counter between cells
+     * would garble later cells (ADR-007). */
     SCENARIO("one AES-128-CTR context advances its counter across calls so "
              "chunked and one-shot output agree");
     uint8_t  key[16], blk[32];
@@ -297,16 +313,22 @@ t_aesctr (void)
     }
 }
 
-/** @brief Ed25519 sign of a 2-byte message verifies, and flipping one bit of
- * the signature makes verification reject it. */
+/**
+ * @brief Check Ed25519 signing and signature tamper rejection.
+ *
+ * A signature over the 2-byte message "oi" verifies with the fresh public key;
+ * flipping one signature bit makes verification fail.
+ */
 static void
 t_ed25519 (void)
 {
-    /* Ed25519 signs relay certificates, CERTS chains and ntor-v3 handshakes:
-     * a valid signature must verify and any tampered one must not.
+    /* Ed25519 signs Tor Ed25519 certificates and CERTS chains. This scenario
+     * checks signing and tamper rejection with a fresh key pair; ntor-v3 itself
+     * uses the SHA3-based handshake construction. The certificate and handshake
+     * references provide context; this case directly tests only Ed25519.
      * Normative: https://spec.torproject.org/cert-spec.html#signed-with-ed25519
-     * and docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3. A verify
-     * that accepts tampering authenticates every impostor on the network. */
+     * and docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3. A verifier
+     * that accepts tampering authenticates impostors. */
     SCENARIO("an Ed25519 signature verifies for its message and a "
              "one-bit-tampered signature is rejected");
     uint8_t seed[32], pub[32], sig[64];
@@ -333,20 +355,23 @@ t_ed25519 (void)
     }
 }
 
-/** @brief The RSA verifier accepts an EVP SHA-1 PKCS#1 signature over a PKCS#1
- * RSAPublicKey DER blob, rejects a tampered one, and tm_sha1_der_rsa returns 0;
- * the fingerprint value itself is not compared in this case.
- * That fingerprint is the identity digest that appears in consensus r-lines.
- * Normative: docs/torspec/spec/tor-spec/preliminaries.md#rsa-digest and
- * ADR-004. */
+/**
+ * @brief Check RSA PKCS#1-SHA1 verification and DER digest success.
+ *
+ * An EVP SHA-1 PKCS#1 signature over the message "test document" is verified
+ * using a PKCS#1 RSAPublicKey DER key. A tampered signature is rejected, and
+ * tm_sha1_der_rsa() returns 0; the fingerprint bytes are not compared. That
+ * fingerprint is the legacy identity digest used in consensus r-lines.
+ * Normative: docs/torspec/spec/tor-spec/preliminaries.md#rsa-digest and ADR-004.
+ */
 static void
 t_rsa (void)
 {
-    /* Consensus and vote signatures are RSA PKCS#1 SHA-1, checked over the
-     * DER PKCS#1 RSAPublicKey from dir-key-certificates, whose SHA-1 is the
-     * identity digest (ADR-004). Normative: https://spec.torproject.org/dir-
-     * spec/consensus-formats.md#section:signature and
-     * tor-spec/preliminaries.md#rsa-digest. */
+    /* Directory signatures use RSA PKCS#1 with the algorithm named by the
+     * signature row; this scenario exercises SHA-1. The public key is PKCS#1
+     * DER, and SHA-1(DER) is the legacy identity digest (ADR-004). Normative:
+     * https://spec.torproject.org/dir-spec/consensus-formats.md#section:signature
+     * and tor-spec/preliminaries.md#rsa-digest. */
     SCENARIO("the RSA PKCS#1 SHA-1 verifier accepts consensus-style signatures "
              "over the RSAPublicKey DER and rejects tampered ones");
     EVP_PKEY_CTX *  kc   = NULL;
@@ -405,8 +430,11 @@ t_rsa (void)
     EVP_PKEY_free(pkey);
 }
 
-/** @brief Run the seven primitive scenarios: hashes, HMAC, HKDF, X25519,
- * AES-CTR, Ed25519 and RSA. */
+/**
+ * @brief Run the primitive scenarios in order.
+ *
+ * The scenarios cover hashes, HMAC, HKDF, X25519, AES-CTR, Ed25519 and RSA.
+ */
 static void
 tm_tests_run (void)
 {

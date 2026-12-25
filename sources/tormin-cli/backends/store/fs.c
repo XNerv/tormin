@@ -1,18 +1,18 @@
 /**
  * @file
  * @brief Reference store backend: one plain file per cached document.
- * Implements the tormin_store table (include/tormin/tormin.h): named
- * documents under a cache root, the role the cached-* state files play
- * for a tor client (docs/torspec/spec/dir-spec/client-operation.md).
- * With no root set, that root is GetTempPathA plus the TOR_CACHE_SUBDIR
- * directory, created on demand and never pruned: a document lives until
- * something deletes the file.
+ * Implements the tormin_store table (include/tormin/tormin.h): named documents
+ * under a cache root, playing the role of the cached-* state files for a Tor
+ * client (docs/torspec/spec/dir-spec/client-operation.md).
+ * With no root set, cache_dir() uses GetTempPathA() plus TOR_CACHE_SUBDIR and
+ * attempts to create that directory. Files are never pruned by this backend.
  * @par Invariants
- * static char g_dir is the only mutable state. Only fs_set_dir() writes it,
- * and only for a non-NULL, non-empty argument, so no call can clear a root once
- * it is set; cache_dir() reads it and falls back to the temp path while it is
- * still the empty string. Nothing resets it, and no lock guards it, so
- * concurrent calls through the store table interleave on it. */
+ * static char g_dir is the only mutable file-scope state. Only fs_set_dir()
+ * writes it, and only for a non-NULL, non-empty argument; no call can clear a
+ * root once it is set. cache_dir() reads it and uses the temporary-directory
+ * fallback while it is empty. No lock protects it, so concurrent calls can
+ * interleave.
+ */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -24,23 +24,27 @@
 #include "tormin/tormin.h"
 
 #ifndef TOR_CACHE_SUBDIR
-/** @brief Directory name under the temp path that holds the documents.
- * Keeps the value of the protocol-side constant it mirrors
- * (sources/tormin/protocol/common/proto.h) and carries no trailing
- * separator, because
- * GetTempPathA already ends with one (see cache_dir()). */
+/**
+ * @brief Directory name under the temporary path that holds the documents.
+ * Mirrors the protocol-side constant in sources/tormin/protocol/common/proto.h
+ * and has no trailing separator because GetTempPathA() normally returns one
+ * (see cache_dir()).
+ */
 #define TOR_CACHE_SUBDIR "tormin-cache"
 #endif
 
-/** @brief Relocated cache root; the empty string means use the temp path. */
+/**
+ * @brief Relocated cache root; an empty string selects the temporary fallback.
+ */
 static char g_dir[MAX_PATH * 2];
 
-/** @brief Point the store at a different cache root.
- * A NULL or empty string is dropped rather than clearing the root, so an empty
- * call changes nothing; a later non-empty call overwrites the earlier root
- * (see fs_set_dir()).
- * @param dir Directory to use from now on (in; NULL or empty string keeps
- *            the current root). */
+/**
+ * @brief Point the store at a different cache root.
+ * NULL and empty strings leave the current root unchanged; a later non-empty
+ * value replaces it. Long values are truncated to g_dir capacity.
+ * @param dir Directory to use from now on (in; NULL or empty keeps the current
+ * root).
+ */
 static void
 fs_set_dir (const char * dir)
 {
@@ -48,12 +52,16 @@ fs_set_dir (const char * dir)
         snprintf(g_dir, sizeof g_dir, "%s", dir);
 }
 
-/** @brief Fill out with the cache root, creating the directory.
- * Uses g_dir when one was set, otherwise GetTempPathA joined with
- * TOR_CACHE_SUBDIR; an already existing directory is not an error.
- * @param out Destination for the directory path (out; NUL-terminated).
- * @param cap Size of the destination (in; a longer path is truncated by
- * snprintf, never reported). */
+/**
+ * @brief Fill out with the cache root and attempt to create it.
+ * Uses g_dir when set, otherwise GetTempPathA() joined with TOR_CACHE_SUBDIR.
+ * @param out Destination for the directory path (out; NUL-terminated when
+ * cap is nonzero).
+ * @param cap Size of the destination in bytes (in; longer paths are truncated
+ * by snprintf and truncation is not reported).
+ * @note GetTempPathA() and _mkdir() results are ignored, including errors other
+ * than an already-existing directory.
+ */
 static void
 cache_dir (char * out, size_t cap)
 {
@@ -67,15 +75,18 @@ cache_dir (char * out, size_t cap)
         GetTempPathA(sizeof tmp, tmp);
         snprintf(out, cap, "%s" TOR_CACHE_SUBDIR, tmp);
     }
-    _mkdir(out); /* exists => error ignored */
+    _mkdir(out); /* best effort; every mkdir error is ignored */
 }
 
-/** @brief Fill out with the full path of one cached document.
- * The key becomes the file name verbatim under the cache root (see cache_file()),
- * so a key carrying a separator leaves the directory.
- * @param out Destination for the path (out; NUL-terminated).
- * @param cap Size of the destination (in).
- * @param name Document key, used as the file name (in). */
+/**
+ * @brief Fill out with the full path of one cached document.
+ * The key becomes the file name verbatim under the cache root, so a key with a
+ * separator can escape that directory. Long paths are truncated without an
+ * error result.
+ * @param out Destination for the path (out; NUL-terminated when cap is nonzero).
+ * @param cap Size of the destination in bytes (in).
+ * @param name Document key used as the file name (in).
+ */
 static void
 cache_file (char * out, size_t cap, const char * name)
 {
@@ -84,13 +95,15 @@ cache_file (char * out, size_t cap, const char * name)
     snprintf(out, cap, "%s\\%s", dir, name);
 }
 
-/** @brief Store bytes under name, truncating any earlier copy.
- * @param name Document key, used as the file name (in).
- * @param bytes Payload to store (in).
- * @param len Its size (in).
- * @return 0 when all len bytes reached the file; -1 when the file could
- * not be opened or fwrite stopped short, which leaves the short file on
- * disk (see fs_put()). */
+/**
+ * @brief Store bytes under name, truncating any earlier copy.
+ * @param name Document key used as the file name (in).
+ * @param bytes Payload to store (in; len bytes).
+ * @param len Payload size in bytes (in).
+ * @return 0 when fwrite() writes all len bytes; -1 when the file cannot be
+ * opened or fwrite() stops short. A short file remains on disk. fclose()
+ * errors are not reported.
+ */
 static int
 fs_put (const char * name, const void * bytes, size_t len)
 {
@@ -106,14 +119,17 @@ fs_put (const char * name, const void * bytes, size_t len)
     return written == len ? 0 : -1;
 }
 
-/** @brief Load a cached document into a buffer the caller owns.
- * @param name Document key, used as the file name (in).
- * @param bytes Payload (out; allocated by malloc, untouched on every
- * failure, and owned by the caller afterwards).
- * @param len Its size (out; the file length, so always above 0).
- * @return 0 on success; -1 when the file cannot be opened or seeked, has
- * no bytes, malloc fails, or the read loop cannot fill the buffer - a
- * short read frees the partial buffer (see fs_get()). */
+/**
+ * @brief Load a cached document into a buffer owned by the caller.
+ * @param name Document key used as the file name (in).
+ * @param bytes Payload pointer (out; allocated by malloc and owned by the
+ * caller on success; untouched on failure; release with free()).
+ * @param len Payload size in bytes (out; the positive file length on success;
+ * untouched on failure).
+ * @return 0 on success; -1 when the file cannot be opened, sought or sized,
+ * is empty, malloc fails, or the read loop cannot fill the buffer. A partial
+ * buffer is freed on read failure.
+ */
 static int
 fs_get (const char * name, void ** bytes, size_t * len)
 {
@@ -160,5 +176,7 @@ fs_get (const char * name, void ** bytes, size_t * len)
     return 0;
 }
 
-/** @brief The filesystem tormin_store: fs_put, fs_get, fs_set_dir. */
+/**
+ * @brief The filesystem tormin_store: fs_put, fs_get, fs_set_dir.
+ */
 const tormin_store tormin_store_fs = {fs_put, fs_get, fs_set_dir};

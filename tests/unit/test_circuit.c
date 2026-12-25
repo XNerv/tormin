@@ -1,42 +1,49 @@
 /**
  * @file
- * @brief Circuit relay cells: recognition, layered encryption and the rolling
- * digest chain.
+ * @brief Circuit relay recognition, layering and rolling digest state.
+ *
  * One-hop and three-hop circuits are assembled in-process and each hop is asked
  * to recognize or reject a cell, against
  * docs/torspec/spec/tor-spec/relay-cells.md#relay-cells,
  * docs/torspec/spec/tor-spec/relay-cells.md#digest-field and
- * docs/torspec/spec/tor-spec/routing-relay-cells.md#routing-to-the-origin. A
- * caller must know that recognition is by the forward key Df alone, which makes
- * the cases that matter the ones where a cell must NOT be recognized. */
+ * docs/torspec/spec/tor-spec/routing-relay-cells.md#routing-to-the-origin.
+ * Forward recognition uses the Df-seeded rolling digest after peeling the
+ * relay's layer; backward recognition uses Db.
+ */
 #include "../test.h"
 #include "../../sources/tormin/protocol/tor-spec/circuit.h"
 #include "../../sources/tormin/protocol/tor-spec/relaymsg.h"
 #include "../../sources/tormin/protocol/tor-spec/crypto.h"
 
-/** @brief Fill a 92-byte ntor key block with fresh random bytes.
- * Callers use the handshake key layout inside it: Df = keys[0..20), Db =
- * keys[20..40), forward AES-128 key Kf = keys[40..56)
- * (docs/torspec/spec/tor-spec/setting-circuit-keys.md#kdf-tor). Random rather
- * than golden because these cases compare hops against each other, not against
- * published vectors. */
+/**
+ * @brief Fill a 92-byte ntor key block with fresh random bytes.
+ *
+ * The current ntor and circuit interfaces interpret the block as Df(20) |
+ * Db(20) | Kf(16) | Kb(16) | nonce(20). Random bytes are used for hop-to-hop
+ * comparisons rather than published vectors. The retained reference is
+ * docs/torspec/spec/tor-spec/setting-circuit-keys.md#kdf-tor; that section
+ * describes a different partition from the offsets above.
+ */
 static void
 rnd_keys (uint8_t k[92])
 {
     tm_rand(k, 92);
 }
 
-/** @brief On a one-hop circuit the hop recognizes the cell by its forward key
- * Df, the relay envelope arrives intact, the reply is attributed to the origin
- * by Db, and a cell whose body was corrupted is not recognized at all.
- * The negative half is the point: a hop that accepts a damaged digest is
- * indistinguishable from one that replays an old cell. */
+/**
+ * @brief Check one-hop forward recognition and backward reply handling.
+ *
+ * The relay checks the Df-seeded digest after peeling its forward layer, the
+ * decoded command, stream ID and payload are checked, and the client attributes
+ * the reply to hop 1 through Db. A corrupted body is returned as unrecognized.
+ */
 static void
 t_onehop (void)
 {
-    /* The relay side of a one-hop circuit must recognize the client's RELAY
-     * cell by the forward digest Df, decode the envelope unchanged, and have
-     * its reply attributed to hop 1 by the backward digest. Normative:
+    /* The relay side of a one-hop circuit recognizes the client's RELAY cell
+     * by the Df-seeded digest, and the checked command, stream ID and payload
+     * are decoded after peeling. Its reply is attributed to hop 1 through Db.
+     * Normative:
      * https://spec.torproject.org/tor-spec/routing-relay-cells.html +
      * relay-cells.md#digest-field; a wrong digest chain drops circuits. */
     SCENARIO("a one-hop circuit recognizes a relay cell by its forward digest "
@@ -139,19 +146,23 @@ t_onehop (void)
     tm_circuit_free(r1);
 }
 
-/** @brief On a three-hop circuit only the final hop recognizes the cell,
- * earlier
- * hops strip one layer and forward, and only the originator stamps the backward
- * digest - so a cell any earlier hop could have read is a bug. */
+/**
+ * @brief Check destination-only recognition and layered backward replies.
+ *
+ * On a three-hop circuit, hops 1 and 2 pass a cell sealed for hop 3 after
+ * stripping their forward layers; hop 3 recognizes it. Backward replies are
+ * stamped only when originated is 1, and the client reports the matching hop.
+ * A second EXTEND2 case checks destination hop 2.
+ */
 static void
 t_threehop (void)
 {
-    /* Onion-layered RELAY cells: only the hop a cell is sealed for recognizes
-     * it, earlier hops strip a layer and forward, and going back only the
-     * originator stamps a digest. Normative: https://spec.torproject.org/
-     * tor-spec/routing-relay-cells.html + relay-cells.md: a mis-stamped layer
-     * leaks the payload to an intermediate hop or drops the circuit at hop 2.
-     */
+    /* Onion-layered RELAY cells: only the destination recognizes a cell,
+     * earlier hops strip a layer and forward, and only the originator stamps a
+     * backward digest. Normative:
+     * https://spec.torproject.org/tor-spec/routing-relay-cells.html +
+     * relay-cells.md: a mis-stamped layer can leak the payload or drop the
+     * circuit. */
     SCENARIO("on a three-hop circuit only the hop a relay cell is sealed for "
              "recognizes it");
 
@@ -281,17 +292,22 @@ t_threehop (void)
     tm_circuit_free(r3);
 }
 
-/** @brief The rolling keystream and the digest chain advance by exactly one
- * cell per cell sent, so the next digest is SHA1 over the freshly updated
- * state and two cells never share a keystream block. */
+/**
+ * @brief Check rolling AES-CTR and SHA-1 digest state across two cells.
+ *
+ * A fresh AES context must discard the first 509-byte keystream range before
+ * decrypting the second cell. The test then compares the first four bytes of
+ * SHA1(Df | zA | zB) with the second cell's digest field; it does not compare
+ * the full 20-byte digest.
+ */
 static void
 t_rolling (void)
 {
     /* One rolling AES-128-CTR keystream and one chained SHA-1 digest per hop:
      * every 509-byte cell advances both; the all-zero IV is only the *initial*
-     * IV, never a per-cell reset (a reset passes one cell and breaks EXTEND2
-     * from hop >= 2 on). Normative: https://spec.torproject.org/tor-spec/
-     * relay-cells.html#digest-field + setting-circuit-keys.md; ADR-007. */
+     * IV, never a per-cell reset. Normative:
+     * https://spec.torproject.org/tor-spec/relay-cells.html#digest-field +
+     * setting-circuit-keys.md; ADR-007. */
     SCENARIO("consecutive cells to one hop advance a single keystream and "
              "chain one digest");
 
@@ -382,8 +398,12 @@ t_rolling (void)
     tm_circuit_free(client_circ);
 }
 
-/** @brief Run the three circuit scenarios: one-hop recognition, three-hop
- * layering and the rolling digest chain. */
+/**
+ * @brief Run the circuit scenarios in order.
+ *
+ * The scenarios cover one-hop recognition, three-hop layering and the rolling
+ * digest chain.
+ */
 static void
 tm_tests_run (void)
 {

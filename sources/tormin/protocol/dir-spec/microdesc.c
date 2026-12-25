@@ -3,14 +3,15 @@
  * @brief Microdesc netdoc parsing and batched /tor/micro/d/ fetch with
  * per-document digest verification.
  * Implements the microdescriptor items of
- * docs/torspec/spec/dir-spec/computing-microdescriptors.md and ADR-008: a
- * batch digests ascending, one URL per batch, responses are concatenated
- * documents split at the onion-key invariant (microdesc.c), and
- * every candidate is re-hashed - SHA-256 over bytes normalized to exactly
- * one trailing newline - and matched by value; a document matching no
- * requested digest is freed, never adopted. Callers must know: parse ADOPTS
- * its document buffer, and out arrays are released slot by slot with
- * tm_microdesc_free. */
+ * docs/torspec/spec/dir-spec/computing-microdescriptors.md and ADR-008: each
+ * batch is sorted ascending, one URL is built per batch, responses are
+ * concatenated documents split at the onion-key invariant (microdesc.c), and
+ * every candidate is re-hashed - SHA-256 over bytes normalized by removing
+ * trailing LF bytes and adding one LF - and matched by value; a document
+ * matching no requested digest is freed, never adopted. tm_microdesc_parse
+ * adopts its document buffer unchanged, and out arrays are released slot by
+ * slot with tm_microdesc_free.
+ */
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -27,7 +28,7 @@ tm_microdesc_free (tm_microdesc * md)
     tm_policy_free(&md->pol);
     free(md->accept);
     free(md->reject);
-    free(md->raw); /* owned: allocated by the fetch paths */
+    free(md->raw); /* owned: adopted by parse/fetch */
     memset(md, 0, sizeof *md);
 }
 
@@ -74,8 +75,7 @@ tm_microdesc_parse (tm_microdesc * md, const char * doc, size_t len)
                     if (!tmp)
                     {
                         free(ranges);
-                        return -1; /* OOM: dropping the policy line is fail-open
-                                    */
+                        return -1; /* OOM: compact range not appended */
                     }
                     md->accept = tmp;
                     memcpy(md->accept + md->n_accept, ranges,
@@ -102,8 +102,7 @@ tm_microdesc_parse (tm_microdesc * md, const char * doc, size_t len)
                     if (!tmp)
                     {
                         free(ranges);
-                        return -1; /* OOM: dropping the policy line is fail-open
-                                    */
+                        return -1; /* OOM: compact range not appended */
                     }
                     md->reject = tmp;
                     memcpy(md->reject + md->n_reject, ranges,
@@ -118,12 +117,15 @@ tm_microdesc_parse (tm_microdesc * md, const char * doc, size_t len)
     return 0;
 }
 
-/** @brief Build the batched microdesc GET path from ascending digests.
- * @param digests Digest rows (in; n 32-byte SHA-256 rows, order preserved).
+/**
+ * @brief Build one batched microdesc GET path from an ascending digest batch.
+ * @param digests Digest rows (in; n 32-byte SHA-256 rows; order preserved).
  * @param n Digest count (in; encoding stops early at the cap).
  * @param url Request path (out; NUL-terminated /tor/micro/d/ prefix joined by
  *            dashes over unpadded base64).
- * @param cap Url buffer size (in; bytes). */
+ * @param cap Url buffer size (in; bytes; must hold the prefix and terminating
+ *            NUL; encoding stops before a digest that would not fit).
+ */
 static void
 build_url (const uint8_t (*digests)[32], int n, char * url, size_t cap)
 {
@@ -143,14 +145,17 @@ build_url (const uint8_t (*digests)[32], int n, char * url, size_t cap)
     url[used] = 0;
 }
 
-/** @brief Serve one microdescriptor from the on-disk cache, re-verifying its
- * digest first.
- * @param md Microdescriptor (out; parse-filled on a verified hit; the verified
- *           copy becomes raw).
+/**
+ * @brief Load one microdescriptor from the on-disk cache and verify its digest.
+ * @param md Microdescriptor (out; on a verified hit, parse-filled and owns the
+ *           normalized copy as raw; unchanged on a miss).
  * @param want Wanted digest (in; 32 bytes, compared after re-hashing the cached
  *             copy).
- * @return 1 on a verified hit (bytes normalized to one trailing newline and
- * re-hashed, ADR-008); 0 on miss or digest mismatch - the caller must fetch. */
+ * @return 1 on a verified hit (trailing LFs are normalized to one LF before
+ *         re-hashing, ADR-008); 0 on cache miss/read failure, a short document,
+ *         or digest mismatch - the caller must fetch. A verified hit returns 1
+ *         even if tm_microdesc_parse returns -1.
+ */
 static int
 md_from_cache (tm_microdesc * md, const uint8_t want[32])
 {
@@ -186,11 +191,13 @@ md_from_cache (tm_microdesc * md, const uint8_t want[32])
     return found;
 }
 
-/** @brief Sort one batch ascending by digest value for canonical, retry-stable
+/**
+ * @brief Sort one batch ascending by digest value for canonical, retry-stable
  * URLs.
  * @param batch_digests Batch rows (in/out; n 32-byte digests, insertion-sorted
  *                      in place).
- * @param n Row count (in). */
+ * @param n Row count (in).
+ */
 static void
 md_sort_digests (uint8_t (*batch_digests)[32], int n)
 {
@@ -208,23 +215,27 @@ md_sort_digests (uint8_t (*batch_digests)[32], int n)
     }
 }
 
-/** @brief Hash one split document, match it by digest against open batch slots,
+/**
+ * @brief Hash one split document, match it by digest against open batch slots,
  * adopt or drop it.
  * @param out Result array (in/out; a matched slot is parse-filled and adopts
  *            the copy).
- * @param digests Requested digests (in; matched in request order, not URL
- *                order).
+ * @param digests Requested digest rows (in; miss indexes this array; matching
+ *                is by digest value, not URL order).
  * @param miss Open-slot map (in; slot indices into out).
  * @param done Filled prefix (in; window start into miss).
- * @param batch Open slots this pass (in; scan length of miss).
+ * @param batch Scan length of the miss window (in; it can include slots
+ *              already filled by an earlier partial pass).
  * @param dup Split document copy (in/out; newline-normalized and
  *            NUL-terminated; adopted on a match, freed otherwise).
- * @param doc_len Byte length of dup (in; hashed together with its trailing
- *                newline).
- * @param use_cache Cache mode (in; 1 stores adopted documents under their hex
- *                  digest).
- * @return 1 when dup was adopted into an out slot; 0 when it matched nothing
- * or the slot was already filled - freed, never adopted (ADR-008). */
+ * @param doc_len Bytes before dup's appended trailing LF (in; hashing and
+ *                parsing use doc_len + 1 bytes).
+ * @param use_cache Cache mode (in; nonzero stores adopted documents under their
+ *                  hex digest).
+ * @return 1 when dup was adopted into an out slot (the parse result is not
+ *         propagated); 0 when it matched nothing or the slot was already filled
+ *         - freed, never adopted (ADR-008).
+ */
 static int
 md_match_adopt (tm_microdesc * out, const uint8_t (*digests)[32],
                 const int * miss, int done, int batch, char * dup,
@@ -258,18 +269,21 @@ md_match_adopt (tm_microdesc * out, const uint8_t (*digests)[32],
     return 1;
 }
 
-/** @brief GET one batched microdesc URL against each candidate directory until
+/**
+ * @brief GET one batched microdesc URL against each candidate directory until
  * one fills a slot.
  * @param out Result array (in/out; slots adopted by md_match_adopt).
- * @param digests Requested digests (in; parallel to miss).
+ * @param digests Requested digest rows (in; miss indexes this array).
  * @param miss Open-slot map (in; slot indices into out).
  * @param done Filled prefix (in; window start into miss).
- * @param batch Open slots this pass (in; match scan length).
+ * @param batch Scan length of the miss window (in; it can include slots
+ *              already filled by an earlier partial pass).
  * @param url Batched request path (in; built by build_url).
- * @param use_cache Cache mode (in; 1 lets adopted documents be cached).
+ * @param use_cache Cache mode (in; nonzero lets adopted documents be cached).
  * @return Count of out slots this pass filled; 0 means every candidate
- * directory (overrides, else up to 4 authorities) was tried and nothing
- * matched. */
+ *         directory (overrides, else up to 4 authorities) was tried and nothing
+ *         matched.
+ */
 static int
 md_take_batch (tm_microdesc * out, const uint8_t (*digests)[32],
                const int * miss, int done, int batch, const char * url,
@@ -293,11 +307,9 @@ md_take_batch (tm_microdesc * out, const uint8_t (*digests)[32],
         (void) rc;
         if (rc == 0)
         {
-            /* the batch is concatenated docs with no separator
-               (the server orders them by digest!); boundary =
-               line-start "onion-key". See
-               docs/torspec/spec/dir-spec/directory-cache-operation.md#download-md-from-auth
-             */
+            /* The batch contains concatenated documents with no separator;
+             * boundaries are line-start "onion-key". See
+             * docs/torspec/spec/dir-spec/directory-cache-operation.md#download-md-from-auth. */
             /* response bodies grow with the batch: each document is
              * found by its own digest in md_match_adopt, so URL order
              * and document count stay generic */
@@ -317,7 +329,7 @@ md_take_batch (tm_microdesc * out, const uint8_t (*digests)[32],
                 const char * doc_end  = next_doc ? next_doc : end;
                 size_t       doc_len  = (size_t) (doc_end - pos);
                 while (doc_len && pos[doc_len - 1] == '\n')
-                    doc_len--; /* normaliza: exactly one trailing '\n' before
+                    doc_len--; /* remove trailing LFs; one LF is added before
                                 * hashing (ADR-008 per-document digest rule) */
                 if (doc_len >= 9)
                 {
@@ -391,9 +403,10 @@ tm_microdesc_fetch (const uint8_t (*digests)[32], int n, tm_microdesc * out,
             free(miss);
             return -1;
         }
-        /* advance past any misses already filled in. Audit note: after a
-         * partial batch the still-missing docs are re-fetched by the next
-         * pass over [done, nm); this window behavior is preserved. */
+        /* Advance past the filled prefix. If the first slot is still open,
+         * the next pass retries the same window; a pass that fills no new slot
+         * returns -1.
+         */
         while (done < n_miss && out[miss[done]].raw)
             done++;
     }

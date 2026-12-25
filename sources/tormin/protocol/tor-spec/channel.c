@@ -5,18 +5,20 @@
  * CERTS, AUTH_CHALLENGE, NETINFO) and writes its cells through the framing of
  * docs/torspec/spec/tor-spec/cell-packet-format.md.
  * State machine:
- * TLS, VERSIONS, CERTS, AUTH_CHALLENGE, NETINFO, OPEN. The client walks that
- * chain one cell at a time, the responder skips CERTS and CHALLENGE and queues
- * VERSIONS, CERTS, AUTH_CHALLENGE and NETINFO together as soon as it reads the
- * initiator VERSIONS. Either role then waits in NETINFO_WAIT for the initiator
- * NETINFO. A fault in any step lands in TM_CH_ERR, which the pump reports
- * without touching the socket again.
+ * TLS, VERSIONS, CERTS, AUTH_CHALLENGE, NETINFO, OPEN. On the normal client
+ * path, the client sends VERSIONS after TLS, waits for the responder CERTS and
+ * AUTH_CHALLENGE, then queues NETINFO and waits for the responder NETINFO. The
+ * responder waits for the initiator VERSIONS, then queues VERSIONS, optional
+ * CERTS, AUTH_CHALLENGE and NETINFO and waits for the initiator NETINFO. A
+ * detected fault lands in TM_CH_ERR, which the pump reports without touching
+ * the socket again.
  * Ownership:
  * All mutable state of a channel lives inside struct tm_chan, there is no
- * file-scope variable in this module: the TLS session is owned from the
- * constructor call onward and freed by tm_chan_free(), the caller's CERTS
- * payload is only borrowed until the responder queues it, and one channel
- * belongs to the single thread that pumps it. */
+ * file-scope variable in this module: after successful construction, the TLS
+ * session is owned by the channel and freed by tm_chan_free(), the caller's
+ * CERTS payload is only borrowed until the responder queues it, and one channel
+ * belongs to the single thread that pumps it.
+ */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -54,15 +56,15 @@ int
 tm_netinfo_body (uint8_t out[11], int is_server, uint32_t now_sec,
                  uint32_t peer_addr)
 {
-    /* TIME(4) | ATYPE(1) | ALEN(1) | ADDRESS(ALEN) | N_OTHER(1):
-     * docs/torspec/spec/tor-spec/negotiating-channels.md#NETINFO-cells —
-     * TIME is "the current time, per the server's clock" and a client
-     * SHOULD send zeroed TIME (anti-fingerprinting); other_addr, when known,
-     * SHOULD carry the actual peer address (ADR-001: live relays drop
-     * channels arriving with it zeroed). peer_addr follows the
-     * tm_ip4_parse / in_addr convention (first textual octet is the value's
-     * low byte), so the wire octets go out in text order - the same rule
-     * EXTEND2's [00] specifier applies with a memcpy (build.c). */
+    /* TIME(4) | ATYPE(1) | ALEN(1) | ADDRESS(ALEN) | NMYADDR(1):
+     * docs/torspec/spec/tor-spec/negotiating-channels.md#NETINFO-cells
+     * TIME is "the current time, per the server's clock"; clients SHOULD send
+     * zeroed TIME (anti-fingerprinting). Other_addr, when known, SHOULD carry
+     * the actual peer address (ADR-001: live relays drop channels arriving with
+     * it zeroed). peer_addr follows the tm_ip4_parse / in_addr convention; its
+     * four object bytes are copied to ADDRESS. EXTEND2's [00] specifier uses
+     * the same memcpy rule (build.c).
+     */
     memset(out, 0, 11);
     if (is_server)
     {
@@ -75,7 +77,7 @@ tm_netinfo_body (uint8_t out[11], int is_server, uint32_t now_sec,
     {
         out[4] = 4;                     /* ATYPE: IPv4 */
         out[5] = 4;                     /* ALEN */
-        memcpy(out + 6, &peer_addr, 4); /* memory order == textual order */
+        memcpy(out + 6, &peer_addr, 4); /* copy the four object bytes */
         return 11;
     }
     return 7; /* ATYPE 0, ALEN 0, absent address */
@@ -139,14 +141,16 @@ tm_chan_fd (tm_chan * ch)
     return tm_tls_fd(ch->tls);
 }
 
-/** @brief Serialize one raw cell and append it to the channel's write queue.
- * @param ch The channel (in/out: outq grows, its link4 flag picks the CIRCID
- *           width).
+/**
+ * @brief Serialize one raw cell and append it to the channel's write queue.
+ * @param ch The channel (in/out: outq grows; its link4 flag picks the CIRCID
+ * width, except that tm_cell_write() forces VERSIONS to 2 bytes).
  * @param cid Destination circuit id (in).
  * @param cmd Cell command (in).
  * @param body Payload (in: n bytes, copied by tm_cell_write).
  * @param n Its size (in: bytes).
- * @return 0 on success, -1 if the body was too long to frame. */
+ * @return 0 on success, -1 on a framing or allocation failure.
+ */
 static int
 queue_cell_raw (tm_chan * ch, uint32_t cid, uint8_t cmd, const void * body,
                 size_t n)
@@ -154,12 +158,14 @@ queue_cell_raw (tm_chan * ch, uint32_t cid, uint8_t cmd, const void * body,
     return tm_cell_write(&ch->outq, ch->link4, cid, cmd, body, n);
 }
 
-/** @brief Queue our VERSIONS cell offering the link versions this build
+/**
+ * @brief Queue our VERSIONS cell offering the link versions this build
  * supports.
  * The body is two big-endian 2-octet version numbers, the minimum and the
  * maximum of the supported range (3 and 4).
  * @param ch The channel (in/out: the cell is appended to its write queue).
- * @return 0 on success, -1 from queue_cell_raw. */
+ * @return 0 on success, -1 from queue_cell_raw.
+ */
 static int
 send_versions (tm_chan * ch)
 {
@@ -168,15 +174,18 @@ send_versions (tm_chan * ch)
     return queue_cell_raw(ch, 0, TM_CMD_VERSIONS, ver, sizeof ver);
 }
 
-/** @brief Pick the highest link version both sides offer.
+/**
+ * @brief Pick the highest link version both sides offer.
  * @param versions The peer body (in: n bytes of big-endian 2-octet version
  *                 numbers, only TOR_LINK_VERSION_MIN and TOR_LINK_VERSION_MAX
  *                 are candidates).
- * @param n Its size (in: bytes, an odd count is malformed).
- * @param best The negotiated version (out: written as 0 before the scan, then
- *             raised to the highest match).
+ * @param n Its size (in: bytes; an empty or odd-length body is malformed).
+ * @param best The negotiated version (out; for a nonempty even-length body,
+ * written as 0 before the scan and then raised to the highest match; untouched
+ * for an empty or odd-length body).
  * @return 0 when a version in common was found, -1 when the body is
- * malformed or nothing matches - which the caller turns into a fault. */
+ * malformed or nothing matches - which the caller turns into a fault.
+ */
 static int
 parse_versions (const uint8_t * versions, size_t n, int * best)
 {
@@ -195,14 +204,16 @@ parse_versions (const uint8_t * versions, size_t n, int * best)
     return *best ? 0 : -1;
 }
 
-/** @brief Queue our NETINFO, built from the role and the peer address this
+/**
+ * @brief Queue our NETINFO, built from the role and the peer address this
  * channel carries.
  * TIME is the wall clock only for a server, and OTHERADDR goes out only while
  * tm_chan_set_peer_ipv4 recorded a nonzero address (ADR-001). This helper does
  * not set netinfo_sent, the pump does.
- * @param ch The channel (in/out: the cell is appended to its write queue,
- *           is_server, has_ip4 and peer_ip4 are read).
- * @return 0 on success, -1 from queue_cell_raw. */
+ * @param ch The channel (in/out: the cell is appended to its write queue;
+ * is_server, has_ip4 and peer_ip4 are read).
+ * @return 0 on success, -1 from queue_cell_raw.
+ */
 static int
 send_netinfo (tm_chan * ch)
 {
@@ -215,33 +226,43 @@ send_netinfo (tm_chan * ch)
     return queue_cell_raw(ch, 0, TM_CMD_NETINFO, netinfo, (size_t) n);
 }
 
-/** @brief Queue an AUTH_CHALLENGE that offers no authentication methods.
- * The body is 36 zeroed octets whose first 32 are a fresh random challenge,
- * with N_Methods left 0 - the layout of Challenge(32) | N_Methods(2) |
- * Methods[] with an empty list.
+/**
+ * @brief Queue an AUTH_CHALLENGE that offers no authentication methods.
+ * The implementation queues 36 bytes: a fresh random 32-byte challenge, a
+ * zero N_Methods field, an empty Methods list, and two trailing zero octets.
+ * The specification defines the first 34 bytes and requires initiators to
+ * ignore the extra trailing bytes.
  * @param ch The channel (in/out: the cell is appended to its write queue).
- * @return 0 on success, -1 from queue_cell_raw. */
+ * @return 0 on success, -1 from queue_cell_raw.
+ */
 static int
 send_auth_challenge (tm_chan * ch)
 {
-    /* Body: Challenge(32) | N_Methods(2)=0 | pad — the current layout is
-     * Challenge(32)|N_Methods(2)|Methods[] per docs/torspec/spec/tor-spec/
-     * negotiating-channels.md#AUTH-CHALLENGE-cells. The mock offers no
-     * methods; a client never authenticates its own circuits anyway
-     * (docs/torspec/spec/tor-spec/channels.md#does-initiator-authenticate). */
+    /* Body: Challenge(32) | N_Methods(2)=0 | Methods[] (empty), followed by
+     * two zero trailing octets; 36 bytes are queued. The specification defines
+     * the first 34 bytes and requires initiators to ignore unexpected trailing
+     * bytes.
+     * The mock offers no methods; a client never authenticates its own circuits
+     * anyway
+     * (docs/torspec/spec/tor-spec/channels.md#does-initiator-authenticate).
+     */
     uint8_t body[36];
     memset(body, 0, sizeof body);
     tm_rand(body, 32);
-    /* methods = 0 (implicit LinkAuth v1 only) */
+    /* N_Methods = 0: no authentication methods are offered. */
     return queue_cell_raw(ch, 0, TM_CMD_AUTH_CHALLENGE, body, sizeof body);
 }
 
-/** @brief Drain the write queue to the socket.
+/**
+ * @brief Drain the write queue to the socket.
  * @param ch The channel (in/out: outq is consumed as much as the socket
- *           accepts, a hard write failure sets TM_CH_ERR).
- * @return 0 when the queue drained or the socket would block, -1 on a hard
- * error, on a write that accepted nothing, or after 10000 rounds without
- * progress. */
+ * accepts; a negative TLS write sets TM_CH_ERR).
+ * @return 0 when the queue drained or TM_TLS_AGAIN was returned, -1 on a
+ * negative TLS write, a zero write, or more than 10000 loop iterations. Only
+ * a negative TLS write sets TM_CH_ERR directly.
+ * @note TM_TLS_AGAIN is compared before positive byte counts; since its value
+ * is 1, a one-byte write is treated as would-block by this implementation.
+ */
 static int
 try_flush (tm_chan * ch)
 {
@@ -273,12 +294,14 @@ try_flush (tm_chan * ch)
     return 0;
 }
 
-/** @brief Fault the channel, releasing any cell read on the way out - the
- * pump's single error exit.
+/**
+ * @brief Fault the channel and optionally release a cell read on an error
+ * path.
  * @param ch The channel (in/out: state becomes TM_CH_ERR).
- * @param cell A cell whose body may be held (in: freed when non-NULL, may be
- *             NULL).
- * @return TM_CH_ERR, the state the channel was just put in. */
+ * @param cell A cell whose body is released when non-NULL (in/out; may be
+ * NULL).
+ * @return TM_CH_ERR, the state the channel was just put in.
+ */
 static int
 chan_fail (tm_chan * ch, tm_cell * cell)
 {
@@ -294,7 +317,8 @@ tm_chan_pump (tm_chan * ch)
     if (ch->state == TM_CH_ERR)
         return ch->state;
 
-    /* ALWAYS retry the flush first: a mid-handshake WANT_WRITE would leave
+    /* For a non-faulted channel, retry the flush first: a mid-handshake
+     * WANT_WRITE would leave
      * cells (e.g. our NETINFO/CREATE2) stuck in outq forever; the channel
      * never becomes established at the relay, which ignores us in silence */
     if (ch->outq.len > ch->outq.off)
@@ -459,8 +483,9 @@ tm_chan_new_circid (tm_chan * ch)
     do
     {
         tm_rand(&cid, 4);
-        /* Initiator circuit ids have the high-order bit set; link4 ids are
-           32 bits, link3 ids 16 bits
+        /* Initiator circuit ids have the high-order bit set. The 32-bit branch
+           is used for link4 or a random draw above 0xffff; the other branch is
+           16-bit
            (docs/torspec/spec/tor-spec/create-created-cells.md#choosing-circid;
            widths: docs/torspec/spec/tor-spec/cell-packet-format.md#circid). */
         if (ch->link4 || cid > 0xffff)

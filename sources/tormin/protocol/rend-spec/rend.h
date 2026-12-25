@@ -1,16 +1,18 @@
-/** @file sources/tormin/protocol/rend-spec/rend.h
+/**
+ * @file sources/tormin/protocol/rend-spec/rend.h
  * @brief v3 onion services, internal surface: address codec, key blinding,
- * HSDir selection, descriptor fetch (PHASE A).
+ * HSDir selection, descriptor fetch planning and outer-descriptor parsing
+ * (PHASE A).
  * Implements [ONIONADDRESS], [SUBCRED], [TIME-PERIODS], [WHERE-HSDESC],
  * [CLIENTFETCH], [urls],
  * [addr-validation], [PUB-SHAREDRANDOM], [KEYBLIND] and [DESC-OUTER]
  * (docs/spec-map.md).
- * The descriptor is fetched and its cleartext layer validated; nothing is
- * decrypted - that is PHASE B.
- * The caller must know: results are TM_HS_OK, TM_HS_ERR or TM_HS_ERR_NOBLIND;
- * every doc passed to
- * tm_hs_desc_parse_outer must outlive the tm_hs_desc it fills, whose only
- * owned field is cert_der. */
+ * The outer descriptor is parsed and its cleartext layer validated; encrypted
+ * layers are handled in PHASE B. Status-returning functions use TM_HS_OK,
+ * TM_HS_ERR or TM_HS_ERR_NOBLIND; other functions have the return contracts
+ * documented below. Every doc passed to tm_hs_desc_parse_outer must outlive
+ * the tm_hs_desc it fills, whose only owned field is cert_der.
+ */
 #ifndef TORMIN_REND_H
 #define TORMIN_REND_H
 #include <stddef.h>
@@ -19,263 +21,454 @@
 #include "../dir-spec/consensus.h"
 #include "../dir-spec/bootstrap.h" /* tm_bootstrap */
 
-/** @brief Success result of every function in this module. */
+/**
+ * @brief Success result for status-returning functions in this module.
+ */
 #define TM_HS_OK 0
-#define TM_HS_ERR -1 /**< Malformed input or bad crypto. */
+/**
+ * @brief General failure result, including malformed input or bad crypto.
+ */
+#define TM_HS_ERR -1
 
-/** @brief Key blinding failed: degrade, never guess. */
+/**
+ * @brief Key blinding failed; callers should degrade rather than guess.
+ */
 #define TM_HS_ERR_NOBLIND -2
 
-/** @brief Characters encoding the 35-byte onion payload: 56, unpadded.
+/**
+ * @brief Characters encoding the 35-byte onion payload: 56, unpadded.
  * onion_address = base32(PUBKEY | CHECKSUM | VERSION) plus .onion.
- * docs/torspec/spec/rend-spec/encoding-onion-addresses.md */
+ * The count excludes the .onion suffix and the terminating NUL.
+ * docs/torspec/spec/rend-spec/encoding-onion-addresses.md
+ */
 #define TM_HS_B32_LEN 56
 
-/** @brief Buffer size for an address: B32_LEN plus .onion plus NUL. */
+/**
+ * @brief Buffer capacity for a full onion address, in bytes.
+ * The 56 encoded characters, six-byte .onion suffix and NUL need 63 bytes;
+ * this capacity is 64 bytes.
+ */
 #define TM_HS_ADDR_CAP 64
 
-/** @brief The human-facing suffix appended to the 56 base32 characters. */
+/**
+ * @brief The six-byte lowercase suffix appended to the 56 base32 characters,
+ * excluding its terminating NUL.
+ */
 #define TM_HS_ONION_SUFFIX ".onion"
 
-/** @brief The VERSION byte of a v3 onion address. */
+/**
+ * @brief The VERSION byte of a v3 onion address.
+ */
 #define TM_HS_VERSION 3
 
-/** @brief Literal mixed into the onion-address checksum preimage.
+/**
+ * @brief Literal mixed into the onion-address checksum preimage.
  * CHECKSUM = SHA3_256(prefix | PUBKEY | VERSION)[:2]
- * docs/torspec/spec/rend-spec/encoding-onion-addresses.md */
+ * docs/torspec/spec/rend-spec/encoding-onion-addresses.md
+ */
 #define TM_HS_CHECKSUM_PREFIX ".onion checksum"
 
-/** @brief hsdir-interval: one time period, in minutes. */
+/**
+ * @brief Default time-period length used by this module, in minutes.
+ */
 #define TM_HS_PERIOD_MINUTES 1440
 
-/** @brief Rotation time offset subtracted before the period division, in
- * minutes: 12 voting periods. */
+/**
+ * @brief Rotation time offset subtracted before the period division, in
+ * minutes: 12 voting periods.
+ */
 #define TM_HS_ROTATION_OFFSET_MINUTES 720
 
-/** @brief hsdir_n_replicas: descriptor replicas each service stores. */
+/**
+ * @brief hsdir_n_replicas: descriptor replicas each service stores.
+ */
 #define TM_HS_N_REPLICAS 2
 
-/** @brief hsdir_spread_fetch: relays fetched per replica; the vendored spec
- * says 3. */
+/**
+ * @brief hsdir_spread_fetch: relays fetched per replica; the vendored spec
+ * says 3.
+ */
 #define TM_HS_SPREAD_FETCH 3
 
-/** @brief [KEYBLIND] preimage literal A: the temporary-signing-key label. */
+/**
+ * @brief [KEYBLIND] preimage literal A: the temporary-signing-key label.
+ */
 #define TM_HS_BLIND_STRING "Derive temporary signing key"
 
-/** @brief [KEYBLIND] preimage nonce label, prefixed to the period encoding. */
+/**
+ * @brief [KEYBLIND] preimage nonce label, prefixed to the period encoding.
+ */
 #define TM_HS_BLIND_NONCE "key-blind"
 
-/** @brief Label mixed into the subcredential hash. */
+/**
+ * @brief Label mixed into the subcredential hash.
+ */
 #define TM_HS_SUBCRED_STRING "subcredential"
 
-/** @brief Label mixed into the service credential hash. */
+/**
+ * @brief Label mixed into the service credential hash.
+ */
 #define TM_HS_CRED_STRING "credential"
 
-/** @brief [client-disaster] preimage literal, used without any SRV. */
+/**
+ * @brief [client-disaster] preimage literal, used without any SRV.
+ */
 #define TM_HS_SRDISASTER_STRING "shared-random-disaster"
 
-/** @brief Smallest accepted descriptor-lifetime, in minutes. */
+/**
+ * @brief Smallest accepted descriptor-lifetime, in minutes.
+ */
 #define TM_HS_LIFETIME_MIN 30
 
-/** @brief Largest accepted descriptor-lifetime, in minutes. */
+/**
+ * @brief Largest accepted descriptor-lifetime, in minutes.
+ */
 #define TM_HS_LIFETIME_MAX 720
 
-/** @brief Hard size cap for a served descriptor document, in bytes. */
+/**
+ * @brief Maximum served descriptor size enforced by the fetch caller, in
+ * bytes.
+ */
 #define TM_HS_DESC_MAX 50000
 
-/** @brief Prefix string prepended to the signed descriptor bytes. */
+/**
+ * @brief Prefix string prepended to the signed descriptor bytes.
+ */
 #define TM_HS_DESC_SIG_PREFIX "Tor onion service descriptor sig v3"
 
-/** @brief Engineering budget, not a protocol value: cap on ranked plus
- * fallback candidates per set. */
+/**
+ * @brief Engineering budget, not a protocol value: cap on ranked plus
+ * fallback candidates per set.
+ */
 #define TM_HS_HSDIRS_MAX 1024
 
-/** @brief Ranked HSDir candidates for one (period, SRV) pair: replicas
- * first, then fallback. */
+/**
+ * @brief Ranked HSDir candidates for one (period, SRV) pair: replicas
+ * first, then fallback.
+ */
 typedef struct
 {
-    int idx[TM_HS_HSDIRS_MAX]; /**< Consensus relay indices, in rank order. */
+    /**
+     * @brief Consensus relay indices for the valid entries, in rank order.
+     */
+    int idx[TM_HS_HSDIRS_MAX];
 
-    /** @brief Replica number 1..TM_HS_N_REPLICAS; 0 marks a fallback entry. */
+    /**
+     * @brief Replica number 1..TM_HS_N_REPLICAS; 0 marks a fallback entry.
+     */
     int replica[TM_HS_HSDIRS_MAX];
-    int n; /**< Entries filled in idx and replica. */
+
+    /**
+     * @brief Number of valid entries in idx and replica.
+     */
+    int n;
 } tm_hs_hsdirs;
 
-/** @brief Cleartext layer of a v3 descriptor, as far as PHASE A reads it.
+/**
+ * @brief Cleartext layer of a v3 descriptor, as far as PHASE A reads it.
  * Only cert_der is owned; every other pointer aliases the document, which must
  * outlive this struct.
- * tm_hs_desc_free() releases the owned DER. */
+ * tm_hs_desc_free() releases the owned DER.
+ */
 typedef struct
 {
-    uint64_t version;          /**< hs-descriptor version; must be 3. */
-    uint64_t lifetime_minutes; /**< descriptor-lifetime claim, in minutes. */
-    uint64_t revision_counter; /**< revision-counter, a full 64-bit value. */
-    uint8_t  signing_pub[32];  /**< KP_hs_desc_sign: the cert CERTIFIED_KEY. */
-    int      has_signing_pub;  /**< 1 when signing_pub holds a key, else 0. */
+    /**
+     * @brief hs-descriptor version; must be 3.
+     */
+    uint64_t version;
 
-    /** @brief Blinded key carried by the cert signing-key extension. */
+    /**
+     * @brief Descriptor-lifetime claim, in minutes.
+     */
+    uint64_t lifetime_minutes;
+
+    /**
+     * @brief revision-counter, a full 64-bit value.
+     */
+    uint64_t revision_counter;
+
+    /**
+     * @brief KP_hs_desc_sign: the certificate CERTIFIED_KEY.
+     */
+    uint8_t signing_pub[32];
+
+    /**
+     * @brief 1 when signing_pub holds a key, else 0.
+     */
+    int has_signing_pub;
+
+    /**
+     * @brief Blinded key carried by the cert signing-key extension.
+     */
     uint8_t cert_blinded[32];
-    int     has_cert_blinded; /**< 1 when cert_blinded holds a key, else 0. */
-    const uint8_t * cert_der; /**< Signing-key-cert DER; owned. */
-    size_t          cert_der_len; /**< Length of cert_der in bytes. */
-    const uint8_t * superenc;     /**< Blob PHASE B decrypts. */
-    size_t          superenc_len; /**< Length of superenc in bytes. */
-    const uint8_t * doc;      /**< Whole served document; aliased, not owned. */
-    size_t          doc_len;  /**< Length of doc in bytes. */
-    size_t signed_prefix_len; /**< Document bytes covered by the signature. */
-    const uint8_t * sig;      /**< Signature payload, still base64 text. */
-    size_t          sig_len;  /**< Length of sig in bytes. */
-    int sig_type_ed25519;     /**< 1 when the signature line said ed25519. */
+
+    /**
+     * @brief 1 when cert_blinded holds a key, else 0.
+     */
+    int has_cert_blinded;
+
+    /**
+     * @brief Signing-key-certificate DER; owned and released by
+     * tm_hs_desc_free().
+     */
+    const uint8_t * cert_der;
+
+    /**
+     * @brief Length of cert_der in bytes.
+     */
+    size_t cert_der_len;
+
+    /**
+     * @brief Base64 superencrypted blob aliased from doc; PHASE B decrypts
+     * it.
+     */
+    const uint8_t * superenc;
+
+    /**
+     * @brief Length of superenc in bytes.
+     */
+    size_t superenc_len;
+
+    /**
+     * @brief Whole served document; aliased, not owned.
+     */
+    const uint8_t * doc;
+
+    /**
+     * @brief Length of doc in bytes.
+     */
+    size_t doc_len;
+
+    /**
+     * @brief Number of document bytes covered by the signature.
+     */
+    size_t signed_prefix_len;
+
+    /**
+     * @brief Signature payload, still base64 text and aliased from doc.
+     */
+    const uint8_t * sig;
+
+    /**
+     * @brief Length of sig in bytes.
+     */
+    size_t sig_len;
+
+    /**
+     * @brief 1 when the signature line said ed25519, else 0.
+     */
+    int sig_type_ed25519;
 } tm_hs_desc;
 
 /* --- addresses --------------------------------------------------------- */
 
-/** @brief Decode a base32 onion address into the 32-byte KP_hs_id, verifying
+/**
+ * @brief Decode a base32 onion address into the 32-byte KP_hs_id, verifying
  * checksum, version and torsion-freeness.
- * A trailing .onion is accepted and ignored; the spec makes this check
- * mandatory before any fetch.
- * @param onion56 Address text: 56 characters, optional .onion (in).
- * @param pubkey32 The identity key (out: 32 bytes).
- * @return TM_HS_OK when checksum, version and torsion all pass; TM_HS_ERR
- * otherwise. */
+ * A trailing lowercase .onion is accepted and ignored; the input is
+ * NUL-terminated text.
+ * @param onion56 Address text: 56 base32 characters, optionally followed by
+ *                the exact ".onion" suffix (in; must be non-NULL).
+ * @param pubkey32 The identity key (out: 32 bytes; must be non-NULL).
+ * @return TM_HS_OK only when checksum, version and torsion all pass;
+ *         TM_HS_ERR on NULL arguments, malformed text, a validation failure,
+ *         or an unavailable crypto backend.
+ * @note After version and checksum pass, pubkey32 may already contain the
+ *       decoded key even when torsion/backend validation fails.
+ */
 int tm_hs32_decode (const char * onion56, uint8_t pubkey32[32]);
 
-/** @brief Encode a 32-byte KP_hs_id as 56 base32 characters plus NUL.
- * Lower-case alphabet, unpadded (conventions #binascii).
- * @param pubkey32 Identity key (in: 32 bytes).
- * @param out57 The encoded address (out: TM_HS_B32_LEN + 1 bytes).
- * @return TM_HS_OK on success; TM_HS_ERR on NULL arguments or checksum
- * failure. */
+/**
+ * @brief Encode a 32-byte KP_hs_id as 56 base32 characters plus NUL.
+ * Lower-case alphabet, unpadded; the .onion suffix is not added
+ * (conventions #binascii).
+ * @param pubkey32 Identity key (in: 32 bytes; must be non-NULL).
+ * @param out57 The encoded address (out: TM_HS_B32_LEN + 1 bytes; must be
+ *              non-NULL).
+ * @return TM_HS_OK on success; TM_HS_ERR on NULL arguments or hash/backend
+ *         failure.
+ */
 int tm_hs32_encode (const uint8_t pubkey32[32], char * out57);
 
 /* --- key material ------------------------------------------------------ */
 
-/** @brief Compute N_hs_cred, the service credential hash.
+/**
+ * @brief Compute N_hs_cred, the service credential hash.
  * N_hs_cred = SHA3_256(credential | public-identity-key)
  * docs/torspec/spec/rend-spec/deriving-keys.md
- * @param pubkey32 KP_hs_id (in: 32 bytes).
- * @param out32 N_hs_cred (out: 32 bytes).
- * @return TM_HS_OK on success; TM_HS_ERR when the digest failed. */
+ * @param pubkey32 KP_hs_id (in: 32 bytes; must be non-NULL).
+ * @param out32 N_hs_cred (out: 32 bytes; must be non-NULL).
+ * @return TM_HS_OK on success; TM_HS_ERR when the digest backend is
+ *         unavailable or fails.
+ */
 int tm_hs_credential (const uint8_t pubkey32[32], uint8_t out32[32]);
 
-/** @brief Blind the identity key for one time period and derive the
- * subcredential.
- * @param pubkey KP_hs_id (in: 32 bytes).
+/**
+ * @brief Blind the identity key for one time period and derive the
+ * subcredential, using TM_HS_PERIOD_MINUTES as the period length.
+ * @param pubkey KP_hs_id (in: 32 bytes; must be non-NULL).
  * @param period Time period index (in).
- * @param blinded_pub Blinded public key k*A (out: 32 bytes).
+ * @param blinded_pub Blinded public key k*A (out: 32 bytes; must be
+ *                    non-NULL).
  * @param subcred_out N_hs_subcred, SHA3-256 of subcredential and credential
  *                    (out: 32 bytes; may be NULL).
- * @return TM_HS_OK on success; TM_HS_ERR on NULL arguments;
- * TM_HS_ERR_NOBLIND when the blinding step or the crypto backend is
- * unavailable. */
+ * @return TM_HS_OK on success; TM_HS_ERR on a required NULL argument or a
+ *         later subcredential failure; TM_HS_ERR_NOBLIND when blinding
+ *         cannot be performed, including when the crypto backend is
+ *         unavailable.
+ */
 int tm_hs_blind (const uint8_t pubkey[32], uint64_t period,
                  uint8_t blinded_pub[32], uint8_t subcred_out[32]);
 
-/** @brief tm_hs_blind with an explicit period length in minutes.
- * @param pubkey KP_hs_id (in: 32 bytes).
+/**
+ * @brief tm_hs_blind with an explicit period length in minutes.
+ * @param pubkey KP_hs_id (in: 32 bytes; must be non-NULL).
  * @param period Time period index (in).
  * @param period_minutes Period length in minutes; 0 selects
  *                       TM_HS_PERIOD_MINUTES (in).
- * @param blinded_pub Blinded public key (out: 32 bytes).
+ * @param blinded_pub Blinded public key (out: 32 bytes; must be non-NULL).
  * @param subcred_out N_hs_subcred (out: 32 bytes; may be NULL).
- * @return TM_HS_OK on success; TM_HS_ERR on NULL arguments;
- * TM_HS_ERR_NOBLIND when the blinding step or the crypto backend is
- * unavailable. */
+ * @return TM_HS_OK on success; TM_HS_ERR on a required NULL argument or a
+ *         later subcredential failure; TM_HS_ERR_NOBLIND when blinding
+ *         cannot be performed, including when the crypto backend is
+ *         unavailable.
+ */
 int tm_hs_blind_len (const uint8_t pubkey[32], uint64_t period,
                      uint32_t period_minutes, uint8_t blinded_pub[32],
                      uint8_t subcred_out[32]);
 
-/** @brief Decide whether a public key has no ed25519 torsion component.
- * @param pubkey Candidate curve point (in: 32 bytes).
- * @return 1 when order-l multiples are the identity (torsion-free); 0 when a
- * torsion component exists; -1 when the bytes are not a curve point or no
- * crypto backend is registered. */
+/**
+ * @brief Decide whether a public key has no ed25519 torsion component.
+ * @param pubkey Candidate curve point (in: 32 bytes; must be non-NULL).
+ * @return 1 when order-L multiples are the identity (torsion-free); 0 when a
+ *         torsion component exists; -1 when the encoding is invalid, a group
+ *         operation fails, or no crypto backend is registered.
+ */
 int tm_hs_no_torsion (const uint8_t pubkey[32]);
 
 /* --- time periods ------------------------------------------------------ */
 
-/** @brief Map minutes since the epoch to a time-period index.
+/**
+ * @brief Map minutes since the epoch to a time-period index.
  * The rotation offset is subtracted first and the division floors.
- * @param minutes_since_epoch Minutes since 1970-01-01T00:00:00Z (in).
+ * @param minutes_since_epoch Signed minutes since 1970-01-01T00:00:00Z (in).
  * @param period_minutes Period length in minutes; 0 selects
  *                       TM_HS_PERIOD_MINUTES (in).
- * @return The period index; 0 for times before the first period. */
+ * @return The nonnegative period index; 0 when the rotated result is
+ *         negative.
+ */
 uint64_t tm_hs_period_of_minutes (int64_t  minutes_since_epoch,
                                   uint32_t period_minutes);
 
-/** @brief Map Unix seconds to a time-period index via the minutes helper.
- * @param unix_seconds Seconds since 1970-01-01T00:00:00Z (in).
+/**
+ * @brief Map Unix seconds to a time-period index via the minutes helper.
+ * The seconds are divided by 60 with C integer division (truncation toward
+ * zero) before the helper is called; negative values therefore do not use
+ * the minutes helper's floor rule at this step.
+ * @param unix_seconds Signed seconds since 1970-01-01T00:00:00Z (in).
  * @param period_minutes Period length in minutes; 0 selects the default (in).
- * @return The period index; 0 for times before the first period. */
+ * @return The nonnegative period index; 0 when the rotated result is
+ *         negative.
+ */
 uint64_t tm_hs_period_of_time (int64_t unix_seconds, uint32_t period_minutes);
 
 /* --- HSDir selection --------------------------------------------------- */
 
-/** @brief Pick the shared-random value the consensus pairs with this fetch,
+/**
+ * @brief Pick the shared-random value the consensus pairs with this fetch,
  * plus the retry alternative.
- * Consensus time decides the span, never the local clock.
- * @param cons Parsed consensus (in).
- * @param out The paired SRV (out: 32 bytes; set NULL when the consensus carries
- *            none).
- * @param other The second SRV for a retry (out: 32 bytes; may be NULL).
- * @return TM_HS_OK unless cons or out is NULL, which is TM_HS_ERR. */
+ * Consensus time decides the span, never the local clock. Returned pointers
+ * alias the consensus and remain owned by it.
+ * @param cons Parsed consensus (in; must be non-NULL).
+ * @param out Pointer to the selected 32-byte SRV (out: must be non-NULL; set
+ *            to NULL when the consensus has no current SRV).
+ * @param other Pointer to the alternative 32-byte SRV for a retry (out: may
+ *              be NULL; when supplied, set to NULL if no alternative exists).
+ * @return TM_HS_OK on success, including the no-SRV disaster path;
+ *         TM_HS_ERR when cons or out is NULL.
+ */
 int tm_hs_hsdir_srv (const tm_consensus * cons, const uint8_t ** out,
                      const uint8_t ** other);
 
-/** @brief Build the ranked HSDir candidate set for a plain-DirPort fetch.
- * @param cons Parsed consensus (in).
+/**
+ * @brief Build the ranked HSDir candidate set for a plain-DirPort fetch.
+ * The default period length is used; a NULL sr32 selects the [client-disaster]
+ * value.
+ * @param cons Parsed consensus (in; must be non-NULL).
  * @param period Time period fetched (in).
- * @param blinded Service index key KP_hs_blind_id (in: 32 bytes).
- * @param sr32 Shared-random value (in; may be NULL for the [client-disaster]
- *             value).
- * @param out Filled ranked set (out: replicas 1..TM_HS_N_REPLICAS, then
- *            DirPort-carrying fallback).
- * @return TM_HS_OK when built (out->n may be 0); TM_HS_ERR on bad arguments
- * or digest failure. */
+ * @param blinded Service index key KP_hs_blind_id (in: 32 bytes; must be
+ *                non-NULL).
+ * @param sr32 Shared-random value (in: 32 bytes; may be NULL for the
+ *             [client-disaster] value).
+ * @param out Filled ranked set (out: must be non-NULL; replicas
+ *            1..TM_HS_N_REPLICAS, then eligible, known-identity, DirPort-
+ *            carrying fallback).
+ * @return TM_HS_OK when built (out->n may be 0); TM_HS_ERR on NULL required
+ *         arguments, digest failure, or allocation failure.
+ */
 int tm_hs_hsdirs_fetch (const tm_consensus * cons, uint64_t period,
                         const uint8_t blinded[32], const uint8_t * sr32,
                         tm_hs_hsdirs * out);
 
-/** @brief Build the ranked HSDir set for the anonymous BEGIN_DIR route, with
- * the fallback UNfiltered by DirPort.
- * @param cons Parsed consensus (in).
+/**
+ * @brief Build the ranked HSDir set for the anonymous BEGIN_DIR route, with
+ * the fallback unfiltered by DirPort.
+ * The default period length is used; a NULL sr32 selects the [client-disaster]
+ * value.
+ * @param cons Parsed consensus (in; must be non-NULL).
  * @param period Time period fetched (in).
- * @param blinded Service index key KP_hs_blind_id (in: 32 bytes).
- * @param sr32 Shared-random value (in; may be NULL for the [client-disaster]
- *             value).
- * @param out Filled ranked set (out: replicas first, then every HSDir, DirPort
- *            or not).
- * @return TM_HS_OK when built (out->n may be 0); TM_HS_ERR on bad arguments
- * or digest failure. */
+ * @param blinded Service index key KP_hs_blind_id (in: 32 bytes; must be
+ *                non-NULL).
+ * @param sr32 Shared-random value (in: 32 bytes; may be NULL for the
+ *             [client-disaster] value).
+ * @param out Filled ranked set (out: must be non-NULL; replicas first, then
+ *            remaining eligible HSDirs with known identities, DirPort or
+ *            not).
+ * @return TM_HS_OK when built (out->n may be 0); TM_HS_ERR on NULL required
+ *         arguments, digest failure, or allocation failure.
+ */
 int tm_hs_hsdirs_fetch_anon (const tm_consensus * cons, uint64_t period,
                              const uint8_t blinded[32], const uint8_t * sr32,
                              tm_hs_hsdirs * out);
 
-/** @brief Run one [CLIENTFETCH] fetch phase of the rend_client engine.
+/**
+ * @brief Run one [CLIENTFETCH] fetch-planning phase of the rend_client
+ * engine.
  * Phase 0 is the current period with the paired SRV, 1 the same period with the
- * other SRV, 2 the previous period, 3 the next.
- * @param boot Bootstrap state carrying the consensus (in: must be loaded).
- * @param onion_address Service address (in).
+ * alternative SRV when available (otherwise the paired SRV), 2 the previous
+ * period, 3 the next. The function derives keys and candidates; it does not
+ * perform the network fetch.
+ * @param boot Bootstrap state carrying the consensus (in: must be loaded with
+ *             a non-empty consensus and non-NULL).
+ * @param onion_address NUL-terminated service address, 56 base32 characters
+ *                      with optional exact ".onion" suffix (in; must be
+ *                      non-NULL).
  * @param phase Phase number (in: 0..3).
- * @param period_out Period used (out; may be NULL).
- * @param blinded Blinded key (out: 32 bytes).
- * @param subcred Subcredential (out: 32 bytes).
- * @param out Ranked set (out).
- * @return TM_HS_OK on success; the blinding result TM_HS_ERR or
- * TM_HS_ERR_NOBLIND; TM_HS_ERR on any other failure. */
+ * @param period_out Period used (out: written only on success; may be NULL).
+ * @param blinded Blinded key (out: 32 bytes; must be non-NULL).
+ * @param subcred Subcredential (out: 32 bytes; must be non-NULL).
+ * @param out Ranked set (out: must be non-NULL).
+ * @return TM_HS_OK on success; TM_HS_ERR_NOBLIND when blinding cannot be
+ *         performed; TM_HS_ERR for other blinding, argument, address,
+ *         bootstrap, phase, period, or candidate-selection failures.
+ */
 int tm_hs_fetch_phase (tm_bootstrap * boot, const char * onion_address,
                        int phase, uint64_t * period_out, uint8_t blinded[32],
                        uint8_t subcred[32], tm_hs_hsdirs * out);
 
 /* --- URL ---------------------------------------------------------------- */
 
-/** @brief Build the descriptor fetch URL for one blinded key.
+/**
+ * @brief Build the descriptor fetch URL for one blinded key.
  * GET /tor/hs/3/<z> with z the base64 of the blinded key; no .z suffix.
- * @param blinded KP_hs_blind_id (in: 32 bytes).
- * @param url Output buffer for the URL (out).
- * @param cap Size of url in bytes (in).
- * @return TM_HS_OK when it fits; TM_HS_ERR on allocation failure or
- * truncation. */
+ * @param blinded KP_hs_blind_id (in: 32 bytes; must be non-NULL).
+ * @param url Output buffer for the URL (out: cap bytes; must be non-NULL when
+ *            cap is nonzero).
+ * @param cap Size of url in bytes, including space for the terminating NUL
+ *            (in).
+ * @return TM_HS_OK when the complete URL and NUL fit; TM_HS_ERR on allocation
+ *         failure, truncation, or insufficient capacity.
+ */
 int tm_hs_url (const uint8_t blinded[32], char * url, size_t cap);
 /* The Phase-A plain-DirPort fetch (tm_hs_fetch) was removed 2026-12-11:
  * [urls] requires the anonymous BEGIN_DIR route, which is the
@@ -285,39 +478,58 @@ int tm_hs_url (const uint8_t blinded[32], char * url, size_t cap);
 
 /* --- outer descriptor -------------------------------------------------- */
 
-/** @brief Parse and validate the [DESC-OUTER] cleartext layer of a served
+/**
+ * @brief Parse and validate the [DESC-OUTER] cleartext layer of a served
  * descriptor.
- * Version must be 3 and lifetime inside 30..720. The cert, superencrypted and
- * signature items must each appear exactly once. A revision-counter may repeat,
- * and the last one wins. The superencrypted blob is extracted, not decrypted.
- * @param doc Whole served document (in: must outlive out).
+ * Version must be 3 and a lifetime inside 30..720 is required. The cert,
+ * superencrypted and signature items must each appear exactly once. A
+ * revision-counter may repeat, and the last one wins. The superencrypted blob
+ * is extracted, not decrypted.
+ * @param doc Whole served document (in: must be non-NULL and outlive out).
  * @param len Document length in bytes (in).
- * @param out Parsed cleartext layer (out: aliases doc except cert_der).
- * @return TM_HS_OK when the layer validates. TM_HS_ERR on any malformed or
- * missing item. */
+ * @param out Parsed cleartext layer (out: must be non-NULL; zeroed when doc is
+ *            also non-NULL; aliases doc except for owned cert_der). Call
+ *            tm_hs_desc_free() after this call when doc was non-NULL, including
+ *            after an error, to release any cert_der allocated before failure.
+ *            Release any previous descriptor before reusing out.
+ * @return TM_HS_OK when the layer validates; TM_HS_ERR on NULL arguments,
+ *         malformed or missing items, or parse/crypto failure.
+ */
 int tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out);
 
-/** @brief Release the owned cert DER and zero the parsed descriptor.
- * @param desc Parsed descriptor (in/out: zeroed; NULL is ignored). */
+/**
+ * @brief Release the owned cert DER and zero the parsed descriptor.
+ * @param desc Parsed descriptor (in/out: zeroed; NULL is ignored).
+ */
 void tm_hs_desc_free (tm_hs_desc * desc);
 
-/** @brief Check the descriptor certificate: type [08], verified against the
+/**
+ * @brief Check the descriptor certificate: type [08], verified against the
  * blinded key.
- * The signing-key extension is checked only when present, and a missing
- * extension does not fail.
- * @param desc Parsed outer layer (in).
- * @param blinded32 KP_hs_blind_id of the descriptor period (in: 32 bytes).
- * @return TM_HS_OK when cert type and signature check and the extension,
- * when present, matches blinded32. TM_HS_ERR otherwise. */
+ * The signing-key extension is compared only when present; a missing extension
+ * does not fail this function.
+ * @param desc Parsed outer layer (in; must be non-NULL and contain cert_der).
+ * @param blinded32 KP_hs_blind_id of the descriptor period (in: 32 bytes; must
+ *                  be non-NULL).
+ * @return TM_HS_OK when the certificate type and signature verify and the
+ *         extension, when present, matches blinded32; TM_HS_ERR on missing or
+ *         invalid certificate data, verification failure, or extension
+ *         mismatch.
+ */
 int tm_hs_desc_check_cert (const tm_hs_desc * desc,
                            const uint8_t      blinded32[32]);
 
-/** @brief Verify the Ed25519 descriptor signature over the sig prefix plus the
- * document bytes it covers.
- * @param desc Parsed outer layer (in).
- * @return TM_HS_OK only when the signature verifies; TM_HS_ERR when required
- * fields are missing, the decoded payload has the wrong length, or the check
- * fails. */
+/**
+ * @brief Verify the Ed25519 descriptor signature over TM_HS_DESC_SIG_PREFIX
+ * plus the document bytes it covers.
+ * @param desc Parsed outer layer (in; must be non-NULL). The doc and signature
+ *             fields are required preconditions; the implementation checks
+ *             has_signing_pub and sig, but does not check doc.
+ * @return TM_HS_OK only when the signature verifies; TM_HS_ERR on missing
+ *         has_signing_pub or sig, malformed base64, a decoded payload of the
+ *         wrong length, allocation/backend failure, or verification failure.
+ * @note desc->doc is not NULL-checked before it is passed to tm_buf_put().
+ */
 int tm_hs_desc_verify_sig (const tm_hs_desc * desc);
 
 #endif /* TORMIN_REND_H */

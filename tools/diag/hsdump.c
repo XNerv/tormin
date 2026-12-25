@@ -1,22 +1,30 @@
 /**
  * @file
- * @brief Offline forensic: run the descriptor parse chain over a captured
- * hs-descriptor.
- * Usage: hsdump <file> <onion56[.onion]> [period]. It runs tm_hs_blind,
- * tm_hs_desc_parse_outer, tm_hs_desc_check_cert, tm_hs_desc_verify_sig and
- * tm_hs_desc_decrypt, printing each stage rc and the fields the spec defines;
- * see docs/torspec/spec/rend-spec/hsdesc-outer.md and
+ * @brief Offline diagnostic for a captured v3 hs-descriptor.
+ * Usage: hsdump <file> <onion56[.onion]> [period]. It calls tm_hs_blind() and
+ * tm_hs_desc_parse_outer(), then calls tm_hs_desc_check_cert(),
+ * tm_hs_desc_verify_sig() and tm_hs_desc_decrypt() only when the outer parse
+ * returns 0. It prints each stage result and the fields defined by
+ * docs/torspec/spec/rend-spec/hsdesc-outer.md and
  * docs/torspec/spec/rend-spec/keyblinding-scheme.md.
- * The period falls back to 20775 when argv[3] is absent; nothing is asserted
- * here, the reader is the operator. */
+ * The optional period is a time-period index passed to tm_hs_blind(), not a
+ * duration in minutes; it defaults to 20775 and is parsed with strtoull()
+ * without validation. Stage return codes are printed rather than asserted.
+ */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "../../sources/tormin/protocol/rend-spec/rend.h"
 #include "../../sources/tormin/protocol/rend-spec/rend_e2e.h"
 
-/** @brief Lowercase hex of the first 32 bytes, in one of eight rotating
- * slots. */
+/**
+ * @brief Format the first 32 bytes as lowercase hexadecimal.
+ * The result uses one of eight rotating static buffers; later calls can
+ * overwrite earlier results. The caller does not own or free the buffer.
+ * @param bytes Source bytes (in; at least 32 bytes must be readable).
+ * @return Pointer to 64 hexadecimal characters followed by a NUL in a static
+ * rotating slot.
+ */
 static const char *
 to_hex (const uint8_t * bytes)
 {
@@ -28,10 +36,14 @@ to_hex (const uint8_t * bytes)
     return line;
 }
 
-/** @brief Read a captured descriptor, run each parse stage, print its rc and
- * fields.
- * Exits 2 when file and onion are not both given, 1 when the file cannot be
- * read or the onion56 does not decode, 0 once the chain was reported. */
+/**
+ * @brief Read a captured descriptor and print the parse-chain results.
+ * @param argc Argument count (in; at least 3 is required).
+ * @param argv Argument vector (in; file, onion56 and optional period).
+ * @return 2 for missing file/onion arguments; 1 for an open/read failure or
+ * an onion address that does not decode; 0 after reporting the chain, even
+ * when an individual crypto or parse stage returns an error.
+ */
 int
 main (int argc, char ** argv)
 {

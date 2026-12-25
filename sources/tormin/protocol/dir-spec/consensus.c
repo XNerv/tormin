@@ -2,7 +2,7 @@
  * @file
  * @brief Consensus documents: the netdoc line-walk that builds the relay
  * table from the r, s, p, pr, w, m and id items, the shared-random preamble
- * values, and detached-signature quorum verification.
+ * values, and detached-signature verification and counting.
  * Normative home (read-only torspec clone; module map: docs/spec-map.md):
  * docs/torspec/spec/dir-spec/consensus-formats.md for every line item and
  * docs/torspec/spec/dir-spec/netdoc.md for the Object and signature
@@ -11,7 +11,8 @@
  * keeps a borrowed pointer to the document rather than a copy, so the
  * document buffer must outlive the tm_consensus, and that verification
  * merely counts the signatures that verify: deciding whether that count is
- * enough is left to the caller. */
+ * enough is left to the caller.
+ */
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -21,12 +22,16 @@
 #include "../common/proto.h"
 #include "../common/util.h" /* tm_timegm: C99 civil->epoch, no OS clock calls */
 
-/** @brief Convert a netdoc YYYY-MM-DD hh:mm:ss timestamp into epoch seconds.
- * @param line The timestamp text (in).
- * @param out Epoch seconds on success (out; untouched when the parse fails).
- * @return 0 when all six numeric fields parsed, -1 otherwise; the field
- * values go straight to tm_timegm, so an out-of-range month, day or hour is
- * not rejected here. */
+/**
+ * @brief Convert a netdoc YYYY-MM-DD hh:mm:ss timestamp into epoch seconds.
+ * @param line Timestamp text (in; NUL-terminated or followed by whitespace;
+ *             trailing text after the six fields is ignored).
+ * @param out Epoch seconds on success (out; untouched when fewer than six
+ *            numeric fields are parsed).
+ * @return 0 after six numeric conversions and tm_timegm, -1 otherwise. The
+ *         values go straight to tm_timegm, so out-of-range month, day or hour
+ *         values are not rejected here.
+ */
 static int
 parse_netdoc_datetime (const char * line, int64_t * out)
 {
@@ -71,15 +76,17 @@ tm_consensus_free (tm_consensus * cons)
     memset(cons, 0, sizeof *cons);
 }
 
-/** @brief Decode the value of a shared-rand-*-value preamble item, skipping its
+/**
+ * @brief Decode the value of a shared-rand-*-value preamble item, skipping its
  * NUM_REVEALS field.
- * @param line The preamble item text (in; NUM_REVEALS field first, then the
- *             base64 payload).
+ * @param line Preamble item text (in; optional leading whitespace, then
+ *             optional NUM_REVEALS digits and the base64 payload).
  * @param llen Byte count of line (in).
- * @param out The 256-bit value (out; 32 bytes, written only when the whole
- *            payload decoded).
- * @return 0 when the base64 payload decoded to exactly 32 bytes, -1 on any
- * other length or a decode failure, which leaves out untouched. */
+ * @param out The 256-bit value (out; 32 bytes, written only when decoding
+ *            succeeds and the payload is exactly 32 bytes).
+ * @return 0 when the base64 payload decoded successfully to exactly 32 bytes;
+ *         -1 on any other length or a decode failure, leaving out untouched.
+ */
 static int
 parse_srv_value (const char * line, size_t llen, uint8_t out[32])
 {
@@ -103,21 +110,28 @@ parse_srv_value (const char * line, size_t llen, uint8_t out[32])
     return rc;
 }
 
-/** @brief The relay row whose s, p, pr, w, m and id continuation lines are
+/**
+ * @brief The relay row whose s, p, pr, w, m and id continuation lines are
  * still being read.
  * @param cons Consensus being parsed (in; only n and relays are read).
- * @return The most recently pushed row, or NULL before the first r line. */
+ * @return The last active row, relays[n - 1], or NULL when n is zero. The
+ *         pointer remains owned by cons and is invalidated by relay-table
+ *         reallocation.
+ */
 static tm_cons_relay *
 cur_relay (tm_consensus * cons)
 {
     return cons->n ? &cons->relays[cons->n - 1] : NULL;
 }
 
-/** @brief Append a zeroed relay row, growing the table on demand.
+/**
+ * @brief Append a zeroed relay row, growing the table on demand.
  * @param cons Consensus being parsed (in/out; n advances on success, and
- * relays and cap grow from CONS_GROW_INIT then by doubling).
- * @return The fresh row, or NULL when the table already holds
- * TM_CONS_MAX_RELAYS rows or the growth allocation failed. */
+ *             relays and cap grow from CONS_GROW_INIT then by doubling).
+ * @return The fresh row, owned by cons, or NULL when the table already holds
+ *         TM_CONS_MAX_RELAYS active rows or the growth allocation failed.
+ *         Capacity can exceed the active-row ceiling after doubling.
+ */
 static tm_cons_relay *
 push_relay (tm_consensus * cons)
 {
@@ -140,15 +154,17 @@ push_relay (tm_consensus * cons)
     return relay;
 }
 
-/** @brief Position of a flag spelling in the known-flags line, which is also
+/**
+ * @brief Position of a flag spelling in the known-flags line, which is also
  * its bit position in tm_cons_relay.flagbits.
  * @param cons Consensus whose known-flags table is searched (in).
  * @param name Flag spelling to look up (in; not required to be
- * NUL-terminated).
+ *             NUL-terminated).
  * @param nlen Byte length of name (in).
  * @return Index into cons->flag_names, or -1 when the spelling is absent
- * from the known-flags line, which is how an unknown flag reads as unset
- * rather than as an error. */
+ *         from the known-flags line, which is how an unknown flag reads as
+ *         unset rather than as an error.
+ */
 static int
 flag_bit (tm_consensus * cons, const char * name, size_t nlen)
 {
@@ -172,14 +188,18 @@ tm_cons_flag (tm_consensus * cons, const tm_cons_relay * relay,
     return (relay->flagbits >> bit) & 1;
 }
 
-/** @brief Split the known-flags payload into the heap-owned flag table of a
+/**
+ * @brief Split the known-flags payload into the heap-owned flag table of a
  * consensus: n_flags restarts at 0 and flag_names slots are freshly allocated,
  * later released by tm_consensus_free.
  * The walk stops at TOR_ND_KNOWN_FLAGS_MAX names or at the first allocation
- * failure, whichever comes first.
- * @param cons Consensus being parsed (out).
- * @param line The known-flags payload (in).
- * @param llen Byte count of line (in). */
+ * failure, whichever comes first; no error is returned. Existing flag-name
+ * allocations are not released here, so the normal caller supplies a zeroed
+ * consensus.
+ * @param cons Consensus being parsed (out; expected zeroed).
+ * @param line The known-flags payload (in; bounded by llen).
+ * @param llen Byte count of line (in).
+ */
 static void
 split_flags (tm_consensus * cons, const char * line, size_t llen)
 {
@@ -206,21 +226,25 @@ split_flags (tm_consensus * cons, const char * line, size_t llen)
     }
 }
 
-/** @brief Line-walk a consensus netdoc into the preamble fields, the
+/**
+ * @brief Line-walk a consensus netdoc into the preamble fields, the
  * known-flags vocabulary, the relay table and the signature rows.
- * @param cons Table to fill (out; initialised here, and tm_consensus_parse is
- *             what frees it back to empty when this returns -1).
+ * @param cons Table to fill (out; zeroed at entry without releasing prior
+ *             allocations; tm_consensus_parse frees the new partial state
+ *             back to empty when this returns -1).
  * @param doc Document bytes (in; owned by the caller, retained through
  *            cons->doc for the life of the table).
  * @param len Byte count of doc (in).
- * @return 0 once the version, vote-status and known-flags items were read
- * and any present consensus-method, valid-after and valid-until values
- * parsed; -1 when version, vote-status or known-flags is absent or
- * malformed, when a present consensus-method, valid-after or valid-until
- * value is unparsable, when a directory-signature key field is not hex, or
- * when a port-policy range growth fails. A malformed r line with fewer than
- * six fields is skipped and the walk continues; a bad identity digest or a
- * full relay table ends the walk with the rows collected so far. */
+ * @return 0 when the walk reaches the end without a fatal error; -1 for
+ *         missing required preamble lines, malformed version/vote-status or
+ *         present consensus-method/valid-after/valid-until values, invalid
+ *         directory-signature fingerprint fields, or relay port-policy array
+ *         growth failure. A malformed r line with fewer than six fields is
+ *         skipped; a bad r identity, relay-table exhaustion, or relay-array
+ *         growth failure ends relay processing but still returns 0.
+ *         fresh-until and port-list parse errors are ignored, and a truncated
+ *         signature object can produce an empty signature row.
+ */
 static int
 consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
 {
@@ -263,10 +287,10 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
                                   &cons->valid_until))
             return -1;
     /* shared random values, preamble items of a consensus
-     * (docs/torspec/spec/dir-spec/consensus-formats.md). Fail-safe:
-     * a missing or malformed line leaves has_sr_* at 0, and the onion-service
-     * code then applies the SR-less client rule
-     * (docs/torspec/spec/rend-spec/shared-random.md). */
+     * (docs/torspec/spec/dir-spec/consensus-formats.md). Each value is decoded
+     * independently; a missing or malformed line leaves its has_sr_* flag at
+     * 0, and consumers apply the missing-value rules in
+     * docs/torspec/spec/rend-spec/shared-random.md. */
     if ((pos = tm_find_line(doc, len, TOR_ND_SR_CURRENT, &linelen)))
         cons->has_sr_cur =
             parse_srv_value(pos + sizeof TOR_ND_SR_CURRENT,
@@ -282,7 +306,7 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
     if (!(pos = tm_find_line(doc, len, TOR_ND_KNOWN_FLAGS, &linelen)))
         return -1;
     if (linelen < sizeof TOR_ND_KNOWN_FLAGS)
-        return -1; /* bare kw: no payload */
+        return -1; /* keyword is too short for a payload */
     split_flags(cons, pos + sizeof TOR_ND_KNOWN_FLAGS,
                 linelen - sizeof TOR_ND_KNOWN_FLAGS);
     /* relays: walk the r/ lines */
@@ -450,8 +474,7 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
                         if (!grown_ranges)
                         {
                             free(ranges);
-                            return -1; /* OOM: dropping the policy line is
-                                          fail-open */
+                            return -1; /* OOM: fail the parse */
                         }
                         relay->accept = grown_ranges;
                         memcpy(relay->accept + relay->n_accept, ranges,
@@ -480,8 +503,7 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
                         if (!grown_ranges)
                         {
                             free(ranges);
-                            return -1; /* OOM: dropping the policy line is
-                                          fail-open */
+                            return -1; /* OOM: fail the parse */
                         }
                         relay->reject = grown_ranges;
                         memcpy(relay->reject + relay->n_reject, ranges,
@@ -497,8 +519,9 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
         {
             if (cons->nsig < TOR_ND_SIGNATURES_MAX)
             {
-                /* document hash: everything up to the FIRST occurrence of
-                   the keyword "directory-signature" plus one space
+                /* signed prefix: everything up to the FIRST recorded
+                   occurrence of the keyword "directory-signature" plus one
+                   space
                    docs/torspec/spec/dir-spec/consensus-formats.md#item:directory-signature
                  */
                 if (cons->signed_prefix_len == 0)
@@ -598,11 +621,11 @@ tm_consensus_find_ed (tm_consensus * cons, const uint8_t ed_id[32])
     return NULL;
 }
 
-/* verify consensus signatures (cons in: parsed doc + authority keys,
- * auth in: certificate set from authcerts.h; returns count of valid
- * signatures; caller applies the majority gate, ADR-005/010; full
- * contract in consensus.h).
- * docs/torspec/spec/dir-spec/consensus-formats.md */
+/* Verify consensus signature rows against the authority key set. Unknown
+ * identities, digest mismatches and invalid signatures are not counted; the
+ * caller applies the majority gate (ADR-005/010). The count is per row, not
+ * per distinct authority. Full contract in consensus.h;
+ * docs/torspec/spec/dir-spec/consensus-formats.md. */
 int
 tm_consensus_verify (tm_consensus * cons, const tm_authkeys * auth)
 {

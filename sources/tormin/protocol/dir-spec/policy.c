@@ -4,13 +4,14 @@
  * compact-summary defaults.
  *
  * Matches destinations against the p summary
- * (docs/torspec/spec/dir-spec/computing-microdescriptors.md)
- * and the descriptor-form accept/reject exitpatterns
- * (docs/torspec/spec/dir-spec/server-descriptor-format.md). Fail-closed by
- * design: a malformed pattern
- * returns -1 and the caller must treat the exit as allowing nothing - choosing
- * another exit beats
- * sending a stream to a relay that will reject it. */
+ * (docs/torspec/spec/dir-spec/computing-microdescriptors.md) and the
+ * descriptor-form accept/reject exitpatterns
+ * (docs/torspec/spec/dir-spec/server-descriptor-format.md). Malformed patterns
+ * and allocation failures are reported with -1; callers must treat the policy
+ * as deny-all on error because rules and summary flags may already have changed
+ * - choosing another exit beats sending a stream to a relay that will reject
+ *   it.
+ */
 
 #include <stdlib.h>
 #include <string.h>
@@ -35,11 +36,13 @@ tm_policy_free (tm_policy * pol)
     pol->n = pol->cap = 0;
 }
 
-/** @brief Append a value copy of one rule, growing the ordered table
+/**
+ * @brief Append a value copy of one rule, growing the ordered table
  * geometrically.
  * @param pol Policy (in/out; rules array grown to 16 then doubled).
  * @param rule Rule (in; value-copied; caller keeps its own).
- * @return 0 when appended; -1 on allocation failure, table left usable. */
+ * @return 0 when appended; -1 on allocation failure, table left usable.
+ */
 static int
 rule_push (tm_policy * pol, tm_pol_rule * rule)
 {
@@ -57,13 +60,15 @@ rule_push (tm_policy * pol, tm_pol_rule * rule)
     return 0;
 }
 
-/** @brief Parse a dotted-quad without requiring NUL termination.
+/**
+ * @brief Parse a dotted-quad without requiring NUL termination.
  * @param text Text (in; len bytes; digits and dots only).
  * @param len Byte count (in).
- * @param out Parsed address (out; big-endian-valued uint32 with host bits kept;
- *            caller masks).
+ * @param out Parsed address (out; big-endian-valued uint32 with the first octet
+ *            in the high bits and host bits kept; caller masks).
  * @return 0 on four complete octets of at most 255; -1 on a stray character,
- * empty octet, too many dots or an oversized octet. */
+ *         empty octet, too few or too many octets, or an oversized octet.
+ */
 static int
 parse_ip4 (const char * text, size_t len, uint32_t * out)
 {
@@ -94,11 +99,13 @@ parse_ip4 (const char * text, size_t len, uint32_t * out)
     return 0;
 }
 
-/** @brief Test that a byte slice is non-empty ASCII digits only.
+/**
+ * @brief Test that a byte slice is non-empty ASCII digits only.
  * @param text Text (in; first n bytes inspected; no NUL required).
  * @param n Byte count (in; 0 is not digits).
  * @return 1 when n is positive and every byte is 0-9; 0 otherwise - strict
- * digits, so a /bits suffix cannot be silently misread. */
+ *         digits, so a /bits suffix cannot be silently misread.
+ */
 static int
 all_digits (const char * text, size_t n)
 {
@@ -110,15 +117,18 @@ all_digits (const char * text, size_t n)
     return 1;
 }
 
-/** @brief Parse one exitpattern, optional addrspec colon portspec, into a rule.
- * @param pattern Pattern text (in; pattern_len bytes of one comma-split list
- *                item; no NUL required).
+/**
+ * @brief Parse one exitpattern, optional addrspec colon portspec, into a rule.
+ * @param pattern Pattern text (in; pattern_len-byte slice of one comma-split
+ *                list item from a NUL-terminated list).
  * @param pattern_len Byte count (in).
  * @param allow Rule kind (in; 1 accept, 0 reject; stamped into the rule).
- * @param rule Output rule (out; zeroed then filled; a bare or star addrspec
- *             leaves has_net 0, matching only public IPv4).
+ * @param rule Output rule (out; zeroed then filled; on failure it may be
+ *             partially filled; a bare or star addrspec leaves has_net 0,
+ *             matching only public IPv4).
  * @return 0 on a well-formed pattern (inclusive port range; star means any
- * port); -1 on malformed input - the caller must fail closed. */
+ *         port); -1 on malformed input - the caller must fail closed.
+ */
 static int
 parse_pattern (const char * pattern, size_t pattern_len, int allow,
                tm_pol_rule * rule)
@@ -126,8 +136,8 @@ parse_pattern (const char * pattern, size_t pattern_len, int allow,
     memset(rule, 0, sizeof *rule);
     rule->allow        = allow;
     const char * colon = NULL;
-    /* the LAST top-level colon splits addr from ports (IPv4 dotted-quad has
-     * no colon of its own beyond the separator) */
+    /* The last colon splits addr from ports (an IPv4 dotted-quad has no colon
+     * of its own beyond the separator). */
     for (size_t i = pattern_len; i-- > 0;)
         if (pattern[i] == ':')
         {
@@ -161,8 +171,8 @@ parse_pattern (const char * pattern, size_t pattern_len, int allow,
                 return -1;
             if (slash)
             {
-                /* strict digits only: "1.2.3.4/abc" must fail closed, not
-                   atoi's silent 0 = /0 = any-address (CERT INT32-C) */
+                /* Reject malformed or out-of-range prefix lengths instead of
+                 * silently treating them as /0 = any-address (CERT INT32-C). */
                 uint64_t bits_val;
                 if (tm_parse_num(slash + 1,
                                  (size_t) (pattern + addr_len - slash - 1), 0,
@@ -174,8 +184,8 @@ parse_pattern (const char * pattern, size_t pattern_len, int allow,
                 bits == 0
                     ? 0u
                     : (0xFFFFFFFFu
-                       << (32 - bits)); /* numeric MSB: octet0 in high bits
-                                           (tm_ip4_parse convention) */
+                       << (32 - bits)); /* numeric MSB: first octet in high bits
+                                           (policy big-endian convention) */
             rule->has_net = 1;
             rule->net_be  = ip & mask;
             rule->mask_be = mask; /* clear host bits */
@@ -272,9 +282,10 @@ tm_policy_add (tm_policy * pol, int allow, const char * list)
     return 0;
 }
 
-/* computing-microdescriptors.md#item:p:public-ipv4 — the private-use list
- * the compact accept form implicitly excludes. net is big-endian-valued;
- * bits is the prefix length matched with a mask of that width. */
+/* computing-microdescriptors.md#item:p:public-ipv4 - special-use addresses
+ * excluded from bare/star rules and the reject-summary fallback. net is
+ * big-endian-valued; bits is the prefix length matched with a mask of that
+ * width. */
 static const struct
 {
     uint32_t net;
@@ -310,14 +321,16 @@ tm_policy_bogon4 (uint32_t ip_be)
     return 0;
 }
 
-/** @brief Test one rule against a destination address and port.
+/**
+ * @brief Test one rule against a destination address and port.
  * @param rule Parsed rule (in; port range plus optional net and mask).
  * @param ip_be Destination (in; big-endian-valued IPv4).
- * @param port Destination port (in).
+ * @param port Destination port (in; host byte order).
  * @return 1 when the rule matches - port inside the range (port_hi 0 means
- * star) and, for an explicit addrspec, the address inside net and mask; a
- * bare addrspec matches every public IPv4 but never private space. 0
- * otherwise. */
+ *         star/any port) and, for an explicit addrspec, the address inside net
+ *         and mask; a rule without an explicit network matches every public
+ *         IPv4 but never special-use space. 0 otherwise.
+ */
 static int
 rule_match (const tm_pol_rule * rule, uint32_t ip_be, uint16_t port)
 {
@@ -330,7 +343,7 @@ rule_match (const tm_pol_rule * rule, uint32_t ip_be, uint16_t port)
     }
     else if (tm_policy_bogon4(ip_be))
     {
-        return 0; /* bare addrspec = "every public IPv4" */
+        return 0; /* no explicit network = public IPv4 only */
     }
     return 1;
 }
@@ -343,11 +356,9 @@ tm_policy_allow4 (const tm_policy * pol, uint32_t ip_be, uint16_t port)
     for (int i = 0; i < pol->n; i++)
         if (rule_match(&pol->rules[i], ip_be, port))
             return pol->rules[i].allow;
-    /* No ordered rule matched. For a compact accept summary, the listed
-     * ports are open to public space; anything else is closed. For a
-     * compact reject summary (item:p), the listed ports are closed and
-     * everything else is open "to most addresses" - so allow unless the
-     * address is private-use space (item:p:public-ipv4). See ADR-011. */
+    /* No ordered rule matched. A reject summary (mode 1) allows only public
+     * IPv4; an accept summary denies. Bare/star rules exclude special-use
+     * addresses, while explicit network rules use their mask. See ADR-011. */
     if (pol->mode == 1)
         return !tm_policy_bogon4(ip_be);
     return 0;
@@ -356,5 +367,6 @@ tm_policy_allow4 (const tm_policy * pol, uint32_t ip_be, uint16_t port)
 int
 tm_policy_allows_public_port (const tm_policy * pol, uint16_t port)
 {
-    return tm_policy_allow4(pol, 0x08080808u, port); /* 8.8.8.8: public proxy */
+    /* 8.8.8.8: public IPv4 probe */
+    return tm_policy_allow4(pol, 0x08080808u, port);
 }

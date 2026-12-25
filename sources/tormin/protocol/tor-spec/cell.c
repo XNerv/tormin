@@ -3,13 +3,15 @@
  * @brief Cell framing: reads and writes cell packets on link v3 (2-byte
  * CircuitID) and link v4 (4-byte CircuitID), with fixed-size and variable-size
  * bodies.
- * VERSIONS cells are the exception: they always travel in link-v0 framing
- * (2-byte CircuitID) whatever the negotiated link. The contract of every entry
- * point is documented at its declaration in
+ * VERSIONS cells use link-v0 framing (2-byte CircuitID) in the writer. The
+ * reader's VERSIONS branch reparses that form after an initial header probe;
+ * see cell.h for the link4 restriction in the current implementation. The
+ * contract of every entry point is documented at its declaration in
  * sources/tormin/protocol/tor-spec/cell.h.
  * @par Spec
  * - docs/torspec/spec/tor-spec/cell-packet-format.md
- * - docs/torspec/spec/tor-spec/negotiating-channels.md (VERSIONS cell) */
+ * - docs/torspec/spec/tor-spec/negotiating-channels.md (VERSIONS cell)
+ */
 #include <string.h>
 #include <stdlib.h>
 #include "cell.h"
