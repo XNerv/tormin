@@ -517,11 +517,11 @@ static int
 parse_port_value (const char ** cursor, uint16_t * out)
 {
     const char * end;
-    uint64_t value;
+    uint64_t     value;
     if (!cursor || !*cursor || !out ||
         tm_parse_u64_prefix(*cursor, &value, &end) || value > 65535)
         return -1;
-    *out = (uint16_t) value;
+    *out    = (uint16_t) value;
     *cursor = end;
     return 0;
 }
@@ -531,7 +531,7 @@ tm_parse_portlist (const char * text, tm_port_range ** ranges, size_t * nout)
 {
     size_t          cap = 8, n = 0;
     tm_port_range * arr;
-    const char * cur = text;
+    const char *    cur = text;
     if (!text || !ranges || !nout)
         return -1;
     arr = tm_malloc(cap * sizeof *arr);
@@ -651,9 +651,9 @@ tm_parse_num (const char * text, size_t len, uint64_t lo, uint64_t hi,
 int
 tm_parse_u64_prefix (const char * text, uint64_t * out, const char ** end)
 {
-    const char * p = text;
-    uint64_t value = 0;
-    int digits = 0;
+    const char * p      = text;
+    uint64_t     value  = 0;
+    int          digits = 0;
     if (!text || !out || !end)
         return -1;
     while (*p >= '0' && *p <= '9')
@@ -702,37 +702,37 @@ tm_timegm (const struct tm * parts)
                            parts->tm_mday) *
                86400 +
            (int64_t) parts->tm_hour * 3600 + (int64_t) parts->tm_min * 60 +
-                (int64_t) parts->tm_sec;
+           (int64_t) parts->tm_sec;
 }
 
 int
 tm_http_status_parse (const char * text, char * proto, size_t proto_cap,
                       int * status)
 {
-  const char * p;
-  const char * end;
-  size_t n;
-  uint64_t value;
-  if (!text || !proto || !status || proto_cap == 0 ||
-      strncmp(text, "HTTP/", 5) != 0)
-    return -1;
-  p = text + 5;
-  end = strpbrk(p, " \t");
-  if (!end || end == p)
-    return -1;
-  n = (size_t) (end - p);
-  if (n >= proto_cap)
-    return -1;
-  memcpy(proto, p, n);
-  proto[n] = 0;
-  p = end + 1;
-  while (*p == ' ' || *p == '\t')
-    p++;
-  end = p;
-  while (*end && *end != ' ' && *end != '\t' && *end != '\r' && *end != '\n')
-    end++;
-  if (tm_parse_num(p, (size_t) (end - p), 100, 999, &value))
-    return -1;
-  *status = (int) value;
-  return 0;
+    const char * p;
+    const char * end;
+    size_t       n;
+    uint64_t     value;
+    if (!text || !proto || !status || proto_cap == 0 ||
+        strncmp(text, "HTTP/", 5) != 0)
+        return -1;
+    p   = text + 5;
+    end = strpbrk(p, " \t");
+    if (!end || end == p)
+        return -1;
+    n = (size_t) (end - p);
+    if (n >= proto_cap)
+        return -1;
+    memcpy(proto, p, n);
+    proto[n] = 0;
+    p        = end + 1;
+    while (*p == ' ' || *p == '\t')
+        p++;
+    end = p;
+    while (*end && *end != ' ' && *end != '\t' && *end != '\r' && *end != '\n')
+        end++;
+    if (tm_parse_num(p, (size_t) (end - p), 100, 999, &value))
+        return -1;
+    *status = (int) value;
+    return 0;
 }

@@ -8,7 +8,7 @@
 int
 LLVMFuzzerTestOneInput (const uint8_t * data, size_t size)
 {
-    char * doc;
+    char *       doc;
     tm_microdesc md = {0};
 
     doc = tm_fuzz_copy(data, size);

@@ -155,7 +155,7 @@ int
 tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len)
 {
     const char *pos = doc, *end = doc + len;
-    int saw_version = 0;
+    int         saw_version = 0;
     while (pos < end)
     {
         size_t llen = tm_line_len(pos, end);
@@ -165,10 +165,10 @@ tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len)
             pos[sizeof TOR_ND_KEY_CERT_VERSION - 1] == ' ')
         {
             uint64_t version;
-            size_t prefix_len = sizeof TOR_ND_KEY_CERT_VERSION - 1;
+            size_t   prefix_len = sizeof TOR_ND_KEY_CERT_VERSION - 1;
             if (saw_version ||
-                tm_parse_num(pos + prefix_len + 1,
-                             llen - prefix_len - 1, 3, 3, &version))
+                tm_parse_num(pos + prefix_len + 1, llen - prefix_len - 1, 3, 3,
+                             &version))
                 return -1;
             saw_version = 1;
             if (auth->n >= 24)
@@ -178,8 +178,8 @@ tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len)
             tm_buf_init(&key->sign_der);
             const char * cert_start = pos;
             /* fields up to dir-key-certification */
-            const char * cursor = pos;
-            int          done   = 0;
+            const char * cursor  = pos;
+            int          done    = 0;
             int have_fingerprint = 0, have_published = 0, have_expires = 0;
             int have_id = 0, have_sign = 0, have_cross = 0;
             while (cursor < end && !done)
@@ -219,9 +219,9 @@ tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len)
                         authkeys_key_free(key);
                         return -1;
                     }
-                    if (parse_cert_datetime(
-                            cursor + sizeof "dir-key-published",
-                            line_len - sizeof "dir-key-published"))
+                    if (parse_cert_datetime(cursor + sizeof "dir-key-published",
+                                            line_len -
+                                                sizeof "dir-key-published"))
                     {
                         authkeys_key_free(key);
                         return -1;
@@ -238,9 +238,9 @@ tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len)
                         authkeys_key_free(key);
                         return -1;
                     }
-                    if (parse_cert_datetime(
-                            cursor + sizeof "dir-key-expires",
-                            line_len - sizeof "dir-key-expires"))
+                    if (parse_cert_datetime(cursor + sizeof "dir-key-expires",
+                                            line_len -
+                                                sizeof "dir-key-expires"))
                     {
                         authkeys_key_free(key);
                         return -1;
@@ -314,7 +314,7 @@ tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len)
                         return -1;
                     }
                     have_cross = 1;
-                    cursor = obj_pos;
+                    cursor     = obj_pos;
                     continue;
                 }
                 else if (line_len >= 21 &&
@@ -381,7 +381,7 @@ tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len)
             /* published and expires were validated above */
             auth->n++;
             saw_version = 0;
-            pos = cursor;
+            pos         = cursor;
             continue;
         }
         pos = tm_line_next(pos, end, &llen);

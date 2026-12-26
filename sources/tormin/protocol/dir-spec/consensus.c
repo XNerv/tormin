@@ -31,7 +31,7 @@
 static int
 parse_netdoc_datetime (const char * line, int64_t * out)
 {
-    uint64_t year, month, day, hour, minute, sec;
+    uint64_t  year, month, day, hour, minute, sec;
     struct tm parts;
     if (!line || strlen(line) < 19 || line[4] != '-' || line[7] != '-' ||
         line[10] != ' ' || line[13] != ':' || line[16] != ':')
@@ -352,22 +352,21 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
             size_t copy_len = llen < sizeof lbuf - 1 ? llen : sizeof lbuf - 1;
             memcpy(lbuf, line, copy_len);
             lbuf[copy_len] =
-                 0; /* terminate the line copy before tokenization */
-            char * cursor = lbuf + 2;
-            char * name = next_field(&cursor);
-            char * idb64 = next_field(&cursor);
-            char * date_txt = next_field(&cursor);
-            char * time_txt = next_field(&cursor);
-            char * ip = next_field(&cursor);
-            char * orp_text = next_field(&cursor);
-            char * dirp_text = next_field(&cursor);
+                0; /* terminate the line copy before tokenization */
+            char *   cursor    = lbuf + 2;
+            char *   name      = next_field(&cursor);
+            char *   idb64     = next_field(&cursor);
+            char *   date_txt  = next_field(&cursor);
+            char *   time_txt  = next_field(&cursor);
+            char *   ip        = next_field(&cursor);
+            char *   orp_text  = next_field(&cursor);
+            char *   dirp_text = next_field(&cursor);
             uint64_t orp = 0, dirp = 0;
             if (name && idb64 && date_txt && time_txt && ip && orp_text &&
                 tm_parse_num(orp_text, strlen(orp_text), 0, TOR_PORT_MAX,
                              &orp) == 0 &&
-                (!dirp_text ||
-                 tm_parse_num(dirp_text, strlen(dirp_text), 0, TOR_PORT_MAX,
-                              &dirp) == 0))
+                (!dirp_text || tm_parse_num(dirp_text, strlen(dirp_text), 0,
+                                            TOR_PORT_MAX, &dirp) == 0))
             {
                 tm_cons_relay * relay = push_relay(cons);
                 if (!relay)
@@ -427,11 +426,11 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
             tm_cons_relay * relay = cur_relay(cons);
             const char *    hsdir =
                 relay ? (const char *) tm_memmem(line, llen, "HSDir=", 6)
-                         : NULL;
+                      : NULL;
             if (hsdir)
             {
-                const char * cur = hsdir + 6, * token_end;
-                uint64_t value;
+                const char *cur = hsdir + 6, *token_end;
+                uint64_t    value;
                 if (tm_parse_u64_prefix(cur, &value, &token_end))
                     return -1;
                 if (*token_end == '-')
@@ -456,7 +455,7 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
                 const char * text = bandwidth_kw + sizeof(TOR_ND_BANDWIDTH) -
                                     1; /* after "Bandwidth=" */
                 const char * token_end;
-                uint64_t value;
+                uint64_t     value;
                 if (tm_parse_u64_prefix(text, &value, &token_end))
                     return -1;
                 if (*token_end == 'G')

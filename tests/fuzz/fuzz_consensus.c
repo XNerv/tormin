@@ -9,7 +9,7 @@
 int
 LLVMFuzzerTestOneInput (const uint8_t * data, size_t size)
 {
-    char * doc;
+    char *       doc;
     tm_consensus cons;
 
     doc = tm_fuzz_copy(data, size);

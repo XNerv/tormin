@@ -174,7 +174,7 @@ md_from_cache (tm_microdesc * md, const uint8_t want[32])
     char * hex = tm_hex_enc(want, 32);
     if (!hex)
         return -1;
-    char   fname[80];
+    char fname[80];
     snprintf(fname, sizeof fname, TOR_DOC_MD_FMT, hex);
     free(hex);
     tm_buf doc;
@@ -317,8 +317,8 @@ md_take_batch (tm_microdesc * out, const uint8_t (*digests)[32],
     int            filled = 0;
     int            n_overrides;
     const tm_dir * overrides = tm_dir_get_overrides(&n_overrides);
-    int            ndirs     = n_overrides ? n_overrides
-                                           : (tm_n_authorities < 4 ? tm_n_authorities : 4);
+    int ndirs = n_overrides ? n_overrides
+                            : (tm_n_authorities < 4 ? tm_n_authorities : 4);
     for (int idx = 0; idx < ndirs && !filled; idx++)
     {
         const char * ip =
@@ -372,8 +372,9 @@ md_take_batch (tm_microdesc * out, const uint8_t (*digests)[32],
                     memcpy(dup, pos, doc_len);
                     dup[doc_len]     = '\n';
                     dup[doc_len + 1] = 0;
-                    int adopted = md_match_adopt(out, digests, miss, done, batch,
-                                                 dup, doc_len, use_cache);
+                    int adopted =
+                        md_match_adopt(out, digests, miss, done, batch, dup,
+                                       doc_len, use_cache);
                     if (adopted < 0)
                     {
                         tm_buf_free(&body);
@@ -396,10 +397,10 @@ tm_microdesc_fetch (const uint8_t (*digests)[32], int n, tm_microdesc * out,
                     int use_cache)
 {
     memset(out, 0, sizeof *out * (size_t) n);
-    int * miss   = tm_malloc(sizeof *miss * (size_t) n);
+    int * miss = tm_malloc(sizeof *miss * (size_t) n);
     if (!miss)
         return -1;
-    int   n_miss = 0;
+    int n_miss = 0;
     if (use_cache)
     {
         for (int k = 0; k < n; k++)

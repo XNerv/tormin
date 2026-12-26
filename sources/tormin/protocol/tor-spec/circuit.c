@@ -228,7 +228,7 @@ check_digest (tm_md ** md, const uint8_t * body509)
     memcpy(work, body509, TM_RELAY_BODY_LEN);
     memset(work + TM_RELAY_DIGEST_OFF, 0, 4);
     uint8_t digest_full[20];
-    int     ok = tm_md_update(md_copy, work, TM_RELAY_BODY_LEN) == 0 &&
+    int ok = tm_md_update(md_copy, work, TM_RELAY_BODY_LEN) == 0 &&
              tm_md_digest_now(md_copy, digest_full, sizeof digest_full) == 0 &&
              tm_memeq(digest_full, body509 + TM_RELAY_DIGEST_OFF, 4);
     if (ok)

@@ -96,8 +96,8 @@ dh_memmem (const uint8_t * hay, size_t hay_len, const char * needle,
  * @param content_len Body length (in/out; caller seeds -1; set from
  *                    Content-Length when present; Connection: close or the
  *                    missing-length rules may select the EOF sentinel).
- * @param http_status Status-code destination (out; the parser may write it before
- *                    validation; accepted values are 100..999).
+ * @param http_status Status-code destination (out; the parser may write it
+ * before validation; accepted values are 100..999).
  * @param header_done Parse latch (in/out; set once header processing starts;
  *                    later calls are no-ops).
  * @param assume_close_delimited TLS-mode hint (in; nonzero treats a missing
@@ -105,9 +105,9 @@ dh_memmem (const uint8_t * hay, size_t hay_len, const char * needle,
  *                               does so regardless).
  * @return 0 when the headers are accepted (header_done set), the header block
  *         is absent or incomplete, or it was already consumed; -1 on allocation
- *         failure, a status line rejected by the parser or outside 100..999, or an
- *         unparseable or oversized Content-Length - the caller aborts instead
- *         of guessing a length (fail closed).
+ *         failure, a status line rejected by the parser or outside 100..999, or
+ * an unparseable or oversized Content-Length - the caller aborts instead of
+ * guessing a length (fail closed).
  */
 static int
 http_headers (tm_buf * raw, size_t * hdr_end, int * content_len,

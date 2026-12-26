@@ -280,8 +280,8 @@ main (int argc, char ** argv)
                 char req[1500];
                 int  req_len = snprintf(req, sizeof req,
                                         "GET %s HTTP/1.0\r\nHost: %s\r\n"
-                                         "User-Agent: tormin\r\n"
-                                         "Connection: close\r\n\r\n",
+                                        "User-Agent: tormin\r\n"
+                                        "Connection: close\r\n\r\n",
                                         path, host);
                 int  err     = req_len < 0 || req_len >= (int) sizeof req;
                 int  n       = 0;

@@ -152,7 +152,7 @@ pick_weighted (tm_consensus * cons, int role, uint16_t port, const tm_mdx * mds,
 {
     /* cumulative weights by bandwidth;
        docs/torspec/spec/path-spec/path-selection-constraints.md#weights */
-    uint64_t * cum_weights  = tm_malloc(sizeof(*cum_weights) * cons->n);
+    uint64_t * cum_weights = tm_malloc(sizeof(*cum_weights) * cons->n);
     if (!cum_weights)
         return -1;
     uint64_t total_weight = 0;

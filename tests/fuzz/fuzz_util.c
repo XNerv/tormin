@@ -10,13 +10,13 @@
 int
 LLVMFuzzerTestOneInput (const uint8_t * data, size_t size)
 {
-    char * text;
-    uint64_t value = 0;
-    uint64_t lo = 0;
-    uint64_t hi = UINT64_MAX;
-    const char * end = NULL;
-    tm_port_range * ranges = NULL;
-    size_t n_ranges = 0;
+    char *          text;
+    uint64_t        value    = 0;
+    uint64_t        lo       = 0;
+    uint64_t        hi       = UINT64_MAX;
+    const char *    end      = NULL;
+    tm_port_range * ranges   = NULL;
+    size_t          n_ranges = 0;
 
     if (size > 0)
         lo = data[0];
@@ -25,8 +25,8 @@ LLVMFuzzerTestOneInput (const uint8_t * data, size_t size)
     if (lo > hi)
     {
         uint64_t swap = lo;
-        lo = hi;
-        hi = swap;
+        lo            = hi;
+        hi            = swap;
     }
     text = tm_fuzz_copy(data, size);
     if (!text)

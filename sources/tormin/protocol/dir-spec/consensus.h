@@ -331,9 +331,9 @@ void tm_consensus_free (tm_consensus * cons);
  *             allocations; on failure the new partial state is freed and
  *             zeroed).
  * @param doc Document bytes (in; owned by the caller and referenced by cons
- *            for as long as cons lives. The parser uses bounded token parsing on
- *            slices, so a readable NUL sentinel must follow the document,
- *            normally at doc[len]).
+ *            for as long as cons lives. The parser uses bounded token parsing
+ * on slices, so a readable NUL sentinel must follow the document, normally at
+ * doc[len]).
  * @param len Byte count of doc (in).
  * @return 0 when the required preamble lines are found and no fatal error
  *         occurs; -1 for missing required preamble lines, a version/vote-status

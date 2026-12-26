@@ -33,31 +33,31 @@ tm_net_init (void)
 static int
 parse_octet (const char ** text, unsigned * out)
 {
-  const char * p = *text;
-  unsigned value = 0;
-  int digits = 0;
-  while (*p >= '0' && *p <= '9')
-  {
-    unsigned digit = (unsigned) (*p - '0');
-    if (digits == 3 || value > 25 || (value == 25 && digit > 5))
-      return -1;
-    value = value * 10 + digit;
-    digits++;
-    p++;
-  }
-  if (digits == 0)
-    return -1;
-  *text = p;
-  *out = value;
-  return 0;
+    const char * p      = *text;
+    unsigned     value  = 0;
+    int          digits = 0;
+    while (*p >= '0' && *p <= '9')
+    {
+        unsigned digit = (unsigned) (*p - '0');
+        if (digits == 3 || value > 25 || (value == 25 && digit > 5))
+            return -1;
+        value = value * 10 + digit;
+        digits++;
+        p++;
+    }
+    if (digits == 0)
+        return -1;
+    *text = p;
+    *out  = value;
+    return 0;
 }
 
 int
 tm_ip4_parse (const char * dotted, uint32_t * out_be)
 {
     const char * p = dotted;
-    unsigned octet[4];
-    int i;
+    unsigned     octet[4];
+    int          i;
     if (!dotted || !out_be)
         return -1;
     for (i = 0; i < 4; i++)

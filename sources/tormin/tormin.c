@@ -201,12 +201,12 @@ tormin_stream_write (tormin_stream * stream, const void * data, int len,
 {
     if (!stream || len < 0)
         return -1;
-    size_t n  = 0;
-    int    rc = tm_hsstream_is(stream)
-                    ? tm_hsstream_write((tm_hsstream *) stream, data, (size_t) len,
-                                        &n, timeout_ms)
-                    : tm_stream_write((tm_stream *) stream, data, (size_t) len, &n,
-                                      timeout_ms);
+    size_t n = 0;
+    int rc = tm_hsstream_is(stream)
+                 ? tm_hsstream_write((tm_hsstream *) stream, data, (size_t) len,
+                                     &n, timeout_ms)
+                 : tm_stream_write((tm_stream *) stream, data, (size_t) len, &n,
+                                   timeout_ms);
     if (written)
         *written = (int) n;
     return rc;
@@ -219,11 +219,11 @@ tormin_stream_read (tormin_stream * stream, void * buf, int cap, int * n,
     if (!stream || cap < 0)
         return -1;
     size_t got = 0;
-    int    rc  = tm_hsstream_is(stream)
-                     ? tm_hsstream_read((tm_hsstream *) stream, buf, (size_t) cap,
-                                        &got, timeout_ms)
-                     : tm_stream_read((tm_stream *) stream, buf, (size_t) cap, &got,
-                                      timeout_ms);
+    int rc = tm_hsstream_is(stream)
+                 ? tm_hsstream_read((tm_hsstream *) stream, buf, (size_t) cap,
+                                    &got, timeout_ms)
+                 : tm_stream_read((tm_stream *) stream, buf, (size_t) cap, &got,
+                                  timeout_ms);
     if (n)
         *n = (int) got;
     return rc;
@@ -341,7 +341,7 @@ tormin_http_get (tormin * client, const char * url, char * buf, int buf_cap,
     char req[1500];
     int  req_len = snprintf(req, sizeof req,
                             "GET %s HTTP/1.0\r\nHost: %s\r\n"
-                             "User-Agent: tormin\r\nConnection: close\r\n\r\n",
+                            "User-Agent: tormin\r\nConnection: close\r\n\r\n",
                             path, host);
     if (req_len < 0 || req_len >= (int) sizeof req)
     {
