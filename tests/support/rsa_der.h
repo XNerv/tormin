@@ -67,7 +67,7 @@ tormin_rsa_public_key_der (EVP_PKEY * pkey, uint8_t * out, size_t cap)
     e_len       = (size_t) BN_num_bytes(e);
     content_len = 1 + tormin_der_len_octets(n_len) + n_len + 1 +
                   tormin_der_len_octets(e_len) + e_len;
-    total       = 1 + tormin_der_len_octets(content_len) + content_len;
+    total = 1 + tormin_der_len_octets(content_len) + content_len;
     if (total > cap)
     {
         BN_free(n);

@@ -415,7 +415,7 @@ tm_client_build (tm_client * cli, uint16_t want_port, int timeout_ms)
                     cell.body.len >= 2)
                 {
                     size_t hl  = (size_t) ((cell.body.bytes[0] << 8) |
-                                           cell.body.bytes[1]);
+                                          cell.body.bytes[1]);
                     int    frc = -99;
                     if (cell.body.len >= 2 + hl)
                         frc = use3 ? tm_ntor3_client_finish(

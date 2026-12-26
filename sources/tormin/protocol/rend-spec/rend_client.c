@@ -2290,7 +2290,7 @@ hs_build_eds (tm_hsclient * cli)
     int            batch_n = 256, idx[256];
     int64_t        t0      = tm_mono_ms();
     int            asked   = 0;
-    uint8_t (*tbl)[32];
+    uint8_t(*tbl)[32];
     if (cli->hseds)
         return;
     if (hs_eds_usable(cons))

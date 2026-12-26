@@ -892,11 +892,11 @@ deliver_channel (m_relay * relay, mchan * chan)
                     circ->down_cid == cell.circid)
                 {
                     circ->pending_ext = 0;
-                    size_t hl2 = cell.body.len >= 2
-                                     ? (size_t) ((cell.body.bytes[0] << 8) |
+                    size_t hl2        = cell.body.len >= 2
+                                            ? (size_t) ((cell.body.bytes[0] << 8) |
                                                  cell.body.bytes[1])
-                                     : 0;
-                    int    er  = -1;
+                                            : 0;
+                    int    er         = -1;
                     if (2 + hl2 <= cell.body.len)
                         er = send_back_up(circ, TM_RELAY_EXTENDED2, 0,
                                           cell.body.bytes, 2 + hl2, 1);
@@ -1136,7 +1136,7 @@ hsdir_thread (void * arg)
         char hdr[256];
         int  hl = snprintf(hdr, sizeof hdr,
                            "HTTP/1.0 %d %s\r\nContent-Length: "
-                           "%zu\r\nConnection: close\r\n\r\n",
+                            "%zu\r\nConnection: close\r\n\r\n",
                            status, status == 200 ? "OK" : "Not Found", blen);
         send((SOCKET) cn.fd, hdr, hl, 0);
         /* a descriptor is far bigger than the loopback send buffer: ship it all
@@ -1410,7 +1410,7 @@ dir_thread (void * arg)
         char hdr[256];
         int  hl = snprintf(hdr, sizeof hdr,
                            "HTTP/1.0 %d %s\r\nContent-Length: "
-                           "%zu\r\nConnection: close\r\n\r\n",
+                            "%zu\r\nConnection: close\r\n\r\n",
                            status, status == 200 ? "OK" : "Not Found", blen);
         send((SOCKET) cn.fd, hdr, hl, 0);
         if (body && blen)

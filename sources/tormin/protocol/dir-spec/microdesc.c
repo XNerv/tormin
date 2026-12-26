@@ -317,8 +317,8 @@ md_take_batch (tm_microdesc * out, const uint8_t (*digests)[32],
     int            filled = 0;
     int            n_overrides;
     const tm_dir * overrides = tm_dir_get_overrides(&n_overrides);
-    int ndirs = n_overrides ? n_overrides
-                            : (tm_n_authorities < 4 ? tm_n_authorities : 4);
+    int            ndirs     = n_overrides ? n_overrides
+                                           : (tm_n_authorities < 4 ? tm_n_authorities : 4);
     for (int idx = 0; idx < ndirs && !filled; idx++)
     {
         const char * ip =

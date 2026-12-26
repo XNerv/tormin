@@ -51,12 +51,12 @@ static void put_int8 (uint8_t out8[8], uint64_t value);
 static int  sha3_blob (const uint8_t * buf, size_t n, uint8_t out[32]);
 static int  hs_checksum (const uint8_t pubkey32[32], uint8_t out2[2]);
 static int  hs_payload_verify (const uint8_t raw[35], uint8_t pubkey32[32]);
-static int hsdirs_rank (const tm_consensus * cons, uint64_t period,
-                        const uint8_t blinded[32], const uint8_t * sr32,
-                        int anon, const uint8_t (*eds)[32], tm_hs_hsdirs * out);
-static int pem_object (const uint8_t * doc, size_t len, const uint8_t * from,
-                       const char * label, const uint8_t ** out_raw,
-                       size_t * out_len);
+static int  hsdirs_rank (const tm_consensus * cons, uint64_t period,
+                         const uint8_t blinded[32], const uint8_t * sr32,
+                         int anon, const uint8_t (*eds)[32], tm_hs_hsdirs * out);
+static int  pem_object (const uint8_t * doc, size_t len, const uint8_t * from,
+                        const char * label, const uint8_t ** out_raw,
+                        size_t * out_len);
 static const uint8_t * line_arg (const uint8_t * line, size_t line_step,
                                  size_t skip, size_t * arg_len);
 
@@ -118,7 +118,7 @@ b5_put (uint8_t * buf, size_t i, unsigned value)
         unsigned bitv = (unsigned) ((value >> (4 - k)) & 1u);
         unsigned mask = 1u << (7 - (pos % 8));
         buf[pos / 8]  = (uint8_t) (((unsigned) buf[pos / 8] & ~mask) |
-                                   (bitv << (7 - (pos % 8))));
+                                  (bitv << (7 - (pos % 8))));
     }
 }
 

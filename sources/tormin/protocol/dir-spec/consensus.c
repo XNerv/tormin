@@ -426,7 +426,7 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
             tm_cons_relay * relay = cur_relay(cons);
             const char *    hsdir =
                 relay ? (const char *) tm_memmem(line, llen, "HSDir=", 6)
-                      : NULL;
+                         : NULL;
             if (hsdir)
             {
                 const char *cur = hsdir + 6, *token_end;

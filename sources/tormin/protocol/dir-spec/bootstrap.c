@@ -291,11 +291,11 @@ int
 tm_boot_fetch_mds (tm_bootstrap * boot, const int * idx, int n,
                    tm_microdesc * out)
 {
-    static uint8_t (*digs)[32];
+    static uint8_t(*digs)[32];
     static int cap;
     if (n > cap)
     {
-        uint8_t (*new_digs)[32] = tm_realloc(digs, (size_t) n * 32);
+        uint8_t(*new_digs)[32] = tm_realloc(digs, (size_t) n * 32);
         if (!new_digs)
             return -1; /* keep old digs/cap consistent */
         digs = new_digs;
@@ -312,7 +312,7 @@ tm_boot_fetch_mds (tm_bootstrap * boot, const int * idx, int n,
         return -1;
     int n_overrides;
     (void) tm_dir_get_overrides(&n_overrides);
-    return tm_microdesc_fetch((const uint8_t (*)[32]) digs, nd, out,
+    return tm_microdesc_fetch((const uint8_t(*)[32]) digs, nd, out,
                               n_overrides ? 0 : 1);
 }
 
@@ -323,7 +323,7 @@ tm_boot_fetch_one_md (tm_consensus * cons, int idx, tm_microdesc * out)
     memcpy(dig, cons->relays[idx].mdigest, 32);
     int n_overrides;
     (void) tm_dir_get_overrides(&n_overrides);
-    return tm_microdesc_fetch((const uint8_t (*)[32]) & dig, 1, out,
+    return tm_microdesc_fetch((const uint8_t(*)[32]) & dig, 1, out,
                               n_overrides ? 0 : 1);
 }
 

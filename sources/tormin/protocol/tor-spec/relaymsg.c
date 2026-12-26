@@ -59,7 +59,7 @@ tm_relay_decode (const uint8_t * body, size_t len, uint8_t * cmd,
     *cmd        = body[TOR_RELAY_CMD_OFF];
     *recognized = (body[TOR_RELAY_REC_OFF] | body[TOR_RELAY_REC_OFF + 1]) != 0;
     *streamid   = (uint16_t) ((body[TOR_RELAY_SID_OFF] << 8) |
-                              body[TOR_RELAY_SID_OFF + 1]);
+                            body[TOR_RELAY_SID_OFF + 1]);
     size_t dlen =
         (size_t) ((body[TOR_RELAY_LEN_OFF] << 8) | body[TOR_RELAY_LEN_OFF + 1]);
     if (dlen > len - TM_RELAY_HEADER_LEN)
