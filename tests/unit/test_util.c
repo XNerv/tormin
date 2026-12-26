@@ -353,7 +353,7 @@ t_num (void)
 
     WHEN("a decimal prefix is parsed with its end pointer")
     {
-        const char *end;
+        const char * end;
         T_CHECK(tm_parse_u64_prefix("123abc", &value, &end) == 0 &&
                 value == 123 && *end == 'a');
         T_CHECK(tm_parse_u64_prefix("18446744073709551616", &value, &end) ==

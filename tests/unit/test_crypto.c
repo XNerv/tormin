@@ -31,25 +31,7 @@ unhex (const char * hex, uint8_t * out, size_t cap)
     size_t n = strlen(hex) / 2;
     if (n > cap)
         n = cap;
-    for (size_t i = 0; i < n; i++)
-    {
-        int hi = 0, lo = 0;
-        const char *p = hex + 2 * i;
-        if (*p >= '0' && *p <= '9')
-            hi = *p - '0';
-        else if (*p >= 'a' && *p <= 'f')
-            hi = *p - 'a' + 10;
-        else if (*p >= 'A' && *p <= 'F')
-            hi = *p - 'A' + 10;
-        p++;
-        if (*p >= '0' && *p <= '9')
-            lo = *p - '0';
-        else if (*p >= 'a' && *p <= 'f')
-            lo = *p - 'a' + 10;
-        else if (*p >= 'A' && *p <= 'F')
-            lo = *p - 'A' + 10;
-        out[i] = (uint8_t) ((hi << 4) | lo);
-    }
+    (void) tm_hex_dec(hex, n * 2, out, n);
 }
 
 /**
@@ -389,15 +371,15 @@ t_rsa (void)
      * and tor-spec/preliminaries.md#rsa-digest. */
     SCENARIO("the RSA PKCS#1 SHA-1 verifier accepts consensus-style signatures "
              "over the RSAPublicKey DER and rejects tampered ones");
-    EVP_PKEY_CTX *  kc   = NULL;
-    EVP_PKEY *      pkey = NULL;
-    EVP_MD_CTX *    mdctx;
-    unsigned char   der[1024];
-    int             dl  = 0;
-    unsigned char   sig[512];
-    size_t          sl  = sizeof sig;
-    const char *    msg = "test document";
-    uint8_t         fingerprint[20];
+    EVP_PKEY_CTX * kc   = NULL;
+    EVP_PKEY *     pkey = NULL;
+    EVP_MD_CTX *   mdctx;
+    unsigned char  der[1024];
+    int            dl = 0;
+    unsigned char  sig[512];
+    size_t         sl  = sizeof sig;
+    const char *   msg = "test document";
+    uint8_t        fingerprint[20];
     GIVEN("a freshly generated 2048-bit RSA identity key")
     {
         kc = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);

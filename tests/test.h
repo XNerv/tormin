@@ -140,8 +140,8 @@ tm_step (const char * kind, const char * text)
         {                                                                      \
             printf("   FAILED %s:%d in [%s]: bytes differ\n", __FILE__,        \
                    __LINE__, tm_t_case);                                       \
-            const unsigned char *_a = (const unsigned char *) (a),               \
-                                *_b = (const unsigned char *) (b);              \
+            const unsigned char *_a = (const unsigned char *) (a),             \
+                                *_b = (const unsigned char *) (b);             \
             for (size_t _i = 0; _i < (size_t) (n); _i++)                       \
                 printf("   %02zx: %02x != %02x\n", _i, _a[_i], _b[_i]);        \
             tm_t_fails++;                                                      \
@@ -292,12 +292,12 @@ tm_fixture_dir (void)
 #define TORMIN_TEST_INTERFACES tormin_interfaces_reference
 #endif
 extern const tormin_interfaces TORMIN_TEST_INTERFACES;
-#define TORMIN_TEST_REGISTER()                                                \
-  do                                                                          \
-  {                                                                           \
-    if (tormin_set_interfaces(&TORMIN_TEST_INTERFACES) != 0)                  \
-      return 2;                                                               \
-  } while (0)
+#define TORMIN_TEST_REGISTER()                                                 \
+    do                                                                         \
+    {                                                                          \
+        if (tormin_set_interfaces(&TORMIN_TEST_INTERFACES) != 0)               \
+            return 2;                                                          \
+    } while (0)
 #else
 #define TORMIN_TEST_REGISTER() ((void) 0)
 #endif

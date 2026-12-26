@@ -5,6 +5,10 @@ include(cmake/TorminBuild.cmake)
 include(cmake/modules/BuildSupport.cmake)
 include(cmake/modules/PlatformSupport.cmake)
 
+if(NOT PLATFORM_SUPPORT_IS_WINDOWS)
+  add_compile_definitions(_GNU_SOURCE _POSIX_C_SOURCE=200809L)
+endif()
+
 if(NOT PLATFORM_SUPPORT_IS_WINDOWS AND NOT PLATFORM_SUPPORT_IS_POSIX)
   message(FATAL_ERROR "tormin: unsupported platform")
 endif()

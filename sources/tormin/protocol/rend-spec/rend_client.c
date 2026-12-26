@@ -2185,7 +2185,8 @@ dir_http_finish (tm_hsclient * cli, tm_oc * oc, tm_buf * out_body,
                 head[head_len] = 0;
                 {
                     char proto[16] = {0};
-                    if (tm_http_status_parse(head, proto, sizeof proto, &st) != 0)
+                    if (tm_http_status_parse(head, proto, sizeof proto, &st) !=
+                        0)
                         return -1; /* status line malformed: fail closed */
                 }
                 char * content_hdr = strstr(head, "\r\nContent-Length:");
@@ -2289,7 +2290,7 @@ hs_build_eds (tm_hsclient * cli)
     int            batch_n = 256, idx[256];
     int64_t        t0      = tm_mono_ms();
     int            asked   = 0;
-    uint8_t(*tbl)[32];
+    uint8_t (*tbl)[32];
     if (cli->hseds)
         return;
     if (hs_eds_usable(cons))
@@ -2313,12 +2314,16 @@ hs_build_eds (tm_hsclient * cli)
         int n = 0;
         for (; base < cons->n && n < batch_n; base++)
         {
-            uint8_t acc = 0;
+            uint8_t acc    = 0;
+            uint8_t md_acc = 0;
             if (!tm_cons_flag(cons, &cons->relays[base], "HSDir"))
                 continue;
             for (int k = 0; k < 32; k++)
+            {
                 acc |= tbl[base][k];
-            if (acc || !cons->relays[base].mdigest)
+                md_acc |= cons->relays[base].mdigest[k];
+            }
+            if (acc || !md_acc)
                 continue; /* known or unindexed */
             idx[n++] = (int) base;
         }
