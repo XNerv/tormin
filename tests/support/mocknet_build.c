@@ -120,7 +120,7 @@ iso_time (char out[20], int64_t offset)
 static EVP_PKEY *
 gen_rsa (int bits)
 {
-    EVP_PKEY_CTX * ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    EVP_PKEY_CTX * ctx  = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
     EVP_PKEY *     pkey = NULL;
     if (!ctx)
         return NULL;
@@ -152,12 +152,12 @@ rsa_pub_der (EVP_PKEY * pkey, uint8_t * out, size_t cap)
 }
 
 static int
-evp_raw_sign (EVP_PKEY * pkey, const uint8_t * in, size_t in_len,
-              uint8_t * out, size_t out_cap)
+evp_raw_sign (EVP_PKEY * pkey, const uint8_t * in, size_t in_len, uint8_t * out,
+              size_t out_cap)
 {
-    EVP_PKEY_CTX * ctx = EVP_PKEY_CTX_new(pkey, NULL);
+    EVP_PKEY_CTX * ctx     = EVP_PKEY_CTX_new(pkey, NULL);
     size_t         out_len = out_cap;
-    int            rc = -1;
+    int            rc      = -1;
     if (!ctx)
         return -1;
     if (EVP_PKEY_sign_init(ctx) == 1 &&
@@ -344,8 +344,8 @@ mocknet_consensus (const mocknet_material * material, const size_t * md_len,
         size_t  signed_len = cons.len;
         PUT(&cons, TOR_ND_ALG_SHA256 " ");
         tm_sha256(cons.bytes, signed_len, dig);
-        int rc = evp_raw_sign(material->auth_sign, dig, sizeof dig, sig,
-                              sizeof sig);
+        int rc =
+            evp_raw_sign(material->auth_sign, dig, sizeof dig, sig, sizeof sig);
         if (rc <= 0)
         {
             tm_buf_free(&cons);
@@ -403,8 +403,8 @@ mocknet_keys_all (const mocknet_material * material, size_t * out_len)
         uint8_t dig[20], sig[1024];
         len = rsa_pub_der(material->auth_id, der, sizeof der);
         tm_sha1(der, len, dig);
-        int rc = evp_raw_sign(material->auth_sign, dig, sizeof dig, sig,
-                              sizeof sig);
+        int rc =
+            evp_raw_sign(material->auth_sign, dig, sizeof dig, sig, sizeof sig);
         PUT(&scratch, "dir-key-crosscert\n");
         sig_obj(&scratch, sig, (size_t) rc, "ID SIGNATURE");
     }
@@ -415,8 +415,8 @@ mocknet_keys_all (const mocknet_material * material, size_t * out_len)
         PUT(&scratch, TOR_ND_KEY_CERTIFICATION "\n");
         uint8_t dig[20], sig[1024];
         tm_sha1(scratch.bytes, scratch.len, dig);
-        int rc = evp_raw_sign(material->auth_id, dig, sizeof dig, sig,
-                              sizeof sig);
+        int rc =
+            evp_raw_sign(material->auth_id, dig, sizeof dig, sig, sizeof sig);
         sig_obj(&scratch, sig, (size_t) rc, "SIGNATURE");
     }
     char * doc = tm_malloc(scratch.len + 1);

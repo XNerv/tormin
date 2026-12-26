@@ -511,7 +511,7 @@ cr_ed25519_verify (const uint8_t pub[32], const void * msg, size_t n,
 static int
 der_read_len (const uint8_t ** cursor, size_t * remaining, size_t * out)
 {
-    const uint8_t * p = *cursor;
+    const uint8_t * p    = *cursor;
     size_t          left = *remaining;
     uint8_t         first;
     if (!left)
@@ -532,7 +532,7 @@ der_read_len (const uint8_t ** cursor, size_t * remaining, size_t * out)
         }
         *out = value;
     }
-    *cursor = p;
+    *cursor    = p;
     *remaining = left;
     return 0;
 }
@@ -548,7 +548,7 @@ der_read_tlv (const uint8_t ** cursor, size_t * remaining, uint8_t tag,
     (*remaining)--;
     if (der_read_len(cursor, remaining, &len) || len > *remaining)
         return -1;
-    *value = *cursor;
+    *value     = *cursor;
     *value_len = len;
     *cursor += len;
     *remaining -= len;
@@ -558,38 +558,38 @@ der_read_tlv (const uint8_t ** cursor, size_t * remaining, uint8_t tag,
 static EVP_PKEY *
 rsa_public_key_from_der (const uint8_t * der, size_t dlen)
 {
-    const uint8_t *cursor = der, *seq, *n, *e;
-    size_t         remaining = dlen, seq_len = 0, n_len = 0, e_len = 0;
-    const uint8_t *scursor;
-    size_t         sremaining;
-    BIGNUM *       bn_n = NULL, *bn_e = NULL;
-    unsigned char *n_buf = NULL, *e_buf = NULL;
-    EVP_PKEY_CTX * ctx = NULL;
-    EVP_PKEY *     pkey = NULL;
-    OSSL_PARAM     params[3];
-    int            ok = 0;
+    const uint8_t * cursor    = der, *seq, *n, *e;
+    size_t          remaining = dlen, seq_len = 0, n_len = 0, e_len = 0;
+    const uint8_t * scursor;
+    size_t          sremaining;
+    BIGNUM *        bn_n = NULL, *bn_e = NULL;
+    unsigned char * n_buf = NULL, *e_buf = NULL;
+    EVP_PKEY_CTX *  ctx  = NULL;
+    EVP_PKEY *      pkey = NULL;
+    OSSL_PARAM      params[3];
+    int             ok = 0;
     if (der_read_tlv(&cursor, &remaining, 0x30, &seq, &seq_len))
         return NULL;
-    scursor   = seq;
+    scursor    = seq;
     sremaining = seq_len;
     if (der_read_tlv(&scursor, &sremaining, 0x02, &n, &n_len) ||
-        der_read_tlv(&scursor, &sremaining, 0x02, &e, &e_len) ||
-        !n_len || n_len > 1024 || !e_len || e_len > 16)
+        der_read_tlv(&scursor, &sremaining, 0x02, &e, &e_len) || !n_len ||
+        n_len > 1024 || !e_len || e_len > 16)
         return NULL;
-    bn_n = BN_bin2bn(n, (int) n_len, NULL);
-    bn_e = BN_bin2bn(e, (int) e_len, NULL);
+    bn_n  = BN_bin2bn(n, (int) n_len, NULL);
+    bn_e  = BN_bin2bn(e, (int) e_len, NULL);
     n_buf = malloc(n_len);
     e_buf = malloc(e_len);
     if (bn_n && bn_e && n_buf && e_buf)
     {
         BN_bn2nativepad(bn_n, n_buf, (int) n_len);
         BN_bn2nativepad(bn_e, e_buf, (int) e_len);
-        params[0] = OSSL_PARAM_construct_BN(OSSL_PKEY_PARAM_RSA_N, n_buf,
-                                            n_len);
-        params[1] = OSSL_PARAM_construct_BN(OSSL_PKEY_PARAM_RSA_E, e_buf,
-                                            e_len);
+        params[0] =
+            OSSL_PARAM_construct_BN(OSSL_PKEY_PARAM_RSA_N, n_buf, n_len);
+        params[1] =
+            OSSL_PARAM_construct_BN(OSSL_PKEY_PARAM_RSA_E, e_buf, e_len);
         params[2] = OSSL_PARAM_construct_end();
-        ctx = EVP_PKEY_CTX_new_from_name(NULL, "RSA", NULL);
+        ctx       = EVP_PKEY_CTX_new_from_name(NULL, "RSA", NULL);
         if (ctx && EVP_PKEY_fromdata_init(ctx) == 1 &&
             EVP_PKEY_fromdata(ctx, &pkey, EVP_PKEY_PUBLIC_KEY, params) == 1)
             ok = 1;
@@ -627,7 +627,7 @@ static int
 rsa_p1_verify (const uint8_t * pub_der, size_t dlen, const void * msg, size_t n,
                const uint8_t * sig, size_t slen, const EVP_MD * md)
 {
-    EVP_PKEY *  pkey = rsa_public_key_from_der(pub_der, dlen);
+    EVP_PKEY *   pkey = rsa_public_key_from_der(pub_der, dlen);
     EVP_MD_CTX * ctx;
     int          rc = -1;
     if (!pkey)
@@ -649,13 +649,13 @@ rsa_p1_verify (const uint8_t * pub_der, size_t dlen, const void * msg, size_t n,
        docs/torspec/spec/dir-spec/netdoc.md#signing */
     {
         uint8_t  dig[64], rec[1024]; /* rec holds moduli up to 8192 bits */
-        unsigned dig_len = 0;
+        unsigned dig_len    = 0;
         EVP_PKEY_CTX * pctx = NULL;
         if (EVP_Digest(msg, n, dig, &dig_len, md, NULL) == 1 &&
             dig_len <= sizeof dig)
         {
             size_t rec_len = sizeof rec;
-            pctx = EVP_PKEY_CTX_new(pkey, NULL);
+            pctx           = EVP_PKEY_CTX_new(pkey, NULL);
             if (pctx && EVP_PKEY_verify_recover_init(pctx) == 1 &&
                 EVP_PKEY_CTX_set_rsa_padding(pctx, RSA_PKCS1_PADDING) > 0 &&
                 EVP_PKEY_verify_recover(pctx, rec, &rec_len, sig, slen) == 1 &&
