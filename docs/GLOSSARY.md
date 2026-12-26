@@ -5,7 +5,7 @@ from the torspec clone) or LOCAL (coined in this tree). The (nN) markers
 point to the numbered notes below, which carry the exact spec paths
 (all under `docs/torspec/spec/`) or the coining site.
 
-## Parameter vocabulary (2026-12-11 clarity pass)
+## Parameter vocabulary
 
 Single-letter parameters are reserved for loop counters and for `n` as
 byte/element count (CODING_STYLE rule 10); everything else says what it
@@ -55,10 +55,10 @@ readability-identifier-length over the header (IgnoredNames n/i/j/k).
 | Term | Meaning | Mark |
 |---|---|---|
 | client | client handle (tormin) | LOCAL (n22) |
-| stream | stream handle (tormin_stream) | reused from the 2026-12-11 table |
+| stream | stream handle (tormin_stream) | reused from the protocol vocabulary above |
 | rend | rendezvous handle (tormin_onion) | LOCAL (n23) |
-| sock | transport handle (tormin_handle) | reused from the 2026-12-11 table |
-| tls | TLS session handle (void *) | reused from the 2026-12-11 table |
+| sock | transport handle (tormin_handle) | reused from the protocol vocabulary above |
+| tls | TLS session handle (void *) | reused from the protocol vocabulary above |
 | ctx | opaque context handle (md/aes/TLS contexts) | LOCAL (n24) |
 | msg | message bytes (crypto input) | reused from protocol/ convention |
 | scalar | ed25519 secret scalar (blinding input) | LOCAL (n25) |
@@ -122,23 +122,21 @@ n23 Public rendezvous handle (tormin_onion); the internal oc/ioc pair
     stays inside protocol/rend-spec/.
 n24 Opaque context handle shared by the md/aes/TLS structs of section 2;
     each struct's @brief says which context it carries.
-n25 ed25519 secret scalar; the spec notation [h](s*B)
+n25 ed25519 secret scalar; the spec notation `[h](s*B)`
     (rend-spec/keyblinding-scheme.md#scheme) stays in the @brief
     formula, the parameter says what it carries.
 n26 Clock sleep budget in milliseconds; replaces the 2-char ms so the
     readability-identifier-length gate needs no exception.
-n27 offset: the byte-distance cursor (2026-12-13 ruling). The truncated
+n27 offset: the byte-distance cursor. The truncated
     `off` is banned as a variable name (it reads as the boolean off);
     tree-wide `off` variables became `offset`. tm_buf's member `.off`
     (util.h) stays: the struct qualifier disambiguates it, and renaming a
     core-type member is a separate interface change (COMPLIANCE phase-5).
-n28 payload: the DATA-cell body bytes on the client send side; replaces the
-    generic `data` parameter in protocol/rend-spec/rend_client.c (readability
-    audit round 4). The tm_cell member `data` is public interface (phase-5).
+n28 payload: the DATA-cell body bytes on the client send side; this is the
+    parameter name in protocol/rend-spec/rend_client.c. The tm_cell member
+    `data` is the public interface name (phase-5 rename item).
 n29 body: tor-spec/create-created-cells.md#EXTEND names the EXTEND2 cell
-    contents "body". Round 4 had replaced mocknet_run's generic `data` with
-    `scenario` in one file-wide rule, but the same identifier carried THREE
-    entities there; round 4b split them: do_extend's parameter is the
-    EXTEND2 body (spec word), the encode/decode sites are cell `payload`
-    (n28). The blanket file-scope rename of one name over several entities
-    is now a named failure mode in the skill (SKILL.md Phase 3).
+    contents "body"; do_extend's parameter uses that spec word. The
+    encode/decode sites call the bytes `payload` (n28). A blanket file-scope
+    rename of one name over several entities is a named failure mode in the
+    skill (SKILL.md Phase 3).

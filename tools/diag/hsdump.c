@@ -4,9 +4,10 @@
  * Usage: hsdump <file> <onion56[.onion]> [period]. It calls tm_hs_blind() and
  * tm_hs_desc_parse_outer(), then calls tm_hs_desc_check_cert(),
  * tm_hs_desc_verify_sig() and tm_hs_desc_decrypt() only when the outer parse
- * returns 0. It prints each stage result and the fields defined by
- * docs/torspec/spec/rend-spec/hsdesc-outer.md and
- * docs/torspec/spec/rend-spec/keyblinding-scheme.md.
+ * returns 0. It prints each stage result and selected outer-descriptor and
+ * introduction-point fields
+ * (docs/torspec/spec/rend-spec/hsdesc-outer.md and
+ * docs/torspec/spec/rend-spec/hsdesc-encrypt.md).
  * The optional period is a time-period index passed to tm_hs_blind(), not a
  * duration in minutes; it defaults to 20775 and is parsed with strtoull()
  * without validation. Stage return codes are printed rather than asserted.

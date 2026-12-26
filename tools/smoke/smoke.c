@@ -43,11 +43,12 @@ hexdump (const char * tag, const unsigned char * bytes, int n)
  * @brief Print OpenSSL versions and the results of the crypto and TLS probes.
  * The verdicts are in the output rather than the exit status: x25519 prints
  * OK or FAILED, ed25519 prints OK or its failure marker, and the TLS line
- * carries the negotiated version and exporter result. The function returns 0
- * after the probes regardless of their reported outcomes.
+ * carries the negotiated version and exporter result.
+ * @return 0 after the probes, regardless of their reported outcomes.
  * @note The Ed25519 verdict is computed as ok > 0 && vok == 0. OpenSSL returns
  * 1 for a valid EVP_DigestVerify() result, so this condition is not a reliable
- * verification verdict.
+ * verification verdict. The probe also passes an EVP_PKEY_CTX to
+ * EVP_DigestSignInit() and EVP_DigestVerifyInit(), which expect an EVP_MD_CTX.
  * @note The exporter call uses a 40-byte label length although the literal is
  * 44 bytes; OpenSSL therefore receives a truncated label. TLS certificate
  * verification is disabled for this probe.

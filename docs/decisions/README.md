@@ -15,7 +15,8 @@ first acceptance. Fixed layout (see ADR-012 for a worked example):
 The inline labels may equally be written as `## Section` headers (ADR-012
 is the worked example of that form).
 
-A decision is never rewritten in place: later changes append an
-`Amendment (YYYY-MM-DD):` paragraph (ADR-008, ADR-010 are examples) or
-supersede the file. Code comments cite these files instead of restating
+A decision is never silently rewritten: if the rule changes, append an
+`Amendment (YYYY-MM-DD):` paragraph or supersede the file. Non-normative facts
+(paths, symbol names, line numbers, counts, links) are corrected in place so
+the record stays accurate. Code comments cite these files instead of restating
 history; when an ADR cites code, it gives the full path.

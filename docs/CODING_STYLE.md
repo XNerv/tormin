@@ -4,11 +4,10 @@ One standard, mechanically enforced: **BARR-C:2018** (kit adopted at the
 repository root — `.clang-format` Allman braces / 80-column / LF,
 `.editorconfig`, `.clang-tidy` with `WarningsAsErrors: '*'`), with
 clang-format 16+ owning formatting from the root `.clang-format` file.
-Existing sources carry the adopted format: the mechanical reformat pass
-landed 2026-12-06 (token-identical, CI-gated); the rename pass
-(`g_`/`gp_`/`_t`) remains scheduled audit work (skill phase 5, tracked in
-docs/COMPLIANCE.md). **New code follows this file as of now** — no new
-file joins the tree in the old style. To format a file
+Existing sources carry the adopted format and `scripts/ci.ps1` fails on
+clang-format drift; the rename pass (`g_`/`gp_`/`_t`) remains scheduled
+audit work (skill phase 5, tracked in docs/COMPLIANCE.md). New code follows
+this file — no new file joins the tree in the old style. To format a file
 (or the tree):
 
     clang-format -i (Get-ChildItem sources,include,tests,tools -Recurse -Include *.c,*.h)
@@ -38,7 +37,7 @@ Human rules clang-format cannot enforce:
    flag instead). The CI greps for goto and fails the build on a hit
    (stricter than BARR-C 1.7.c's advisory preference; deliberate).
 9. No tabs, no trailing whitespace, no lines over 80 columns (BARR-C
-   1.2.a; was 96 pre-adoption). No CR bytes: LF endings only (3.6.a).
+   1.2.a). No CR bytes: LF endings only (3.6.a).
    String literals that must stay long carry a trailing //ok comment
    only where splitting would change bytes.
 10. Naming (BARR-C 4.1/5.1/6.1/7.1, enforced by the root .clang-tidy):

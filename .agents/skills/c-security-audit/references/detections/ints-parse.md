@@ -7,13 +7,13 @@ lengths, ports, masks or limits must be validated at the boundary, not downstrea
 
 ## Patterns to look for
 - `\b(atoi|atol|atof|strtod)\s*\(` anywhere in library code — CERT-INT32-C family (clang-tidy
-  `cert-err34-c` catches the same syntax for C). Snapshot pin: HEAD
-  `54d19ebafb27055d6d803b54b0f300c873ab1608` (2026-12-20). Verified at that pin:
-  **no raw `atoi`/`atol`/`atof`/`strtod` call exists anywhere in `sources/`** (grep-verified,
-  including the files an earlier draft cited — `dirhttp.c`, `rend_client.c`,
-  `consensus.c`, `tormin.c` are now unrelated code; those citations were stale
-  and are removed, not re-pinned). The old cases are fixed, not still present.
+  `cert-err34-c` catches the same syntax for C). No raw `atoi`/`atol`/`atof`/`strtod` call
+  exists in `sources/`; keep the grep as a regression check.
 - `strtol[ol]?\s*\([^)]*(NULL|0)\s*,\s*\d?\d?\s*\)` — endptr discarded: `12abc` silently becomes 12.
+  Current sites to review: `common/util.c` (`tm_parse_portlist`), `dir-spec/policy.c`
+  (digit slices validated before conversion), `dir-spec/consensus.c` (`HSDir=`/`Bandwidth=`),
+  and `rend-spec/rend.c` (numeric descriptor fields). Their headers document the leniency;
+  changes there are candidates, not automatically clean.
 - Missing digit-only validation before a numeric field reaches a mask or shift:
   `bits = atoi(slash + 1);` with only a range clamp. Current good example at the same
   shape: `sources/tormin/protocol/dir-spec/policy.c` — `"1.2.3.4/abc"` must fail

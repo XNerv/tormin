@@ -4,13 +4,13 @@
   "generated_from": "CERT C (security spine) + BARR-C:2018 (style/correctness spine, free kit) + Power of 10 subset",
   "standards_notes": [
     "clang-tidy cert-* is mostly C++; for C rely on bugprone-*, clang-analyzer-* and cert-err34-c.",
-    "Official MISRA text is paywalled: this profile does not implement or audit against it. BARR-C:2018 (free; coverage map vendored under standards/barr-c-2018/, enforcement configs promoted to the repository root on 2026-11-20) is the style/correctness spine. cppcheck's open-source addon maps MISRA ids only and covers a subset.",
+    "Official MISRA text is paywalled: this profile does not implement or audit against it. BARR-C:2018 (free; coverage map vendored under standards/barr-c-2018/, enforcement configs at the repository root) is the style/correctness spine. cppcheck's open-source addon maps MISRA ids only and covers a subset.",
     "MISRA-style 'no dynamic allocation' (Dir 4.12 literal) is replaced by the controlled-allocation policy below."
   ],
   "severity_enum": {
     "order": ["note", "low", "medium", "high"],
     "exit_policy": "scripts/audit.sh exits 1 only on high or medium; note and low are non-blocking and belong in the compliance matrix. Pre-pass findings carry verdict:pending until Phase 3/4 confirms them.",
-    "low": "advisory-but-tracked: currently only BARRC-8.5.b (abort/exit/setjmp/longjmp) - flagged, never blocking, CLI main() seam excepted via // barr-c:allow.",
+    "low": "advisory-but-tracked: currently only BARRC-8.5.b (abort/exit/setjmp/longjmp) - flagged, never blocking; reviewed exceptions use // barr-c:allow, and docs/COMPLIANCE.md records the accepted abort() fail-fast calls.",
     "family_defaults": "family default_severity is the starting severity for a family's rules; a rule-level severity (where present) overrides it and is what scripts/audit.sh emits for script-gated rules.",
     "script_emitted_severities": {"CERT-MEM": "high", "CONTROLLED-ALLOC-SELFASSIGN": "high", "CERT-MEM35-C": "high", "CERT-INT32-C": "high", "CERT-STR31-C": "high", "BARRC-3.6.a": "high", "BARRC-3.6.b": "high", "BARRC-1.7.a/b": "medium", "BARRC-8.5.b": "low", "PO10-FLOW-NO-GOTO": "note", "BARRC-5.2.b": "note", "BARRC-3.5.a": "note", "BARRC-4.1.a": "note", "BARRC-4.1.b": "note", "BARRC-4.1.c": "note", "BARRC-4.1.d": "note"}
   },
@@ -51,7 +51,7 @@
       "default_severity": "high",
       "rules": [
         {"id": "CERT-INT32-C", "severity": "high", "check": "atoi/atol/atof/strtod on untrusted input (no errno, no endptr, UB on overflow)", "cwe": "CWE-190/CWE-475",
-         "detect": {"grep": "\\b(atoi|atol|atof|strtod)\\s*\\(", "clang_tidy": ["cert-err34-c"], "note": "strtod was in scripts/audit.sh but not this profile; now aligned. As of HEAD 54d19ebafb27055d6d803b54b0f300c873ab1608 no raw atoi/atol/atof/strtod call exists in sources/ (grep-verified)."}},
+         "detect": {"grep": "\\b(atoi|atol|atof|strtod)\\s*\\(", "clang_tidy": ["cert-err34-c"], "note": "strtod was in scripts/audit.sh but not this profile; now aligned. No raw atoi/atol/atof/strtod call exists in sources/ (grep-verified)."}},
         {"id": "CERT-INT36-C", "check": "strtol/strtoul without endptr/errno validation", "cwe": "CWE-252",
          "detect": {"grep": "strtol[ol]?\\s*\\([^)]*(NULL|0)\\s*,\\s*\\d?\\d?\\s*\\)"}},
         {"id": "CERT-STR31-C", "severity": "high", "check": "unbounded string copy/format", "cwe": "CWE-120",

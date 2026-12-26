@@ -34,8 +34,7 @@ minus documented follow-alongs (2+ char companions are excluded from the
 1-char histogram and counted separately). Any mismatch is a rule that did
 not fire or fired on the wrong entity: investigate before closing. The
 1-char count the inventory script prints is the §0 baseline; mask() blanks
-include-path tokens, so they never inflate it (v2 corpus correction,
-2026-12-13 - note it once in the first post-v2 report).
+include-path tokens, so they never inflate it.
 
 ## Red-gate protocol
 A failing gate is reproduced on the untouched baseline (git stash / fresh

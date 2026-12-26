@@ -35,7 +35,9 @@ a criterion (decision table: identifier-classes.md).
 | multi-ledger merge lattice + double-blind worksheet | `scripts/merge_ledgers.py`, `scripts/diff_ledgers.py` docstrings |
 
 This file owns only the PROCEDURE and the OUTPUT CONTRACT. A rule found in
-two places is a bug: point to the owner instead.
+two places is a bug: point to the owner instead. In the table above,
+`scripts/...` and `references/...` are relative to this skill directory;
+repository files are written from the repository root.
 
 ## Terminology (house vocabulary; the owners above define the rules)
 
@@ -56,19 +58,21 @@ two places is a bug: point to the owner instead.
 
 ## Quick start
 
-    python scripts/selftest.py                              # green gate or stop
-    python scripts/inventory.py <ROOT> --new-round          # ROUND dir + caches
+Run these from the repository root (paths are relative to it):
+
+    python .agents/skills/c-readability-audit/scripts/selftest.py                              # green gate or stop
+    python .agents/skills/c-readability-audit/scripts/inventory.py <ROOT> --new-round          # ROUND dir + caches
     # classify ROUND/inventory.csv -> ROUND/decisions*.csv  (Phase 3, this skill)
-    python scripts/merge_ledgers.py ROUND                   # workers -> decisions.csv
-    python scripts/apply_renames.py ROUND/decisions.csv <ROOT> --close-residue
-    python scripts/apply_renames.py ROUND/decisions.csv <ROOT> --recount
-    python scripts/apply_renames.py ROUND/decisions.csv <ROOT> --dry
-    python scripts/apply_renames.py ROUND/decisions.csv <ROOT> --format > ROUND/apply.log 2>&1
-    python scripts/token_check.py ROUND/decisions.csv <ROOT> --positional   # needs git
-    python scripts/token_check.py ROUND/decisions.csv <ROOT>       # needs git
-    python scripts/token_check.py ROUND/decisions.csv <ROOT> --residue
-    python scripts/diff_ledgers.py A.csv B.csv --out ROUND/doubleblind.md
-    python scripts/report_skeleton.py ROUND --before <prev>/inventory.csv \
+    python .agents/skills/c-readability-audit/scripts/merge_ledgers.py ROUND                   # workers -> decisions.csv
+    python .agents/skills/c-readability-audit/scripts/apply_renames.py ROUND/decisions.csv <ROOT> --close-residue
+    python .agents/skills/c-readability-audit/scripts/apply_renames.py ROUND/decisions.csv <ROOT> --recount
+    python .agents/skills/c-readability-audit/scripts/apply_renames.py ROUND/decisions.csv <ROOT> --dry
+    python .agents/skills/c-readability-audit/scripts/apply_renames.py ROUND/decisions.csv <ROOT> --format > ROUND/apply.log 2>&1
+    python .agents/skills/c-readability-audit/scripts/token_check.py ROUND/decisions.csv <ROOT> --positional   # needs git
+    python .agents/skills/c-readability-audit/scripts/token_check.py ROUND/decisions.csv <ROOT>       # needs git
+    python .agents/skills/c-readability-audit/scripts/token_check.py ROUND/decisions.csv <ROOT> --residue
+    python .agents/skills/c-readability-audit/scripts/diff_ledgers.py A.csv B.csv --out ROUND/doubleblind.md
+    python .agents/skills/c-readability-audit/scripts/report_skeleton.py ROUND --before <prev>/inventory.csv \
                                            --current ROUND/inventory-again.csv \
                                            > ROUND/report-skeleton.txt
 
@@ -77,7 +81,7 @@ whose `inventory.csv` was written by its `--new-round` bootstrap;
 `--current` is the re-inventory after the apply (`inventory.py <ROOT>
 --out ROUND/inventory-again.csv`); both default sensibly if omitted
 (`--current` defaults to `ROUND/inventory.csv`). Run everything from
-the repository root (example paths are relative to it);
+the repository root (example paths for `ROUND` are relative to it);
 `report_skeleton --root` defaults to `.` (the CWD) and is used ONLY
 for the `git rev-parse HEAD` lookup in §0, so pass `--root <repo>`
 only when invoking from a different CWD. The real apply's

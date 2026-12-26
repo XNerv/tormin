@@ -8,11 +8,13 @@ the docs, not in the CI README, in the flags that run.
 ## Patterns to look for
 - Warning gates in effect: search the real build scripts (`CMakeLists.txt`, `scripts/build*`,
   `Makefile`) for `add_compile_options|W4|Wall|Werror|Wconversion`. Absence IS the finding
-  (`mode: absence-is-finding`). Real case, still present at HEAD
-  `54d19ebafb27055d6d803b54b0f300c873ab1608` (2026-12-20): `scripts/build.cmd` configures
-  MSVC Debug with zero warning flags anywhere — default `/W3`, no `/W4`, no `/permissive-`,
-  no `/analyze`, no `/WX`. An earlier draft cited a stale location; the absence claim is unchanged.
-  The single cheapest fix in the whole audit.
+  (`mode: absence-is-finding`). Check every lane separately. In this repository
+  `scripts/build.cmd` builds the default MSVC Debug configuration (lenient), while
+  `scripts/build_audit.cmd` sets `-DTORMIN_HARDEN=ON`, which enables `/W4 /permissive- /sdl
+  /guard:cf /WX` (or the GCC/Clang strict flags) in `CMakeLists.txt`. Verify which lane CI
+  actually invokes: `scripts/ci.ps1` and the Windows workflow build the default lane, not
+  `build_audit.cmd`. An audit lane that never runs is not a gate — report missing CI wiring
+  separately from missing flags.
 - Platform mitigations: `/guard:cf` + link `/CETCOMPAT` (Windows x64 — relevant wherever a
   hand-written parser dereferences function pointers or writes tables); `_FORTIFY_SOURCE=2` +
   `-fstack-protector-strong` (POSIX). Absence in a release lane = finding (severity medium), in a

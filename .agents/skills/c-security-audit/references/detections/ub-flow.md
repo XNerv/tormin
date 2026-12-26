@@ -18,7 +18,7 @@ attacker-driven data, and missing assertion coverage at parse boundaries.
   a named protocol constant (in the TOR_* registry) must appear in or above the loop condition.
 - Recursion in protocol paths: `goto` folklore does not matter here — but recursion without a
   static depth bound is a stack-overflow oracle for a network peer. Manual recipe (no single-line
-  grep exists — the profile's old `own-name-call` placeholder was removed): 1) list function
+  grep exists): 1) list function
   definitions in the file (declaration line + body brace range); 2) for each function, grep its
   body range for a call to that same name; a hit is direct recursion. Indirect (mutual)
   recursion needs the call graph of the parsers, not a grep. `scripts/audit.sh` has no recursion

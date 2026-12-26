@@ -14,10 +14,10 @@ handshake side-channel the auditor assumed was out of scope) is exactly how prot
   MUST→symbol table. Spot-check the load-bearing ones per book: channel handshake ordering,
   EXTEND2/CREATE2 field encodings, link4 CircID width, ntor-v3 KDF digest widths, SENDME window
   accounting, and the client MUST NOT authenticate (AUTH_CHALLENGE).
-- Cross-check the deviation registry: this repo keeps a "conscious deviations" table in README —
-  every row must also appear, with the same wording, in the compliance matrix, and each MUST NOT
-  omitted in the table must have a code comment or ADR proving the omission path (e.g. padding,
-  LinkAuth, congestion control).
+- Cross-check the deviation registry: this repo keeps its documented profile deviations in
+  `docs/COMPLIANCE.md` section 1 — every row must also appear, with the same wording, in the
+  run's compliance matrix, and each MUST NOT omitted there must have a code comment or ADR
+  proving the omission path (e.g. padding, LinkAuth, congestion control).
 - Anchor comments: module file banners citing spec sections (the repo's own convention) — banners
   that drifted from what the code does are findings; run 3 random banners vs. 3 random functions.
 

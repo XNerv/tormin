@@ -4,7 +4,7 @@
  * Prints step results instead of asserting them: key generation and raw key
  * export, then variant A attempting a 64-byte seed||public-key raw-private-key
  * import and variant B attempting the bare 32-byte seed import. The reference
- * backend uses the 32-byte seed form; this tool reports both outcomes.
+ * backend uses the 32-byte seed form.
  */
 #include <stdio.h>
 #include <string.h>
@@ -14,8 +14,10 @@
 
 /**
  * @brief Generate an Ed25519 key and try both raw-private-key import forms.
- * @return 1 when key generation does not produce a key; otherwise 0, including
- * when either import or signing probe fails.
+ * @return 1 when key generation does not produce a key; otherwise 0 when the
+ * probe completes, including when either import or signing check fails.
+ * @note The failed 64-byte import is not checked before the signing context is
+ *       used; on OpenSSL 3.2.3 the probe crashes before reporting variant B.
  */
 int
 main (void)

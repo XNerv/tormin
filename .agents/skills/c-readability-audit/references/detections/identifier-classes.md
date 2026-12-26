@@ -65,7 +65,7 @@ the function? Failure modes in order of damage:
 - Nested scope trap: two `int r` in sibling blocks of one function —
   rename by the LEXICAL scope of each declaration, never the whole
   function from the first decl found.
-- Same name, several entities in one file (the mocknet `data` story):
+- Same name, several entities in one file:
   split into per-entity rows with `range` — one blanket file rule renames
   all of them and mislabels every entity but one.
 

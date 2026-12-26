@@ -10,14 +10,12 @@ network- or disk-driven structures has a named protocol cap.
   `\b(malloc|calloc|realloc)\s*\(` — `free()` is excluded (teardown ownership, ADR-014).
 - Self-assign realloc — on failure the old block is lost (leak) and the destination is NULL:
   `=\s*realloc\s*\(\s*([A-Za-z_][\w.>-]*)\s*[,)]` where the first argument is also the assignment
-  target. Real case (older snapshot, now fixed): `r->accept = realloc(r->accept, (old + np) * sizeof *prs);`
+  target. Real-world shape: `r->accept = realloc(r->accept, (old + np) * sizeof *prs);`
 - Allocation result used unchecked: `(tm_)?(malloc|calloc)\(...\);` immediately followed by
-  `memcpy`/`strcpy`/`memset` into it. Real case (older snapshot): `char *h = tm_calloc(...); memcpy(h, ...);`
+  `memcpy`/`strcpy`/`memset` into it. Real-world shape: `char *h = tm_calloc(...); memcpy(h, ...);`
 - Silent line-drop on OOM inside a document parser: an `if (tmp)` after realloc whose else-path
-  continues parsing. Snapshot pin: HEAD `54d19ebafb27055d6d803b54b0f300c873ab1608` (2026-12-20).
-  Verified at that pin: the old `consensus.c` and `microdesc.c` citations
-  were stale. The current shape is the opposite of line-drop:
-  `consensus.c` and `microdesc.c` grow into a temp
+  continues parsing. The current shape in `consensus.c` and `microdesc.c` is the opposite:
+  they grow into a temp
   (`tm_realloc`), `if (!tmp)` frees the scratch buffer and `return -1` — the whole document
   fails closed (the inline comment names the fail-open hazard being avoided). Do not
   re-report these as line-drop; a regression would be an `if (tmp) { use }` fall-through that
@@ -33,6 +31,6 @@ input boundary (recon map); show that no project gate (CI grep, allocator wrappe
 
 ## Common false positives
 - Whitelisted seam files themselves (util.c, backends) — that is the allocator living, not leaking.
-- Self-assign realloc already rewritten with a `tmp` check (fixed in this snapshot lineage).
+- Self-assign realloc already rewritten with a `tmp` check.
 - Allocations made once at init/teardown on a trusted path — report only as note, not finding.
 - Test/mocknet harnesses with intentionally loose memory policy (triage per directory in phase 2).

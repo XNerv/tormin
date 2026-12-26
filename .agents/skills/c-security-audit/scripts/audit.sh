@@ -44,8 +44,8 @@
 # free() is never flagged: teardown ownership, ADR-014
 # (docs/decisions/ADR-014-allocation-discipline.md). goto is
 # advisory only (BARR-C 1.7.c). exit/abort/setjmp/longjmp (8.5.b) are
-# flagged as low (non-blocking); the CLI main() seam is the documented
-# exception - mark it // barr-c:allow (PROVENANCE.md, exit-only-at-CLI).
+# flagged as low (non-blocking); reviewed exceptions use // barr-c:allow, and
+# docs/COMPLIANCE.md records the accepted abort() fail-fast calls.
 #
 # Usage: audit.sh [--family FAMILY] [ROOT] [WHITELIST_REGEX]
 #   FAMILY: all (default) | alloc | ints-parse | ub-flow | barr-c

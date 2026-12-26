@@ -8,18 +8,23 @@ whenToUse: When auditing a C project for memory safety, determinism, or validati
 
 Standards spine (all free): CERT C (security) + BARR-C:2018 (style/correctness;
 the vendored coverage map and lexical reference check live in
-`standards/barr-c-2018/` — the enforcement configs themselves were promoted to
-the repository root on 2026-11-20 and deleted from there, see `PROVENANCE.md`)
-+ Power of 10. Official MISRA text is paywalled — never audit against it; BARR-C covers
-the same territory. Phase 2 must load `standards/barr-c-2018/coverage_2018.json` and
-seed one matrix row per rule from it (values: `gated` / `advisory` / `gap` / `review`).
+`standards/barr-c-2018/`; the enforcement configs are at the repository root,
+with provenance in `standards/barr-c-2018/PROVENANCE.md`) + Power of 10.
+Official MISRA text is paywalled — never audit against it; BARR-C covers the
+same territory. Phase 2 must load `standards/barr-c-2018/coverage_2018.json`
+and seed one matrix row per rule from it (values: `gated` / `advisory` / `gap`
+/ `review`).
 
-Adopted baseline (2026-11-21; verified against HEAD `54d19ebafb27055d6d803b54b0f300c873ab1608`): the kit's config files live at the repository root
-(`.clang-format`, `.clang-tidy`, `.editorconfig` — Allman/80/LF format; `g_`/`gp_`/`_t`
-naming hard-gated) and `docs/CODING_STYLE.md` states the rules for new code. The old
-"house style wins" formatting deviations are retired; the tree still carries pre-adoption
-format and `tm_`-style globals — closing that gap (reformat pass, globals/typedef renames
-at the public seams) is this skill's phase-5 work when run, not config drift to re-report.
+Adopted baseline: the kit's config files live at the repository root
+(`.clang-format`, `.clang-tidy`, `.editorconfig` — Allman/80/LF format;
+`g_`/`gp_`/`_t` naming in the configs) and `docs/CODING_STYLE.md` states the
+rules for new code. The sources are already formatted to the kit;
+`scripts/ci.ps1` gates clang-format drift. Existing `tm_`-style
+globals/typedefs and the public-seam rename pass are open phase-5 work tracked
+in `docs/COMPLIANCE.md`, not config drift to re-report.
+
+Skill-local paths (`scripts/`, `profiles/`, `standards/`, `references/`) are
+relative to this skill directory; repository paths are written from the root.
 
 Profile source of truth: `profiles/c-security.json` (6 detection families with rules,
 regexes and severities; one severity enum — `note < low < medium < high`, only
@@ -41,7 +46,7 @@ absence of a script finding is not proof of absence.
    for file-level findings; Phase 3/4 then sets `confirmed` or `false-positive`.
    Severities use the single enum `note < low < medium < high` (exit 1 only on
    high/medium; `low` is advisory-but-tracked, `note` is non-blocking).
-2. A compliance matrix (proposed at `docs/COMPLIANCE.md`): rule -> status ->
+2. A compliance matrix (the repository profile is in `docs/COMPLIANCE.md`): rule -> status ->
    finding/deviation, with an explicit justification column per deviation
    (MISRA-style). Use the template in `references/compliance-matrix-template.md`
    (it has the justification, evidence and severity columns; every deviation
@@ -106,13 +111,13 @@ fixes by trust boundary, not by file order.
   semantics. Confirmed absence needs warning-as-error lanes, sanitizers and
   fuzzing of every parsing entry point — recommend them even when out of
   scope for the run.
-- **Authoritative flow rule (one rule, all surfaces):** `goto` is advisory only
-  (BARR-C 1.7.c, `note`, never blocks — `scripts/audit.sh` check 4 and the kit's
-  `check.sh` agree). `exit`/`abort`/`setjmp`/`longjmp` (BARR-C 8.5.b) are flagged
-  as `low` (non-blocking); the only documented exception is the CLI `main()` seam
-  (`// barr-c:allow`, PROVENANCE.md). `AGENTS_BARRC.md`'s "No goto/continue"
-  line is the same advisory, not a hard gate. Function-pointer bans are opinions,
-  not safety requirements; audit against this profile, not folklore.
+- **Authoritative flow rule:** `scripts/audit.sh` reports `goto` as a `note` and
+  `exit`/`abort`/`setjmp`/`longjmp` as `low` (BARR-C 1.7.c/8.5.b), but this
+  repository's `docs/CODING_STYLE.md` rule 8 and `scripts/ci.ps1` make any
+  `goto` a hard build failure — apply the stricter local gate.
+  `docs/COMPLIANCE.md` records the accepted `abort()` fail-fast calls.
+  Function-pointer bans are opinions, not safety requirements; audit against
+  this profile, not folklore.
 
 ## Harness adapters
 

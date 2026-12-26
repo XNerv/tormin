@@ -1,145 +1,252 @@
 # tormin — a minimal Tor client in C99
 
-> **What this repository is.** tormin is an experiment in whether a fully
-> local LLM can implement a complex, standardized protocol (Tor) from its
-> written specification alone - no cloud model in the loop, only the
-> torspec documents as the source of protocol truth. Every line of code,
-> every test scenario, every ADR and every screen capture in here was
-> produced by a model running on the author's own hardware:
->
-> * Hardware: NVIDIA DGX Spark (Lenovo)
-> * Model: Qwen3.8 Flash Next (NVFP4)
-> * Serving recipe: [XNerv/qwen3.8-Flash-DGX](https://github.com/XNerv/qwen3.8-Flash-DGX)
->
-> The evaluation artifacts of the experiment are the fidelity map
-> (`docs/spec-map.md`, anchored to the vendored `docs/torspec/` clone), the
-> decision records (`docs/decisions/`), the CI gates (`scripts/ci.ps1`)
-> and the real-run evidence (`docs/RUNNING-PROOF.md`).
+`tormin` is a Tor client implementation in C99, built from the public Tor specifications. The protocol core does not depend directly on the operating system: networking, clocks, storage, cryptography, and TLS are accessed through backend interfaces declared in [`include/tormin/tormin.h`](include/tormin/tormin.h).
 
-A compact client implementation of the Tor protocol, following the official
-specification (https://spec.torproject.org/). Windows x64 MSVC and POSIX
-backends, OpenSSL 3.x.
-Capabilities: directory bootstrap (consensus + microdescriptors,
-signature-verified), TLS 1.2+ channels with the in-protocol handshake, circuits
-via ntor-v3 with EXTEND2, streams (BEGIN/CONNECTED/DATA/END), RESOLVE, a
-SOCKS5 front-end, v3 onion services end to end (blinded HSDir fetch, two-layer
-descriptor envelope, hs-ntor rendezvous) and three-hop paths (guard/middle/exit)
-- all validated against the real network. The protocol core is pure C99 and OS-free:
-network, disk, clock, crypto and TLS cross the public backend interfaces declared
-in the header (ADR-013); platform reference backends ship with the CLI. See
-`scripts/README.md` for profile paths and POSIX validation status.
+## Overview
 
-## Build & test
+The project provides a compact Tor client with:
 
-    scripts\build.cmd                 :: VS env + CMake/Ninja (Debug x64)
-    ctest --test-dir build\windows-x64-msvc-debug\projects\ninja -L unit
-                                     :: unit scenarios (no network)
-    ctest --test-dir build\windows-x64-msvc-debug\projects\ninja -L integ
-                                     :: mocknet end-to-end (localhost mesh)
-    scripts\run_live.ps1              :: live network scenario (needs internet;
-                                         -Scenario live|onion -BuildDir <dir>)
-    scripts\ci.ps1                    :: build + unit + integ + static gates
-                                         (live only when built with
-                                         -DTORMIN_LIVE=ON and the network is
-                                         reachable; otherwise LIVE SKIPPED)
+- directory bootstrap using authority certificates, a signed consensus, and microdescriptors;
+- TLS 1.2/1.3 channels and the in-protocol handshake;
+- three-hop circuits using ntor-v3 and EXTEND2;
+- streams using BEGIN/CONNECTED/DATA/END and RESOLVE;
+- a SOCKS5 front-end;
+- end-to-end v3 onion clients, including descriptor fetch, a two-layer envelope, hs-ntor, and rendezvous;
+- reference backends for Windows and POSIX using OpenSSL 3.x.
 
-## Troubleshooting
+This is a client, not a relay or an onion-service host. Reference specifications are in [`docs/torspec/`](docs/torspec/), and project decisions are recorded in [`docs/decisions/`](docs/decisions/).
 
-If an incremental build prints "ninja: no work to do" yet you changed a
-header, the dependency cache lied (observed with this toolchain): delete
-build\windows-x64-msvc-debug\projects\ninja\CMakeFiles and run
-scripts\build.cmd again. Symptom otherwise:
-mixed-ABI binaries that crash with CRT heap-corruption reports.
+## Architecture
 
-## Use
+The public facade connects the API to the protocol core. All five backend tables are required; the core does not call Winsock, POSIX, or OpenSSL directly.
 
-    build\windows-x64-msvc-debug\projects\ninja\tormin-cli.exe --socks 127.0.0.1:9150
-                                     :: serve SOCKS5 (curl -x, apps)
-    build\windows-x64-msvc-debug\projects\ninja\tormin-cli.exe --fetch http://example.com/
-                                     :: one-shot GET through Tor
-    build\windows-x64-msvc-debug\projects\ninja\tormin-cli.exe --fetch http://<name>.onion/
-                                     :: same, via the v3 onion client (ADR-012)
-    build\windows-x64-msvc-debug\projects\ninja\tormin-cli.exe --resolve example.com
-                                     :: resolve via the exit
-    build\windows-x64-msvc-debug\projects\ninja\tormin-cli.exe --build-only
-                                     :: bootstrap + circuit, then idle
-    Flags: --timeout MS, --trace cells|wire, -q, -v
-    (*.onion hosts in --fetch go through the tormin_onion_* machinery; the
-     API below is the same surface the CLI drives.)
+```text
+CLI or embedder
+        |
+Public facade (sources/tormin/tormin.c)
+        |
+Tor protocol core (C99)
+        |
+  +-------+-------+-------+-------+-------+
+  |       |       |       |       |       |
+transport clock store crypto tls
+  \_______|_______|_______|_______|_______/
+                  |
+       Reference backends / OS / OpenSSL
+```
 
-## Layout
+Register the interfaces before making backend-dependent calls:
 
-    CMakePresets.json         canonical build profiles
-    cmake/                    CMake modules and project build entry point
-    include/tormin/tormin.h   THE public API (one header; interfaces in section 2)
-    sources/tormin/
-      tormin.c                public API implementation (the facade)
-      protocol/               Tor protocol implementation, pure C99 (its README explains)
-        common/               cross-book: wire-constant registry (proto.h), util, net
-        tor-spec/             tor-spec book: cells, channels/TLS, crypto, ntor,
-                              circuits, streams (headers beside each module)
-        dir-spec/             dir-spec book: certs, consensus, microdescs, dirhttp,
-                              bootstrap, cache, fallback dirs, exit policy
-        path-spec/            path-spec (+guard-spec) book: path/guard selection
-        rend-spec/            rend-spec book: v3 onion services
-        ext-spec/             loose docs (socks-extensions, http-connect): SOCKS5
-    sources/tormin-cli/       the command-line program (public header only)
-    tests/                    BDD scenarios: unit/, integ/, live/, api_proof/,
-                              fixtures/, support/
-    tools/                    generators and diagnostics (never compiled in)
-    docs/                     spec map, ADRs, doxygen, coding style
-    docs/torspec/             read-only vendored torspec clone
-    third_party/              vendored OpenSSL 3.2 (libs + generated headers)
+```c
+tormin_set_interfaces(&tormin_interfaces_reference);
+tormin_init();
+```
 
-## API (see include/tormin/tormin.h for the full contract)
+The tables are `transport`, `clock`, `store`, `crypto`, and `tls`. They must remain valid while the client is in use. The library is synchronous and does not create threads.
 
-    tormin_set_interfaces(&tormin_interfaces_reference);  // required; link the backends
-    tormin_init(); tormin *t = tormin_new();
-    tormin_bootstrap(t, 120000);            // signed directory documents
-    tormin_build_circuit(t, 80, 90000);     // guard/middle/exit
-    tormin_stream *s = tormin_connect(t, "example.com", 80, 30000);
-    tormin_stream_write(s, req, n, &w, 20000); tormin_stream_read(s, b, 4096, &r, 25000);
-    tormin_resolve(t, "example.com", ip, 16, 20000);      // exit-side lookups
-    tormin_http_get(t, url, body, cap, &status, 30000);   // one-shot GET (clearnet hosts)
-    tormin_serve_socks(t, "127.0.0.1", 9150);             // SOCKS5 front-end
+### Core modules
 
-    // v3 onion services (client side, end to end - ADR-012):
-    tormin_onion *o = tormin_onion_open(t, "<56 chars>.onion", 90000);
-                                                        // fetch+decrypt descriptor,
-                                                        // hs-ntor intro, rendezvous
-    tormin_stream *os = tormin_onion_connect(o, 80, 30000); // stream into the service
-    tormin_onion_service_id(o);                           // canonical .onion name
-    tormin_onion_close(o);
+| Directory | Responsibility |
+|---|---|
+| `sources/tormin/protocol/common/` | wire constants, utilities, and networking helpers |
+| `sources/tormin/protocol/tor-spec/` | cells, relay messages, channels/TLS, certificates, ntor, circuits, and client logic |
+| `sources/tormin/protocol/dir-spec/` | authority certificates, consensus, microdescriptors, directory HTTP, bootstrap, cache, and exit policy |
+| `sources/tormin/protocol/path-spec/` | path and guard selection |
+| `sources/tormin/protocol/rend-spec/` | v3 onion addresses, descriptors, introduction, and rendezvous |
+| `sources/tormin/protocol/ext-spec/` | SOCKS5 and related extensions |
+| `sources/tormin-cli/backends/` | reference transport, clock, store, crypto, and TLS implementations |
 
-## Documentation
+The module-to-specification map is in [`docs/spec-map.md`](docs/spec-map.md); the design overview is in [`docs/DESIGN.md`](docs/DESIGN.md).
 
-    docs/CODING_STYLE.md                 style rules and their enforcement
-    docs/DESIGN.md                       architecture overview and canonical flow
-    docs/spec-map.md                     module <-> specification anchors
-    docs/GLOSSARY.md                     every abbreviation, spec term vs local
-    docs/decisions/index.md              ADR-001..017 (protocol corner cases
-                                         and repository decisions)
-    docs/RUNNING-PROOF.md                proof of operation: dated screen captures
-                                         (caveats and earlier CLI exit status noted
-                                         inside)
-    docs/COMPLIANCE.md                   BARR-C:2018 + CERT C profile, gates,
-                                         accepted deviations and open gaps
-    docs/doxygen/Doxyfile                Doxygen configuration for the API reference
+## Operation
 
-## Security model & known limits
+### Directory bootstrap
 
-Trust comes from signed directory documents, not TLS chains (the same model
-Tor itself uses): consensus signature quorum, microdescriptor digest
-binding, and the CERTS identity -> signing -> TLS-cert binding (expiry
-checked). One client instance drives one circuit for regular streams (onion
-attempts build their own circuits); guards are resampled every run (no
-guard state yet); onion services run the client side end to end (ADR-012;
-AUTH-restricted introductions are a recorded extension, not implemented). No
-padding, congestion control or control port (ADR-010). Known gaps and open
-compliance items are recorded in docs/COMPLIANCE.md.
+```text
+API or CLI
+   |
+   ├── GET /tor/keys/all
+   |      └── authority certificates and signature verification
+   |
+   ├── GET /tor/status-vote/current/consensus-microdesc
+   |      └── signature quorum and validity window
+   |
+   ├── GET /tor/micro/d/<b64>-... (batches of up to 64)
+   |      └── SHA-256 digest and exit policy
+   |
+   └── guard/middle/exit selection
+```
+
+Trust is based on signed directory documents, not on a TLS chain. The consensus is checked by signature quorum, microdescriptors are bound by digest, and the CERTS chain links identity, signing key, and TLS certificate with expiry checks.
+
+### Circuits and streams
+
+```text
+TCP → TLS 1.2/1.3 → VERSIONS → CERTS
+   → CREATE2 (ntor-v3) → hop 1 keys
+   → RELAY_EARLY EXTEND2 ×2 → 3-hop circuit
+   → BEGIN("addr:port NUL") → CONNECTED
+   → DATA (windows + SENDME v1) → END
+```
+
+The first channel goes to a guard. Later hops are reached through EXTEND2, never through direct CREATE2 to non-guards. RESOLVE is performed by the exit.
+
+### Onion services v3
+
+```text
+dedicated BEGIN_DIR circuit
+  → descriptor fetch
+  → two-layer envelope decryption
+  → introduction circuit
+  → RENDEZVOUS → hs-ntor
+  → end-to-end stream → HTTP page
+```
+
+The implementation covers the client side. AUTH-restricted introductions are a recorded extension and are not implemented.
+
+## Build and profiles
+
+Canonical profiles are defined in [`CMakePresets.json`](CMakePresets.json). Generated files stay under `build/<profile>/projects/<generator>`, and installed artifacts stay under `build/<profile>/artifact/<generator>`.
+
+| Profile | Purpose |
+|---|---|
+| `windows-x64-msvc-debug` | MSVC x64 Debug with Ninja |
+| `windows-x64-msvc-audit` | Strict diagnostics and `/WX` |
+| `windows-x64-msvc-vs2022-debug` | Visual Studio 2022 generator |
+
+On Windows, from a Developer Command Prompt:
+
+```bat
+scripts\build.cmd
+scripts\build_audit.cmd
+```
+
+Equivalent preset commands:
+
+```bat
+cmake --preset windows-x64-msvc-debug
+cmake --build --preset windows-x64-msvc-debug
+cmake --install build/windows-x64-msvc-debug/projects/ninja --config Debug
+```
+
+To generate the Visual Studio solution:
+
+```bat
+cmake --preset windows-x64-msvc-vs2022-debug
+cmake --build --preset windows-x64-msvc-vs2022-debug
+```
+
+The solution will be `build/windows-x64-msvc-vs2022-debug/projects/vs2022/tormin.sln`.
+
+On POSIX, `transport`, `clock`, and `store` use the `posix` implementations; crypto and TLS use system OpenSSL by default. Validation details are in [`scripts/README.md`](scripts/README.md).
+
+## CLI usage
+
+Run from the repository root:
+
+```bat
+build\windows-x64-msvc-debug\projects\ninja\tormin-cli.exe --socks 127.0.0.1:9150
+build\windows-x64-msvc-debug\projects\ninja\tormin-cli.exe --fetch http://example.com/
+build\windows-x64-msvc-debug\projects\ninja\tormin-cli.exe --fetch http://<name>.onion/
+build\windows-x64-msvc-debug\projects\ninja\tormin-cli.exe --resolve example.com
+build\windows-x64-msvc-debug\projects\ninja\tormin-cli.exe --build-only
+```
+
+Options:
+
+```text
+--socks IP:PORT     serve SOCKS5 (default 127.0.0.1:9150)
+--fetch URL         HTTP GET through Tor; .onion URLs use the v3 client
+--resolve HOST      resolve IPv4 through the exit
+--build-only        bootstrap and build a circuit, then stay alive
+--timeout MS        global timeout (default 120000 ms)
+--trace cells|wire  protocol tracing to stderr
+-q / -v             quiet / verbose
+```
+
+Example SOCKS5 consumer:
+
+```sh
+curl -x socks5h://127.0.0.1:9150 http://example.com/
+```
+
+## Public API
+
+The complete contract is in [`include/tormin/tormin.h`](include/tormin/tormin.h). Handles are opaque; each regular client uses one circuit, and each onion attempt builds its own circuit.
+
+```c
+tormin_set_interfaces(&tormin_interfaces_reference);
+tormin_init();
+
+tormin *client = tormin_new();
+if (!client)
+    return 1;
+
+if (tormin_bootstrap(client, 120000) != 0 ||
+    tormin_build_circuit(client, 80, 90000) != 0)
+{
+    fprintf(stderr, "%s\n", tormin_last_error(client));
+    tormin_free(client);
+    return 1;
+}
+
+tormin_stream *stream =
+    tormin_connect(client, "example.com", 80, 30000);
+/* use tormin_stream_write/read; then: */
+tormin_stream_close(stream);
+tormin_free(client);
+tormin_cleanup();
+```
+
+For v3 onion services, use `tormin_onion_open`, `tormin_onion_connect`, `tormin_onion_service_id`, and `tormin_onion_close`.
+
+## Tests
+
+| Layer | Command | Network |
+|---|---|---|
+| Unit | `ctest --test-dir build/windows-x64-msvc-debug/projects/ninja -L unit --output-on-failure` | no |
+| Mocknet | `ctest --test-dir build/windows-x64-msvc-debug/projects/ninja -L integ --output-on-failure` | localhost |
+| API proof | `ctest --test-dir build/windows-x64-msvc-debug/projects/ninja -R ^api_proof$ --output-on-failure` | no |
+| Strict audit | `scripts\build_audit.cmd` | no |
+| Live | `scripts\run_live.ps1 -Scenario live -BuildDir <live-build-directory>` | real Tor |
+| Onion live | `scripts\run_live.ps1 -Scenario onion -BuildDir <live-build-directory>` | real Tor |
+
+Live tests require a profile with `TORMIN_LIVE=ON` and network access. They are not enabled in the default development profile. Fuzz and ASan/UBSan harnesses are optional: use `TORMIN_BUILD_FUZZ=ON` and `TORMIN_SANITIZE=ON` with Clang/GNU. The CI workflow is [`.github/workflows/clang-sanitize-fuzz.yml`](.github/workflows/clang-sanitize-fuzz.yml).
+
+## Security and limitations
+
+- Client only: no relay or onion-service hosting.
+- One regular circuit per client; onion attempts build their own circuits.
+- No guard persistence, link/circuit padding, congestion control, control port, HTTP CONNECT front-end, or PoW defenses.
+- The trust model uses signed directory documents; see [`docs/COMPLIANCE.md`](docs/COMPLIANCE.md) for accepted deviations and current open items.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `CMakePresets.json`, `cmake/` | build profiles and modules |
+| `include/tormin/tormin.h` | sole public API and backend interfaces |
+| `sources/tormin/` | public facade and protocol core |
+| `sources/tormin-cli/` | CLI and reference backends |
+| `tests/` | unit, mocknet, live, API proof, fuzz, and fixtures |
+| `docs/` | design, spec map, ADRs, compliance, and evidence |
+| `docs/torspec/` | read-only vendored specifications |
+| `third_party/` | vendored OpenSSL 3.2 on Windows |
+
+## Further documentation
+
+- [`docs/DESIGN.md`](docs/DESIGN.md) — architecture and canonical flow.
+- [`docs/spec-map.md`](docs/spec-map.md) — modules and specification anchors.
+- [`docs/decisions/`](docs/decisions/) — protocol and repository ADRs.
+- [`docs/RUNNING-PROOF.md`](docs/RUNNING-PROOF.md) — run evidence and captures.
+- [`docs/COMPLIANCE.md`](docs/COMPLIANCE.md) — BARR-C/CERT, gates, and limits.
+- [`scripts/README.md`](scripts/README.md) — profiles, commands, and portability status.
+- [`docs/doxygen/Doxyfile`](docs/doxygen/Doxyfile) — API reference configuration.
+
+## Experiment context
+
+The repository also documents an experiment in implementing a complex protocol from specifications without a cloud model in the loop. Recorded hardware: NVIDIA DGX Spark (Lenovo). Recorded model: Qwen3.8 Flash Next (NVFP4). Serving recipe: [XNerv/qwen3.8-Flash-DGX](https://github.com/XNerv/qwen3.8-Flash-DGX).
 
 ## License
 
-BSD 3-Clause (see LICENSE). Vendored OpenSSL 3.2 keeps its own license under
-third_party/; the docs/torspec/ clone is read-only reference material under its
-upstream terms.
+BSD 3-Clause; see [`LICENSE`](LICENSE). Vendored OpenSSL retains its own license under `third_party/`, and the `docs/torspec/` clone remains under its upstream terms.

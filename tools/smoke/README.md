@@ -1,10 +1,16 @@
 # tools/smoke
 
-Hand-run sanity probes, never compiled by the build (the CMakeLists
-contract: tools are diagnostics only). Kept here are the ones that still
-answer a question: `smoke.c` (toolchain: OpenSSL headers+libs+DLLs via
-MSVC), `hkdfprobe.c` (HKDF extract+expand vs the RFC 5869 vectors),
-`edprobe.c` (one-shot Ed25519 signing path). Session-specific bisect
-probes were pruned 2026-12-08; their text lives in git history.
+Hand-run sanity probes, never compiled by the build (the CMakeLists contract:
+tools are diagnostics only):
 
-    cl /I ..\..\third_party\src\openssl-3.2.3\include smoke.c ..\..\third_party\libssl.lib ..\..\third_party\libcrypto.lib
+- `smoke.c` - OpenSSL headers, libraries and DLLs reachable through an MSVC
+  x64 toolchain prompt.
+- `hkdfprobe.c` - HKDF extract+expand against the RFC 5869 vectors.
+- `edprobe.c` - one-shot Ed25519 signing path.
+
+Run from this directory in an x64 Native Tools prompt:
+
+    cl /I ..\..\third_party\src\openssl-3.2.3\include smoke.c ..\..\third_party\libssl.lib ..\..\third_party\libcrypto.lib ws2_32.lib crypt32.lib
+
+The OpenSSL DLLs live in `third_party\bin` and must be on PATH when a probe
+runs.
