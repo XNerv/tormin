@@ -74,8 +74,8 @@ static const char G1_AUTH[65] =
     "4A92E8437B8424D5E5EC279245D5C72B25A0327ACF6DAF902079FCB643D8B208";
 static const char G1_SEED[65] =
     "4D0C72FE8AFF35559D95ECC18EB5A36883402B28CDFD48C8A530A5A3D7D578DB";
-/* the INTRODUCE1 body, test-vectors.md (310 bytes, the pre-padding
- * length C Tor had at the time: see the test-vector padding note. */
+/* the INTRODUCE1 body, test-vectors.md (310 bytes; see the test-vector
+ * padding note). */
 #define G1_BODY                                                                \
     "000000000000000000000000000000000000000002002034E171E4358E501B"           \
     "FF21ED907E96AC6BFEF697C779D040BBAF49ACC30FC5D21F00BF04348B46D0"           \
@@ -151,7 +151,7 @@ t_g1 (void)
             T_EQINT(tm_hs_ntor_client_expand(&st, k128b), TM_HS_OK);
             T_EQBIN(k128a, k128b, sizeof k128a);
         }
-        AND("a tampered AUTH is rejected without touching the seed")
+        AND("a tampered AUTH is rejected")
         {
             info[40] ^= 0x01;
             T_EQINT(tm_hs_ntor_client_finish(&st, info, sizeof info),
@@ -277,7 +277,7 @@ t_envelope (void)
                 TM_HS_OK);
         /* "blinded" here is a synthetic keypair: envelope and certificate
          * binding only need the PUBLIC bytes (KEYBLIND itself is covered by
-         * the PHASE A scenarios in test_rend.c) */
+         * the PHASE A tests) */
         /* the certificate signer doubles as the "blinded" key holder: [08]
          * binds sign->blinded, and tm_torcert_build signs with the seed */
         tm_ed25519_keygen(bseed, bpub);
@@ -437,7 +437,8 @@ t_envelope (void)
             T_EQINT(tm_hs_desc_decrypt(&desc, blinded, other, &bad), TM_HS_ERR);
             tm_hs_service_free(&bad);
         }
-        AND("a flipped ciphertext byte fails the MAC before any decryption")
+        AND("a flipped document byte is rejected during outer parse or "
+            "decryption")
         {
             tm_hs_service bad;
             tm_buf        dcopy;
@@ -927,10 +928,10 @@ hs_object (tm_buf * buf, const char * label, const uint8_t * src, size_t n)
 
 /**
  * @brief Build the type [08] cross-certificate, field by field per
- * cert-spec.md, binding the descriptor signing key to the blinded key.
- * The builder in sources/tormin/protocol/tor-spec/cert.c cannot be used: it
- * signs
- * from an ed25519 seed, and a blinded key has none - its scalar is h a mod l.
+ * docs/torspec/spec/cert-spec.md#list-cert-types, binding the descriptor
+ * signing key to the blinded key.
+ * The library certificate builder cannot be used: it signs from an ed25519
+ * seed, and a blinded key has none - its scalar is h a mod l.
  * Returns 0 on success, -1 on failure.
  */
 static int
@@ -1410,10 +1411,8 @@ t_mocknet_fetch (void)
             wrong[0] ^= 0x01;
             T_EQINT(tm_hs_url(wrong, url2, sizeof url2), TM_HS_OK);
             T_CHECK(strcmp(url, url2) != 0);
-            /* tm_http_get reports a non-2xx answer as the status code itself
-             * (sources/tormin/protocol/dir-spec/dirhttp.h), which is what sends
-             * a client on to the next directory
-             * (dir-spec/client-operation.md#download-ns) */
+            /* tm_http_get reports a non-2xx answer as the status code itself,
+             * which is what sends a client on to the next directory. */
             T_EQINT(tm_http_get(tm_mocknet_dir_ip(mock),
                                 tm_mocknet_hs_dirport(mock), url2, &body2, &st2,
                                 3000),

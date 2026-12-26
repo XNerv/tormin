@@ -98,9 +98,6 @@ int tm_socks_handle (tm_socks * socks_ctx, tm_conn * conn, int timeout_ms);
  * An already-live circuit is reused without a rebuild. The liveness query is
  * tm_client_up(); it pumps an already-up circuit once and treats a pump
  * failure as not live.
- * @note tm_client_build() requires no existing circuit or channel. A pump
- * failure while the up flag is set makes tm_client_up() return 0, so this
- * function calls tm_client_build() with that existing state.
  * @param socks_ctx Server handle (in/out; its borrowed client may be pumped or
  *                  built).
  * @param want_port Exit-policy port to guess (in; 0 = build only, no port
@@ -109,6 +106,9 @@ int tm_socks_handle (tm_socks * socks_ctx, tm_conn * conn, int timeout_ms);
  *                   it is not a hard bound on each attempt.
  * @return 0 when tm_client_up() reports the circuit live; -1 when
  *         tm_client_build() fails.
+ * @note tm_client_up() returns 0 when its pump fails, even though the client's
+ *       up flag stays set; this function then calls tm_client_build() on that
+ *       same client.
  */
 int tm_socks_ensure_circuit (tm_socks * socks_ctx, uint16_t want_port,
                              int timeout_ms);

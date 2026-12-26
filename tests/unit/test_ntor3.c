@@ -4,8 +4,8 @@
  *
  * This file checks HTYPE 0x0003 client/server agreement and selected tampering
  * and identity failures against
- * docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3. Fixed
- * known-answer data is in test_ntor3_vec.c. ADR-003 selects v3 when only an
+ * docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3. A separate test
+ * binary replays fixed known-answer data. ADR-003 selects v3 when only an
  * Ed25519 identity is known and v2 for legacy RSA identities.
  */
 #include <string.h>
@@ -102,7 +102,7 @@ tm_tests_run (void)
                                        k2) != 0);
     }
 
-    THEN("the refusal leaves nothing behind in the reply buffer")
+    THEN("the router refuses the mismatched identity")
     {
         tm_buf_free(&rep2); /* the mismatched-ID path returns before writing a
                                reply or deriving keys */

@@ -76,7 +76,7 @@ t_build_parse (void)
         T_CHECK(tm_torcert_verify(c4.bytes, c4.len, id_pub) == 0);
     }
 
-    WHEN("the low bit of the first EXPIRATION_DATE byte is flipped")
+    WHEN("the low bit of the second EXPIRATION_DATE byte is flipped")
     {
         c4.bytes[3] ^= 1;
     }
@@ -195,8 +195,8 @@ t_certs_parse (void)
      * the second item's exact bytes; the parser ignores trailing bytes.
      * Normative: https://spec.torproject.org/tor-spec/negotiating-channels.html
      * (CERTS cells; negotiating-channels.md#CERTS-cells). */
-    SCENARIO("a CERTS cell round-trips every certificate with its declared "
-             "type and exact bytes");
+    SCENARIO("a CERTS cell preserves both item types and the checked DER "
+             "fields");
 
     tm_buf       der1, der2, cell;
     tm_cert_item out[4];
@@ -222,7 +222,7 @@ t_certs_parse (void)
         T_CHECK(tm_certs_cell_parse(cell.bytes, cell.len, out, 4, &cnt) == 0);
     }
 
-    THEN("both items keep their wire type and their DER bytes")
+    THEN("both items keep their wire type and the checked DER fields")
     {
         T_EQINT(cnt, 2);
         T_EQINT(out[0].cert_wire_type, 4);

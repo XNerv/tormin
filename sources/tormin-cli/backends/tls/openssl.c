@@ -1,14 +1,13 @@
 /**
  * @file
- * @brief Reference TLS backend: the tormin_tls table over OpenSSL.
- * Implements the interface declared in include/tormin/tormin.h. Relay identity
- * is checked in-protocol by CERTS/AUTH cells rather than by TLS chain
+ * @brief Reference TLS backend: @ref tormin_tls over OpenSSL.
+ * Relay identity is checked in-protocol by CERTS/AUTH cells, not by TLS chain
  * validation (docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells).
  * The client context sets SSL_VERIFY_NONE; this backend therefore does not
  * provide certificate-chain authentication.
- * A session starts in state 1. Call tl_handshake() until it returns 0;
- * tl_read() and tl_write() return 0 while the handshake is pending, meaning
- * that more socket progress is needed rather than end-of-transfer.
+ * A session starts in state 1, so tl_handshake() must complete first. While it
+ * is pending, tl_read() and tl_write() return 0, meaning that more socket
+ * progress is needed rather than end-of-transfer.
  * @par Invariants
  * - No file-scope mutable state: the only file-scope object is the const
  *   dispatch table in this file.
@@ -22,12 +21,12 @@
  */
 #include <stdlib.h>
 #include <string.h>
-#include "tormin/tormin.h"
 #include <openssl/ssl.h>
 #include <openssl/err.h>
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
 #include <openssl/evp.h>
+#include "tormin/tormin.h"
 
 /**
  * @brief Wrapper owning a reusable OpenSSL SSL_CTX.
@@ -47,7 +46,7 @@ struct tls_sess
 {
     SSL *     ssl;
     int       is_server;
-    int       state; /* 1 = handshake pending, 0 = open, -1 = handshake error */
+    int       state;
     uint8_t * peer_der;
     size_t    peer_len;
 };
@@ -77,11 +76,8 @@ base_ctx (int is_server)
 }
 
 /**
- * @brief Make the reusable client context for the TLS table.
- * Uses base_ctx() and disables certificate-chain verification; relay identity
- * is handled by the in-protocol CERTS/AUTH cells.
- * @return Non-NULL client context on success; NULL when the wrapper or base
- * SSL_CTX cannot be created.
+ * @brief Allocate the reusable client context with certificate-chain
+ * verification disabled; relay identity is handled in-protocol.
  */
 static void *
 tl_ctx_client (void)
@@ -101,19 +97,12 @@ tl_ctx_client (void)
 }
 
 /**
- * @brief Make a server context with a fresh self-signed certificate.
- * Generates a P-256 key and an X.509 v3 certificate with CN=tormin-mock,
- * signed with SHA-256 and valid for one year. The certificate exists for a
- * mock relay handshake and is not intended to be trusted by peers.
- * @param der_out Certificate DER destination (out; may be NULL to skip export).
- * On successful export, the caller owns the OpenSSL-allocated bytes and must
- * release them with OPENSSL_free(), not free().
- * @param len_out DER size destination (out; written only when der_out is
- * non-NULL and export succeeds). When der_out is non-NULL, len_out must be a
- * valid writable pointer; it is not checked.
- * @return Non-NULL server context on success; NULL when key generation,
- * certificate creation, context creation, or certificate/private-key
- * installation fails. A returned context is usable when der_out is NULL.
+ * @brief Make a server context with a fresh self-signed certificate: a P-256
+ * key and an X.509 v3 certificate with CN=tormin-mock, signed with SHA-256 and
+ * valid for one year.
+ * The certificate exists for a mock relay handshake and is not intended to be
+ * trusted by peers. When der_out is non-NULL, len_out must be a valid writable
+ * pointer (not checked), and the DER is written only when i2d_X509() succeeds.
  */
 static void *
 tl_ctx_server_selfsigned (uint8_t ** der_out, size_t * len_out)
@@ -188,10 +177,8 @@ tl_ctx_server_selfsigned (uint8_t ** der_out, size_t * len_out)
 }
 
 /**
- * @brief Release a context made by tl_ctx_client() or
- * tl_ctx_server_selfsigned().
- * @param self Context wrapper (in; may be NULL and is unusable afterwards).
- * @note Separately exported DER is not freed here.
+ * @brief Release the wrapper and its SSL_CTX; a separately exported DER is not
+ * freed here.
  */
 static void
 tl_ctx_free (void * self)
@@ -205,21 +192,10 @@ tl_ctx_free (void * self)
 }
 
 /**
- * @brief Wrap a transport handle as a client or server TLS session.
- * @param ctx Context from tl_ctx_client() or tl_ctx_server_selfsigned() (in;
- * borrowed, not released by the session; keep it alive until after tl_free()).
- * @param sock Transport handle (in; converted to an int descriptor for
- * SSL_set_fd()). The socket remains caller-owned and is not closed by
- * tl_free().
- * @param is_server Nonzero selects server accept state; zero selects client
- * connect state (in).
- * @param sni TLS SNI name (in; NULL or empty sends no extension; ignored for
- * server sessions).
- * The session starts in state 1, so tl_handshake() must run before reads or
- * writes.
- * @return Non-NULL session when the wrapper allocation succeeds; NULL only
- * when that allocation fails. SSL_new() and SSL_set_fd() results are not
- * checked, so an SSL_new() failure is not reported as a NULL return.
+ * @brief Allocate the wrapper, attach sock with SSL_set_fd(), and set the
+ * initial state to 1.
+ * SSL_new() and SSL_set_fd() results are not checked, so an SSL_new() failure
+ * is not reported as a NULL return. SNI is sent only for a client session.
  */
 static void *
 tl_session (void * ctx, tormin_handle sock, int is_server, const char * sni)
@@ -244,12 +220,9 @@ tl_session (void * ctx, tormin_handle sock, int is_server, const char * sni)
 }
 
 /**
- * @brief Advance the TLS handshake by one OpenSSL step.
- * @param self Session (in/out; state advances and an available peer certificate
- * is captured on completion).
- * @return 0 when complete; peer DER is captured only when a peer certificate
- * exists and i2d_X509() succeeds. 1 while more socket progress is needed; -1
- * on failure or an already-failed session. Handshake failure latches state -1.
+ * @brief Run one SSL_accept() or SSL_connect() step.
+ * On completion, a peer certificate is exported to session-owned DER when it
+ * exists and i2d_X509() succeeds. A handshake failure latches state -1.
  */
 static int
 tl_handshake (void * self)
@@ -286,10 +259,8 @@ tl_handshake (void * self)
 }
 
 /**
- * @brief Read the session's handshake state without calling OpenSSL.
- * @param self Session (in).
- * @return 1 handshake pending, 0 open, or -1 failed, as last recorded by
- * tl_handshake(); this function has no failure path of its own.
+ * @brief Return the state field latched by tl_session()/tl_handshake() without
+ * calling OpenSSL; this function has no failure path of its own.
  */
 static int
 tl_state (void * self)
@@ -299,11 +270,8 @@ tl_state (void * self)
 }
 
 /**
- * @brief Name of the TLS protocol in use, for example "TLSv1.3".
- * @param self Session (in).
- * @return The static string returned by SSL_get_version(): the negotiated
- * protocol name after handshake, or the method's version name before it. The
- * caller must not free it.
+ * @brief Return SSL_get_version()'s static string: the negotiated name after
+ * the handshake, or the method's version name before it.
  */
 static const char *
 tl_version (void * self)
@@ -313,15 +281,9 @@ tl_version (void * self)
 }
 
 /**
- * @brief Encrypt src and offer as much of it as OpenSSL accepts.
- * @param self Session (in/out; state is consulted and OpenSSL retains pending
- * bytes).
- * @param src Bytes to send (in; n bytes).
- * @param n Byte count (in; passed to SSL_write() as an int).
- * @return Bytes accepted (> 0, possibly fewer than n; offer the remainder
- * again); 0 when nothing is accepted for now because the handshake is pending
- * or OpenSSL wants socket progress; -1 for a failed session or fatal
- * SSL_write() error. A fatal write error does not change the state field.
+ * @brief Call SSL_write() once while the session is open, passing n as an int.
+ * A pending handshake returns 0 and a failed session returns -1; a fatal write
+ * error does not change the state field.
  */
 static int
 tl_write (void * self, const void * src, size_t n)
@@ -340,15 +302,9 @@ tl_write (void * self, const void * src, size_t n)
 }
 
 /**
- * @brief Attempt one SSL_read() into buf, returning at most cap bytes.
- * @param self Session (in/out; state is consulted and application data is
- * consumed).
- * @param buf Destination (out; at most cap bytes).
- * @param cap Destination capacity in bytes (in).
- * @return Bytes delivered (> 0); 0 when no data is available now because the
- * handshake is pending or the socket must move; -1 for any other failure,
- * including a closed peer. There is no separate end-of-file code, and a fatal
- * read error does not change the state field.
+ * @brief Call SSL_read() once while the session is open.
+ * WANT_READ and WANT_WRITE read as 0 for now; every other failure, including a
+ * closed peer, is -1. A fatal read error does not change the state field.
  */
 static int
 tl_read (void * self, void * buf, int cap)
@@ -367,12 +323,8 @@ tl_read (void * self, void * buf, int cap)
 }
 
 /**
- * @brief Return the peer certificate captured by this session.
- * @param self Session (in).
- * @param len DER size (out; written unconditionally, and 0 when no certificate
- * was captured).
- * @return Session-owned DER, valid until tl_free() and never to be freed by
- * the caller; NULL when no peer certificate was captured.
+ * @brief Return the session-owned DER captured by tl_handshake() and write its
+ * size to len (0 and NULL until a certificate is captured).
  */
 static const uint8_t *
 tl_peer_der (void * self, size_t * len)
@@ -383,17 +335,10 @@ tl_peer_der (void * self, size_t * len)
 }
 
 /**
- * @brief Export TLS keying material for the CERTS/AUTH channel binding.
- * @param self Session (in).
- * @param label NUL-terminated exporter label (in; the relay binding uses
- * "EXPORTER FOR TOR TLS CLIENT BINDING AUTH0003").
- * @param ctx Context bytes (in; clen bytes, carried for the interface). The
- * OpenSSL call passes use_context = 0, so these bytes are not mixed in.
- * @param clen Context-byte count (in).
- * @param want Requested output size in bytes (in).
- * @param out Destination (out; want bytes on success).
- * @return 0 when OpenSSL writes the material; -1 when the export fails,
- * including a session state OpenSSL rejects.
+ * @brief Call SSL_export_keying_material() with use_context = 0, so ctx is
+ * accepted for the interface but never mixed in.
+ * The relay binding uses the label "EXPORTER FOR TOR TLS CLIENT BINDING
+ * AUTH0003".
  */
 static int
 tl_exporter (void * self, const char * label, const uint8_t * ctx, size_t clen,
@@ -407,9 +352,9 @@ tl_exporter (void * self, const char * label, const uint8_t * ctx, size_t clen,
 }
 
 /**
- * @brief Release a session, its SSL handle/BIOs and captured peer DER.
+ * @brief Free the SSL handle and its BIOs, the captured peer DER, and the
+ * wrapper.
  * The underlying socket and borrowed context are not closed or freed here.
- * @param self Session (in; may be NULL and is unusable afterwards).
  */
 static void
 tl_free (void * self)

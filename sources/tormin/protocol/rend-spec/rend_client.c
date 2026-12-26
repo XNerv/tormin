@@ -8,10 +8,8 @@
  * anonymous descriptor fetch over dedicated three-hop RELAY_BEGIN_DIR circuits
  * (docs/torspec/spec/tor-spec/opening-streams.md#opening-a-directory-stream,
  * docs/torspec/spec/rend-spec/deriving-keys.md,
- * docs/decisions/ADR-012-onion-v3-client.md); two-layer
- * envelope decrypt and inner parse
- * (sources/tormin/protocol/rend-spec/rend_intro.c owns the crypto); the RP
- * circuit with ESTABLISH_RENDEZVOUS
+ * docs/decisions/ADR-012-onion-v3-client.md); the two-layer envelope decrypt
+ * and inner parse; the RP circuit with ESTABLISH_RENDEZVOUS
  * (docs/torspec/spec/rend-spec/rendezvous-protocol.md#EST_REND_POINT); the
  * introduction circuit with INTRODUCE1
  * (docs/torspec/spec/rend-spec/introduction-protocol.md#SEND_INTRO1);
@@ -19,26 +17,23 @@
  * (docs/torspec/spec/rend-spec/rendezvous-protocol.md#JOIN_REND); streams
  * opened with BEGIN and the ADDRPORT port form
  * (docs/torspec/spec/rend-spec/managing-streams.md); HS relay commands
- * 32..40 (docs/torspec/spec/rend-spec/overview.md). Circuit
- * construction mirrors
- * sources/tormin/protocol/tor-spec/build.c
+ * 32..40 (docs/torspec/spec/rend-spec/overview.md). Circuit construction
+ * follows the tor-spec builder
  * (docs/torspec/spec/tor-spec/creating-circuits.md,
  * docs/torspec/spec/tor-spec/create-created-cells.md) with a caller-chosen
  * final hop.
- * Library-internal (docs/CODING_STYLE.md rule 11): the public surface stays in
- * include/tormin/tormin.h; the four fetch knobs at the bottom of this file are
- * internal and the live tests declare them themselves
- * (tests/live/lt_onion.c).
+ * Library-internal (docs/CODING_STYLE.md rule 11): the public surface is the
+ * tormin API. The descriptor-fetch diagnostics are internal.
  * @par Invariants
  * File-scope mutable state, all written on the calling thread - the library
- * spawns no threads (include/tormin/tormin.h). The hs_row_* tallies
+ * spawns no threads. The hs_row_* tallies
  * and g_probe_seq are reset only by tm_hs_fetch_stats_reset. g_probes_done
  * is reset by tm_hs_fetch_stats_reset and by tm_hs_fetch_set_budget.
  * g_fetch_deadline and g_fetch_budget_ms are set only by
  * tm_hs_fetch_set_budget (deadline 0 = no run budget). g_probe_cap and
  * g_ranked_only only by tm_hs_fetch_set_probe_cap (cap 0 = the library
- * sweep). g_eds* is published once by the first hs_build_eds pass and every
- * read goes through hs_eds_usable. g_all_streams is linked by
+ * sweep). g_eds* is published once by the first hs_build_eds pass;
+ * hs_eds_usable gates reuse. g_all_streams is linked by
  * tm_hsclient_connect and unlinked by tm_hsstream_close and oc_destroy, and
  * tm_hsstream_is may read it at any time.
  */
@@ -46,7 +41,7 @@
 #ifndef _CRT_SECURE_NO_WARNINGS
 /**
  * @brief Suppress MSVC secure-function deprecation warnings for
- * sscanf/getenv: MSVC deprecation is not a behavior issue for this C99 code.
+ * getenv: MSVC deprecation is not a behavior issue for this C99 code.
  */
 #define _CRT_SECURE_NO_WARNINGS
 #endif
@@ -55,19 +50,18 @@
 #include <stdlib.h>
 #include <string.h>
 #include "rend_client.h"
-#include "../tor-spec/circuit.h"
-#include "../tor-spec/channel.h"
-#include "../tor-spec/ntor.h"
-#include "../path-spec/pathsel.h"
-#include "../path-spec/pathsel.h"
-#include "../tor-spec/relaymsg.h"
-#include "../tor-spec/crypto.h"
-#include "../dir-spec/microdesc.h"
-#include "../dir-spec/cache.h"
-#include "../common/net.h"
-#include "../tor-spec/tls.h"
-#include "../common/proto.h"
 #include "rend.h"
+#include "../path-spec/pathsel.h"
+#include "../tor-spec/channel.h"
+#include "../tor-spec/circuit.h"
+#include "../tor-spec/crypto.h"
+#include "../tor-spec/ntor.h"
+#include "../tor-spec/relaymsg.h"
+#include "../tor-spec/tls.h"
+#include "../dir-spec/cache.h"
+#include "../dir-spec/microdesc.h"
+#include "../common/net.h"
+#include "../common/proto.h"
 #include "../common/util.h"
 
 /**
@@ -91,32 +85,6 @@
  */
 #define HS_TRIED_MAX 256
 
-/**
- * @brief one fetch-plan phase of the descriptor location: blind the service
- * key for the phase period and rank the candidate HSDirs.
- * Declared here because the function has no header home; it is defined in
- * sources/tormin/protocol/rend-spec/rend.c.
- * @param boot Loaded bootstrap (in; consensus and SRVs only, never the clock).
- * @param onion_address v3 service address (in; decoded before any work).
- * @param phase Fetch-plan phase (in; 0 current period with the current SRV, 1
- *              current period with the alternate SRV when present (otherwise
- *              the current SRV), 2 previous period, 3 next period).
- * @param period_out The period the phase used (out; may be NULL).
- * @param blinded Blinded service key of the phase period (out; 32 bytes).
- * @param subcred Subcredential for the envelope (out; 32 bytes).
- * @param eds Consensus-indexed HSDir ed25519 table (in; may be NULL, the base
- *            ranking).
- * @param out Ranked candidate directory list (out).
- * @return TM_HS_OK with the candidates filled and period_out written when
- *         non-NULL; TM_HS_ERR for NULL required arguments, a phase outside
- *         0..3, a bad address, an unloaded consensus, phase 2 at period 0, or
- *         a failed ring. Blinding codes propagate.
- */
-int tm_hs_fetch_phase_ed (tm_bootstrap * boot, const char * onion_address,
-                          int phase, uint64_t * period_out, uint8_t blinded[32],
-                          uint8_t        subcred[32], const uint8_t (*eds)[32],
-                          tm_hs_hsdirs * out);
-
 /* --- self-explanatory, bounded descriptor-fetch attempts -------------------
  * One onion descriptor fetch against one HSDir is one ATTEMPT, and every
  * attempt narrates itself as it goes:
@@ -131,11 +99,7 @@ int tm_hs_fetch_phase_ed (tm_bootstrap * boot, const char * onion_address,
  * tm_hs_fetch_set_budget() supplies a deadline for the whole run so a test can
  * say "210 seconds, no more". They are not protocol values
  * (docs/CODING_STYLE.md); the protocol side is
- * docs/torspec/spec/rend-spec/deriving-keys.md#CLIENTFETCH.
- * sources/tormin/protocol/rend-spec/rend_client.h belongs to another owner,
- * so the four entry points at the bottom of this file are declared where they
- * are used
- * (tests/live/lt_onion.c). */
+ * docs/torspec/spec/rend-spec/deriving-keys.md#CLIENTFETCH. */
 
 /**
  * @brief Engineering cap in milliseconds for one descriptor-fetch attempt
@@ -213,8 +177,8 @@ static long long hs_row_total_ms[HS_N_ROWS], hs_row_max_ms[HS_N_ROWS];
 static int64_t g_fetch_deadline;
 
 /**
- * @brief the milliseconds given to tm_hs_fetch_set_budget, kept for the
- * budget_set log line only.
+ * @brief the last positive budget passed to tm_hs_fetch_set_budget; not read
+ * by the fetch logic.
  */
 static int g_fetch_budget_ms;
 
@@ -344,7 +308,7 @@ typedef struct tm_oc
     int64_t probe_deadline; /* attempt cap, already clamped to the run budget */
     int64_t probe_mark;     /* instant the stage being timed started */
     const char * probe_wait;  /* the wait in progress, named in timeout lines */
-    int          probe_cells; /* inbound cells logged for this attempt so far */
+    int          probe_cells; /* inbound-cell log grants used by this attempt */
     int          probe_cap_hit;    /* the per-attempt cap cut a wait short */
     int          probe_first_data; /* the first DATA line has been echoed */
     int          probe_end_logged; /* the attempt's closing line is written */
@@ -565,9 +529,8 @@ hs_run_log (int64_t t0, const char * stage, const char * fmt, ...)
 }
 
 /**
- * @brief say which circuit slot died and how: the probe line for instrumented
- * attempts, a warning otherwise, so a stalled fetch reports where it stopped
- * instead of going silent.
+ * @brief report a circuit-slot failure or event: the probe line for
+ * instrumented attempts, a debug line otherwise.
  * @param oc The circuit slot (in; may be NULL).
  * @param slot The index into the client slot table (in).
  * @param what The death cause label (in).
@@ -760,13 +723,13 @@ hs_probe_md (tm_oc * oc, const char * role, tm_consensus * cons, int idx,
 
 /**
  * @brief make the leading bytes of a wire payload printable for one log line:
- * printable characters pass through and control bytes become escape sequences.
+ * printable ASCII passes through and other bytes become escape sequences.
  * @param buf The payload bytes (in).
  * @param n The bytes in buf (in).
  * @param max_bytes How many leading bytes to convert (in).
  * @param out The destination buffer (out; non-NULL).
- * @param cap The size of out in bytes (in; must be large enough for the escaped
- *            output and its trailing NUL).
+ * @param cap The size of out in bytes (in; must be nonzero; output is
+ *            truncated to fit).
  */
 static void
 hs_head_text (const uint8_t * buf, size_t n, size_t max_bytes, char * out,
@@ -948,6 +911,7 @@ tm_hsclient_free (tm_hsclient * cli)
         free(cli->hseds); /* the shared table outlives the client */
     if (cli->tlsctx)
         tm_tlsctx_free(cli->tlsctx);
+    tm_secure_zero(cli, sizeof *cli);
     free(cli);
 }
 
@@ -1099,7 +1063,7 @@ oc_send (tm_oc * oc, uint8_t cmd, int dest_hop, uint16_t sid,
     int    nops;
     int    rc;
     if (!oc || oc->dead || !oc->circ)
-        return -1; /* guard BEFORE dereferencing (2026-12-11 pass) */
+        return -1; /* guard before dereferencing */
     nops = tm_circuit_nops(oc->circ);
     if (dest_hop != nops && dest_hop != nops + 1)
     {
@@ -1188,7 +1152,7 @@ oc_sendme (tm_oc * oc)
         return;
     oc_send(oc, TM_RELAY_SENDME, oc_last_hop(oc), 0, buf, sizeof buf, 0);
     /* The deliver window refills when the peer's package grows; re-arm it
-     * locally, as in sources/tormin/protocol/tor-spec/client.c;
+     * locally, as for plain circuits;
      * see docs/torspec/spec/tor-spec/flow-control.md.
      */
     oc->deliv_w = TM_CIRC_WINDOW;
@@ -1359,10 +1323,8 @@ relay_dispatch (tm_oc * oc, const uint8_t * plain, int from_hop)
             {
                 /* on a joined circuit the RP's trigger mirrors the
                  * last-hop d_recv state the client tracks too; a mismatch is
-                 * logged, not fatal (engineering tolerance; the strict rule
-                 * for plain circuits is in
-                 * sources/tormin/protocol/tor-spec/client.c)
-                 */
+                 * logged, not fatal (engineering tolerance; plain circuits
+                 * apply the strict rule) */
                 if (payload_len >= 3 + TM_SHA1_LEN && !oc->e2e_ready &&
                     !tm_memeq(payload + 3, oc->trig_fwd, TM_SHA1_LEN))
                 {
@@ -1548,11 +1510,9 @@ pump_once_all (tm_hsclient * cli, int wait_ms)
             if (cell.cmd != TM_CMD_RELAY && cell.cmd != TM_CMD_RELAY_EARLY &&
                 hs_probe_want_cell(oc))
             {
-                /* no probe_id test here: the RP circuit runs with probe_id 0
-                 * and live16's "zero inbound cells" was partly this log hiding
-                 * CREATED2/DESTROY/padding from it */
                 /* the channel-level view: CREATED2, DESTROY and the padding
-                 * that is all a stalled attempt ever shows */
+                 * that is all a stalled attempt ever shows. The RP circuit is
+                 * instrumental too, so no probe_id test is made here. */
                 hs_probe_log(oc, "rx_cell",
                              "cmd=%s(%u) sid=- circid=%08x body=%zu",
                              hs_cell_name(cell.cmd), (unsigned) cell.cmd,
@@ -1692,8 +1652,7 @@ hs_wait (tm_hsclient * cli, tm_oc * oc, int * pred, int timeout_ms)
 
 /**
  * @brief bring up one channel to a relay: TCP connect, client TLS, and the
- * channel handshake verified against the relay identity, as
- * sources/tormin/protocol/tor-spec/build.c does
+ * channel handshake verified against the relay identity
  * (docs/torspec/spec/tor-spec/negotiating-channels.md).
  * @param cli The engine (in; non-NULL; the TLS client context is used).
  * @param oc The circuit slot (in/out; owns the channel on success; an
@@ -1703,16 +1662,16 @@ hs_wait (tm_hsclient * cli, tm_oc * oc, int * pred, int timeout_ms)
  * @param ed The relay ed25519 identity (in; 32 bytes verified during the
  *           handshake).
  * @return 0 when the channel is OPEN and oc->ch owns it; -1 on connect, TLS,
- * handshake or timeout failures, with the socket and channel closed.
+ * handshake or timeout failures. Failures before channel creation close the
+ * socket; tm_chan_free() does not close the underlying socket, so a failure
+ * after channel creation can leave it open.
  */
 static int
 open_channel_to (tm_hsclient * cli, tm_oc * oc, const char * ip, uint16_t port,
                  const uint8_t ed[32])
 {
-    /* The same channel construction as
-     * sources/tormin/protocol/tor-spec/build.c performs
-     * (docs/torspec/spec/tor-spec/negotiating-channels.md).
-     */
+    /* Channel construction follows the tor-spec
+     * (docs/torspec/spec/tor-spec/negotiating-channels.md). */
     tm_conn conn;
     if (tm_conn_connect_nb(&conn, ip, port) < 0)
         return -1;
@@ -1799,9 +1758,8 @@ oc_first_hop (tm_hsclient * cli, tm_oc * oc, tm_microdesc * md)
 {
     /* CREATE2 at hop 1; use ntor-v3 only when the relay has an ed25519
      * identity and no RSA digest
-     * (docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3), exactly
-     * as in sources/tormin/protocol/tor-spec/build.c for the guard
-     */
+     * (docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3), as the
+     * plain path builder does for the guard */
     tm_ntor_cstate  cstate;
     tm_ntor3_cstate cstate_v3;
     int             use3 = md->has_ed && !md->has_rsa_digest;
@@ -1939,11 +1897,8 @@ cons_link_block (tm_cons_relay * relay, tm_microdesc * md,
 {
     uint32_t ipbe = 0;
     size_t   n    = 0;
-    /* tm_ip4_parse answers 0 for "this is an IPv4 address" and -1 otherwise
-     * (docs/CODING_STYLE.md: error codes, not booleans;
-     * sources/tormin/protocol/common/net.c): the block used to be refused
-     * exactly when the address parsed, which made every link block fail and
-     * every 3-hop fetch attempt die before its first EXTEND2, silently. */
+    /* tm_ip4_parse answers 0 for a valid IPv4 address and -1 otherwise
+     * (docs/CODING_STYLE.md: error codes, not booleans). */
     if (tm_ip4_parse(relay->address, &ipbe))
         return -1;
     if (md->has_ed)
@@ -2230,8 +2185,7 @@ dir_http_finish (tm_hsclient * cli, tm_oc * oc, tm_buf * out_body,
                 head[head_len] = 0;
                 {
                     char proto[16] = {0};
-                    if (sscanf(head, "HTTP/%15s %d", proto, &st) != 2 ||
-                        st < 100 || st > 999)
+                    if (tm_http_status_parse(head, proto, sizeof proto, &st) != 0)
                         return -1; /* status line malformed: fail closed */
                 }
                 char * content_hdr = strstr(head, "\r\nContent-Length:");
@@ -2699,9 +2653,7 @@ hs_fetch_anon (tm_hsclient * cli, int timeout_ms)
                 }
                 rc = dir_http_finish(cli, oc, &doc, &status, hard_deadline);
             }
-            /* the stream's own state, read before the circuit goes away: until
-             * here a body that never arrived was reported exactly like a
-             * directory that never spoke, and sometimes not at all */
+            /* Read the stream's own state before the circuit goes away. */
             ev_end     = oc->ev_end;
             end_reason = oc->end_reason;
             rx_bytes   = oc->dir_rx.len;
@@ -2733,10 +2685,6 @@ hs_fetch_anon (tm_hsclient * cli, int timeout_ms)
                     tm_buf_free(&doc);
                     continue;
                 }
-                /* (diagnostic env dump TM_HS_DUMP removed 2026-12-11: the
-                 * library takes behavior only from parameters, per
-                 * tools/diag/README.md; probe the served bytes offline
-                 * with tests/unit/test_onion.c's mock HSDir instead) */
                 if (tm_hs_desc_parse_outer(doc.bytes, doc.len, &desc) !=
                         TM_HS_OK ||
                     tm_hs_desc_check_cert(&desc, cli->blinded) != TM_HS_OK)
@@ -2921,12 +2869,11 @@ hs_establish_rp (tm_hsclient * cli, int timeout_ms)
             oc_destroy(oc);
             continue;
         }
-        oc->probing  = 1; /* narrate the RP circuit while RENDEZVOUS2 is due */
-        oc->probe_t0 = tm_mono_ms(); /* without this the elapsed= column prints
-                                      * the raw monotonic clock (~131400000ms
-                                      * in live17); probe_deadline stays 0, so
-                                      * the RP waits on the caller's budget
-                                      * only, never on the 25 s fetch cap */
+        oc->probing = 1; /* narrate the RP circuit while RENDEZVOUS2 is due */
+        /* Without probe_t0 the elapsed= column would print the raw monotonic
+         * clock. probe_deadline stays 0, so the RP waits on the caller's
+         * budget only, never the 25 s fetch cap. */
+        oc->probe_t0         = tm_mono_ms();
         oc->probe_cells      = 0;
         oc->probe_end_logged = 0;
         hs_probe_wait(oc, "rendezvous_established");
@@ -3484,10 +3431,9 @@ tm_hsstream_close (tm_hsstream * st)
 }
 
 /* --- public-API dispatch registry ------------------------------------------
- * The onion streams are NOT tm_stream objects: sources/tormin/tormin.c routes
- * here when the
- * handle is one of ours (docs/CODING_STYLE.md rule 11: the public surface
- * stays in include/tormin/tormin.h; this registry is its only bridge). */
+ * The onion streams are NOT tm_stream objects: the tormin API routes here
+ * when the handle is one of ours (docs/CODING_STYLE.md rule 11; this registry
+ * is its only bridge). */
 int
 tm_hsstream_is (const void * handle)
 {
@@ -3497,20 +3443,9 @@ tm_hsstream_is (const void * handle)
     return 0;
 }
 
-/* --- the live tests' knobs and their scoreboard ----------------------------
- * Internal by CODING_STYLE rule 11: these are not part of
- * include/tormin/tormin.h, and scripts/api_proof.ps1 must keep failing on any
- * attempt to publish them. sources/tormin/protocol/rend-spec/rend_client.h
- * belongs to another owner, so tests/live/lt_onion.c declares these prototypes
- * itself. */
+/* --- descriptor-fetch diagnostics ------------------------------------------
+ * Internal by CODING_STYLE rule 11: these are not part of the public API. */
 
-/**
- * @brief put one deadline over every descriptor-fetch attempt left in this
- * process, counted from now: an engineering budget, not a protocol value.
- * @param ms The milliseconds from now (in; 0 or less rejected).
- * @return 0 when the budget is armed and the probe counter reset; -1 for a
- * nonsensical budget.
- */
 int
 tm_hs_fetch_set_budget (int ms)
 {
@@ -3523,15 +3458,6 @@ tm_hs_fetch_set_budget (int ms)
     return 0;
 }
 
-/**
- * @brief stop the ranked sweep after n attempts: what the live tests ask so
- * one cycle spends a handful of circuits instead of the four-phase sweep of the
- * whole consensus (docs/torspec/spec/rend-spec/deriving-keys.md#WHERE-HSDESC).
- * @param n The attempts allowed per budget window (in; 0 or less restores the
- *          library's own uncapped sweep).
- * @return The cap now in force (0 = uncapped); the ranked-only flag follows
- * it.
- */
 int
 tm_hs_fetch_set_probe_cap (int n)
 {
@@ -3543,10 +3469,6 @@ tm_hs_fetch_set_probe_cap (int n)
     return g_probe_cap;
 }
 
-/**
- * @brief Zero the fetch scoreboard: every row counter, total and maximum, the
- * probe sequence, and the in-window probe count.
- */
 void
 tm_hs_fetch_stats_reset (void)
 {
@@ -3562,16 +3484,6 @@ tm_hs_fetch_stats_reset (void)
            HS_N_ROWS);
 }
 
-/**
- * @brief read one row of the per-stage fetch scoreboard.
- * @param idx The row index (in; must be in [0, HS_N_ROWS)).
- * @param name The row label (out; may be NULL).
- * @param count The number of events of the row (out; may be NULL).
- * @param total_ms The summed milliseconds of the row (out; may be NULL).
- * @param max_ms The worst single event milliseconds (out; may be NULL).
- * @return 0 when the row is filled; -1 when idx is negative or beyond the last
- *         row.
- */
 int
 tm_hs_fetch_stats (int idx, const char ** name, long * count,
                    long long * total_ms, long long * max_ms)

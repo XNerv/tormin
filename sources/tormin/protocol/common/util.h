@@ -3,23 +3,30 @@
  * @brief Shared utility surface declared for every module book.
  * Declares the growable byte buffer (tm_buf), the hex and base64 codecs,
  * constant-time compare and substring search, the clock seams, logging, the
- * netdoc line and object helpers, a strict number parser, and a legacy
- * port-list parser; everything is implemented in util.c. House rules:
+ * netdoc line and object helpers, strict number parsers, and a bounded
+ * port-list parser; everything is implemented by this module. House rules:
  * allocation follows the raw-grow discipline (for nonzero sizes, tm_realloc
  * leaves the old allocation intact on failure, ADR-014), strict numeric slices
  * use the fail-closed tm_parse_num() conversion (ADR-015), and clock access
- * uses the registered interface when available (ADR-013). The legacy
- * tm_parse_portlist() parser instead uses strtol() and narrows bounds to
- * uint16_t without those strict range/overflow checks. The documented C99
- * clock fallback is in util.c. The netdoc helpers implement the line and
- * Object framing of
- * docs/torspec/spec/dir-spec/netdoc.md (module map: docs/spec-map.md).
+ * uses the registered interface when available (ADR-013). The
+ * tm_parse_portlist() parser validates full tokens, 0..65535 bounds and
+ * lo <= hi with a named range-count ceiling. The documented C99
+ * clock fallback is confined to the implementation. The netdoc helpers
+ * implement the line and Object framing of the netdoc grammar.
  * Unless a parameter is explicitly documented as nullable, pointer arguments
  * must be valid for the accessed range; the functions do not provide general
  * NULL checks.
+ * @par Spec
+ * - docs/torspec/spec/dir-spec/netdoc.md#netdoc-syntax: line and Object
+ *   framing.
+ * - docs/torspec/spec/dir-spec/server-descriptor-format.md#item:accept: the
+ *   legacy exit-policy port-list grammar.
  */
 #ifndef TORMIN_UTIL_H
 #define TORMIN_UTIL_H
+#include <stddef.h>
+#include <stdint.h>
+#include <time.h>
 
 /**
  * @brief Trace bit for cell-level I/O: relay and cell events logged to
@@ -38,10 +45,6 @@
  * through tormin_set_trace().
  */
 extern int tm_trace;
-
-#include <stddef.h>
-#include <stdint.h>
-#include <time.h>
 
 /**
  * @brief A growable byte buffer: bytes[off..len) is the readable payload and
@@ -224,6 +227,13 @@ int tm_b64_dec_wrapped (const char * text, size_t textlen, tm_buf * out);
 int tm_memeq (const void * left, const void * right, size_t n);
 
 /**
+ * @brief Wipe n bytes with a volatile store before releasing key material.
+ * @param ptr Buffer to clear (in/out).
+ * @param n Byte count (in).
+ */
+void tm_secure_zero (void * ptr, size_t n);
+
+/**
  * @brief Find the first occurrence of needle inside the haylen bytes of hay;
  * the result points into hay, or is NULL when needle is absent or longer than
  * hay.
@@ -240,15 +250,15 @@ const void * tm_memmem (const void * hay, size_t haylen, const char * needle,
 /**
  * @brief Wall clock in milliseconds since the epoch, read through the clock
  * interface (ADR-013).
- * @return Milliseconds from the registered clock; with no clock bound yet,
- * epoch time at seconds resolution from the C clock.
+ * @return Milliseconds from the registered clock; with no clock bound, epoch
+ * time at seconds resolution from time().
  */
 int64_t tm_now_ms (void);
 
 /**
  * @brief Wall clock seconds since the epoch: tm_now_ms() divided by 1000
  * through the same seam. The registered clock is used when available; the
- * documented C99 fallback is in util.c (ADR-013).
+ * documented C99 fallback is used when no clock is bound (ADR-013).
  * @return Seconds since 1970-01-01.
  */
 int64_t tm_now_sec (void);
@@ -343,8 +353,6 @@ const char * tm_line_next (const char * line, const char * end, size_t * llen);
 /**
  * @brief Find the first line whose keyword starts at line start and is
  * followed by a space, CR, LF, or the end of the document.
- * @note The general netdoc grammar also permits TAB whitespace; this helper
- *       does not accept a TAB delimiter.
  * @param doc The document (in).
  * @param doclen Its size (in).
  * @param keyword The NUL-terminated keyword to match at line start (in;
@@ -353,6 +361,8 @@ const char * tm_line_next (const char * line, const char * end, size_t * llen);
  * @param linelen The matched line length, including its LF when present (out;
  *                may be NULL).
  * @return The line start, or NULL when no line matches.
+ * @note The general netdoc grammar also permits TAB whitespace; this helper
+ *       does not accept a TAB delimiter.
  */
 const char * tm_find_line (const char * doc, size_t doclen,
                            const char * keyword, size_t * linelen);
@@ -386,7 +396,6 @@ int tm_b64_exact (const char * text, size_t n, void * dst, size_t want);
  *                failure).
  * @return 0 when the BEGIN/END prefix pair was consumed, -1 when no END line
  * was reached (truncated). The from <= dlen precondition is required.
- * See docs/torspec/spec/dir-spec/netdoc.md#netdoc-syntax.
  */
 int tm_netdoc_object (const char * doc, size_t dlen, size_t from, tm_buf * out,
                       size_t * obj_end);
@@ -409,7 +418,6 @@ int tm_netdoc_object (const char * doc, size_t dlen, size_t from, tm_buf * out,
  *               failure).
  * @return 0 when both armor markers were found, -1 when from runs past the end
  * or either marker is missing.
- * See docs/torspec/spec/dir-spec/netdoc.md#netdoc-syntax.
  */
 int tm_pem_block (const uint8_t * doc, size_t dlen, const uint8_t * from,
                   const char * label, const uint8_t ** raw, size_t * rawlen);
@@ -431,10 +439,8 @@ typedef struct
  * @brief Split a port list such as 80,443,600-700 into a freshly allocated
  * range array the caller frees with free(): commas, spaces, CR and LF are
  * skipped between items, and a CR/LF immediately after an item ends the list.
- * This legacy parser uses strtol(), does not check conversion overflow, does
- * not enforce the specification's 1..65535 port range, and does not reject
- * lo > hi. Bounds are narrowed to uint16_t. An asterisk is skipped rather than
- * adding an all-ports range.
+ * This parser rejects malformed tokens, overflow, values outside 0..65535 and
+ * lo > hi. An asterisk is skipped rather than adding an all-ports range.
  * @param text The list (in; NUL-terminated, or a slice whose last item stops at
  *             CR/LF).
  * @param ranges The range array (out; must be non-NULL; on success the caller
@@ -443,7 +449,6 @@ typedef struct
  *             empty list; untouched on failure).
  * @return 0 ok; -1 when the parser detects malformed input or allocation fails.
  * On failure, any allocated array is freed and the outputs remain untouched.
- * See docs/torspec/spec/dir-spec/server-descriptor-format.md#item:accept.
  */
 int tm_parse_portlist (const char * text, tm_port_range ** ranges,
                        size_t * nout);
@@ -474,6 +479,26 @@ int tm_portlist_allows (const tm_port_range * ranges, size_t n, uint16_t port);
  */
 int tm_parse_num (const char * text, size_t len, uint64_t lo, uint64_t hi,
                   uint64_t * out);
+
+/**
+ * @brief Parse a decimal unsigned prefix and return the first unparsed byte.
+ * @param text NUL-terminated decimal text (in).
+ * @param out Parsed value (out; untouched on failure).
+ * @param end First byte after the decimal prefix (out).
+ * @return 0 on success; -1 for no digits or overflow.
+ */
+int tm_parse_u64_prefix (const char * text, uint64_t * out, const char ** end);
+
+/**
+ * @brief Parse an HTTP status line into a protocol token and numeric status.
+ * @param text NUL-terminated status line (in).
+ * @param proto Destination for the protocol token (out).
+ * @param proto_cap Capacity of proto, including the NUL terminator (in).
+ * @param status Numeric HTTP status (out).
+ * @return 0 on success; -1 for a malformed or out-of-range status line.
+ */
+int tm_http_status_parse (const char * text, char * proto, size_t proto_cap,
+                          int * status);
 
 /**
  * @brief Allocate n bytes through the house wrapper: n == 0 still allocates

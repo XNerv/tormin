@@ -1,4 +1,4 @@
-﻿
+
 # ci.ps1 - full verification gate: build, unit+integ,
 # static gates: no gotos in library sources (see CODING_STYLE rule 8),
 # banned APIs, unnamed literals, clang-format drift; live scenario if network.
@@ -13,12 +13,13 @@ if (Test-Path $vw) {
     if ($p) { $vs = $p }
 }
 $ctest = Join-Path $vs 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\ctest.exe'
+$build = Join-Path $root 'build\windows-x64-msvc-debug\projects\ninja'
 & (Join-Path $root 'scripts\build.cmd')
 if ($LASTEXITCODE) { Write-Host 'BUILD FAILED'; exit 1 }
-Push-Location (Join-Path $root 'build')
-& $ctest -j 8 -L unit 2>&1 | Out-Null
+Push-Location $build
+& $ctest --test-dir $build -j 8 -L unit --output-on-failure 2>&1 | Out-Null
 if ($LASTEXITCODE) { Write-Host 'UNIT FAILED'; $fail = 1 }
-& $ctest -L integ 2>&1 | Out-Null
+& $ctest --test-dir $build -L integ --output-on-failure 2>&1 | Out-Null
 if ($LASTEXITCODE) { Write-Host 'INTEG FAILED'; $fail = 1 }
 Pop-Location
 # static gates (library sources only: sources/tormin/, organized per torspec book)
@@ -80,18 +81,18 @@ if ($sh -and (Test-Path $aud)) {
   if ($rc) { Write-Host 'SKILL GATE: violations above'; $fail = 1 }
 } else { Write-Host 'SKILL GATE: sh or audit.sh unavailable'; $fail = 1 }
 # public-surface gate: a consumer that sees only include/tormin/tormin.h
-& (Join-Path $root 'scripts\api_proof.ps1')
+& $ctest --test-dir $build -R '^api_proof$' --output-on-failure
 if ($LASTEXITCODE) { $fail = 1 }
 # live (optional)
 $tcp = New-Object Net.Sockets.TcpClient
 try { $ar = $tcp.BeginConnect('1.1.1.1',443,$null,$null); $up = $ar.AsyncWaitHandle.WaitOne(3000,$false) -and $tcp.Connected } catch { $up = $false }
 $tcp.Close()
 if ($up) {
-  Push-Location (Join-Path $root 'build')
-  $registered = (& $ctest -N -L live 2>&1 | Out-String) -match 'Total Tests:\s*[1-9]'
+  Push-Location $build
+  $registered = (& $ctest --test-dir $build -N -L live 2>&1 | Out-String) -match 'Total Tests:\s*[1-9]'
   if (-not $registered) { Write-Host 'LIVE SKIPPED (build without -DTORMIN_LIVE=ON)' }
   else {
-    & $ctest -L live 2>&1 | Out-Null
+    & $ctest --test-dir $build -L live --output-on-failure 2>&1 | Out-Null
     if ($LASTEXITCODE) { Write-Host 'LIVE FAILED'; $fail = 1 } else { Write-Host 'LIVE PASSED' }
   }
   Pop-Location

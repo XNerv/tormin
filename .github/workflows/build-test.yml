@@ -15,9 +15,12 @@ jobs:
         shell: cmd
         run: call scripts\build.cmd
       - name: Unit scenarios (no network)
-        run: ctest --test-dir build -L unit -j 4 --output-on-failure
+        run: ctest --test-dir build/windows-x64-msvc-debug/projects/ninja -L unit -j 4 --output-on-failure
       - name: Integration scenario (mocknet mesh, localhost only)
-        run: ctest --test-dir build -L integ --output-on-failure
+        run: ctest --test-dir build/windows-x64-msvc-debug/projects/ninja -L integ --output-on-failure
       - name: Public-API proof (header alone compiles and runs)
         shell: pwsh
-        run: scripts\api_proof.ps1
+        run: ctest --test-dir build/windows-x64-msvc-debug/projects/ninja -R ^api_proof$ --output-on-failure
+      - name: Strict audit profile (MSVC hardening and unit tests)
+        shell: cmd
+        run: call scripts\build_audit.cmd

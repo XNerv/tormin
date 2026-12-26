@@ -5,18 +5,18 @@
  * Terminology: ORPort (Onion Router Port), TLS (Transport Layer Security),
  * and ADR (architecture decision record) are used below.
  * Last-resort transport: after the authority rounds, the bootstrap sweep GETs
- * these ORPorts over TLS (the sweep lives in
- * sources/tormin/protocol/dir-spec/bootstrap.c). The implementation tries
- * authorities first; this is not the fallback preference in
- * docs/torspec/spec/dir-spec/client-operation.md#download-ns. Entry grammar
- * dir_address SP+ orport= SP+ id= comes from
- * docs/torspec/spec/dir-list-spec.md#dir-list-spec.txt-2.4.1; the published
- * id= fingerprints are NOT verified by this code; the transport does not
- * verify a TLS certificate chain (sources/tormin/protocol/dir-spec/dirhttp.h;
- * docs/decisions/ADR-010-scope.md).
+ * these ORPorts over TLS. The implementation tries authorities first; this is
+ * not the fallback preference in the client-operation specification. Entry
+ * grammar dir_address SP+ orport= SP+ id= comes from the directory-list
+ * specification; the published id= fingerprints are NOT verified by this code,
+ * and the transport does not verify a TLS certificate chain (ADR-010).
  * GENERATED, DO NOT EDIT:
  * regenerate from the tor release named in the header (provenance:
  * docs/spec-map.md).
+ * @par Spec
+ * - docs/torspec/spec/dir-spec/client-operation.md#download-ns: fallback
+ *   preference.
+ * - docs/torspec/spec/dir-list-spec.md#dir-list-spec.txt-2.4.1: entry grammar.
  * @par Invariants tm_fallback_dirs and tm_n_fallbacks are const: written once
  * at generation time, never at runtime, and readable from process start on any
  * thread; nothing resets them. The count is derived from the array with sizeof,

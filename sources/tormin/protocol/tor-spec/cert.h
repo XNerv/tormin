@@ -2,22 +2,23 @@
  * @file
  * @brief Tor binary certificates and the CERTS cell that carries them.
  * @par Spec
- * - docs/torspec/spec/cert-spec.md#binary-certificate-formats: the Tor binary
- *   certificate field definitions.
- * - docs/torspec/spec/cert-spec.md#ed-certs: the Tor Ed25519 certificate
- *   layout and key type lists.
- * - docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells: the CERTS
- *   cell framing, built and split by the functions below.
+ * - docs/torspec/spec/cert-spec.md#binary-certificate-formats: Tor binary
+ *   certificate fields.
+ * - docs/torspec/spec/cert-spec.md#ed-certs: the Ed25519 certificate layout and
+ *   key type lists.
+ * - docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells: CERTS cell
+ *   framing.
+ * - docs/torspec/spec/tor-spec/negotiating-channels.md#auth-responder: the
+ *   relay authentication chain.
  *
  * tm_torcert_parse() retains a pointer to the final signature in the caller's
- * DER (Distinguished Encoding Rules) buffer, which must outlive the parsed
- * tm_torcert. tm_torcert_verify() checks that signature; tm_torcert_build()
- * is for test and mock certificate generation only.
+ * DER buffer, which must outlive the parsed tm_torcert. tm_torcert_build() is
+ * for test and mock generation only.
  */
 #ifndef TORMIN_CERT_H
 #define TORMIN_CERT_H
-#include <stdint.h>
 #include <stddef.h>
+#include <stdint.h>
 #include "../common/util.h"
 
 /**
@@ -26,33 +27,33 @@
  */
 #define TM_CERT_VERSION 1
 /**
- * @brief CERT_TYPE value 04: the relay signing key certified by the Ed25519
- * identity key.
+ * @brief CERT_TYPE 04: the relay signing key certified by the Ed25519 identity
+ * key.
  */
 #define TM_CERTTYPE_IDENTITY_V_SIGNING 0x04
 /**
- * @brief CERT_TYPE value 05: a TLS certificate hash certified by the relay
- * signing key.
+ * @brief CERT_TYPE 05: a TLS certificate hash certified by the relay signing
+ * key.
  */
 #define TM_CERTTYPE_SIGNING_V_TLS_CERT 0x05
 /**
- * @brief CERT_TYPE value 06: the link authentication key certified by the
- * relay signing key. This type is not used by tm_verify_relay_identity().
+ * @brief CERT_TYPE 06: the link authentication key certified by the relay
+ * signing key; tm_verify_relay_identity() does not use it.
  */
 #define TM_CERTTYPE_SIGNING_V_LINK_AUTH 0x06
 /**
- * @brief CERT_TYPE value 07: an Ed25519 identity certified by an RSA identity
- * key (an RSA-to-Ed25519 cross-certificate). tm_torcert_parse() implements
- * only the Ed25519 certificate layout, not the RSA cross-certificate layout.
+ * @brief CERT_TYPE 07: an Ed25519 identity certified by an RSA identity key
+ * (an RSA-to-Ed25519 cross-certificate); tm_torcert_parse() accepts only the
+ * Ed25519 layout.
  */
 #define TM_CERTTYPE_RSA_ID_V_IDENTITY 0x07
 /**
- * @brief CERT_TYPE value 08: a v3 onion service descriptor signing key
- * certified by the blinded identity key.
+ * @brief CERT_TYPE 08: a v3 onion service descriptor signing key certified by
+ * the blinded identity key.
  */
 #define TM_CERTTYPE_BLINDED_ID_V_SIGNING 0x08
 /**
- * @brief CERT_KEY_TYPE 01: the certified key is an Ed25519 point.
+ * @brief CERT_KEY_TYPE 01: the certified key is an Ed25519 key.
  */
 #define TM_KEYTYPE_ED25519 0x01
 /**
@@ -61,8 +62,8 @@
  */
 #define TM_KEYTYPE_SHA256_X509 0x03
 /**
- * @brief Extension type 04: carries the 32-byte Ed25519 public key used to
- * sign the certificate.
+ * @brief Extension type 04: the 32-byte Ed25519 public key that signs the
+ * certificate.
  */
 #define TM_CERTEXT_SIGNED_WITH_ED25519_KEY 0x04
 
@@ -85,8 +86,7 @@ typedef struct
      */
     uint32_t expires_hours;
     /**
-     * @brief CERT_KEY_TYPE: what the certified 32 bytes mean
-     * (TM_KEYTYPE_*).
+     * @brief CERT_KEY_TYPE: what the certified 32 bytes mean (TM_KEYTYPE_*).
      */
     uint8_t key_type;
     /**
@@ -113,63 +113,56 @@ typedef struct
 
 /**
  * @brief Parse one DER-encoded Tor binary certificate into its fields.
- * @param der The certificate bytes (in; not copied, retained by cert->sig; the
- * buffer must outlive the parsed certificate).
- * @param n Their size (in; sizes below TOR_CERT_MIN_DER are rejected before
- *          any der byte is read).
+ * @param der Certificate bytes (in; not copied; cert->sig points into this
+ *            buffer, which must outlive cert).
+ * @param n Byte count (in; a size below TOR_CERT_MIN_DER is rejected before
+ *          any byte is read).
  * @param cert Fields to fill (out; zeroed on entry, then filled as parsing
- * proceeds; sig points into der on success). On failure the fields may be
- * partially populated.
- * @return 0 parsed; -1 for a detected short input, wrong version, or bounds
- * violation in a field or extension.
- * @note Only a 32-byte signed-with-ed25519-key extension is retained; other
- * lengths of that type are ignored after their bounds checks. Unknown
- * extension types are skipped after their bounds checks. ExtFlags are read
- * but ignored; unknown extensions are not rejected solely for being unknown
- * or for AFFECTS_VALIDATION. Parsing does not verify the signature. The
- * signature is always the final 64 bytes; the parser does not require the
- * extension list to end immediately before it. The implementation also has
- * next-list-byte handling for multi-extension input that is not present in
- * the cited Ed25519 layout.
+ *             proceeds; sig points into der on success). On failure the fields
+ *             may be partially populated.
+ * @return 0 on success; -1 for a short input, wrong version, or a bounds
+ *         violation in a field or extension.
+ * @note Only a 32-byte signed-with-ed25519-key extension is retained. Unknown
+ * extension types are skipped unless AFFECTS_VALIDATION is set, in which case
+ * they are rejected. Signature verification is separate. The signature is
+ * always the final 64 bytes; the extension list need not end immediately before
+ * it.
  */
 int tm_torcert_parse (const uint8_t * der, size_t n, tm_torcert * cert);
 
 /**
  * @brief Verify a certificate's signature over its own DER bytes.
- * @param der The certificate bytes (in; the signed part is everything but the
- *            last 64).
- * @param n Their size (in).
- * @param signer_pub The 32-byte Ed25519 key to verify with (in; NULL uses the
- * certificate's own extension key, and fails if that key was not retained).
- * @return 0 when valid; -1 for a parse failure or no key, otherwise the
- * nonzero result from tm_ed25519_verify().
- * @note With a non-NULL signer_pub, the retained extension key is not compared
- * with signer_pub.
- * @see tm_torcert_parse().
+ * @param der Certificate bytes (in; everything but the final 64 bytes is
+ *            signed).
+ * @param n Byte count (in).
+ * @param signer_pub 32-byte Ed25519 key to verify with (in; NULL uses the
+ *                   certificate's retained extension key and fails if that key
+ *                   was not retained).
+ * @return 0 when valid; -1 on a parse failure or a missing key; otherwise the
+ *         nonzero result from tm_ed25519_verify().
+ * @note A non-NULL signer_pub is not compared with the extension key.
+ * @see tm_torcert_parse()
  */
 int tm_torcert_verify (const uint8_t * der, size_t n,
                        const uint8_t * signer_pub /*32*/);
 
 /**
- * @brief Build a signed certificate (test and mock path only: production never
- * mints one).
- * @param out The initialized DER stream to append to (in/out; certificate
- *            fields are appended before signing, and remain there if signing
- *            fails).
+ * @brief Build a signed certificate (test and mock generation only).
+ * @param out Initialized stream to append to (in/out; certificate fields are
+ *            appended before signing and remain there if signing fails).
  * @param cert_type TM_CERTTYPE_* value to stamp (in).
  * @param key_type TM_KEYTYPE_* value to stamp (in).
  * @param certified The certified key (in: 32 bytes).
  * @param expires_hours Expiry in hours since the epoch (in).
  * @param add_ed_key_ext Nonzero to append the signed-with-ed25519-key
- * extension (in).
+ *                      extension (in).
  * @param ed_key The extension key (in: 32 bytes when add_ed_key_ext is
- * nonzero; may be NULL when it is zero).
+ *               nonzero; may be NULL when it is zero).
  * @param signer_seed The Ed25519 seed to sign with (in: 32 bytes).
  * @param signer_pub The matching public key (in: 32 bytes).
- * @return 0 when tm_ed25519_sign() succeeded; -1 when it failed. The signature
- * is appended only after successful signing. The return values of the buffer
- * append operations are not checked, so 0 does not guarantee that every
- * certificate byte was appended.
+ * @return 0 when tm_ed25519_sign() succeeds; -1 when it fails. The signature
+ *         is appended only after a successful sign. Buffer append results are
+ *         not checked, so 0 does not guarantee a complete certificate.
  */
 int tm_torcert_build (tm_buf * out, uint8_t cert_type, uint8_t key_type,
                       const uint8_t certified[32], uint32_t expires_hours,
@@ -189,36 +182,35 @@ typedef struct
      */
     uint16_t cert_wire_type;
     /**
-     * @brief The certificate's DER bytes, owned by this item and released
-     * by tm_cert_item_free().
+     * @brief The certificate's DER bytes, owned by this item and released by
+     * tm_cert_item_free().
      */
     tm_buf der;
 } tm_cert_item;
 
 /**
  * @brief Split a CERTS cell payload into its items.
- * @param body The cell body (in: n bytes).
- * @param n Its size (in).
+ * @param body Cell body (in: n bytes).
+ * @param n Byte count (in).
  * @param items Caller-owned array to fill (out: at most max entries).
- * @param max Capacity of items (in; more certificates than this are rejected).
- * @param count How many were parsed (out; untouched when n is below 1, reset
- * to 0 on a framing or capacity failure).
- * @return 0 when the declared entry framing is accepted; -1 when n is below
- * 1, an entry header or length exceeds n, or the entry capacity is exceeded.
- * On framing or capacity failure, every item already written is freed and
- * count is reset to 0. Trailing bytes are ignored. Certificate DER is not
- * parsed or validated here. A tm_buf_put failure inside the loop is not
- * checked or reported as -1; the item is still counted and its DER buffer may
- * be empty.
+ * @param max Capacity of items (in; more certificates are rejected).
+ * @param count How many were parsed (out; untouched when n is below 1,
+ *              otherwise reset to 0 on a framing or capacity failure).
+ * @return 0 when the declared entry framing is accepted; -1 when n is below 1,
+ *         an entry header or length exceeds n, or capacity is exceeded. On
+ *         framing or capacity failure every item already written is freed and
+ *         count is reset to 0. Trailing bytes are ignored. Certificate DER is
+ *         not parsed or validated here. A tm_buf_put failure inside the loop is
+ *         not checked or reported as -1; the item is still counted and its DER
+ *         buffer may be empty.
  */
 int tm_certs_cell_parse (const uint8_t * body, size_t n, tm_cert_item * items,
                          int max, int * count);
 
 /**
  * @brief Release the DER buffer of one item.
- * @param item The item (in/out; its der buffer is freed and reset to empty,
- * while cert_wire_type is unchanged). NULL is not ignored; the item is
- * dereferenced.
+ * @param item The item (in/out; dereferenced, not NULL-checked; its der buffer
+ *             is freed and reset to empty while cert_wire_type is unchanged).
  */
 void tm_cert_item_free (tm_cert_item * item);
 
@@ -247,43 +239,38 @@ typedef struct
 
 /**
  * @brief Serialize a CERTS cell into a stream.
- * @param out The initialized stream to append to (in/out: for a well-formed
- *            cell, a complete cell is appended on success; on a mid-loop
- *            allocation failure the partial cell already appended is left in
- *            out).
+ * @param out Initialized stream to append to (in/out; a partial cell remains
+ *            appended when an append fails).
  * @param items The certificates (in: n entries, caller-owned).
- * @param n How many entries (in; use 0 through 255 for a well-formed cell.
- * The range is not validated: the count octet uses the low 8 bits and the loop
- * uses n; a negative n writes only the count octet).
- * @return 0 when all requested appends succeed, including the count-only
- * result for negative n; -1 when an append fails, with out holding whatever
- * was already appended. Lengths above 65535 and wire types above 255 are not
- * rejected; their wire fields are truncated as described by the item members.
+ * @param n Entry count (in; 0 through 255 for a well-formed cell). The value is
+ *          not validated: only its low 8 bits are written as the count and the
+ *          loop runs n times, so a negative n writes only the count octet.
+ * @return 0 when all appends succeed (including the count-only result for
+ *         negative n); -1 when an append fails. Lengths above 65535 and wire
+ *         types above 255 are not rejected; their wire fields are truncated as
+ *         described on tm_cert_wire_item.
  */
 int tm_certs_cell_build (tm_buf * out, const tm_cert_wire_item * items, int n);
 
 /**
- * @brief Check the implemented type-04/type-05 relay authentication chain:
- * type 04 (identity signs the signing key) plus type 05 (signing key signs the
- * TLS certificate hash).
- * The wrapper accepts at most eight CERTS entries; payloads declaring more
- * than eight entries are rejected.
+ * @brief Check the type-04/type-05 relay authentication chain: type 04
+ * (identity signs the signing key) plus type 05 (signing key signs the TLS
+ * certificate hash).
+ *
+ * At most eight CERTS entries are accepted; a payload declaring more is
+ * rejected.
  * @param certs_body The CERTS cell body (in: certs_len bytes).
  * @param certs_len Its size (in).
- * @param tls_der The DER-encoded X.509 certificate presented at TLS level
- *                (in: tls_len bytes).
+ * @param tls_der The DER-encoded X.509 certificate presented at TLS level (in:
+ *                tls_len bytes).
  * @param tls_len Its size (in).
  * @param expected_id_ed The relay identity from the consensus (in; must point
- * to 32 bytes).
+ *                       to 32 bytes).
  * @param out_signing_pub KP_relaysign_ed on success (out; 32 bytes written,
- * may be NULL; untouched on failure).
+ *                        may be NULL; untouched on failure).
  * @return 0 when all implemented chain checks pass; -1 when a check rejects
- * the chain.
- * @note ExtFlags are ignored by tm_torcert_parse(); this function does not
- * reject an unknown extension solely because it is marked AFFECTS_VALIDATION.
- * @par Spec
- * - docs/torspec/spec/tor-spec/negotiating-channels.md#auth-responder: the
- *   chain this walks, step by step.
+ *         the chain.
+ * @see tm_torcert_parse()
  */
 int tm_verify_relay_identity (const uint8_t * certs_body, size_t certs_len,
                               const uint8_t * tls_der, size_t tls_len,

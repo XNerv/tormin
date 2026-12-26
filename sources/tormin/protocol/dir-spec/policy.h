@@ -5,16 +5,22 @@
  *
  * Microdescriptors carry p accept|reject PortList (port list) lines. Each
  * successfully parsed nonempty item is appended as an ordered first-match rule;
- * the last non-NULL list kind selects compact fallback mode. Accept-list
- * fallback denies unmatched destinations; reject-list fallback allows unmatched
- * addresses outside the listed private/special-use ranges (the implementation's
- * public-address proxy) and denies those ranges. Bare or wildcard address rules
- * match only that proxy set. A newly initialized policy (saw_any == 0) is not
- * an exit and denies every destination (ADR-011). The parser supports the
- * Internet Protocol version 4 (IPv4)/port subset described by tm_policy_add,
- * not the full IPv6 descriptor grammar.
+ * the most recent non-NULL list's accept/reject kind selects compact fallback
+ * mode. Accept-list fallback denies unmatched destinations; reject-list
+ * fallback allows unmatched addresses outside the listed private/special-use
+ * ranges (the implementation's public-address proxy) and denies those ranges.
+ * Bare or wildcard address rules match only addresses outside those ranges. A
+ * newly initialized policy (saw_any == 0) is not an exit and denies every
+ * destination (ADR-011). The parser supports the Internet Protocol version 4
+ * (IPv4)/port subset described by tm_policy_add, not the full IPv6 descriptor
+ * grammar.
  * tm_policy_add reports malformed or unsupported input and allocation failure
  * with -1; callers must treat the policy as allowing nothing on error.
+ * @par Spec
+ * - docs/torspec/spec/dir-spec/computing-microdescriptors.md: p summary
+ *   (#item:p) and private ranges (#item:p:public-ipv4).
+ * - docs/torspec/spec/dir-spec/server-descriptor-format.md: exitpattern
+ *   grammar (#item:accept).
  */
 #ifndef TORMIN_POLICY_H
 #define TORMIN_POLICY_H
@@ -34,8 +40,8 @@ typedef struct
 
     /**
      * @brief Explicit IPv4 network present; 0 means no explicit network
-     * (wildcard or port-only), which excludes the private ranges tested by
-     * tm_policy_bogon4().
+     * (wildcard or port-only), and such rules never match an address in the
+     * private ranges tested by tm_policy_bogon4().
      */
     int has_net;
 
@@ -90,8 +96,8 @@ typedef struct
 
     /**
      * @brief Summary style: 0 accept-list default-closed, 1 reject-list
-     * default-open; the last non-NULL list kind wins, even if that list later
-     * fails to parse.
+     * default-open; the most recent non-NULL list's kind wins, even if that
+     * list later fails to parse.
      */
     int mode;
 } tm_policy;
@@ -123,8 +129,8 @@ void tm_policy_free (tm_policy * pol);
  * ipv4/num_ip4_bits, and * before a colon; without a colon, the item is a
  * portspec. IPv6 addrspecs and dotted IPv4 masks are not supported.
  * @param pol Policy (in/out; rules appended; saw_any set and mode set from this
- *            line kind for a non-NULL list; earlier entries may remain on
- *            error).
+ *            list's accept/reject kind for a non-NULL list; earlier entries may
+ *            remain on error).
  * @param allow Line kind (in; 1 accept, 0 reject; selects each pushed rule
  *              verdict).
  * @param list Pattern list (in; NUL-terminated comma-separated items. Leading
@@ -161,8 +167,8 @@ int tm_policy_allow4 (const tm_policy * pol, uint32_t ip_be, uint16_t port);
  * not a general Internet Assigned Numbers Authority (IANA) special-purpose
  * registry or a safe local-traffic filter.
  * @param ip_be Address (in; big-endian-valued IPv4; first octet in high bits).
- * @return 1 when ip_be matches an entry in the private-range table in
- *         sources/tormin/protocol/dir-spec/policy.c; 0 otherwise.
+ * @return 1 when ip_be matches an entry in the private-range table used by
+ *         tm_policy_allow4; 0 otherwise.
  * @see tm_policy_allow4
  */
 int tm_policy_bogon4 (uint32_t ip_be);

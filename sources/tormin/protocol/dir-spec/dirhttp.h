@@ -4,18 +4,20 @@
  * 1.0) and HTTPS (HTTP over Transport Layer Security) GET plus the
  * test-directory override seam.
  *
- * Both GETs block the calling thread and append received response-body bytes
- * (excluding the HTTP header block) to a caller tm_buf when body is non-NULL.
- * A completed parsed non-2xx response returns its HTTP status code.
- * docs/torspec/spec/dir-spec/standards-compliance.md requires HTTP/1.0.
- * tm_https_get is used for fallback mirrors whose ORPort (onion router port)
- * values this implementation configures for Transport Layer Security (TLS)
- * plus HTTP. docs/torspec/spec/dir-list-spec.md defines the fallback entries;
- * it does not require that transport. The TLS path performs no
+ * Both GETs block the calling thread and append response-body bytes (excluding
+ * the HTTP header block) to a caller tm_buf when body is non-NULL. A completed
+ * parsed non-2xx response returns its HTTP status code. tm_https_get serves
+ * fallback mirrors whose ORPort (onion router port) values this implementation
+ * configures for Transport Layer Security (TLS) plus HTTP; the fallback list
+ * format does not require that transport. The TLS path performs no
  * certificate-chain verification; document authenticity is expected from
  * signed directory documents, not from this transport.
- * tm_dir_set_overrides/tm_dir_get_overrides provide the test-directory set used
- * by directory-fetch callers for integration tests.
+ * tm_dir_set_overrides()/tm_dir_get_overrides() provide the test-directory set
+ * used by directory-fetch callers for integration tests.
+ * @par Spec
+ * - docs/torspec/spec/dir-spec/standards-compliance.md: HTTP/1.0 directory
+ *   protocol.
+ * - docs/torspec/spec/dir-list-spec.md: fallback directory entry format.
  */
 #ifndef TORMIN_DIRHTTP_H
 #define TORMIN_DIRHTTP_H
@@ -62,8 +64,8 @@ const tm_dir * tm_dir_get_overrides (int * n);
 
 /**
  * @brief Blocking one-shot HTTP/1.0 GET against a directory port.
- * @param ip Directory address (in; NUL-terminated dotted quad, also the Host
- *           header value).
+ * @param ip Directory address (in; NUL-terminated dotted quad, used as the
+ *           host part of the Host header).
  * @param port TCP dir port (in; host byte order).
  * @param path Request URL (in; NUL-terminated expected general-use-http-urls
  *             form; no URL validation is performed).
@@ -79,6 +81,8 @@ const tm_dir * tm_dir_get_overrides (int * n);
  *         failures return -1. EOF and socket read failures before a header
  *         block is parsed return -1; after a header block is parsed, they
  *         return the parsed status and any body bytes received so far.
+ * @note A body append failure is not reported; the status-based result still
+ *       applies.
  * @see tm_https_get
  */
 int tm_http_get (const char * ip, uint16_t port, const char * path,
@@ -87,8 +91,8 @@ int tm_http_get (const char * ip, uint16_t port, const char * path,
 /**
  * @brief Blocking HTTPS GET to a fallback mirror ORPort (TLS plus HTTP/1.0, no
  * chain verification).
- * @param ip Mirror address (in; NUL-terminated dotted quad, also the Host
- *           header value).
+ * @param ip Mirror address (in; NUL-terminated dotted quad, used as the host
+ *           part of the Host header).
  * @param port ORPort (in; serves TLS+HTTP; host byte order).
  * @param path Request URL (in; NUL-terminated expected general-use-http-urls
  *             form; no URL validation is performed).
@@ -106,6 +110,8 @@ int tm_http_get (const char * ip, uint16_t port, const char * path,
  *         or read-deadline expiry returns the parsed status and any body bytes
  *         received so far. A TLS write error stops the send loop but does not
  *         itself force -1.
+ * @note A body append failure is not reported; the status-based result still
+ *       applies.
  * @see tm_http_get
  */
 int tm_https_get (const char * ip, uint16_t port, const char * path,

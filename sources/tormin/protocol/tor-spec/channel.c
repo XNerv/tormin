@@ -1,33 +1,25 @@
 /**
  * @file
- * @brief The TLS channel and the in-protocol handshake of link 3 and link 4.
- * Implements docs/torspec/spec/tor-spec/negotiating-channels.md#negotiating
- * (VERSIONS, CERTS, AUTH_CHALLENGE, NETINFO) and writes its cells through the
- * framing of
- * docs/torspec/spec/tor-spec/cell-packet-format.md#cell-packet-format.
- * State machine:
- * TLS (Transport Layer Security), VERSIONS (link protocol negotiation), CERTS
- * (certificates), AUTH_CHALLENGE (authentication challenge), NETINFO (network
- * information), OPEN. On the normal client path, the client sends VERSIONS
- * after TLS, waits for the responder CERTS and AUTH_CHALLENGE, then queues
- * NETINFO and waits for the responder NETINFO. The responder waits for the
- * initiator VERSIONS, then queues VERSIONS, optional CERTS, AUTH_CHALLENGE and
- * NETINFO and waits for the initiator NETINFO. A detected fault lands in
- * TM_CH_ERR, which the pump reports without touching the socket again.
- * Ownership:
- * All mutable state of a channel lives inside struct tm_chan, there is no
- * file-scope variable in this module: after successful construction, the TLS
- * session is owned by the channel and freed by tm_chan_free(), the caller's
- * CERTS payload is only borrowed until the responder queues it, and one channel
- * belongs to the single thread that pumps it.
+ * @brief TLS channel state machine and handshake implementation.
+ *
+ * All mutable state lives in struct tm_chan; the module has no file-scope
+ * mutable state. The caller's CERTS payload is borrowed only until the
+ * responder queues it, and one channel belongs to the single thread that
+ * pumps it.
+ *
+ * @par Spec
+ * - docs/torspec/spec/tor-spec/negotiating-channels.md#negotiating
+ * - docs/torspec/spec/tor-spec/cell-packet-format.md#cell-packet-format
+ * - docs/torspec/spec/tor-spec/negotiating-channels.md#VERSIONS-cells
+ * - docs/torspec/spec/tor-spec/negotiating-channels.md#AUTH-CHALLENGE-cells
+ * - docs/torspec/spec/tor-spec/channels.md#does-initiator-authenticate
+ * - docs/torspec/spec/tor-spec/negotiating-channels.md#NETINFO-cells
+ * - docs/torspec/spec/tor-spec/create-created-cells.md#choosing-circid
+ * - docs/torspec/spec/tor-spec/cell-packet-format.md#circid
  */
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <string.h>
-#include <stdlib.h>
 #include <stdio.h>
-#include <time.h>
+#include <stdlib.h>
+#include <string.h>
 #include "channel.h"
 #include "cert.h"
 #include "crypto.h"
@@ -59,13 +51,8 @@ tm_netinfo_body (uint8_t out[11], int is_server, uint32_t now_sec,
                  uint32_t peer_addr)
 {
     /* TIME(4) | OTHERADDR(ATYPE(1) | ALEN(1) | AVAL(ALEN)) | NMYADDR(1):
-     * docs/torspec/spec/tor-spec/negotiating-channels.md#NETINFO-cells
-     * TIME is "the current time, per the server's clock"; clients SHOULD send
-     * zeroed TIME (anti-fingerprinting). OTHERADDR, when known, SHOULD carry
-     * the actual peer address (ADR-001: live relays drop channels arriving with
-     * it zeroed). peer_addr follows the tm_ip4_parse / in_addr convention; its
-     * four object bytes are copied to AVAL. EXTEND2's [00] specifier uses the
-     * same memcpy rule (sources/tormin/protocol/tor-spec/build.c).
+     * peer_addr is copied as four object bytes, the tm_ip4_parse convention
+     * also used for the EXTEND2 IPv4 link specifier. Clients send TIME zeroed.
      */
     memset(out, 0, 11);
     if (is_server)
@@ -143,9 +130,11 @@ tm_chan_fd (tm_chan * ch)
     return tm_tls_fd(ch->tls);
 }
 
+/* ---------- handshake helpers ---------- */
+
 /**
  * @brief Serialize one raw cell and append it to the channel's write queue.
- * @param ch The channel (in/out: outq grows; its link4 flag picks the CIRCID
+ * @param ch The channel (in/out: outq grows; its link4 flag picks the CircID
  * width, except that tm_cell_write() forces VERSIONS to 2 bytes).
  * @param cid Destination circuit id (in).
  * @param cmd Cell command (in).
@@ -222,9 +211,6 @@ send_netinfo (tm_chan * ch)
 {
     uint8_t netinfo[11];
     int     n;
-    /* BODY layout + octet rules documented at the builder: ADR-001 evidence
-     * lives in docs/decisions/ADR-001-netinfo-other-addr.md
-     */
     n = tm_netinfo_body(netinfo, ch->is_server, (uint32_t) tm_now_sec(),
                         ch->has_ip4 ? ch->peer_ip4 : 0u);
     return queue_cell_raw(ch, 0, TM_CMD_NETINFO, netinfo, (size_t) n);
@@ -236,24 +222,13 @@ send_netinfo (tm_chan * ch)
  * zero N_Methods field, an empty Methods list, and two trailing zero octets.
  * The specification defines the first 34 bytes and requires initiators to
  * ignore the extra trailing bytes.
- *
- * @par Spec
- * - docs/torspec/spec/tor-spec/negotiating-channels.md#AUTH-CHALLENGE-cells
- * - docs/torspec/spec/tor-spec/channels.md#does-initiator-authenticate
  * @param ch The channel (in/out: the cell is appended to its write queue).
  * @return 0 on success, -1 from queue_cell_raw.
  */
 static int
 send_auth_challenge (tm_chan * ch)
 {
-    /* Body: Challenge(32) | N_Methods(2)=0 | Methods[] (empty), followed by
-     * two zero trailing octets; 36 bytes are queued. The specification defines
-     * the first 34 bytes and requires initiators to ignore unexpected trailing
-     * bytes. No authentication methods are offered, and this implementation
-     * does not queue an AUTHENTICATE cell; see
-     * docs/torspec/spec/tor-spec/channels.md#does-initiator-authenticate for
-     * when an initiator may authenticate.
-     */
+    /* Challenge(32) | N_Methods(2)=0 | Methods[] plus two trailing zeros. */
     uint8_t body[36];
     memset(body, 0, sizeof body);
     tm_rand(body, 32);
@@ -318,6 +293,8 @@ chan_fail (tm_chan * ch, tm_cell * cell)
     ch->state = TM_CH_ERR;
     return ch->state;
 }
+
+/* ---------- channel state machine ---------- */
 
 int
 tm_chan_pump (tm_chan * ch)
@@ -466,6 +443,8 @@ tm_chan_pump (tm_chan * ch)
     return ch->state;
 }
 
+/* ---------- cell I/O ---------- */
+
 int
 tm_chan_send_cell (tm_chan * ch, uint32_t circid, uint8_t cmd,
                    const void * body, size_t blen)
@@ -487,6 +466,8 @@ tm_chan_next_cell (tm_chan * ch, tm_cell * out)
     return rc <= 0 ? rc : 1;
 }
 
+/* ---------- circuit ids ---------- */
+
 uint32_t
 tm_chan_new_circid (tm_chan * ch)
 {
@@ -494,12 +475,7 @@ tm_chan_new_circid (tm_chan * ch)
     do
     {
         tm_rand(&cid, 4);
-        /* The implementation sets the high-order bit. The 32-bit branch
-         * is used for link4 or a random draw above 0xffff; the other branch is
-         * 16-bit
-         * (docs/torspec/spec/tor-spec/create-created-cells.md#choosing-circid;
-         * widths: docs/torspec/spec/tor-spec/cell-packet-format.md#circid).
-         */
+        /* 32-bit branch for link4 or a wide draw; 16-bit otherwise. */
         if (ch->link4 || cid > 0xffff)
         {
             cid &= 0x7fffffff;
@@ -514,6 +490,8 @@ tm_chan_new_circid (tm_chan * ch)
     (void) ch->cid_rand;
     return cid;
 }
+
+/* ---------- teardown ---------- */
 
 void
 tm_chan_free (tm_chan * ch)

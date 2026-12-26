@@ -3,22 +3,21 @@
 Date: 2026-11-18. Status: accepted. Refs: docs/torspec/spec/rend-spec/*.
 
 ## Context
-tormin did not implement v3 onion services. The spec (rend-spec) requires
-four sub-protocols: blinded credentials (KEYBLIND), HSDir selection over a
-time ring (WHERE-HSDESC), the layered descriptor (DESC-OUTER +
-HS-DESC-ENCRYPTION-KEYS), and the hs-ntor introduction/rendezvous handshake.
+The rend-spec v3 onion-service protocol requires four sub-protocols: blinded
+credentials (KEYBLIND), HSDir selection over a time ring (WHERE-HSDESC), the
+layered descriptor (DESC-OUTER + HS-DESC-ENCRYPTION-KEYS), and the hs-ntor
+introduction/rendezvous handshake.
 
 ## Decisions
 1. Fetch transport: a DEDICATED 3-hop circuit terminating at the HSDir +
-   RELAY_BEGIN_DIR (empty body). The network refuses 1-hop requests today
-   (live evidence: HTTP 503 "Rejecting single hop HS v3 descriptor
-   request"); the 3-hop route resolves this inside the spec
+   RELAY_BEGIN_DIR (empty body). The network refuses 1-hop requests (live
+   evidence: HTTP 503 "Rejecting single hop HS v3 descriptor request"); the
+   3-hop route resolves this inside the spec
    (tor-spec/opening-streams.md#opening-a-directory-stream).
 2. HANDSHAKE_INFO: RENDEZVOUS1/2 cells arrive with 148/168 bytes because of
    the legacy random-padding rule (rendezvous-protocol.md:
-   168 - 20 cookie = 148). Cell buffers use TM_RELAY_BODY_LEN; the tail is
-   ignored. A 128-byte buffer silently dropped the real RENDEZVOUS2 - fixed
-   and guarded by size assertions.
+   168 - 20 cookie = 148). Cell buffers use TM_RELAY_BODY_LEN and ignore the
+   tail; size assertions guard the layouts.
 3. RP selection: Running+Valid+Stable; never the HSDir used for the fetch,
    never a hop of the introduction circuit, never the service's own intro
    point (by [02] digest or ip:port); rotated across attempts. Path-selection
@@ -37,6 +36,9 @@ HS-DESC-ENCRYPTION-KEYS), and the hs-ntor introduction/rendezvous handshake.
 7. Mass ed25519-id discovery (batched microdescriptors, ~90 s on first use):
    runs inside the GLOBAL budget, cached per consensus; per-attempt waits
    must not be burned by it (residual work: warm it during bootstrap).
+8. The library has no plain-DirPort (Phase-A) descriptor fetcher: the
+   anonymous BEGIN_DIR route in decision 1 is the only descriptor fetcher.
+   The parse scenarios use a test-local mock pump in tests/unit/test_onion.c.
 
 ## Consequences
 - The client connects to real v3 services live (transcript: HTTP 200 in two
@@ -45,12 +47,6 @@ HS-DESC-ENCRYPTION-KEYS), and the hs-ntor introduction/rendezvous handshake.
   layer-2 pad discards, BEGIN_DIR on reused circuits) are recorded as
   extensions, not as open items.
 
-Amendment (2026-12-11): the Phase-A machinery predating this decision -
-the plain-DirPort descriptor fetcher (tm_hs_fetch) and its helpers - was
-removed from the library: [urls] requires the anonymous BEGIN_DIR route
-this ADR implements, and keeping an unauthenticated directory-fetch path
-in the core contradicted decision 1. Its mock-pump role for the parse
-scenarios moved into tests/unit/test_onion.c as test-local code.
 Links: docs/torspec/spec/rend-spec/introduction-protocol.md,
 docs/torspec/spec/rend-spec/rendezvous-protocol.md,
 docs/torspec/spec/rend-spec/hsdesc-encrypt.md,

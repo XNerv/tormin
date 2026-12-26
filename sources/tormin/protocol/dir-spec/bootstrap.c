@@ -5,16 +5,20 @@
  * Terminology: HTTPS (HTTP Secure), ORPort (Onion Router Port), netdoc
  * (Tor's line-oriented document format), and ADR (architecture decision
  * record) are used below.
- * Implements the client download order of
- * docs/torspec/spec/dir-spec/client-operation.md#download-ns: authority key
- * certificates first (union of every cached /tor/keys/all view,
+ * Implements the client download order: authority key certificates first
+ * (union of every cached /tor/keys/all view,
  * docs/decisions/ADR-005-keys-all-union.md), then a live consensus gated on
  * the validity window and a signature-row majority, then microdescriptors on
  * demand. Fallback dirs (HTTPS on ORPorts)
- * are the last-resort transport. Before reading a single prototype: installing
- * tm_dir_set_overrides
- * (sources/tormin/protocol/dir-spec/dirhttp.h) redirects every fetch to a mock
- * directory and bypasses the cache, the key union and the fallback sweep alike.
+ * are the last-resort transport. Installing an override set with
+ * tm_dir_set_overrides() redirects every fetch to a mock directory and
+ * bypasses the cache, the key union and the fallback sweep alike.
+ * @par Spec
+ * - docs/torspec/spec/dir-spec/client-operation.md#download-ns: client
+ *   download order.
+ * - docs/torspec/spec/dir-spec/computing-consensus.md: signature majority.
+ * - docs/torspec/spec/dir-list-spec.md#dir-list-spec.txt-2.4.1: fallback
+ *   directory list format.
  * @par Invariants
  * The only mutable static storage is the digest scratch in tm_boot_fetch_mds:
  * function-local static uint8_t (*digs)[32] and static int cap, holding rows
@@ -25,11 +29,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
-#include <time.h>
 #include "bootstrap.h"
 #include "dirhttp.h"
 #include "../common/proto.h"
 #include "../common/util.h"
+#include "../tor-spec/crypto.h"
 
 int
 tm_boot_init (tm_bootstrap * boot)
@@ -122,7 +126,7 @@ fetch_parallel (tm_buf * dst, const char * path, int budget_ms)
                 return -1;
             if (nap > DIR_ROUND_NAP_MS)
                 nap = DIR_ROUND_NAP_MS;
-            tm_sleep_ms(nap);
+            tm_sleep_ms((int) nap);
         }
     }
     /* fallback dirs: try up to 24 entries from a random offset

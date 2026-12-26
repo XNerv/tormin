@@ -18,11 +18,10 @@
 /**
  * @brief Fill a 92-byte ntor key block with fresh random bytes.
  *
- * The current ntor and circuit interfaces interpret the block as Df(20) |
- * Db(20) | Kf(16) | Kb(16) | nonce(20). Random bytes are used for hop-to-hop
- * comparisons rather than published vectors. The retained reference is
- * docs/torspec/spec/tor-spec/setting-circuit-keys.md#kdf-tor; that section
- * describes a different partition from the offsets above.
+ * The ntor and circuit interfaces interpret the block as Df(20) | Db(20) |
+ * Kf(16) | Kb(16) | nonce(20). Random bytes are used for hop-to-hop
+ * comparisons rather than published vectors. Normative:
+ * docs/torspec/spec/tor-spec/setting-circuit-keys.md#kdf-rfc5869.
  */
 static void
 rnd_keys (uint8_t k[92])

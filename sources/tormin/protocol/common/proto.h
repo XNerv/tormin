@@ -9,7 +9,22 @@
  * the token exactly. Unless the macro value already includes the required
  * trailing space, the payload starts at (keyword length + 1) bytes past the
  * line start; macros with a trailing space already include that byte. Circuit
- * flow control lives in tor-spec/relaymsg.h, not here.
+ * flow-control constants are outside this registry.
+ * @par Spec
+ * - docs/torspec/spec/tor-spec/preliminaries.md
+ * - docs/torspec/spec/tor-spec/relay-cells.md
+ * - docs/torspec/spec/tor-spec/create-created-cells.md
+ * - docs/torspec/spec/tor-spec/negotiating-channels.md
+ * - docs/torspec/spec/dir-spec/netdoc.md
+ * - docs/torspec/spec/dir-spec/consensus-formats.md
+ * - docs/torspec/spec/dir-spec/creating-key-certificates.md
+ * - docs/torspec/spec/dir-spec/general-use-http-urls.md
+ * - docs/torspec/spec/dir-spec/computing-microdescriptors.md
+ * - docs/torspec/spec/dir-spec/directory-cache-operation.md
+ * - docs/torspec/spec/rend-spec/deriving-keys.md
+ * - docs/torspec/spec/rend-spec/hsdesc-outer.md
+ * - docs/torspec/spec/rend-spec/shared-random.md
+ * - docs/torspec/spec/cert-spec.md
  */
 #ifndef TORMIN_PROTO_H
 #define TORMIN_PROTO_H
@@ -156,13 +171,6 @@
  * anchor #download-md-from-auth.
  */
 #define TOR_MD_BATCH_MAX 64
-
-/*
- * Circuit flow control: the legacy window constants live with their wire
- * documentation in tor-spec/relaymsg.h (TM_CIRC_WINDOW, TM_SENDME_INCR,
- * docs/torspec/spec/tor-spec/flow-control.md) - removed from here 2026-12-11
- * to keep this registry the single home per symbol.
- */
 
 /**
  * @brief netdoc keyword: the consensus line declaring the document format
@@ -617,8 +625,8 @@
 #define SOCKS_WAIT_MS 15000
 
 /**
- * @brief DATA payload per cell (the local name is TOR_STREAM_DATA_CHUNK): a
- * conservative chunk; the relay envelope leaves at most 498 Data octets.
+ * @brief DATA payload per cell: a conservative chunk; the relay envelope
+ * leaves at most 498 Data octets.
  * See docs/torspec/spec/tor-spec/relay-cells.md#relay-cells.
  */
 #define TOR_STREAM_DATA_CHUNK 495

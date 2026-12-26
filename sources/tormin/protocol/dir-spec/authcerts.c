@@ -5,16 +5,13 @@
  * consensus verification trusts.
  * Terminology: netdoc (Tor's line-oriented document format), V3 (directory
  * protocol version 3), RSA (Rivest-Shamir-Adleman), and SHA1 (Secure Hash
- * Algorithm 1) are used below.
- * Normative home (read-only torspec clone; module map: docs/spec-map.md):
- * docs/torspec/spec/dir-spec/creating-key-certificates.md for the certificate
- * grammar and docs/torspec/spec/dir-spec/general-use-http-urls.md for the fetch
- * URL. Decision: docs/decisions/ADR-005-keys-all-union.md.
- * A caller must know before any prototype below that tm_authkeys_parse admits
- * a key only after RSA verification of its dir-key-certification signature
- * over the parser's signed prefix succeeds, while tm_authkeys_merge copies
- * existing rows without re-verification. Nothing here rejects an expired
- * certificate.
+ * Algorithm 1) are used below. Key-union policy:
+ * docs/decisions/ADR-005-keys-all-union.md.
+ * @par Spec
+ * - docs/torspec/spec/dir-spec/creating-key-certificates.md: certificate
+ *   grammar and signing.
+ * - docs/torspec/spec/dir-spec/general-use-http-urls.md: the /tor/keys/all
+ *   form.
  * @par Invariants
  * The only file-scope state is the read-only table tm_authorities and its
  * count tm_n_authorities: both are initialisers, never written at run time,
@@ -22,25 +19,24 @@
  * the caller-owned tm_authkeys set - tm_authkeys_init and tm_authkeys_free
  * clear it, tm_authkeys_parse and tm_authkeys_merge extend it, and
  * tm_authkeys_fetch clears it through tm_authkeys_free on the production
- * path and after a successful override HTTP request. The directory overrides
- * read at the head of tm_authkeys_fetch may be read before
- * tm_dir_set_overrides installs them: unset means the built-in table.
+ * path and after a successful override HTTP request. The override pair read at
+ * the head of tm_authkeys_fetch is not synchronized; with no override
+ * installed, the built-in table is used.
  */
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include "authcerts.h"
-#include "bootstrap.h"
+#include "cache.h"
+#include "dirhttp.h"
 #include "../tor-spec/crypto.h"
 #include "../common/proto.h"
-#include "dirhttp.h"
 
 /**
  * @brief The eight built-in V3 directory-authority endpoints and identity
  * fingerprints.
- * Source: tor 0.4.9.17 auth_dirs.inc, generated 2026-11-13; refresh the
- * table alongside tor releases.
- * Same-list rule: docs/torspec/spec/dir-spec/client-operation.md#download-ns.
+ * Source: Tor 0.4.9.17 auth_dirs.inc. The list follows
+ * docs/torspec/spec/dir-spec/client-operation.md#download-ns.
  */
 const tm_authority tm_authorities[] = {
     {"tor26", "217.196.147.77", 80, {0x2F, 0x3D, 0xF9, 0xCA, 0x0E, 0x5D, 0x36,
@@ -121,26 +117,60 @@ get_object (const char * pos, const char * end, const char * end_marker,
         size_t llen = tm_line_len(pos, end);
         if (llen >= 8 && !strncmp(pos, TOR_PEM_END, 8))
         {
-            pos += llen + 1;
+            pos = tm_line_next(pos, end, &llen);
             break;
         }
         tm_b64_dec(pos, llen, out);
-        pos += llen + 1;
+        pos = tm_line_next(pos, end, &llen);
     }
     return pos;
 }
 
-/* parse a /tor/keys/all document; full contract in
- * sources/tormin/protocol/dir-spec/authcerts.h */
+static void
+authkeys_key_free (tm_authkey * key)
+{
+    tm_buf_free(&key->id_der);
+    tm_buf_free(&key->sign_der);
+    tm_secure_zero(key, sizeof *key);
+}
+
+static int
+parse_cert_datetime (const char * text, size_t len)
+{
+    uint64_t year, month, day, hour, minute, sec;
+    if (len < 19 || text[4] != '-' || text[7] != '-' || text[10] != ' ' ||
+        text[13] != ':' || text[16] != ':')
+        return -1;
+    if (tm_parse_num(text, 4, 0, 9999, &year) ||
+        tm_parse_num(text + 5, 2, 1, 12, &month) ||
+        tm_parse_num(text + 8, 2, 1, 31, &day) ||
+        tm_parse_num(text + 11, 2, 0, 23, &hour) ||
+        tm_parse_num(text + 14, 2, 0, 59, &minute) ||
+        tm_parse_num(text + 17, 2, 0, 60, &sec))
+        return -1;
+    return 0;
+}
+
 int
 tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len)
 {
     const char *pos = doc, *end = doc + len;
+    int saw_version = 0;
     while (pos < end)
     {
         size_t llen = tm_line_len(pos, end);
-        if (!strncmp(pos, TOR_ND_KEY_CERT_VERSION, 24))
+        if (llen >= sizeof TOR_ND_KEY_CERT_VERSION &&
+            !strncmp(pos, TOR_ND_KEY_CERT_VERSION,
+                     sizeof TOR_ND_KEY_CERT_VERSION - 1) &&
+            pos[sizeof TOR_ND_KEY_CERT_VERSION - 1] == ' ')
         {
+            uint64_t version;
+            size_t prefix_len = sizeof TOR_ND_KEY_CERT_VERSION - 1;
+            if (saw_version ||
+                tm_parse_num(pos + prefix_len + 1,
+                             llen - prefix_len - 1, 3, 3, &version))
+                return -1;
+            saw_version = 1;
             if (auth->n >= 24)
                 return -1;
             tm_authkey * key = &auth->keys[auth->n];
@@ -150,11 +180,18 @@ tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len)
             /* fields up to dir-key-certification */
             const char * cursor = pos;
             int          done   = 0;
+            int have_fingerprint = 0, have_published = 0, have_expires = 0;
+            int have_id = 0, have_sign = 0, have_cross = 0;
             while (cursor < end && !done)
             {
                 size_t line_len = tm_line_len(cursor, end);
                 if (line_len >= 11 && !strncmp(cursor, "fingerprint", 11))
                 {
+                    if (have_fingerprint)
+                    {
+                        authkeys_key_free(key);
+                        return -1;
+                    }
                     char         hex[48] = {0};
                     const char * scan    = cursor + 11;
                     while (scan < cursor + line_len &&
@@ -170,36 +207,133 @@ tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len)
                         tm_buf_free(&key->sign_der);
                         return -1;
                     }
+                    have_fingerprint = 1;
+                }
+                else if (line_len >= sizeof "dir-key-published" &&
+                         !strncmp(cursor, "dir-key-published",
+                                  sizeof "dir-key-published" - 1) &&
+                         cursor[sizeof "dir-key-published" - 1] == ' ')
+                {
+                    if (have_published)
+                    {
+                        authkeys_key_free(key);
+                        return -1;
+                    }
+                    if (parse_cert_datetime(
+                            cursor + sizeof "dir-key-published",
+                            line_len - sizeof "dir-key-published"))
+                    {
+                        authkeys_key_free(key);
+                        return -1;
+                    }
+                    have_published = 1;
+                }
+                else if (line_len >= sizeof "dir-key-expires" &&
+                         !strncmp(cursor, "dir-key-expires",
+                                  sizeof "dir-key-expires" - 1) &&
+                         cursor[sizeof "dir-key-expires" - 1] == ' ')
+                {
+                    if (have_expires)
+                    {
+                        authkeys_key_free(key);
+                        return -1;
+                    }
+                    if (parse_cert_datetime(
+                            cursor + sizeof "dir-key-expires",
+                            line_len - sizeof "dir-key-expires"))
+                    {
+                        authkeys_key_free(key);
+                        return -1;
+                    }
+                    have_expires = 1;
                 }
                 else if (line_len >= 14 &&
                          !strncmp(cursor, "dir-identity-key", 14))
                 {
-                    cursor += line_len + 1;
+                    if (have_id)
+                    {
+                        authkeys_key_free(key);
+                        return -1;
+                    }
+                    cursor = tm_line_next(cursor, end, &line_len);
                     cursor = get_object(cursor, end, 0, &key->id_der);
+                    if (!key->id_der.len)
+                    {
+                        authkeys_key_free(key);
+                        return -1;
+                    }
+                    have_id = 1;
                     continue;
                 }
                 else if (line_len >= 13 &&
                          !strncmp(cursor, "dir-signing-key", 13))
                 {
-                    cursor += line_len + 1;
+                    if (have_sign)
+                    {
+                        authkeys_key_free(key);
+                        return -1;
+                    }
+                    cursor = tm_line_next(cursor, end, &line_len);
                     cursor = get_object(cursor, end, 0, &key->sign_der);
+                    if (!key->sign_der.len)
+                    {
+                        authkeys_key_free(key);
+                        return -1;
+                    }
+                    have_sign = 1;
+                    continue;
+                }
+                else if (line_len >= sizeof "dir-key-crosscert" - 1 &&
+                         !strncmp(cursor, "dir-key-crosscert",
+                                  sizeof "dir-key-crosscert" - 1) &&
+                         (line_len == sizeof "dir-key-crosscert" - 1 ||
+                          cursor[sizeof "dir-key-crosscert" - 1] == ' '))
+                {
+                    if (have_cross)
+                    {
+                        authkeys_key_free(key);
+                        return -1;
+                    }
+                    const char * obj_pos = tm_line_next(cursor, end, &line_len);
+                    tm_buf       sig;
+                    tm_buf_init(&sig);
+                    obj_pos = get_object(obj_pos, end, 0, &sig);
+                    if (!sig.len || !key->id_der.len || !key->sign_der.len)
+                    {
+                        tm_buf_free(&sig);
+                        authkeys_key_free(key);
+                        return -1;
+                    }
+                    int rc = tm_rsa_p1_sha1_verify(
+                        key->sign_der.bytes, key->sign_der.len,
+                        key->id_der.bytes, key->id_der.len, sig.bytes, sig.len);
+                    tm_buf_free(&sig);
+                    if (rc)
+                    {
+                        authkeys_key_free(key);
+                        return -1;
+                    }
+                    have_cross = 1;
+                    cursor = obj_pos;
                     continue;
                 }
                 else if (line_len >= 21 &&
                          !strncmp(cursor, TOR_ND_KEY_CERTIFICATION, 21))
                 {
-                    /* Implementation caveat: the prefix ends one byte after
-                       the 21-byte keyword. With no arguments this is NL; with
-                       arguments it is the first separator, excluding the
-                       arguments and NL required by the specification
-                       (docs/torspec/spec/dir-spec/netdoc.md#signing). */
+                    if (done)
+                    {
+                        authkeys_key_free(key);
+                        return -1;
+                    }
+                    /* The prefix ends one byte after the keyword; nonempty
+                     * arguments are excluded (see tm_authkeys_parse()). */
                     size_t prefix =
                         (size_t) ((cursor + 21) - cert_start) + 1; /* +NL */
-                    const char * obj_pos = cursor + line_len + 1;
+                    const char * obj_pos = tm_line_next(cursor, end, &line_len);
                     tm_buf       sig;
                     tm_buf_init(&sig);
                     obj_pos = get_object(obj_pos, end, 0, &sig);
-                    if (!sig.len || !key->id_der.len)
+                    if (!sig.len || !key->id_der.len || !key->sign_der.len)
                     {
                         tm_buf_free(&sig);
                         tm_buf_free(&key->id_der);
@@ -220,29 +354,37 @@ tm_authkeys_parse (tm_authkeys * auth, const char * doc, size_t len)
                     cursor = obj_pos;
                     break;
                 }
-                cursor += line_len + 1;
+                cursor = tm_line_next(cursor, end, &line_len);
             }
-            if (!done)
+            if (!done || !have_fingerprint || !have_published ||
+                !have_expires || !have_id || !have_sign || !have_cross)
             {
-                /* the certificate ran out before dir-key-certification:
-                 * an UNcertified key document must fail the whole parse,
-                 * never be counted
-                 * (docs/torspec/spec/dir-spec/netdoc.md#signing;
-                 * docs/decisions/ADR-015-fail-closed-parsing.md; bug hunt of
-                 * the 2026-12-11 params pass)
-                 */
-                tm_buf_free(&key->id_der);
-                tm_buf_free(&key->sign_der);
+                /* No certification: reject the parse rather than count an
+                 * uncertified key (ADR-015). */
+                authkeys_key_free(key);
                 return -1;
             }
-            tm_sha1(key->id_der.bytes, key->id_der.len, key->id_digest);
-            tm_sha1(key->sign_der.bytes, key->sign_der.len, key->sign_digest);
-            /* published and expires are not parsed */
+            uint8_t id_digest[TM_SHA1_LEN];
+            if (tm_sha1(key->id_der.bytes, key->id_der.len, id_digest) ||
+                !tm_memeq(id_digest, key->fingerprint, TM_SHA1_LEN))
+            {
+                authkeys_key_free(key);
+                return -1;
+            }
+            memcpy(key->id_digest, id_digest, TM_SHA1_LEN);
+            if (tm_sha1(key->sign_der.bytes, key->sign_der.len,
+                        key->sign_digest))
+            {
+                authkeys_key_free(key);
+                return -1;
+            }
+            /* published and expires were validated above */
             auth->n++;
+            saw_version = 0;
             pos = cursor;
             continue;
         }
-        pos += llen + 1;
+        pos = tm_line_next(pos, end, &llen);
     }
     return 0;
 }

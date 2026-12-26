@@ -4,48 +4,21 @@
  * and handshake data (HDATA) envelope of CREATE2, CREATED2 and EXTEND2, both
  * key schedules, and the client message (CM) and verification string (VER)
  * fields.
- * Normative home (a read-only torspec clone; module map: docs/spec-map.md):
- * docs/torspec/spec/tor-spec/create-created-cells.md, sections #ntor and
- * #ntor-v3. Decision: docs/decisions/ADR-003-ntor-v3-mandatory.md records the
- * caller's v3-versus-v2 selection policy: v3 when only the Ed25519 identity is
- * known, v2 for legacy relays that still carry an RSA id. tm_ntor_pack_hdata
- * serializes the caller's use3 choice; it does not make that choice itself.
- * Notation: KDF means key-derivation function; HKDF means HMAC-based
- * key-derivation function; DH means Diffie-Hellman; EXP is the curve25519
- * shared-secret operation; HMAC means hash-based message authentication code;
- * SM is the server handshake message; ENCAP is the 8-byte big-endian length
- * encapsulation; ENC is AES-256-CTR (Advanced Encryption Standard, 256-bit
- * counter mode); AUTH is an authentication tag; MAC is a message authentication
- * code.
- * What a caller must know first: every hash input here is assembled from the
- * tag strings defined below, persistent per-handshake values live in
- * caller-owned state objects, temporary buffers are local, and every
- * cryptographic step is a dispatcher call from
- * sources/tormin/protocol/tor-spec/crypto.h - so a -1 can mean a
- * rejected handshake, a missing backend, or a local allocation/framing failure;
- * the return codes do not tell these cases apart.
+ * @par Spec
+ * - docs/torspec/spec/tor-spec/create-created-cells.md#ntor
+ * - docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3
+ * - docs/torspec/spec/tor-spec/create-created-cells.md#additional-data
  * @par Invariants
- * The only file-scope object is the const array T3_VER; T3_VER_LEN is a macro
- * giving the 14 protocol bytes, excluding its terminating NUL. T3_VER is never
- * written or reset at run time, is readable from the first call by any thread,
+ * T3_VER is the only file-scope object. It is const, readable from any thread,
  * and has its first T3_VER_LEN bytes hashed by every v3 path. Persistent values
- * live in the
- * caller's tm_ntor_cstate and tm_ntor3_cstate objects.
- * tm_ntor3_client_create_x clears its v3 state before filling it, while the
- * other create and finish calls do not refill the whole state; no thread writes
- * module state here.
+ * live in the caller's tm_ntor_cstate and tm_ntor3_cstate.
  */
+#include <stdlib.h>
 #include <string.h>
 #include "ntor.h"
 #include "crypto.h"
 #include "../common/proto.h"
 
-/*
- * HDATA envelope for CREATE2/EXTEND2: HTYPE(2) + HLEN(2) + HDATA
- * (docs/torspec/spec/tor-spec/create-created-cells.md). The caller supplies
- * use3 according to docs/decisions/ADR-003-ntor-v3-mandatory.md; this function
- * only encodes it. The payload is bytes[0..len), with off not consulted.
- */
 void
 tm_ntor_pack_hdata (tm_buf * dst, int use3, const tm_buf * hdata)
 {
@@ -87,14 +60,12 @@ tm_ntor_pack_hdata (tm_buf * dst, int use3, const tm_buf * hdata)
 /**
  * @brief H(x,t) for ntor-v2: HMAC-SHA256 of msg keyed by the NUL-terminated
  * tag.
- * @param msg The message to authenticate (in: x_len bytes; the tag is used as
- *            the HMAC key, not appended to msg).
+ * @param msg Message to authenticate (in: x_len bytes).
  * @param x_len Message length (in: bytes).
- * @param tag The domain-separation tag, used as the HMAC key (in:
- *            NUL-terminated C string, its strlen is the key length).
- * @param out Where the MAC goes (out: 32 bytes; undefined on failure).
- * @return 0 on success; -1 when no backend is installed or the backend fails
- * to produce a full tag.
+ * @param tag Domain-separation tag used as the HMAC key (in: NUL-terminated C
+ *            string; its strlen is the key length).
+ * @param out MAC destination (out: 32 bytes; undefined on failure).
+ * @return 0 on success; -1 when no backend is installed or the backend fails.
  */
 static int
 Hx (const uint8_t * msg, size_t x_len, const char * tag, uint8_t out[32])
@@ -128,14 +99,14 @@ tm_ntor_client_create (tm_ntor_cstate * state, const uint8_t id_digest[20],
  * @param secret_input The concatenation both sides agreed on (in:
  *                     secret_input_len bytes).
  * @param secret_input_len Its length (in: bytes).
- * @param keys Where the keys blob goes (out: TM_NTOR_KEYS_LEN bytes, Kf and Kb
+ * @param keys Keys blob destination (out: TM_NTOR_KEYS_LEN bytes, Kf and Kb
  *             included; undefined on failure).
- * @param verify_out Where the verify string goes (out: 32 bytes; may be NULL,
- *                   in which case verify is computed but not copied).
+ * @param verify_out Verify string destination (out: 32 bytes; may be NULL, in
+ *                   which case verify is computed but not copied).
  * @return 0 on success; -1 when either HMAC operation or HKDF-Expand fails. On
- * failure, keys and verify_out may be partially written and must not be used.
- * @note Rejecting an all-zero DH result is the caller's job, done on the EXP
- * outputs before this runs.
+ *         failure, keys and verify_out may be partly written and must not be
+ *         used.
+ * @note All-zero DH outputs are rejected by the caller before this runs.
  */
 static int
 derive_keys (const uint8_t secret_input[], size_t secret_input_len,
@@ -151,14 +122,13 @@ derive_keys (const uint8_t secret_input[], size_t secret_input_len,
     if (tm_kdf_rfc5869(key_seed, 32, (const uint8_t *) M_EXPAND,
                        strlen(M_EXPAND), keys, TM_NTOR_KEYS_LEN))
         return -1;
-    /* check all-zero DH guard is done by caller on EXP outputs */
     return 0;
 }
 
 /**
- * @brief Decides whether a Diffie-Hellman result is the degenerate all-zero
+ * @brief Decide whether a Diffie-Hellman result is the degenerate all-zero
  * value the spec says to reject.
- * @param src The bytes to inspect (in: n bytes).
+ * @param src Bytes to inspect (in: n bytes).
  * @param n Byte count (in: bytes; zero returns 1 without reading src).
  * @return 1 when every byte is zero, 0 otherwise.
  */
@@ -185,8 +155,7 @@ tm_ntor_client_finish (tm_ntor_cstate * state, const uint8_t * hdata,
         return -1;
     if (tm_x25519_scalarmult(Bx, state->x, state->B) || is_all_zero(Bx, 32))
         return -1;
-    /* secret_input = EXP(Y,x)|EXP(B,x)|ID|B|X|Y|PROTOID
-       docs/torspec/spec/tor-spec/create-created-cells.md#ntor */
+    /* secret_input = EXP(Y,x) | EXP(B,x) | ID | B | X | Y | PROTOID */
     tm_buf si;
     tm_buf_init(&si);
     tm_buf_put(&si, Yx, 32);
@@ -203,8 +172,7 @@ tm_ntor_client_finish (tm_ntor_cstate * state, const uint8_t * hdata,
         return -1;
     }
     tm_buf_free(&si);
-    /* auth_input = verify|ID|B|Y|X|PROTOID|"Server"
-       docs/torspec/spec/tor-spec/create-created-cells.md#ntor */
+    /* auth_input = verify | ID | B | Y | X | PROTOID | "Server" */
     tm_buf auth_input;
     tm_buf_init(&auth_input);
     tm_buf_put(&auth_input, verify, 32);
@@ -222,7 +190,7 @@ tm_ntor_client_finish (tm_ntor_cstate * state, const uint8_t * hdata,
         return -1;
     }
     tm_buf_free(&auth_input);
-    if (memcmp(expected_auth, AUTH, 32))
+    if (!tm_memeq(expected_auth, AUTH, 32))
         return -1;
     return 0;
 }
@@ -287,16 +255,15 @@ tm_ntor_server_handle (const tm_ntor_keys * onion,
 }
 
 /**
- * @brief The ntor-v3 PROTOID: the domain-separation root of every v3 tag and
- * hash.
- * The v3 notation the tags and the helpers below implement: H(s,t) is SHA3_256
- * over ENCAP(t) then s, MAC(k,msg,t) is SHA3_256 over ENCAP(t), ENCAP(k) then
- * msg, KDF(s,t) is SHAKE256 over ENCAP(t) then s, and ENC is AES-256-CTR from a
- * zero counter. ENCAP(s) is the 8-byte big-endian length of s followed by s.
- * The normal CM is an extension list: an N_EXTENSIONS byte then that many
- * EXT_FIELD_TYPE, EXT_FIELD_LEN and EXT_FIELD entries, so an empty extension
- * list is the single byte 0x00. The encrypted client field is MSG; the
- * plaintext server field is SM, and its encrypted wire field is also MSG.
+ * @brief The ntor-v3 PROTOID, domain-separation root of every v3 tag and hash.
+ *
+ * v3 notation: H(s,t) = SHA3-256(ENCAP(t) | s); MAC(k,msg,t) =
+ * SHA3-256(ENCAP(t) | ENCAP(k) | msg); KDF(s,t) = SHAKE256(ENCAP(t) | s); ENC
+ * is AES-256-CTR from a zero counter. ENCAP(s) is the 8-byte big-endian length
+ * of s followed by s. A CM is an extension list: an N_EXTENSIONS byte followed
+ * by EXT_FIELD entries; an empty list is the single byte 0x00. The encrypted
+ * client field is MSG; the plaintext server field is SM, and its encrypted wire
+ * field is also MSG.
  */
 #define PROTOID3 "ntor3-curve25519-sha3_256-1"
 
@@ -316,7 +283,7 @@ tm_ntor_server_handle (const tm_ntor_keys * onion,
 #define T3_KEYSEED PROTOID3 ":key_seed"
 
 /**
- * @brief verify tag: the domain-separation tag for the verify hash.
+ * @brief verify tag: domain-separation tag for the verify hash.
  */
 #define T3_VERIFY PROTOID3 ":verify"
 
@@ -331,15 +298,12 @@ tm_ntor_server_handle (const tm_ntor_keys * onion,
 #define T3_AUTH PROTOID3 ":auth_final"
 
 /**
- * @brief The default fixed VER for the plain v3 client and server paths: the 14
- * protocol bytes of "circuit extend".
- * VER is an optional shared verification string, and the spec leaves its value
- * open (docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3).
- * docs/decisions/ADR-003-ntor-v3-mandatory.md records this repository's fixed
- * local choice; it is not a Tor-spec requirement. The client
- * tm_ntor3_client_create_x and tm_ntor3_client_finish_x variants allow fixed
- * vectors with another VER. The C array also contains a terminating NUL;
- * T3_VER_LEN excludes it from the protocol value.
+ * @brief Fixed VER for the plain v3 client and server paths: the 14 protocol
+ * bytes of "circuit extend".
+ *
+ * VER is optional and left open by the spec; ADR-003 records this repository's
+ * fixed choice. The _x client variants accept another VER for test vectors. The
+ * array also contains a terminating NUL excluded by T3_VER_LEN.
  */
 static const uint8_t T3_VER[] = "circuit extend";
 
@@ -349,14 +313,13 @@ static const uint8_t T3_VER[] = "circuit extend";
 #define T3_VER_LEN 14
 
 /**
- * @brief Appends ENCAP(s) to a buffer: the 8-byte big-endian length of s, then
- * s itself.
+ * @brief Append ENCAP(s) to a buffer: the 8-byte big-endian length of s, then
+ * s.
  * @param buf Buffer to append to (in/out).
- * @param s The bytes to encapsulate (in: s_len bytes; may be NULL when s_len is
+ * @param s Bytes to encapsulate (in: s_len bytes; may be NULL when s_len is
  *          zero; an empty s still gets its 8-byte header).
  * @param s_len Length of s (in: bytes).
- * @note The tm_buf append results are ignored, so growth failure is not
- * reported and buf can be partial.
+ * @note Append results are ignored, so growth failure can leave buf partial.
  */
 static void
 encap_put (tm_buf * buf, const uint8_t * s, size_t s_len)
@@ -371,15 +334,13 @@ encap_put (tm_buf * buf, const uint8_t * s, size_t s_len)
 
 /**
  * @brief H(s,t) for ntor-v3: SHA3-256 over ENCAP(tag) then s.
- * @param tag The unencapsulated tag bytes (in: tag->bytes and tag->len,
- *            normally from tagbuf; this call encapsulates a copy in its scratch
- *            buffer).
- * @param s The message (in: s_len bytes, appended after the encapsulated tag).
+ * @param tag Domain-separation tag (in: plain bytes buffer).
+ * @param s Message (in: s_len bytes).
  * @param s_len Message length (in: bytes).
- * @param out Where the digest goes (out: 32 bytes; undefined on failure).
- * @return 0 on success; -1 when no backend is installed or SHA3-256 fails. The
- * scratch buffer is released before return; buffer growth failures are not
- * separately reported.
+ * @param out Digest destination (out: 32 bytes; undefined on failure).
+ * @return 0 on success; -1 when no backend is installed or SHA3-256 fails.
+ * @note The scratch buffer is released before return; buffer growth failures
+ * are not reported.
  */
 static int
 h3 (const tm_buf * tag, const uint8_t * s, size_t s_len, uint8_t out[32])
@@ -396,15 +357,14 @@ h3 (const tm_buf * tag, const uint8_t * s, size_t s_len, uint8_t out[32])
 /**
  * @brief MAC(k,msg,t) for ntor-v3: SHA3-256 over ENCAP(tag), ENCAP(key), then
  * msg.
- * @param key The MAC key (in: 32 bytes, encapsulated by this call).
- * @param tag The unencapsulated domain-separation tag (in: plain bytes buffer
- *            from tagbuf).
- * @param msg The message (in: msg_len bytes, appended unchanged).
+ * @param key MAC key (in: 32 bytes, encapsulated by this call).
+ * @param tag Domain-separation tag (in: plain bytes buffer).
+ * @param msg Message (in: msg_len bytes, appended unchanged).
  * @param msg_len Message length (in: bytes).
- * @param out Where the MAC goes (out: 32 bytes; undefined on failure).
- * @return 0 on success; -1 when no backend is installed or SHA3-256 fails. The
- * scratch buffer is released before return; buffer growth failures are not
- * separately reported.
+ * @param out MAC destination (out: 32 bytes; undefined on failure).
+ * @return 0 on success; -1 when no backend is installed or SHA3-256 fails.
+ * @note The scratch buffer is released before return; buffer growth failures
+ * are not reported.
  */
 static int
 mac3 (const uint8_t key[32], const tm_buf * tag, const uint8_t * msg,
@@ -421,13 +381,12 @@ mac3 (const uint8_t key[32], const tm_buf * tag, const uint8_t * msg,
 }
 
 /**
- * @brief Points a throwaway buffer at a literal tag so h3 and mac3 can take it
- * as an input.
- * @param tag Buffer to fill (out: bytes alias the literal and len is its length
- *            without the NUL; nothing is allocated).
- * @param str The tag literal (in: NUL-terminated C string; the bytes are taken
- *            from it, without an ENCAP header).
- * @note tag does not own str and must never be passed to tm_buf_free.
+ * @brief Point a throwaway buffer at a literal tag so h3() and mac3() can take
+ * it as an input.
+ * @param tag Buffer to fill (out: bytes alias the literal; len excludes the
+ *            NUL; nothing is allocated).
+ * @param str Tag literal (in: NUL-terminated C string).
+ * @note tag does not own str and must not be passed to tm_buf_free().
  */
 static void
 tagbuf (tm_buf * tag, const char * str)
@@ -438,11 +397,11 @@ tagbuf (tm_buf * tag, const char * str)
 }
 
 /**
- * @brief Derives ntor_key_seed: SHA3-256 over ENCAP(T3_KEYSEED) then the v3
+ * @brief Derive ntor_key_seed: SHA3-256 over ENCAP(T3_KEYSEED) then the v3
  * secret input.
  * @param secret_input_v3 The v3 secret input (in: secret_input_len bytes).
  * @param secret_input_len Its length (in: bytes).
- * @param out Where the seed goes (out: 32 bytes; undefined on failure).
+ * @param out Seed destination (out: 32 bytes; undefined on failure).
  * @return 0 on success; -1 when no backend is installed or SHA3-256 fails.
  */
 static int
@@ -458,15 +417,13 @@ v3_keyseed (const uint8_t secret_input_v3[], size_t secret_input_len,
  * @brief The final partition: SHAKE256 over ENCAP(T3_FINAL) then the seed, cut
  * into ENC_KEY and the keys blob.
  * @param seed The ntor_key_seed (in: 32 bytes).
- * @param keys Where the keys blob goes (out: TM_NTOR_KEYS_LEN bytes; undefined
- *             on failure).
- * @param enc_key Where ENC_KEY goes, the key that encrypts the server MSG (out:
- *                32 bytes; undefined on failure).
- * @return 0 on success; nonzero when no backend is installed or the XOF fails
- * (the reference backend uses -1), in which case neither buffer is usable.
- * @note The XOF is squeezed once as ENC_KEY(32) | keys(92), so ENC_KEY and the
- * keys blob never come from two different streams. Buffer growth failures are
- * not separately reported.
+ * @param keys Keys blob destination (out: TM_NTOR_KEYS_LEN bytes; undefined on
+ *             failure).
+ * @param enc_key ENC_KEY destination, the key that encrypts the server MSG
+ *                (out: 32 bytes; undefined on failure).
+ * @return 0 on success; nonzero when no backend is installed or the XOF fails.
+ * @note The XOF is squeezed once as ENC_KEY(32) | keys(92), so both outputs
+ * come from one stream.
  */
 static int
 v3_final_keys (const uint8_t seed[32], uint8_t keys[TM_NTOR_KEYS_LEN],
@@ -483,9 +440,7 @@ v3_final_keys (const uint8_t seed[32], uint8_t keys[TM_NTOR_KEYS_LEN],
     tm_buf_free(&scratch);
     if (rc)
         return rc;
-    /* SHAKE output: enc_key(32) | keys(92)
-       (PARTITION: docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3)
-     */
+    /* SHAKE output: ENC_KEY(32) | keys(92). */
     memcpy(enc_key, raw, 32);
     memcpy(keys, raw + 32, TM_NTOR_KEYS_LEN);
     return 0;
@@ -582,7 +537,6 @@ tm_ntor3_client_create_x (tm_ntor3_cstate * state, const uint8_t x[32],
     return 0;
 }
 
-/* Low-level finish variant for caller-supplied VER and reply MSG. */
 int
 tm_ntor3_client_finish_x (tm_ntor3_cstate * state, const uint8_t * hdata,
                           size_t hlen, const uint8_t * ver, size_t verlen,
@@ -646,7 +600,7 @@ tm_ntor3_client_finish_x (tm_ntor3_cstate * state, const uint8_t * hdata,
             tm_buf_free(&auth_input);
             return -1;
         }
-        if (memcmp(auth, AUTH, 32))
+        if (!tm_memeq(auth, AUTH, 32))
         {
             tm_buf_free(&auth_input);
             return -1;
@@ -678,7 +632,7 @@ tm_ntor3_server_handle (const tm_ntor_keys * onion,
     const uint8_t * encrypted_cm = hdata + 96; /* MSG: encrypted CM */
     size_t          cmlen        = hlen - 128; /* ID|B|X|MAC = 4*32 fixed */
     if (cmlen > 256)
-        return -1; /* generous CM bound */
+        return -1; /* local CM bound */
     if (memcmp(B, onion->pub, 32))
         return -1; /* KEYID must be our onion key */
     if (memcmp(ID, ID_expected, 32))
@@ -730,15 +684,13 @@ tm_ntor3_server_handle (const tm_ntor_keys * onion,
             return -1;
         }
     }
-    /* MAC sits after MSG: hdata + (96 + cmlen) */
-    if (memcmp(expected_mac, hdata + 96 + cmlen, 32))
+    /* MAC sits after MSG: hdata + (96 + cmlen). */
+    if (!tm_memeq(expected_mac, hdata + 96 + cmlen, 32))
     {
         tm_buf_free(&mac_msg);
         return -1;
     }
-    /* docs/torspec/spec/tor-spec/create-created-cells.md#additional-data:
-     * the relay MUST check CM well-formedness: an N_EXTENSIONS byte
-     * followed by exactly N length-delimited entries consuming the CM */
+    /* The CM must be a complete extension list. */
     {
         uint8_t cm_plain[260];
         if (tm_aes_ctr_oneshot(phase1_keys, cm_plain, encrypted_cm, cmlen))

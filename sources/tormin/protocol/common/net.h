@@ -1,12 +1,15 @@
 /**
  * @file
  * @brief TCP socket seam: transport dispatch plus IPv4 helpers.
- * Every socket operation goes through tm_if->transport (tormin.h section 2,
- * ADR-013); no OS type or header appears here. tm_sock mirrors tormin_handle
- * as a uintptr_t and TM_SOCK_BAD marks the no-socket value. Callers must
- * know: with no backend bound the dispatching functions return their documented
- * failure value (or do nothing for tm_sock_close()); a connect is two-step -
- * tm_conn_connect_nb, then tm_conn_connect_poll while it reports 0.
+ * Every socket operation goes through tm_if->transport (ADR-013); no OS type
+ * or header appears here. tm_sock mirrors tormin_handle as a uintptr_t and
+ * TM_SOCK_BAD marks the no-socket value. Callers must know: with no backend
+ * bound the dispatching functions return their documented failure value (or do
+ * nothing for tm_sock_close()); a connect is two-step - tm_conn_connect_nb,
+ * then tm_conn_connect_poll while it reports 0.
+ * @par Spec
+ * - docs/torspec/spec/tor-spec/create-created-cells.md#EXTEND: EXTEND2
+ *   link-specifier framing for tm_ls_find().
  */
 #ifndef TORMIN_NET_H
 #define TORMIN_NET_H
@@ -201,8 +204,6 @@ int tm_ip4_format (uint32_t ip_be, char * out, size_t cap);
  * NULL when len == 0, the specifier is absent, the count is exhausted, or an
  * entry runs past the block (fail closed). Bytes after the NSPEC entries are
  * not validated.
- * The EXTEND link-specifier framing:
- * docs/torspec/spec/tor-spec/create-created-cells.md#EXTEND.
  */
 const uint8_t * tm_ls_find (const uint8_t * block, size_t len, uint8_t type,
                             size_t want);

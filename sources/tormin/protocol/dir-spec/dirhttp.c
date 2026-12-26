@@ -4,10 +4,14 @@
  * 1.0) GET on directory ports, Transport Layer Security (TLS) plus HTTP GET
  * on fallback ORPort (onion router port) endpoints, and test overrides.
  *
- * Requests use HTTP/1.0 GET with Host (and Connection: close for HTTPS);
- * docs/torspec/spec/dir-spec/standards-compliance.md requires HTTP/1.0. The
+ * Requests use HTTP/1.0 GET with Host (and Connection: close for HTTPS). The
  * TLS path performs no certificate-chain verification; document authenticity
  * is expected from signed directory documents, not from this transport.
+ * @par Spec
+ * - docs/torspec/spec/dir-spec/standards-compliance.md: HTTP/1.0 directory
+ *   protocol.
+ * - docs/torspec/spec/dir-list-spec.md: fallback directory entry format
+ *   (TLS+HTTP is a local transport choice).
  *
  * @par Invariants
  * g_ovr and g_n_overrides form one pair, the installed test-directory set:
@@ -92,17 +96,18 @@ dh_memmem (const uint8_t * hay, size_t hay_len, const char * needle,
  * @param content_len Body length (in/out; caller seeds -1; set from
  *                    Content-Length when present; Connection: close or the
  *                    missing-length rules may select the EOF sentinel).
- * @param http_status Status-code destination (out; sscanf may write it before
+ * @param http_status Status-code destination (out; the parser may write it before
  *                    validation; accepted values are 100..999).
  * @param header_done Parse latch (in/out; set once header processing starts;
  *                    later calls are no-ops).
  * @param assume_close_delimited TLS-mode hint (in; nonzero treats a missing
  *                               Content-Length as close-delimited; HTTP/1.0
  *                               does so regardless).
- * @return 0 when the header block is absent, incomplete, or already consumed;
- *         -1 on allocation failure, a status line rejected by sscanf or outside
- *         100..999, or an unparseable or oversized Content-Length - the caller
- *         aborts instead of guessing a length (fail closed).
+ * @return 0 when the headers are accepted (header_done set), the header block
+ *         is absent or incomplete, or it was already consumed; -1 on allocation
+ *         failure, a status line rejected by the parser or outside 100..999, or an
+ *         unparseable or oversized Content-Length - the caller aborts instead
+ *         of guessing a length (fail closed).
  */
 static int
 http_headers (tm_buf * raw, size_t * hdr_end, int * content_len,
@@ -120,8 +125,7 @@ http_headers (tm_buf * raw, size_t * hdr_end, int * content_len,
     memcpy(headers, raw->bytes, *hdr_end);
     char proto[16] = {0};
     *header_done   = 1;
-    if (sscanf(headers, "HTTP/%15s %d", proto, http_status) != 2 ||
-        *http_status < 100 || *http_status > 999)
+    if (tm_http_status_parse(headers, proto, sizeof proto, http_status) != 0)
     {
         free(headers);
         return -1; /* invalid status line or status outside 100..999 */
@@ -174,7 +178,7 @@ tm_http_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
         return -1;
     }
 
-    /* Batched microdesc URLs need more than the old 512-byte staging size. */
+    /* Request-line and Host staging, sized for batched microdesc URLs. */
     char req[HTTP_REQ_BUF];
     /* Tor dirports are minimal: GET + Host
      * docs/torspec/spec/dir-spec/standards-compliance.md (HTTP/1.0, GET);
@@ -182,6 +186,11 @@ tm_http_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
     int req_len =
         snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: %s:%u\r\n\r\n",
                  path, ip, port);
+    if (req_len < 0 || req_len >= (int) sizeof req)
+    {
+        tm_sock_close(conn.fd);
+        return -1;
+    }
     int64_t deadline = tm_mono_ms() + timeout_ms;
     int     sent     = 0;
     while (sent < req_len)
@@ -274,16 +283,6 @@ tm_http_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
     return 0;
 }
 
-/**
- * @brief HTTPS GET for mirrored fallback ORPorts.
- *
- * The ORPort speaks TLS+HTTP in this implementation. No chain verification is
- * performed; document authenticity is expected from signed directory
- * documents, not from this transport. The fallback entry format is
- * docs/torspec/spec/dir-list-spec.md; that format does not itself require
- * TLS+HTTP.
- * @see tm_http_get
- */
 int
 tm_https_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
               int * status, int timeout_ms)
@@ -334,6 +333,13 @@ tm_https_get (const char * ip, uint16_t port, const char * path, tm_buf * body,
         snprintf(req, sizeof req,
                  "GET %s HTTP/1.0\r\nHost: %s:%u\r\nConnection: close\r\n\r\n",
                  path, ip, port);
+    if (req_len < 0 || req_len >= (int) sizeof req)
+    {
+        tm_tls_free(tls);
+        tm_tlsctx_free(ctx);
+        tm_sock_close(conn.fd);
+        return -1;
+    }
     int sent = 0;
     while (sent < req_len)
     {

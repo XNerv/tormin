@@ -1,42 +1,36 @@
 /**
  * @file
- * @brief Client session core: stream open/data/close (BEGIN, CONNECTED, DATA,
- * END), window flow control with SENDMEs, RESOLVE hostname lookup and circuit
- * teardown.
- * Implements the client side of
- * docs/torspec/spec/tor-spec/opening-streams.md,
- * docs/torspec/spec/tor-spec/closing-streams.md,
- * docs/torspec/spec/tor-spec/flow-control.md,
- * docs/torspec/spec/tor-spec/remote-hostname-lookup.md and
- * docs/torspec/spec/tor-spec/tearing-down-circuits.md (module map:
- * docs/spec-map.md); circuit construction lives in
- * sources/tormin/protocol/tor-spec/build.c and shares this state through
- * sources/tormin/protocol/tor-spec/client_internal.h.
- * Terminology: StreamID is a stream identifier; DATA, END, CONNECTED and
- * SENDME are relay message names; RESOLVE and RESOLVED are hostname lookup
- * request and response messages.
+ * @brief Client session core: streams, flow control, hostname lookup and
+ * circuit teardown.
+ *
  * Caller must know: calls that wait or queue channel traffic run on the caller
  * thread -- no threads, no locks. Protocol violations can clear the circuit
  * liveness flag (cli->up = 0), including DATA on an unknown stream, an invalid
  * circuit-level SENDME v1 (length or trigger), an unknown circuit-level SENDME
  * version in a body of at least three bytes, TRUNCATED, and RELAY_EARLY or
  * DESTROY for the current circuit.
+ *
+ * @par Spec
+ * - docs/torspec/spec/tor-spec/opening-streams.md
+ * - docs/torspec/spec/tor-spec/closing-streams.md
+ * - docs/torspec/spec/tor-spec/flow-control.md
+ * - docs/torspec/spec/tor-spec/remote-hostname-lookup.md
+ * - docs/torspec/spec/tor-spec/tearing-down-circuits.md
  */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <stdio.h>
 #include "client.h"
+#include "client_internal.h"
 #include "channel.h"
 #include "circuit.h"
-#include "relaymsg.h"
-#include "ntor.h"
-#include "../path-spec/pathsel.h"
 #include "crypto.h"
+#include "ntor.h"
+#include "relaymsg.h"
+#include "tls.h"
+#include "../path-spec/pathsel.h"
 #include "../common/util.h"
 #include "../common/proto.h"
-#include "tls.h"
-
-#include "client_internal.h"
 
 tm_client *
 tm_client_new (tm_bootstrap * boot)
@@ -92,15 +86,16 @@ find_stream (tm_client * cli, uint16_t sid)
 
 /**
  * @brief Decode one unwrapped relay body and apply its command.
- * Nonempty DATA is appended to a known stream's rx while state < 2 and updates
- * in_data and deliv_window and periodically updates trig_bwd; when
- * deliv_window is zero after accounting and up is set, the client attempts a
- * SENDME v1. CONNECTED and END
- * update a matching stream; TRUNCATED clears up. EXTENDED2 and the first
- * recognized RESOLVED answer or error are captured for the builder and lookup
- * driver. RESOLVED records use Type(1)|Length(1)|Value|TTL(4); TTL is skipped,
- * hostname values are non-NUL DNS presentation bytes, and IPv4 values are four
- * network-order octets.
+ * For a known stream, nonempty DATA is appended to rx while state < 2. Every
+ * DATA on a known stream increments recv_cells, including empty DATA and DATA
+ * after END. While state < 2, DATA also increments in_data and decrements
+ * deliv_window (when nonzero), captures trig_bwd every TM_SENDME_INCR cells,
+ * and at a zero deliv_window while up re-arms the window to TM_SENDME_INCR and
+ * attempts a SENDME v1. CONNECTED and END update a matching stream; TRUNCATED
+ * clears up. EXTENDED2 is captured for the builder; the first RESOLVED for the
+ * pending lookup StreamID is parsed. RESOLVED records use
+ * Type(1)|Length(1)|Value|TTL(4); TTL is skipped, hostname values are non-NUL
+ * DNS presentation bytes, and IPv4 values are four network-order octets.
  * @param cli Circuit state updated (in/out; up, windows, counters and capture
  *            fields written).
  * @param plain Decrypted relay frame body (in; exactly TM_RELAY_BODY_LEN bytes
@@ -315,7 +310,7 @@ pump_once (tm_client * cli, int wait_ms)
         if (cell.cmd == TM_CMD_RELAY_EARLY)
         {
             /* docs/torspec/spec/tor-spec/relay-early.md: RELAY_EARLY inbound is
-             * a protocol violation — close the circuit immediately */
+             * a protocol violation: close the circuit immediately */
             tm_log(TM_LOG_W, "RELAY_EARLY received (protocol violation)");
             if (cell.circid == cli->circid)
                 cli->up = 0;
@@ -329,9 +324,8 @@ pump_once (tm_client * cli, int wait_ms)
             }
             int     from = 0;
             uint8_t plain[TM_RELAY_BODY_LEN];
-            int     ok = tm_circuit_unwrap_back(cli->circ, cell.body.bytes,
-                                                TM_RELAY_BODY_LEN, &from, plain);
-            if (ok == 1)
+            if (tm_circuit_unwrap_back(cli->circ, cell.body.bytes,
+                                       TM_RELAY_BODY_LEN, &from, plain) == 1)
                 handle_relay_cell(cli, plain, from);
         }
         else if (cell.cmd == TM_CMD_DESTROY)
@@ -466,7 +460,7 @@ tm_client_destroy_circuit (tm_client * cli)
     {
         /* DESTROY reason 0 = NONE:
            docs/torspec/spec/tor-spec/tearing-down-circuits.md */
-        uint8_t reason[1] = {0}; /* DESTROY reason 0 = NONE */
+        uint8_t reason[1] = {0};
         tm_chan_send_cell(cli->chan, cli->circid, TM_CMD_DESTROY, reason, 1);
     }
     if (cli->circ)
@@ -521,11 +515,9 @@ tm_stream_open (tm_client * cli, const char * host, uint16_t port,
     }
     tm_buf_put(&buf, addr_port, (size_t) addr_port_len);
     tm_buf_putc(&buf, 0); /* FLAGS absent (== 0) -> omitted */
-    /* Client-side guess from the exit's port SUMMARY only: the spec says
-     * clients "can only guess whether a relay accepts their request, try
-     * the BEGIN, and might get end-reason-exit-policy" (item:p:approximate
-     * in docs/torspec/spec/dir-spec/computing-microdescriptors.md). If the
-     * wanted port is not summarized as open, skip the round-trip. */
+    /* The exit's port summary is only a guess: clients may try BEGIN and get
+       EXITPOLICY. Skip the round-trip when the summary rejects the port for
+       the public probe address 8.8.8.8. */
     int nops = tm_circuit_nops(cli->circ);
     {
         int exit_hop = nops - 1;
@@ -604,8 +596,7 @@ tm_stream_write (tm_stream * stream, const void * dst, size_t len, size_t * n,
     int64_t t0    = tm_mono_ms();
     while (offset < len)
     {
-        /* 11 hdr + 1 reason + 495 data stays under the 509 relay body;
-           docs/torspec/spec/tor-spec/relay-cells.md#relay-cells */
+        /* 11-byte envelope + 495 data = 506, within the 509-byte relay body. */
         size_t chunk = (size_t) (len - offset) > TOR_STREAM_DATA_CHUNK
                            ? TOR_STREAM_DATA_CHUNK
                            : len - offset;

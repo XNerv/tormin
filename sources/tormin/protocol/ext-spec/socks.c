@@ -11,12 +11,12 @@
  * docs/torspec/spec/socks-extensions.md
  * docs/torspec/spec/socks-extensions.md#optimistic-data
  */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <stdio.h>
 #include "socks.h"
-#include "../common/util.h"
 #include "../common/proto.h"
+#include "../common/util.h"
 
 struct tm_socks
 {
@@ -56,8 +56,6 @@ tm_socks_ensure_circuit (tm_socks * socks_ctx, uint16_t want_port,
  * appends tm_recv_nb results. A partial arrival is not success. Orderly EOF and
  * receive/poll errors fail the read; timeout_ms is checked after each
  * poll/receive against a budget measured from entry, so it is not a hard bound.
- * @note tm_buf_put() growth failure is ignored; the received chunk is not
- * appended and no immediate error is returned.
  * @param conn Client connection (in; its fd is polled and read).
  * @param rx Staging buffer (in/out; consumed on success and grown while
  *           polling).
@@ -67,6 +65,8 @@ tm_socks_ensure_circuit (tm_socks * socks_ctx, uint16_t want_port,
  *                   each poll/receive, not a hard bound.
  * @return 0 when all n bytes are in buf; -1 on poll/receive error, orderly EOF,
  *         or expired budget.
+ * @note tm_buf_put() growth failure is ignored; the received chunk is not
+ *       appended and no immediate error is returned.
  */
 static int
 read_exact (tm_conn * conn, tm_buf * rx, void * buf, size_t n, int timeout_ms)
@@ -324,9 +324,9 @@ socks_target (tm_conn * conn, tm_buf * rx, int atyp, char * host,
  * successful bound reply has zero BND.ADDR (bound address) and BND.PORT
  * (bound port). Already staged payload is written after that reply; its write
  * result and byte count are ignored, and all staged bytes are consumed. The
- * relay loop ends on client write/receive failure when the client socket is
- * readable, client or stream EOF, or a 60 s idle timeout; the stream is closed
- * on every exit after it was opened.
+ * relay loop ends when a relayed write fails, the client socket reports
+ * EOF/error, the stream reports EOF, or 60 s pass without relayed data; the
+ * stream is closed on every exit after it was opened.
  * @param socks_ctx Server handle (in/out; its borrowed client carries the
  *                  stream).
  * @param conn Client connection (in; both directions are relayed on its fd).

@@ -2,12 +2,10 @@
  * @file
  * @brief Path selection: the bandwidth-weighted candidate draw behind
  * guard/middle/exit choice.
- * The sampling engine in
- * sources/tormin/protocol/path-spec/pathsel.h provides consensus-flag
- * eligibility per role, the optional microdescriptor ntor (onion handshake)
- * filter, ban lists, weighted draws and the /16 collision retry. Exit-port
- * policy is NOT checked here; sources/tormin/protocol/tor-spec/build.c
- * enforces it under docs/decisions/ADR-011-exit-policy.md.
+ * The sampling engine provides consensus-flag eligibility per role, the
+ * optional microdescriptor ntor (onion handshake) filter, ban lists, weighted
+ * draws and the /16 collision retry. Exit-port policy is NOT checked here; the
+ * path builder enforces it under docs/decisions/ADR-011-exit-policy.md.
  * docs/decisions/ADR-002-microdesc-policy.md explains the flag-only split for
  * the microdescriptor flavor. This file applies no address-family detection or
  * identity-digest rules either. Only the two entry points in that header reach
@@ -27,10 +25,6 @@
  */
 #define PATHSEL_BAN_MAX 80
 
-/*
- * Compare textual prefixes through the second octet; both relays are read only.
- * At most 31 address bytes are copied; relay pointers must be non-NULL.
- */
 int
 tm_same_subnet16 (const tm_cons_relay * left, const tm_cons_relay * right)
 {
@@ -97,6 +91,7 @@ eligible (tm_consensus * cons, size_t i, int role, uint16_t port,
           const tm_mdx * mds, int n_mds)
 {
     tm_cons_relay * relay = &cons->relays[i];
+    (void) port;
     if (!tm_cons_flag(cons, relay, "Running") ||
         !tm_cons_flag(cons, relay, "Valid"))
         return 0;
@@ -157,7 +152,6 @@ pick_weighted (tm_consensus * cons, int role, uint16_t port, const tm_mdx * mds,
 {
     /* cumulative weights by bandwidth;
        docs/torspec/spec/path-spec/path-selection-constraints.md#weights */
-    size_t     unused_total = 0;
     uint64_t * cum_weights  = tm_malloc(sizeof(*cum_weights) * cons->n);
     if (!cum_weights)
         return -1;
@@ -216,9 +210,6 @@ is_loopback (const tm_cons_relay * relay)
     return !strncmp(relay->address, "127.", 4);
 }
 
-/*
- * Role 0 is guard, 1 middle and 2 exit; returns a consensus index or -1.
- */
 int
 tm_path_pick_one (tm_consensus * cons, int role, uint16_t want_port,
                   const int * already, int n_already)

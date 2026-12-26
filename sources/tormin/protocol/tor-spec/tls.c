@@ -2,18 +2,15 @@
  * @file
  * @brief Dispatch TLS session operations to the embedder's backend table.
  *
- * No SSL_* call happens here (ADR-013). Operations that need a backend route
- * through the registered tormin_tls table (include/tormin/tormin.h section 2);
- * tm_tls_write() and tm_tls_read() map a backend 0 result to TM_TLS_AGAIN and
- * emit wire traces when enabled. tm_tls_fd() only returns the saved socket
- * handle. Handshake sequencing and channel state live in
- * sources/tormin/protocol/tor-spec/channel.c; the OpenSSL reference
- * implementation lives in sources/tormin-cli/backends/tls/openssl.c.
+ * No SSL_* call happens here (ADR-013). Operations route through the
+ * registered tormin_tls table. tm_tls_write() and tm_tls_read() map a backend 0
+ * result to TM_TLS_AGAIN and emit wire traces when enabled; tm_tls_read()
+ * drains full 8192-byte chunks. tm_tls_fd() returns only the saved handle.
+ * Handshake sequencing and channel state live in the channel module.
  *
- * With no TLS backend registered, handle creation returns NULL and operations
- * requiring a backend fail with TM_TLS_ERR (the peer-certificate query returns
- * NULL and sets *len to 0). The free functions still release their wrapper
- * objects.
+ * With no TLS backend, creation returns NULL and backend-dependent operations
+ * fail closed (TM_TLS_ERR; peer DER returns NULL and sets *len to 0). The free
+ * functions still release their wrapper objects.
  *
  * @par Spec
  * - docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells: certificate
@@ -22,18 +19,13 @@
  *   the TLS key exporter used for link authentication.
  */
 #include <stdlib.h>
-#include <string.h>
-#include <stdio.h>
 #include "tls.h"
 #include "../common/util.h"
 #include "../common/ifaces.h"
 
 /**
- * @brief Return the registered TLS backend table when both tm_if and
- * tm_if->tls are non-NULL; otherwise return NULL.
- *
- * Backend-dependent dispatchers fail closed on NULL; the free functions still
- * release their wrapper objects.
+ * @brief Return the registered TLS backend table, or NULL when tm_if or
+ * tm_if->tls is NULL.
  */
 #define TLS_DISPATCH() (tm_if && tm_if->tls ? tm_if->tls : NULL)
 
@@ -153,6 +145,7 @@ tm_tls_state (tm_tls * tls)
     const tormin_tls * disp = TLS_DISPATCH();
     return disp ? disp->state(tls->session) : -1;
 }
+
 tm_sock
 tm_tls_fd (tm_tls * tls)
 {

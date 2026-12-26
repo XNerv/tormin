@@ -3,16 +3,18 @@
  * @brief Microdesc netdoc parsing and batched /tor/micro/d/ fetch with
  * per-document digest verification.
  *
- * Implements the microdescriptor items of
- * docs/torspec/spec/dir-spec/computing-microdescriptors.md and
- * docs/decisions/ADR-008-md-batching.md: each batch is copied and sorted
- * ascending, one URL is built per batch, and concatenated responses are split
- * at the line-start onion-key invariant. Every candidate is re-hashed with
- * SHA-256 (Secure Hash Algorithm 256-bit) after trailing LF (line feed) bytes
- * are removed and one LF is added; matches are by digest value. A document
- * matching no requested digest is freed, never adopted. tm_microdesc_parse()
- * adopts its document buffer unchanged, and callers release out arrays slot by
- * slot with tm_microdesc_free().
+ * Implements the microdescriptor items and the batch fetch: each batch is
+ * copied and sorted ascending, one URL is built per batch, and concatenated
+ * responses are split at the line-start onion-key invariant. Every candidate
+ * is re-hashed with SHA-256 (Secure Hash Algorithm 256-bit) after trailing LF
+ * (line feed) bytes are removed and one LF is added; matches are by digest
+ * value. A document matching no requested digest is freed, never adopted.
+ * Batch and LF rules: docs/decisions/ADR-008-md-batching.md.
+ * @par Spec
+ * - docs/torspec/spec/dir-spec/computing-microdescriptors.md:
+ *   microdescriptor items.
+ * - docs/torspec/spec/dir-spec/directory-cache-operation.md: batch download
+ *   from authorities (#download-md-from-auth).
  */
 #include <string.h>
 #include <stdlib.h>
@@ -20,7 +22,7 @@
 #include "microdesc.h"
 #include "dirhttp.h"
 #include "authcerts.h"
-#include "bootstrap.h"
+#include "cache.h"
 #include "../tor-spec/crypto.h"
 #include "../common/proto.h"
 
@@ -63,7 +65,7 @@ tm_microdesc_parse (tm_microdesc * md, const char * doc, size_t len)
         }
         else if (line_len >= 9 && !strncmp(pos, TOR_MD_P_ACCEPT, 9))
         {
-            /* Ordered policy view (policy.h), separately from the port list. */
+            /* Ordered policy view (md->pol), separately from the port list. */
             tm_policy_add(&md->pol, 1, pos + 9);
             tm_port_range * ranges;
             size_t          n_ranges;
@@ -128,15 +130,20 @@ tm_microdesc_parse (tm_microdesc * md, const char * doc, size_t len)
  * @param cap Url buffer size (in; bytes; must hold the prefix and terminating
  *            NUL; encoding stops before a digest that would not fit).
  */
-static void
+static int
 build_url (const uint8_t (*digests)[32], int n, char * url, size_t cap)
 {
-    size_t used = snprintf(url, cap, TOR_DIR_MICRO_PREFIX);
+    int written = snprintf(url, cap, TOR_DIR_MICRO_PREFIX);
+    if (written < 0 || (size_t) written >= cap)
+        return -1;
+    size_t used = (size_t) written;
     for (int i = 0; i < n && used + 46 < cap; i++)
     {
         if (i)
             url[used++] = '-';
-        char * b64     = tm_b64_enc(digests[i], 32);
+        char * b64 = tm_b64_enc(digests[i], 32);
+        if (!b64)
+            return -1;
         size_t b64_len = strlen(b64);
         while (b64_len && b64[b64_len - 1] == '=')
             b64_len--; /* 43 chars per SHA-256 digest */
@@ -145,6 +152,7 @@ build_url (const uint8_t (*digests)[32], int n, char * url, size_t cap)
         free(b64);
     }
     url[used] = 0;
+    return 0;
 }
 
 /**
@@ -164,6 +172,8 @@ static int
 md_from_cache (tm_microdesc * md, const uint8_t want[32])
 {
     char * hex = tm_hex_enc(want, 32);
+    if (!hex)
+        return -1;
     char   fname[80];
     snprintf(fname, sizeof fname, TOR_DOC_MD_FMT, hex);
     free(hex);
@@ -173,6 +183,11 @@ md_from_cache (tm_microdesc * md, const uint8_t want[32])
     if (tm_cache_get(fname, &doc) == 0 && doc.len >= 9)
     {
         char * dup = tm_malloc(doc.len + 2);
+        if (!dup)
+        {
+            tm_buf_free(&doc);
+            return -1;
+        }
         memcpy(dup, doc.bytes, doc.len);
         dup[doc.len]   = 0;
         size_t doc_len = doc.len;
@@ -261,15 +276,21 @@ md_match_adopt (tm_microdesc * out, const uint8_t (*digests)[32],
         free(dup);
         return 0;
     }
-    tm_microdesc_parse(&out[miss[done + pos]], dup, doc_len + 1);
+    char fname[80];
     if (use_cache)
     {
         char * hex = tm_hex_enc(dig, 32);
-        char   fname[80];
+        if (!hex)
+        {
+            free(dup);
+            return -1;
+        }
         snprintf(fname, sizeof fname, "md_%s.txt", hex);
         free(hex);
-        tm_cache_put(fname, dup, doc_len + 1);
     }
+    tm_microdesc_parse(&out[miss[done + pos]], dup, doc_len + 1);
+    if (use_cache)
+        tm_cache_put(fname, dup, doc_len + 1);
     return 1;
 }
 
@@ -343,11 +364,22 @@ md_take_batch (tm_microdesc * out, const uint8_t (*digests)[32],
                 if (doc_len >= 9)
                 {
                     char * dup = tm_malloc(doc_len + 2);
+                    if (!dup)
+                    {
+                        tm_buf_free(&body);
+                        return -1;
+                    }
                     memcpy(dup, pos, doc_len);
                     dup[doc_len]     = '\n';
                     dup[doc_len + 1] = 0;
-                    filled += md_match_adopt(out, digests, miss, done, batch,
-                                             dup, doc_len, use_cache);
+                    int adopted = md_match_adopt(out, digests, miss, done, batch,
+                                                 dup, doc_len, use_cache);
+                    if (adopted < 0)
+                    {
+                        tm_buf_free(&body);
+                        return -1;
+                    }
+                    filled += adopted;
                 }
                 if (!next_doc)
                     break;
@@ -365,12 +397,20 @@ tm_microdesc_fetch (const uint8_t (*digests)[32], int n, tm_microdesc * out,
 {
     memset(out, 0, sizeof *out * (size_t) n);
     int * miss   = tm_malloc(sizeof *miss * (size_t) n);
+    if (!miss)
+        return -1;
     int   n_miss = 0;
     if (use_cache)
     {
         for (int k = 0; k < n; k++)
         {
-            if (!md_from_cache(&out[k], digests[k]))
+            int rc = md_from_cache(&out[k], digests[k]);
+            if (rc < 0)
+            {
+                free(miss);
+                return -1;
+            }
+            if (!rc)
                 miss[n_miss++] = k;
         }
     }
@@ -401,17 +441,21 @@ tm_microdesc_fetch (const uint8_t (*digests)[32], int n, tm_microdesc * out,
          * strlen(TOR_DIR_MICRO_PREFIX) + TOR_MD_BATCH_MAX * 44 + 1 bytes
          * (43 unpadded-base64 characters per digest plus a '-'), so
          * TOR_MD_BATCH_MAX * 44 + 32 is roomy. The batch of 64 keeps the URL
-         * inside HTTP_REQ_BUF; see sources/tormin/protocol/common/proto.h.
+         * inside HTTP_REQ_BUF.
          */
         char    url[TOR_MD_BATCH_MAX * 44 + 32];
         uint8_t batch_digests[TOR_MD_BATCH_MAX][32];
         for (int i = 0; i < batch; i++)
             memcpy(batch_digests[i], digests[miss[done + i]], 32);
         md_sort_digests(batch_digests, batch);
-        build_url(batch_digests, batch, url, sizeof url);
+        if (build_url(batch_digests, batch, url, sizeof url))
+        {
+            free(miss);
+            return -1;
+        }
         int filled =
             md_take_batch(out, digests, miss, done, batch, url, use_cache);
-        if (!filled)
+        if (filled <= 0)
         {
             free(miss);
             return -1;

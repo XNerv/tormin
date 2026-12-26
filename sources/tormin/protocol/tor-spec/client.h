@@ -1,16 +1,13 @@
 /**
  * @file
- * @brief High-level client contract: one circuit, streams on it, and exit-side
- * hostname lookups.
- * Declares the internal entry points the public wrapper in
- * sources/tormin/tormin.c calls: instance lifecycle, guard/middle/exit build,
- * stream open/read/write/eof/close, and RESOLVE/PTR lookups over
- * docs/torspec/spec/tor-spec/opening-streams.md,
- * docs/torspec/spec/tor-spec/closing-streams.md,
- * docs/torspec/spec/tor-spec/remote-hostname-lookup.md and
- * docs/torspec/spec/tor-spec/tearing-down-circuits.md. It is a contract, not
- * the public API -- include/tormin/tormin.h is that; the embedder supplies the
- * backends (docs/decisions/ADR-013-backend-interfaces.md).
+ * @brief High-level internal client contract: circuit building, streams, and
+ * exit-side hostname lookups.
+ *
+ * Declares the internal entry points behind the public API
+ * (include/tormin/tormin.h): instance lifecycle, guard/middle/exit build,
+ * stream open/read/write/eof/close, and RESOLVE/PTR lookups. The embedder
+ * supplies the backends (docs/decisions/ADR-013-backend-interfaces.md).
+ *
  * Terminology: StreamID is a stream identifier; DATA, END, CONNECTED and BEGIN
  * are relay message names; SENDME is a flow-control acknowledgement; RESOLVE
  * and RESOLVED are hostname lookup request and response messages; A and PTR
@@ -22,8 +19,14 @@
  * on failure; status
  * calls use 0 for success and -1 for failure, except the boolean queries
  * tm_client_up and tm_stream_eof. The tm_client.up flag gates send_relay and
- * stream DATA/END queueing, but not channel setup or DESTROY.
+ * the stream and lookup entry points, but not channel setup or DESTROY.
  * Unless a parameter explicitly permits NULL, pointer arguments must be valid.
+ *
+ * @par Spec
+ * - docs/torspec/spec/tor-spec/opening-streams.md
+ * - docs/torspec/spec/tor-spec/closing-streams.md
+ * - docs/torspec/spec/tor-spec/remote-hostname-lookup.md
+ * - docs/torspec/spec/tor-spec/tearing-down-circuits.md
  * @note Several tm_buf append results are ignored, including those for BEGIN,
  * RESOLVE and inbound DATA; growth failure is not reported and can produce
  * partial or missing payloads.
@@ -34,15 +37,13 @@
 
 /**
  * @brief Client instance: owns the guard channel, built circuit and stream
- * list, and tracks selected hops (layout in
- * sources/tormin/protocol/tor-spec/client_internal.h).
+ * list, and tracks selected hops.
  */
 typedef struct tm_client tm_client;
 
 /**
  * @brief One stream on the client circuit: StreamID, state, receive buffer
- * and list link (layout in
- * sources/tormin/protocol/tor-spec/client_internal.h).
+ * and list link.
  */
 typedef struct tm_stream tm_stream;
 
@@ -84,9 +85,9 @@ void tm_client_free (tm_client * cli);
  * is consulted only after a path-selection failure, so an attempt started
  * before it can run past it and the attempt count, not the deadline alone,
  * bounds the retries.
- * @note The result of tm_circuit_new_client() is currently unchecked; its
- * allocation failure is not converted into the documented -1 return. This is
- * an implementation issue.
+ * @note The result of tm_circuit_new_client() is not checked; an allocation
+ * failure is not converted into the documented -1 return and the null circuit
+ * may be dereferenced later.
  * @note Handshake and link-specifier tm_buf append results are also ignored;
  * growth failure is not reported and can produce partial handshake payloads.
  * @note The caller must provide no existing circuit or channel; build
@@ -119,9 +120,9 @@ void tm_client_destroy_circuit (tm_client * cli);
 
 /**
  * @brief Open a stream on the circuit: link a fresh stream, queue BEGIN
- * ADDR:PORT, and wait for CONNECTED. When a selected hop's summary rejects
- * the port for public probe address 8.8.8.8, skip the BEGIN/CONNECTED exchange;
- * cleanup can still queue END.
+ * ADDR:PORT, and wait for CONNECTED. When the last hop's exit-policy summary
+ * rejects the port for the public probe address 8.8.8.8, the BEGIN/CONNECTED
+ * exchange is skipped; cleanup can still queue END.
  * @param cli Circuit used; the stream is linked in and unlinked again on
  *            failure (in/out).
  * @param host Destination address text (in; non-NULL, NUL-terminated;
@@ -147,10 +148,10 @@ tm_stream * tm_stream_open (tm_client * cli, const char * host, uint16_t port,
 
 /**
  * @brief Copy buffered DATA out of the stream, pumping the circuit until bytes
- * arrive, the remote closes, or the budget dies.
+ * arrive, the remote closes, or the budget expires.
  * @param stream Stream drained (in/out; rx consumed, state polled).
- * @param dst Destination buffer (out; up to cap bytes copied; must be valid;
- *            no NULL check is performed, including for a zero-length copy).
+ * @param dst Destination buffer (out; up to cap bytes copied; must be valid
+ *            even when cap is 0).
  * @param cap Space at dst (in; bytes).
  * @param n Bytes stored (out; set to 0 initially and left 0 on -1. A 0 return
  *          with *n == 0 can mean EOF after rx is drained, but also a zero-cap
@@ -223,8 +224,6 @@ void tm_stream_close (tm_stream * stream);
  *                   post-pump timeout rejects an answer received by that pump).
  * @return 0 when a matching IPv4 A answer is captured and the wait succeeds;
  * -1 on failure, timeout, a pump error, or a non-A answer.
- * @note Success records a matching answer; it does not guarantee that cli->up
- * remains set.
  */
 int tm_client_resolve (tm_client * cli, const char * hostname, uint8_t ip4[4],
                        int timeout_ms);

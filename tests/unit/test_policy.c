@@ -111,8 +111,8 @@ t_summaries (void)
 /**
  * @brief Check ordered first-match exitpatterns and host-bit masking.
  * Host bits outside the prefix are disregarded. A portspec of 0 is accepted
- * by the parser and stored as zero lower and upper bounds. In the current
- * rule representation, port_hi == 0 is the wildcard case; this test checks
+ * by the parser and stored as zero lower and upper bounds. In the rule
+ * representation, port_hi == 0 is the wildcard case; this test checks
  * only parsing and stored bounds, not a port-0 connection.
  * This is the authority the summary may only guess at
  * (docs/torspec/spec/dir-spec/server-descriptor-format.md).
@@ -227,11 +227,10 @@ t_safety (void)
 }
 
 /**
- * @brief Run the three exit-policy scenarios: published summaries, ordered
- * exact
- * rules and the default-deny safety properties.
+ * @brief Run the exit-policy test functions: published summaries, ordered
+ * exact rules and the default-deny safety properties.
  */
-void
+static void
 tm_tests_run (void)
 {
     t_summaries();

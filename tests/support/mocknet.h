@@ -25,32 +25,30 @@ typedef struct
     /**
      * @brief Directory IP text.
      *
-     * The current implementation always binds to 127.0.0.1 and does not use
-     * this field to select another address. NULL therefore selects the same
-     * loopback address.
+     * The mock always binds to 127.0.0.1 and does not use this field to select
+     * another address. NULL therefore selects the same loopback address.
      */
     const char * dir_ip;
     /**
      * @brief Requested number of mesh relays.
      *
      * Valid values are 1 through 8. A nonpositive value selects the default of
-     * 3; the mock's relay arrays have capacity for 8 entries. The current
-     * tm_mocknet_start() implementation does not reject values above 8.
+     * 3; the mock's relay arrays have capacity for 8 entries.
+     * tm_mocknet_start() does not reject values above 8.
      */
     int n_relays;
     /**
      * @brief Optional hidden-service directory (HSDir) role assignment.
      *
      * This is the 1-based index of the mesh relay that also plays the HSDir
-     * role: it gets the HSDir flag, a published
-     * DirPort (directory port) and a directory listener that answers
-     * GET /tor/hs/3/<z>
+     * role: it gets the HSDir flag, a published DirPort (directory port), and
+     * a directory listener that answers GET /tor/hs/3/<z>
      * (spec/rend-spec/deriving-keys.md#urls and
-     * spec/dir-spec/general-use-http-urls.md) and RELAY_BEGIN_DIR
-     * streams
+     * spec/dir-spec/general-use-http-urls.md) and RELAY_BEGIN_DIR streams
      * (spec/tor-spec/opening-streams.md#opening-a-directory-stream).
-     * 0 = no HSDir in the mesh, which is what every pre-onion test asks for.
-     * Nonpositive or out-of-range values also disable the role.
+     * The role is enabled only when cfg->hsdir is positive and no greater than
+     * the configured cfg->n_relays; the configured count is used before the
+     * default of 3 is applied.
      */
     int hsdir;
 } tm_mockcfg;
@@ -65,7 +63,7 @@ typedef struct
  * @return A newly allocated mock handle, or NULL when an explicitly checked
  *         setup step fails. The caller owns a returned handle and must release
  *         it with tm_mocknet_stop().
- * @note The implementation does not validate n_relays above 8 and does not
+ * @note tm_mocknet_start() does not validate n_relays above 8 and does not
  *       check every listener, TLS, thread, or allocation failure.
  */
 tm_mocknet * tm_mocknet_start (const tm_mockcfg * cfg);
@@ -96,9 +94,9 @@ uint16_t tm_mocknet_dir_port (tm_mocknet * mock);
 /**
  * @brief Get the mock directory IP as text.
  *
- * The current implementation returns the static string "127.0.0.1" and does
- * not inspect the handle.
- * @param[in] mock Mock handle; currently ignored and may be NULL.
+ * The function returns the static string "127.0.0.1" and does not inspect the
+ * handle.
+ * @param[in] mock Mock handle; ignored and may be NULL.
  * @return Pointer to static null-terminated loopback text; do not free it.
  */
 const char * tm_mocknet_dir_ip (tm_mocknet * mock);
@@ -252,10 +250,10 @@ void tm_mocknet_relay_signing (tm_mocknet * mock, int relay_idx,
  *         BEGIN body has been captured. If the returned length exceeds cap,
  *         the output is truncated to cap bytes. This is the ADR-009 per-field
  *         guard used by the integration tests.
- * @note The current per-relay capture array holds 300 bytes. The copy length is
- *       the smaller of the recorded length and cap; callers must keep that copy
- *       length at most 300 bytes. Larger incoming bodies are not safely
- *       representable by this capture implementation.
+ * @note The per-relay capture array holds 300 bytes but records the original
+ *       body length. The copy length is the smaller of the recorded length and
+ *       cap; pass cap <= 300 because a larger cap can read past the capture
+ *       array when the recorded length exceeds it.
  */
 size_t tm_mocknet_last_begin (tm_mocknet * mock, uint8_t * out, size_t cap);
 
@@ -273,10 +271,10 @@ size_t tm_mocknet_last_begin (tm_mocknet * mock, uint8_t * out, size_t cap);
  * @return Recorded incoming body length in bytes, or 0 when mock is NULL or no
  *         END body has been captured. If the returned length exceeds cap, the
  *         output is truncated to cap bytes.
- * @note The current per-relay capture array holds 16 bytes. The copy length is
- *       the smaller of the recorded length and cap; callers must keep that copy
- *       length at most 16 bytes. Larger incoming bodies are not safely
- *       representable by this capture implementation.
+ * @note The per-relay capture array holds 16 bytes but records the original
+ *       body length. The copy length is the smaller of the recorded length and
+ *       cap; pass cap <= 16 because a larger cap can read past the capture
+ *       array when the recorded length exceeds it.
  */
 size_t tm_mocknet_last_end (tm_mocknet * mock, uint8_t * out, size_t cap);
 

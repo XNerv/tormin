@@ -5,12 +5,11 @@
  *
  * One seam between dir-spec modules and the embedder store interface
  * (docs/decisions/ADR-013-backend-interfaces.md). Documents are named by
- * caller convention: consensus.txt, keysall_<i>.txt, and the TOR_DOC_MD_FMT
- * form md_<hex>.txt. For microdescriptors, hex is lowercase hexadecimal
+ * caller convention from TOR_DOC_CONSENSUS, TOR_DOC_KEYSALL_FMT and
+ * TOR_DOC_MD_FMT. For microdescriptors, the key holds lowercase hexadecimal
  * SHA-256 (Secure Hash Algorithm 256-bit) of the normalized document. The
- * names come from sources/tormin/protocol/common/proto.h so producers and
- * readers agree without shared state. Both verbs return -1 when no store
- * callback is registered.
+ * shared names let producers and readers agree without shared state. Both
+ * operations return -1 when no store callback is registered.
  */
 #ifndef TORMIN_CACHE_H
 #define TORMIN_CACHE_H

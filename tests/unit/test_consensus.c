@@ -74,8 +74,8 @@ t_parse (void)
         tm_buf_free(&dig);
     }
 
-    AND("the s-lines populate Exit and Guard pools and most relays carry an "
-        "ed25519 id")
+    AND("the s-lines populate Exit and Guard pools and most relays carry a "
+        "microdescriptor digest")
     {
         /* Count Exit and Guard flags and nonzero mdigest[0] values. */
         int nexit = 0, nguard = 0, nm = 0;
@@ -113,14 +113,14 @@ t_parse (void)
 static void
 t_authkeys (void)
 {
-    /* The keys/all document must yield one entry per authority, and every
-     * hardcoded v3ident must be found. tm_authkeys_find() compares the parsed
-     * fingerprint field; it does not recompute SHA-1 over the RSA DER.
+    /* The keys/all document must yield at least as many entries as there are
+     * known authorities, and every hardcoded v3ident must be found.
+     * tm_authkeys_find() compares the parsed fingerprint field; it does not
+     * recompute SHA-1 over the RSA DER.
      * Normative:
      * https://spec.torproject.org/dir-spec/creating-key-certificates.html
      * + key-certs.md: quorum checks trust exactly these keys. */
-    SCENARIO("the keys/all fixture yields one entry per authority and every "
-             "hardcoded v3ident matches its fingerprint");
+    SCENARIO("the keys/all fixture covers every hardcoded authority v3ident");
     size_t      len = 0;
     tm_authkeys auth;
     char *      doc = NULL;

@@ -9,26 +9,25 @@
  * (docs/spec-map.md).
  * Specification paths beginning spec/ are relative to docs/torspec/.
  * Descriptor decryption is PHASE B: nothing here decrypts the encrypted
- * layers. Status-returning functions use TM_HS_OK, TM_HS_ERR or
- * TM_HS_ERR_NOBLIND
- * (sources/tormin/protocol/rend-spec/rend.h); other functions have their own
- * return contracts.
+ * layers. Functions returning a result code use TM_HS_OK, TM_HS_ERR or
+ * TM_HS_ERR_NOBLIND unless their block says otherwise; tm_hs_no_torsion() and
+ * the period helpers have separate contracts.
  * Fetch-phase time values come from the consensus valid-after, never the local
  * clock; the period helpers accept explicit times.
  * @par Invariants
  * The only file-scope data objects are the const tables B32 and BLIND_B_STR:
  * initialized statically, never reset, and readable by any thread.
  */
-#include <string.h>
-#include <stdlib.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include "rend.h"
 #include "../dir-spec/bootstrap.h"
+#include "../dir-spec/dirhttp.h"
 #include "../tor-spec/cert.h"
 #include "../tor-spec/crypto.h"
-#include "../dir-spec/dirhttp.h"
-#include "../common/proto.h"
 #include "../common/ifaces.h"
+#include "../common/proto.h"
 
 /**
  * @brief Lower-case RFC 4648 base32 alphabet used for encoding, with padding
@@ -232,11 +231,11 @@ tm_hs32_decode (const char * onion56, uint8_t pubkey32[32])
     return hs_payload_verify(raw, pubkey32);
 }
 
-/* --- ed25519 group ops: implemented by the crypto backend ---------------
- * (field/group arithmetic and the torsion check moved to
- *  backends/crypto/openssl.c verbatim; the framing and the clamp stay here,
- *  per spec/rend-spec/deriving-keys.md#addr-validation and
- *  spec/rend-spec/keyblinding-scheme.md#scheme). */
+/* --- ed25519 group ops: implemented by the crypto backend ----------------
+ * Field and group arithmetic and the torsion check live in the crypto
+ * backend; the framing and the clamp stay here
+ * (spec/rend-spec/deriving-keys.md#addr-validation and
+ * spec/rend-spec/keyblinding-scheme.md#scheme). */
 
 int
 tm_hs_no_torsion (const uint8_t pubkey[32])
@@ -483,20 +482,6 @@ tm_hs_hsdirs_fetch_anon (const tm_consensus * cons, uint64_t period,
     return hsdirs_rank(cons, period, blinded, sr32, 1, NULL, out);
 }
 
-/**
- * @brief Rank anonymous-route HSDir candidates with an explicit ed25519
- * identity table.
- * @param cons Parsed consensus (in; must be non-NULL).
- * @param period Time period to rank for (in).
- * @param blinded Blinded service key (in: 32 bytes; must be non-NULL).
- * @param sr32 Shared-random value (in: 32 bytes; may be NULL for the disaster
- *             value).
- * @param eds Consensus-indexed KP_relayid_ed rows (in; may be NULL; an all-zero
- *            row means unknown, NULL keeps the consensus has_ed rule).
- * @param out Ranked candidate set (out: must be non-NULL).
- * @return TM_HS_OK when the set was built (out->n may be 0); TM_HS_ERR on
- * NULL required arguments, digest failure, or allocation failure.
- */
 int
 tm_hs_hsdirs_fetch_anon_ed (const tm_consensus * cons, uint64_t period,
                             const uint8_t blinded[32], const uint8_t * sr32,
@@ -835,8 +820,7 @@ hsdirs_rank (const tm_consensus * cons, uint64_t period,
      * the identity then reaches the client only inside the microdescriptor
      * (spec/dir-spec/computing-microdescriptors.md#item:id:ed25519),
      * and the client-side engine supplies the table from fetched
-     * microdescriptors. eds == NULL keeps the historical rule: the consensus's
-     * own has_ed.
+     * microdescriptors. eds == NULL uses the consensus's own has_ed.
      */
     uint8_t srv[32], pl[8], pn[8];
     tm_buf  scratch;
@@ -904,14 +888,6 @@ tm_hs_url (const uint8_t blinded[32], char * url, size_t cap)
     return rc;
 }
 
-/* sources/tormin/protocol/rend-spec/rend.h declares only the base variant;
- * prototype the ed-aware fetch below
- * so the call inside tm_hs_fetch_phase is not an implicit declaration. */
-int tm_hs_fetch_phase_ed (tm_bootstrap * boot, const char * onion_address,
-                          int phase, uint64_t * period_out, uint8_t blinded[32],
-                          uint8_t        subcred[32], const uint8_t (*eds)[32],
-                          tm_hs_hsdirs * out);
-
 int
 tm_hs_fetch_phase (tm_bootstrap * boot, const char * onion_address, int phase,
                    uint64_t * period_out, uint8_t blinded[32],
@@ -921,36 +897,6 @@ tm_hs_fetch_phase (tm_bootstrap * boot, const char * onion_address, int phase,
                                 subcred, NULL, out);
 }
 
-/**
- * @brief One [CLIENTFETCH] fetch phase: derive blinded key, subcredential and
- * ranked candidate set for the phase period, with an explicit ed25519 identity
- * table.
- * Phase 0 is the current consensus period with the paired SRV, 1 the same
- * period with the neighbour SRV, 2 the previous period, 3 the next; time comes
- * from the consensus valid-after, never the clock.
- * spec/rend-spec/deriving-keys.md#CLIENTFETCH
- * @param boot Bootstrap state (in: must be non-NULL and loaded with a
- *             non-empty consensus).
- * @param onion_address NUL-terminated service address, 56 base32 characters,
- *                      optional exact ".onion" suffix (in; must be non-NULL).
- * @param phase Fetch phase number (in: 0..3).
- * @param period_out Period actually used (out: written only on success; may be
- *                  NULL).
- * @param blinded Blinded service key (out: 32 bytes; must be non-NULL).
- * @param subcred Subcredential (out: 32 bytes; must be non-NULL).
- * @param eds Consensus-indexed identity rows (in: 32 bytes per row; may be
- *            NULL, in which case consensus has_ed is used; an all-zero row
- *            means unknown).
- * @param out Ranked candidate set (out: must be non-NULL).
- * @return TM_HS_OK on success; TM_HS_ERR_NOBLIND when blinding cannot be
- *         performed; TM_HS_ERR for other blinding failures, NULL arguments,
- *         phase outside
- *         0..3, undecodable address, unloaded bootstrap, phase 2 at period 0,
- *         or candidate-selection failure.
- * @note The selected SRV is reused for every phase; phase 1 substitutes the
- *       alternative when present. blinded, subcred, and out can be modified
- *       before a later failure; period_out is written only on success.
- */
 int
 tm_hs_fetch_phase_ed (tm_bootstrap * boot, const char * onion_address,
                       int phase, uint64_t * period_out, uint8_t blinded[32],
@@ -1082,6 +1028,7 @@ tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
     const uint8_t *pos, *end;
     size_t         line_step = 0;
     int            saw_cert = 0, saw_rev = 0, saw_super = 0, saw_sig = 0;
+    int            saw_lifetime = 0;
     if (!doc || !out)
         return TM_HS_ERR;
     memset(out, 0, sizeof *out);
@@ -1107,14 +1054,16 @@ tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
             return TM_HS_ERR;
         memcpy(num_text, arg, arg_len);
         num_text[arg_len] = 0;
-        out->version      = strtoull(num_text, NULL, 10);
-        if (out->version != TM_HS_VERSION)
+        uint64_t version;
+        if (tm_parse_num(num_text, strlen(num_text), TM_HS_VERSION,
+                         TM_HS_VERSION, &version))
             return TM_HS_ERR;
+        out->version = version;
     }
     while (pos < end)
     {
-        const char * nl =
-            (const char *) memchr(pos, '\n', (size_t) (end - pos));
+        const uint8_t * nl =
+            (const uint8_t *) memchr(pos, '\n', (size_t) (end - pos));
         size_t ll = nl ? (size_t) (nl - pos) : (size_t) (end - pos);
         line_step = ll + (size_t) ((pos + ll) < end ? 1 : 0);
         if (ll >= sizeof TOR_HS_LIFETIME - 1 &&
@@ -1132,10 +1081,13 @@ tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
                 return TM_HS_ERR;
             memcpy(num_text, arg, arg_len);
             num_text[arg_len]     = 0;
-            out->lifetime_minutes = strtoull(num_text, NULL, 10);
-            if (out->lifetime_minutes < TM_HS_LIFETIME_MIN ||
-                out->lifetime_minutes > TM_HS_LIFETIME_MAX)
+            uint64_t lifetime;
+            if (saw_lifetime ||
+                tm_parse_num(num_text, strlen(num_text), TM_HS_LIFETIME_MIN,
+                             TM_HS_LIFETIME_MAX, &lifetime))
                 return TM_HS_ERR;
+            out->lifetime_minutes = lifetime;
+            saw_lifetime = 1;
             pos += line_step;
             continue;
         }
@@ -1194,7 +1146,12 @@ tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out)
              * counters"
              * (spec/rend-spec/hsdesc-outer.md#rend-spec-v3.txt-2.4)
              */
-            out->revision_counter = strtoull(num_text, NULL, 10);
+            uint64_t revision;
+            if (saw_rev ||
+                tm_parse_num(num_text, strlen(num_text), 0, UINT64_MAX,
+                             &revision))
+                return TM_HS_ERR;
+            out->revision_counter = revision;
             saw_rev               = 1;
             pos += line_step;
             continue;
@@ -1301,10 +1258,9 @@ tm_hs_desc_check_cert (const tm_hs_desc * desc, const uint8_t blinded32[32])
     if (!desc || !blinded32 || !desc->cert_der)
         return TM_HS_ERR;
     /* The certificate cross-certifies the short-term descriptor signing key
-     * with the blinded public key; the type must be [08]. The extension is
-     * compared when present, but this function accepts a missing extension
-     * (spec/rend-spec/hsdesc-outer.md#rend-spec-v3.txt-2.4 and
-     * spec/cert-spec.md#ed-certs) */
+     * with the blinded public key; the type must be [08] and the signing-key
+     * extension is required (spec/rend-spec/hsdesc-outer.md#rend-spec-v3.txt-2.4
+     * and spec/cert-spec.md#ed-certs) */
     if (desc->cert_der_len < TOR_CERT_MIN_DER ||
         tm_torcert_parse(desc->cert_der, desc->cert_der_len, &cert))
         return TM_HS_ERR;
@@ -1312,7 +1268,7 @@ tm_hs_desc_check_cert (const tm_hs_desc * desc, const uint8_t blinded32[32])
         return TM_HS_ERR;
     if (tm_torcert_verify(desc->cert_der, desc->cert_der_len, blinded32))
         return TM_HS_ERR;
-    if (cert.has_ext_ed_key && memcmp(cert.ext_ed_key, blinded32, 32))
+    if (!cert.has_ext_ed_key || !tm_memeq(cert.ext_ed_key, blinded32, 32))
         return TM_HS_ERR;
     return TM_HS_OK;
 }

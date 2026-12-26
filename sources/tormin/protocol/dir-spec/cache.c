@@ -1,16 +1,14 @@
 /**
  * @file
  * @brief Directory-document cache seam over the embedder byte-store interface.
- *
- * The reference store can provide the same restart persistence as tor
- * cached-* state files and spare rate-limited directory ports (retry
- * discipline: docs/torspec/spec/dir-spec/client-operation.md). No caching
- * policy lives here - one put, one get, keyed by caller convention (cache.h
- * names). With no store callback registered, both verbs fail with -1 without
- * touching the network (docs/decisions/ADR-013-backend-interfaces.md).
+ * Forwards one put and one get, keyed by the caller's document name, to
+ * tm_if->store; no caching policy or network access lives here. With no store
+ * callback registered both verbs return -1 (ADR-013).
+ * @par Spec
+ * - docs/torspec/spec/dir-spec/client-operation.md: directory cache and retry
+ *   discipline.
  */
 #include <stdlib.h>
-#include <string.h>
 #include "cache.h"
 #include "../common/util.h"
 #include "../common/ifaces.h"

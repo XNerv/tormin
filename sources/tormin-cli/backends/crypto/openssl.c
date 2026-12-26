@@ -1,19 +1,16 @@
 /**
  * @file
- * @brief Reference crypto backend: the tormin_crypto table over OpenSSL 3.x
- * EVP.
- * Implements the interface declared in include/tormin/tormin.h; the primitives
- * mirror sources/tormin/protocol/tor-spec/crypto.h. The Ed25519 group
- * arithmetic (torsion check and key-blinding scalar multiplication) moved here
- * from rend-spec/rend.c, where it ran on raw BIGNUMs.
- * Within the library, only this file and backends/tls/openssl.c link against
- * OpenSSL (ADR-013); other library modules reach crypto through the table at
- * the bottom of this file. The standalone tools may use OpenSSL directly.
+ * @brief Reference crypto backend: @ref tormin_crypto over OpenSSL 3.x EVP.
+ * Also implements the Ed25519 torsion check and key-blinding scalar
+ * multiplication with OpenSSL BIGNUMs.
+ * Only the crypto and TLS reference backends link against OpenSSL (ADR-013);
+ * other library modules reach crypto through the registered table. The
+ * standalone tools may use OpenSSL directly.
  * Success is 0 or a non-NULL handle as documented for each member; failure is
  * -1 or NULL. The CSPRNG is fail-stop and aborts instead of returning weak
- * bytes. The group routines are not constant-time; current callers use public
- * keys and a public period-derived scalar, but they must not be reused for
- * secret-dependent multiplication without a constant-time implementation.
+ * bytes. The group routines are not constant-time; callers use public keys and
+ * a public period-derived scalar, and must not reuse them for secret-dependent
+ * multiplication without a constant-time implementation.
  * @par Invariants
  * - No file-scope mutable state: the only file-scope object is the const
  *   dispatch table in this file, initialized once and read-only afterwards.
@@ -25,7 +22,6 @@
  */
 #include <stdlib.h>
 #include <string.h>
-#include "tormin/tormin.h"
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
 #include <openssl/rand.h>
@@ -35,6 +31,7 @@
 #include <openssl/rsa.h>
 #include <openssl/bn.h>
 #include <openssl/err.h>
+#include "tormin/tormin.h"
 
 /**
  * @brief Allocate a zeroed block for a crypto wrapper handle.
@@ -49,21 +46,11 @@ x_calloc (size_t n)
 }
 
 /**
- * @brief Fill dst with n bytes from the OpenSSL CSPRNG, retrying once.
- * @param dst Destination (out: n bytes).
- * @param n Byte count (in).
- * @warning Fail-stop contract: a second RAND_bytes failure calls abort();
- * there is no fallback path and no weak material is returned to the caller.
- * @note Protocol randomness must come from a CSPRNG
- * (docs/torspec/spec/tor-spec/preliminaries.md); this is the table
- * member rand.
+ * @brief Fill dst from RAND_bytes(), retrying once; a second failure aborts.
  */
 static void
 cr_rand (void * dst, size_t n)
 {
-    /* docs/torspec/spec/tor-spec/preliminaries.md#ciphers: protocol
-     * randomness MUST come from a CSPRNG; the interface contract is fail-stop,
-     * with no fallback path. */
     if (RAND_bytes(dst, (int) n) == 1)
         return;
     if (RAND_bytes(dst, (int) n) == 1)
@@ -93,13 +80,7 @@ digest_one (const EVP_MD * md, const void * msg, size_t n, uint8_t * out,
 }
 
 /**
- * @brief Hash msg with SHA-1 into a 20-byte digest.
- * @warning SHA-1 is collision-broken: call it only where the Tor spec mandates
- * it (the table member sha1 carries the same warning).
- * @param msg Message (in: n bytes).
- * @param n Its size (in).
- * @param out Destination (out: 20 bytes).
- * @return 0 digest written; -1 the digest failed or wrote another length.
+ * @brief EVP_sha1() through digest_one() with a 20-byte length check.
  */
 static int
 cr_sha1 (const void * msg, size_t n, uint8_t out[20])
@@ -108,11 +89,7 @@ cr_sha1 (const void * msg, size_t n, uint8_t out[20])
 }
 
 /**
- * @brief Hash msg with SHA-256 into a 32-byte digest.
- * @param msg Message (in: n bytes).
- * @param n Its size (in).
- * @param out Destination (out: 32 bytes).
- * @return 0 digest written; -1 the digest failed or wrote another length.
+ * @brief EVP_sha256() through digest_one() with a 32-byte length check.
  */
 static int
 cr_sha256 (const void * msg, size_t n, uint8_t out[32])
@@ -121,11 +98,7 @@ cr_sha256 (const void * msg, size_t n, uint8_t out[32])
 }
 
 /**
- * @brief Hash msg with SHA3-256 into a 32-byte digest.
- * @param msg Message (in: n bytes).
- * @param n Its size (in).
- * @param out Destination (out: 32 bytes).
- * @return 0 digest written; -1 the digest failed or wrote another length.
+ * @brief EVP_sha3_256() through digest_one() with a 32-byte length check.
  */
 static int
 cr_sha3_256 (const void * msg, size_t n, uint8_t out[32])
@@ -134,13 +107,8 @@ cr_sha3_256 (const void * msg, size_t n, uint8_t out[32])
 }
 
 /**
- * @brief SHAKE256 extendable output: squeeze outlen bytes of msg into out.
- * @param msg Message (in: n bytes).
- * @param n Its size (in).
- * @param out Destination (out: outlen bytes).
- * @param outlen Destination size (in) - the XOF length, not a capacity guess.
- * @return 0 output written; -1 the context, the update or the XOF squeeze
- * failed.
+ * @brief Drive EVP_shake256() through EVP_DigestFinalXOF(); outlen is the XOF
+ * length, not a capacity guess.
  */
 static int
 cr_shake256 (const void * msg, size_t n, uint8_t * out, size_t outlen)
@@ -162,11 +130,8 @@ struct md_h
 };
 
 /**
- * @brief Start an incremental digest and allocate its md_h handle.
- * @param algo Digest selector (in): TORMIN_HASH_SHA1 (0) selects SHA-1 with a
- * 20-byte output; other values select SHA3-256 with a 32-byte output.
- * @return Non-NULL digest handle on success; NULL when the handle, EVP context
- * or initialization fails. A successful handle is released by cr_md_free().
+ * @brief Allocate the digest handle; algo 0 selects SHA-1 with a 20-byte
+ * digest and every other value selects SHA3-256 with 32 bytes.
  */
 static void *
 cr_md_new (int algo)
@@ -189,13 +154,8 @@ cr_md_new (int algo)
 }
 
 /**
- * @brief Append msg to the running digest.
- * @param mdh The digest context (in/out: advanced by this call; NULL is not
- *            checked when n is nonzero).
- * @param msg Message (in: n bytes; not read when n is 0).
- * @param n Its size (in).
- * @return 0 the bytes were appended, or n was 0 and the context was left
- * alone; -1 EVP_DigestUpdate failed.
+ * @brief Skip n == 0 without touching the context; otherwise call
+ * EVP_DigestUpdate().
  */
 static int
 cr_md_update (void * mdh, const void * msg, size_t n)
@@ -207,15 +167,8 @@ cr_md_update (void * mdh, const void * msg, size_t n)
 }
 
 /**
- * @brief Finalize the digest into out; the run ends here, but the handle
- * survives until cr_md_free().
- * @param mdh Valid digest context (in/out: finalized, not released; do not
- * start another run with it).
- * @param out Destination (out: 20 or 32 bytes, per the algo given to
- *            cr_md_new).
- * @param cap Its size (in): must be at least the digest length.
- * @return 0 digest written; -1 cap is shorter than the digest, or the
- * finalize failed or wrote another length.
+ * @brief Check cap against the stored digest length, then finalize with
+ * EVP_DigestFinal_ex(); the handle stays allocated until cr_md_free().
  */
 static int
 cr_md_final (void * mdh, uint8_t * out, size_t cap)
@@ -228,36 +181,10 @@ cr_md_final (void * mdh, uint8_t * out, size_t cap)
         return -1;
     return 0;
 }
-static void * cr_md_clone (const void * mdh);
-static void   cr_md_free (void * mdh);
 
 /**
- * @brief Read the running digest without ending it: finalize a private clone,
- * then drop it.
- * @param mdh The digest context (in: left exactly as it was, so further
- *            cr_md_update calls keep extending the same run).
- * @param out Destination (out: 20 or 32 bytes, per the algo given to
- *            cr_md_new).
- * @param cap Its size (in): must be at least the digest length.
- * @return 0 digest written; -1 the clone could not be made, or the finalize
- * failed (cap too short included).
- */
-static int
-cr_md_now (void * mdh, uint8_t * out, size_t cap)
-{
-    void * dup = cr_md_clone(mdh);
-    if (!dup)
-        return -1;
-    int rc = cr_md_final(dup, out, cap);
-    cr_md_free(dup);
-    return rc;
-}
-
-/**
- * @brief Copy a live digest context so a caller can finalize the copy.
- * @param mdh Context to copy (in; left unchanged).
- * @return Non-NULL independent clone on success; NULL when the handle, its EVP
- * context or EVP_MD_CTX_copy_ex() fails. Release a clone with cr_md_free().
+ * @brief Copy the handle and its EVP context with EVP_MD_CTX_copy_ex(); an
+ * allocation or copy failure returns NULL.
  */
 static void *
 cr_md_clone (const void * mdh)
@@ -279,8 +206,7 @@ cr_md_clone (const void * mdh)
 }
 
 /**
- * @brief Release a digest context made by cr_md_new.
- * @param mdh The context (in; may be NULL, and is unusable afterwards).
+ * @brief Free the EVP context and the handle; a NULL argument is ignored.
  */
 static void
 cr_md_free (void * mdh)
@@ -294,13 +220,22 @@ cr_md_free (void * mdh)
 }
 
 /**
- * @brief HMAC-SHA256 over msg with key, straight into out.
- * @param key Key (in: klen bytes).
- * @param klen Key size (in).
- * @param msg Message (in: n bytes).
- * @param n Its size (in).
- * @param out Destination (out: 32 bytes).
- * @return 0 tag written; -1 HMAC failed or wrote a length other than 32.
+ * @brief Finalize a private clone so the original context keeps its run; the
+ * clone is freed here.
+ */
+static int
+cr_md_now (void * mdh, uint8_t * out, size_t cap)
+{
+    void * dup = cr_md_clone(mdh);
+    if (!dup)
+        return -1;
+    int rc = cr_md_final(dup, out, cap);
+    cr_md_free(dup);
+    return rc;
+}
+
+/**
+ * @brief One-shot HMAC() with EVP_sha256() and a 32-byte length check.
  */
 static int
 cr_hmac_sha256 (const uint8_t * key, size_t klen, const void * msg, size_t n,
@@ -313,18 +248,8 @@ cr_hmac_sha256 (const uint8_t * key, size_t klen, const void * msg, size_t n,
 }
 
 /**
- * @brief HKDF-SHA256 Expand step (RFC 5869) through the OpenSSL HKDF KDF.
- * @param prk Pseudorandom key (in: plen bytes) - the Extract output, which the
- *            CALLER must have computed, typically with cr_hmac_sha256.
- * @param plen Its size (in).
- * @param info Context string (in: ilen bytes).
- * @param ilen Its size (in).
- * @param out Expanded key material (out: outlen bytes).
- * @param outlen Its size (in).
- * @return 0 key material written; -1 the HKDF KDF could not be fetched, its
- * context made, or EVP_KDF_derive failed.
- * @note Only Expand runs: the mode is fixed to EVP_KDF_HKDF_MODE_EXPAND_ONLY
- * and the digest to SHA256, so this member never extracts.
+ * @brief Run EVP_KDF "HKDF" with EVP_KDF_HKDF_MODE_EXPAND_ONLY and the SHA256
+ * digest; prk is passed as the HKDF key.
  */
 static int
 cr_hkdf (const uint8_t * prk, size_t plen, const uint8_t * info, size_t ilen,
@@ -361,22 +286,14 @@ struct aes_h
 };
 
 /**
- * @brief Open a rolling AES-CTR keystream from a zero counter block.
- * @param key Key bytes (in; 16 bytes for AES-128 or 32 bytes for AES-256).
- * @param keylen Key size in bytes (in): 16 selects AES-128-CTR and 32 selects
- * AES-256-CTR. The implementation selects AES-128 for other values, but
- * callers must use the interface's 16- or 32-byte forms.
- * The counter continues across cr_aes_crypt() calls; do not reuse one handle
- * for independent streams.
- * @return Non-NULL AES-CTR stream handle on success; NULL when the wrapper,
- * EVP context or initialization fails.
+ * @brief Map keylen 32 to AES-256-CTR and every other value to AES-128-CTR,
+ * with an all-zero 16-byte initial counter that keeps counting across calls.
  */
 static void *
 cr_aes_new (const uint8_t * key, int keylen)
 {
     struct aes_h *       aes    = x_calloc(sizeof *aes);
-    static const uint8_t iv[16] = {
-        0}; /* zero IV; ctx keeps counting (rolling) */
+    static const uint8_t iv[16] = {0};
     if (!aes)
         return NULL;
     aes->ctx = EVP_CIPHER_CTX_new();
@@ -394,14 +311,8 @@ cr_aes_new (const uint8_t * key, int keylen)
 }
 
 /**
- * @brief XOR n bytes of in through the keystream into out, advancing the
- * counter.
- * @param aes The stream (in/out: its counter advances by these n bytes).
- * @param in Input (in: n bytes).
- * @param n Count (in).
- * @param out Destination (out: n bytes).
- * @return 0 n bytes written; -1 EVP_EncryptUpdate failed or produced another
- * count.
+ * @brief Call EVP_EncryptUpdate() once and fail unless it produces exactly n
+ * bytes.
  */
 static int
 cr_aes_crypt (void * aes, const uint8_t * in, size_t n, uint8_t * out)
@@ -415,8 +326,8 @@ cr_aes_crypt (void * aes, const uint8_t * in, size_t n, uint8_t * out)
 }
 
 /**
- * @brief Release a cipher stream made by cr_aes_new.
- * @param aes The stream (in; may be NULL, and is unusable afterwards).
+ * @brief Free the EVP cipher context and the handle; a NULL argument is
+ * ignored.
  */
 static void
 cr_aes_free (void * aes)
@@ -430,21 +341,14 @@ cr_aes_free (void * aes)
 }
 
 /**
- * @brief One-shot AES-256-CTR with an explicit counter block: the STREAM(iv,
- * k) XOR of the descriptor encryption.
- * @param key Key (in: 32 bytes).
- * @param iv Counter block (in: 16 bytes).
- * @param out Destination (out: n bytes).
- * @param in Input (in: n bytes).
- * @param n Count (in).
- * @return 0 n bytes written; -1 the context, the init, the update or the
- * final failed, or the lengths came out different from n.
+ * @brief One-shot EVP_aes_256_ctr() with the explicit counter block (the
+ * STREAM(iv, k) XOR of descriptor encryption); the update count must be n and
+ * the final block empty.
  */
 static int
 cr_aes256_ctr_iv (const uint8_t key[32], const uint8_t iv[16], uint8_t * out,
                   const uint8_t * in, size_t n)
 {
-    /* STREAM(iv, k) XOR of [HS-DESC-ENCRYPTION-KEYS], hsdesc-encrypt.md */
     EVP_CIPHER_CTX * cx   = EVP_CIPHER_CTX_new();
     int              olen = 0, final_len = 0, rc = -1;
     if (cx && EVP_EncryptInit_ex(cx, EVP_aes_256_ctr(), NULL, key, iv) == 1 &&
@@ -457,13 +361,9 @@ cr_aes256_ctr_iv (const uint8_t key[32], const uint8_t iv[16], uint8_t * out,
 }
 
 /**
- * @brief Generate an X25519 key pair through OpenSSL.
- * @param priv Private key destination (out; 32 bytes on success).
- * @param pub Public key destination (out; 32 bytes on success).
- * @return 0 when both raw-key exports report 32-byte keys; -1 on context or
- * key-generation failure, or when either export fails or returns another
- * length. Context/key-generation failure leaves both buffers untouched; an
- * export or length failure zeroes each non-NULL buffer.
+ * @brief Generate an X25519 key with EVP and export both raw halves.
+ * A context or key-generation failure leaves both buffers untouched; an export
+ * or length failure zeroes each buffer before returning -1.
  */
 static int
 cr_x25519_keygen (uint8_t priv[32], uint8_t pub[32])
@@ -492,12 +392,10 @@ cr_x25519_keygen (uint8_t priv[32], uint8_t pub[32])
 }
 
 /**
- * @brief Compute the X25519 shared secret out = priv * pub.
- * @param out Shared-secret destination (out; 32 bytes on success).
- * @param priv Private key (in; 32 bytes).
- * @param pub Peer public key (in; 32 bytes).
- * @return 0 when the secret is written; -1 when key/context setup or the derive
- * fails. The output is undefined after failure.
+ * @brief Run EVP_PKEY_derive() on an X25519 key pair and require a 32-byte
+ * result.
+ * OpenSSL fails the derive for an all-zero shared secret; out is then
+ * undefined.
  */
 static int
 cr_x25519 (uint8_t out[32], const uint8_t priv[32], const uint8_t pub[32])
@@ -523,15 +421,9 @@ cr_x25519 (uint8_t out[32], const uint8_t priv[32], const uint8_t pub[32])
 }
 
 /**
- * @brief Generate an Ed25519 key pair and return both raw halves.
- * @param seed Seed destination (out; expected 32-byte raw private key).
- * @param pub Public-key destination (out; expected 32-byte public key).
- * @return 0 when both raw-key export calls report success; -1 on context,
- * key-generation or export failure. Unlike cr_x25519_keygen(), failure does
- * not scrub the buffers, and a partial export can leave partial output. The
- * implementation does not explicitly check the two returned lengths.
- * @note cr_ed25519_sign() reads the seed, not pub; retain both for the
- * interface.
+ * @brief Generate an Ed25519 key with EVP and export both raw halves.
+ * The exported lengths are not checked, and failure does not scrub the
+ * buffers, unlike cr_x25519_keygen().
  */
 static int
 cr_ed25519_keygen (uint8_t seed[32], uint8_t pub[32])
@@ -572,15 +464,8 @@ ed_from (const uint8_t * raw, size_t rawlen, int is_pub)
 }
 
 /**
- * @brief Ed25519-sign msg with the seed; pub is accepted for interface
- * symmetry only.
- * @param seed Seed (in: 32 bytes - the only key material this build reads).
- * @param pub Public key (in: unused, matching the table member).
- * @param msg Message (in: n bytes).
- * @param n Its size (in).
- * @param sig Signature (out: 64 bytes).
- * @return 0 signature written; -1 the key, the context or the sign failed,
- * or the signature came out a different length.
+ * @brief Sign through EVP_DigestSign() with the raw seed; pub is ignored.
+ * The signature length is checked against 64.
  */
 static int
 cr_ed25519_sign (const uint8_t seed[32], const uint8_t pub[32],
@@ -603,13 +488,7 @@ cr_ed25519_sign (const uint8_t seed[32], const uint8_t pub[32],
 }
 
 /**
- * @brief Ed25519-verify sig over msg under pub.
- * @param pub Public key (in: 32 bytes).
- * @param msg Message (in: n bytes).
- * @param n Its size (in).
- * @param sig Signature (in: 64 bytes).
- * @return 0 valid; -1 rejected, malformed, or the key or context could not
- * be made.
+ * @brief Verify through EVP_DigestVerify() with a 64-byte signature.
  */
 static int
 cr_ed25519_verify (const uint8_t pub[32], const void * msg, size_t n,
@@ -627,6 +506,105 @@ cr_ed25519_verify (const uint8_t pub[32], const void * msg, size_t n,
         EVP_MD_CTX_free(mc);
     EVP_PKEY_free(pkey);
     return rc;
+}
+
+static int
+der_read_len (const uint8_t ** cursor, size_t * remaining, size_t * out)
+{
+    const uint8_t * p = *cursor;
+    size_t          left = *remaining;
+    uint8_t         first;
+    if (!left)
+        return -1;
+    first = *p++;
+    left--;
+    if (first < 128)
+        *out = first;
+    else
+    {
+        size_t count = (size_t) (first & 0x7f), value = 0;
+        if (!count || count > sizeof(size_t) || left < count)
+            return -1;
+        for (size_t i = 0; i < count; i++)
+        {
+            value = (value << 8) | *p++;
+            left--;
+        }
+        *out = value;
+    }
+    *cursor = p;
+    *remaining = left;
+    return 0;
+}
+
+static int
+der_read_tlv (const uint8_t ** cursor, size_t * remaining, uint8_t tag,
+              const uint8_t ** value, size_t * value_len)
+{
+    size_t len;
+    if (!*remaining || **cursor != tag)
+        return -1;
+    (*cursor)++;
+    (*remaining)--;
+    if (der_read_len(cursor, remaining, &len) || len > *remaining)
+        return -1;
+    *value = *cursor;
+    *value_len = len;
+    *cursor += len;
+    *remaining -= len;
+    return 0;
+}
+
+static EVP_PKEY *
+rsa_public_key_from_der (const uint8_t * der, size_t dlen)
+{
+    const uint8_t *cursor = der, *seq, *n, *e;
+    size_t         remaining = dlen, seq_len = 0, n_len = 0, e_len = 0;
+    const uint8_t *scursor;
+    size_t         sremaining;
+    BIGNUM *       bn_n = NULL, *bn_e = NULL;
+    unsigned char *n_buf = NULL, *e_buf = NULL;
+    EVP_PKEY_CTX * ctx = NULL;
+    EVP_PKEY *     pkey = NULL;
+    OSSL_PARAM     params[3];
+    int            ok = 0;
+    if (der_read_tlv(&cursor, &remaining, 0x30, &seq, &seq_len))
+        return NULL;
+    scursor   = seq;
+    sremaining = seq_len;
+    if (der_read_tlv(&scursor, &sremaining, 0x02, &n, &n_len) ||
+        der_read_tlv(&scursor, &sremaining, 0x02, &e, &e_len) ||
+        !n_len || n_len > 1024 || !e_len || e_len > 16)
+        return NULL;
+    bn_n = BN_bin2bn(n, (int) n_len, NULL);
+    bn_e = BN_bin2bn(e, (int) e_len, NULL);
+    n_buf = malloc(n_len);
+    e_buf = malloc(e_len);
+    if (bn_n && bn_e && n_buf && e_buf)
+    {
+        BN_bn2nativepad(bn_n, n_buf, (int) n_len);
+        BN_bn2nativepad(bn_e, e_buf, (int) e_len);
+        params[0] = OSSL_PARAM_construct_BN(OSSL_PKEY_PARAM_RSA_N, n_buf,
+                                            n_len);
+        params[1] = OSSL_PARAM_construct_BN(OSSL_PKEY_PARAM_RSA_E, e_buf,
+                                            e_len);
+        params[2] = OSSL_PARAM_construct_end();
+        ctx = EVP_PKEY_CTX_new_from_name(NULL, "RSA", NULL);
+        if (ctx && EVP_PKEY_fromdata_init(ctx) == 1 &&
+            EVP_PKEY_fromdata(ctx, &pkey, EVP_PKEY_PUBLIC_KEY, params) == 1)
+            ok = 1;
+    }
+    free(n_buf);
+    free(e_buf);
+    BN_free(bn_n);
+    BN_free(bn_e);
+    EVP_PKEY_CTX_free(ctx);
+    if (!ok)
+    {
+        EVP_PKEY_free(pkey);
+        pkey = NULL;
+    }
+    return pkey;
 }
 
 /**
@@ -649,63 +627,50 @@ static int
 rsa_p1_verify (const uint8_t * pub_der, size_t dlen, const void * msg, size_t n,
                const uint8_t * sig, size_t slen, const EVP_MD * md)
 {
-    const uint8_t * cursor = pub_der;
-    RSA *           rsa    = d2i_RSAPublicKey(NULL, &cursor, (long) dlen);
-    if (!rsa)
+    EVP_PKEY *  pkey = rsa_public_key_from_der(pub_der, dlen);
+    EVP_MD_CTX * ctx;
+    int          rc = -1;
+    if (!pkey)
         return -1;
-    EVP_PKEY * pkey = EVP_PKEY_new();
-    if (!pkey || EVP_PKEY_assign_RSA(pkey, rsa) != 1)
-    {
-        if (pkey)
-            EVP_PKEY_free(pkey);
-        RSA_free(rsa);
-        return -1;
-    }
-    EVP_MD_CTX * ctx = EVP_MD_CTX_new();
-    int          rc  = -1;
-    if (ctx && EVP_DigestVerifyInit(ctx, NULL, md, NULL, pkey) == 1)
-    {
-        if (EVP_DigestVerify(ctx, sig, slen, msg, n) == 1)
-            rc = 0; /* PKCS1-v1_5 + DigestInfo */
-    }
+    ctx = EVP_MD_CTX_new();
+    if (ctx && EVP_DigestVerifyInit(ctx, NULL, md, NULL, pkey) == 1 &&
+        EVP_DigestVerify(ctx, sig, slen, msg, n) == 1)
+        rc = 0; /* PKCS1-v1_5 + DigestInfo */
     if (ctx)
         EVP_MD_CTX_free(ctx);
-    EVP_PKEY_free(pkey); /* pkey owns rsa after EVP_PKEY_assign_RSA() */
     if (rc == 0)
-        return 0;
-    /* Tor legacy scheme: PKCS1 type-1 over the RAW digest (no ASN.1
-       DigestInfo). Authorities sign that way (tor-gencert uses
-       RSA_private_encrypt over the bare digest).
-       docs/torspec/spec/dir-spec/netdoc.md#signing */
-    cursor = pub_der;
-    rsa    = d2i_RSAPublicKey(NULL, &cursor, (long) dlen);
-    if (!rsa)
-        return -1;
-    uint8_t  dig[64], rec[1024]; /* rec holds moduli up to 8192 bits */
-    unsigned dig_len = 0;
-    if (EVP_Digest(msg, n, dig, &dig_len, md, NULL) == 1 &&
-        dig_len <= sizeof dig)
     {
-        int written =
-            RSA_public_decrypt((int) slen, sig, rec, rsa, RSA_PKCS1_PADDING);
-        if (written == (int) dig_len && !memcmp(rec, dig, dig_len))
-            rc = 0;
+        EVP_PKEY_free(pkey);
+        return 0;
     }
-    RSA_free(rsa);
+    /* Tor legacy scheme: PKCS1 type-1 over the RAW digest (no ASN.1
+       DigestInfo). Authorities sign that way (tor-gencert uses raw RSA
+       private encryption over the bare digest).
+       docs/torspec/spec/dir-spec/netdoc.md#signing */
+    {
+        uint8_t  dig[64], rec[1024]; /* rec holds moduli up to 8192 bits */
+        unsigned dig_len = 0;
+        EVP_PKEY_CTX * pctx = NULL;
+        if (EVP_Digest(msg, n, dig, &dig_len, md, NULL) == 1 &&
+            dig_len <= sizeof dig)
+        {
+            size_t rec_len = sizeof rec;
+            pctx = EVP_PKEY_CTX_new(pkey, NULL);
+            if (pctx && EVP_PKEY_verify_recover_init(pctx) == 1 &&
+                EVP_PKEY_CTX_set_rsa_padding(pctx, RSA_PKCS1_PADDING) > 0 &&
+                EVP_PKEY_verify_recover(pctx, rec, &rec_len, sig, slen) == 1 &&
+                rec_len == dig_len && !memcmp(rec, dig, dig_len))
+                rc = 0;
+            EVP_PKEY_CTX_free(pctx);
+        }
+    }
+    EVP_PKEY_free(pkey);
     return rc;
 }
 
 /**
- * @brief Select the RSA verification digest and call rsa_p1_verify().
- * @param hash_alg Digest selector (in): TORMIN_HASH_SHA1 (0) selects SHA-1;
- * other values select SHA-256 (the public interface uses TORMIN_HASH_SHA256).
- * @param der DER RSAPublicKey (in: dlen bytes).
- * @param dlen Its size (in).
- * @param msg Signed message (in: n bytes).
- * @param n Its size (in).
- * @param sig Signature (in: slen bytes).
- * @param slen Its size (in).
- * @return 0 valid; -1 rejected or malformed.
+ * @brief Select EVP_sha1() for hash_alg 0 and EVP_sha256() for every other
+ * value, then run rsa_p1_verify().
  */
 static int
 cr_rsa_verify (int hash_alg, const uint8_t * der, size_t dlen, const void * msg,
@@ -715,12 +680,12 @@ cr_rsa_verify (int hash_alg, const uint8_t * der, size_t dlen, const void * msg,
                          hash_alg == 0 ? EVP_sha1() : EVP_sha256());
 }
 
-/* --- Ed25519 group arithmetic moved from rend-spec/rend.c ------------------
+/* --- Ed25519 group arithmetic ----------------------------------------------
  * Field arithmetic uses OpenSSL BIGNUMs; group elements are extended
  * twisted-Edwards quadruples with a = -1 and the complete hwcd-3 law, so one
  * routine serves addition and doubling. These routines are not constant-time.
- * Current callers use public keys and a public period-derived scalar
- * (docs/torspec/spec/rend-spec/keyblinding-scheme.md,84). */
+ * Callers use public keys and a public period-derived scalar
+ * (docs/torspec/spec/rend-spec/keyblinding-scheme.md#scheme). */
 
 /**
  * @brief The ed25519 field prime p = 2^255 - 19, as the hex string cv_init
@@ -1267,13 +1232,9 @@ ge_is_identity (struct cv_t * cv, const struct ge_t * point, int * is_id)
 }
 
 /**
- * @brief Torsion-free check for an onion-service key: multiply by the group
- * order L and test for the identity.
- * @param pubkey Ed25519 public key (in: 32 bytes).
- * @return 1 torsion-free; 0 the point carries torsion; -1 the encoding did not
- * decode or a group step failed.
- * @note The caller accepts only 1 as torsion-free;
- * sources/tormin/protocol/rend-spec/rend.c rejects both 0 and -1.
+ * @brief Multiply the decoded key by the group order L and test whether the
+ * result is the identity (the torsion check).
+ * @note The caller accepts only 1 as torsion-free; both 0 and -1 are rejected.
  */
 static int
 cr_ed_no_torsion (const uint8_t pubkey[32])
@@ -1307,15 +1268,8 @@ cr_ed_no_torsion (const uint8_t pubkey[32])
 }
 
 /**
- * @brief Blind an Ed25519 key: A' = k*A, re-encoded for the wire.
- * @param pub Base point (in; 32 bytes).
- * @param scalar Blinding scalar (in; 32 little-endian bytes, clamped by the
- * caller).
- * @param slen Scalar size (in; ignored because exactly 32 bytes are always
- * read from scalar).
- * @param out Blinded-key destination (out; 32 bytes on success).
- * @return 0 when the blinded key is written; -1 for context/allocation
- * failure, an undecodable point, or a failed group/encode step.
+ * @brief Decode pub, multiply by the caller-clamped little-endian scalar with
+ * ge_scalarmult(), and re-encode the result as A' = k*A.
  */
 static int
 cr_ed_blind (const uint8_t pub[32], const uint8_t * scalar, size_t slen,

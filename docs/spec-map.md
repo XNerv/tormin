@@ -2,7 +2,7 @@
 
 Canonical base: https://spec.torproject.org/ . The full torspec
 repository (https://gitlab.torproject.org/tpo/common/torspec.git) is vendored
-verbatim at docs/torspec/ (books under docs/torspec/spec/) — cloned 2026-11-17 at commit
+verbatim at docs/torspec/ (books under docs/torspec/spec/) — cloned at commit
 f23d829e701eadf7ae969e30d4483d64a3776ba1, with only the .git directory
 removed; treat that tree as read-only and refresh it by re-cloning (the
 vendoring policy is recorded in ADR-016). Per-requirement status classes
@@ -14,7 +14,7 @@ torspec book of the same name
 as its PRIMARY anchor (secondary citations stay in file banners); `sources/tormin/protocol/common/`
 holds cross-book plumbing (proto.h registry, util, net); `sources/tormin/protocol/ext-spec/` holds
 implementations of the loose torspec documents; `sources/tormin/tormin.c` is the public-API
-facade and the CLI (no normative content). Internal headers sit beside their
+facade (no normative content) and `sources/tormin-cli/main.c` is the CLI. Internal headers sit beside their
 module (CODING_STYLE rule 10). OS and crypto work crosses the `include/tormin/tormin.h` section 2 interfaces only (ADR-013); reference backends live in sources/tormin-cli/backends/.
 
 | Module | Spec documents (paths relative to the repository root) | Notes |
@@ -40,14 +40,14 @@ module (CODING_STYLE rule 10). OS and crypto work crosses the `include/tormin/to
 | sources/tormin/protocol/dir-spec/fallback_dirs.c | docs/torspec/spec/dir-spec/general-use-http-urls.md | generated table from tor-0.4.9.17 fallback_dirs.inc |
 | sources/tormin/protocol/dir-spec/policy.c/h | docs/torspec/spec/dir-spec/computing-microdescriptors.md, docs/torspec/spec/dir-spec/server-descriptor-format.md#item:accept | exit summaries guessed by client, enforced by exit (ADR-011) |
 | sources/tormin/protocol/path-spec/pathsel.c/h | docs/torspec/spec/path-spec/path-selection-constraints.md, docs/torspec/spec/path-spec/detecting-route-manipulation.md, docs/torspec/spec/guard-spec/algorithm.md | primary path-spec; guard-spec algorithm secondary (both cited in banner) |
-| sources/tormin/protocol/rend-spec/rend.c/h | docs/torspec/spec/rend-spec/encoding-onion-addresses.md, docs/torspec/spec/rend-spec/deriving-keys.md, docs/torspec/spec/rend-spec/keyblinding-scheme.md, docs/torspec/spec/rend-spec/hsdesc-outer.md, docs/torspec/spec/rend-spec/shared-random.md | v3 addresses: codec + torsion check, KEYBLIND blinding and subcredential, TIME-PERIODS, WHERE-HSDESC ranking, DESC-OUTER validation (the /tor/hs/3/<z> fetch itself is the rend_client engine - the Phase-A DirPort fetcher was removed 2026-12-11, see ADR-012 amendment) |
-| sources/tormin/protocol/rend-spec/rend_client.c/h | docs/torspec/spec/rend-spec/overview.md, docs/torspec/spec/rend-spec/rendezvous-protocol.md, docs/torspec/spec/rend-spec/introduction-protocol.md, docs/torspec/spec/rend-spec/hsdesc-outer.md, docs/torspec/spec/rend-spec/hsdesc-encrypt.md | client engine: descriptor fetch/decrypt, ESTABLISH/RENDEZVOUS, intro-point streams (PHASE B) |
+| sources/tormin/protocol/rend-spec/rend.c/h | docs/torspec/spec/rend-spec/encoding-onion-addresses.md, docs/torspec/spec/rend-spec/deriving-keys.md, docs/torspec/spec/rend-spec/keyblinding-scheme.md, docs/torspec/spec/rend-spec/hsdesc-outer.md, docs/torspec/spec/rend-spec/shared-random.md | v3 addresses: codec + torsion check, KEYBLIND blinding and subcredential, TIME-PERIODS, WHERE-HSDESC ranking, DESC-OUTER validation (the /tor/hs/3/<z> fetch itself is the rend_client engine; ADR-012) |
+| sources/tormin/protocol/rend-spec/rend_client.c/h | docs/torspec/spec/rend-spec/overview.md, docs/torspec/spec/rend-spec/rendezvous-protocol.md, docs/torspec/spec/rend-spec/introduction-protocol.md, docs/torspec/spec/rend-spec/hsdesc-outer.md, docs/torspec/spec/rend-spec/hsdesc-encrypt.md | client engine: descriptor fetch/decrypt, ESTABLISH/RENDEZVOUS, intro-point streams |
 | sources/tormin/protocol/rend-spec/rend_intro.c | docs/torspec/spec/rend-spec/introduction-protocol.md, docs/torspec/spec/rend-spec/hsdesc-encrypt.md | descriptor envelope crypto, INTRODUCE1, hs-ntor; no PoW: sources cite no page of docs/torspec/spec/hspow-spec |
 | sources/tormin/protocol/rend-spec/rend_e2e.h | docs/torspec/spec/rend-spec/introduction-protocol.md, docs/torspec/spec/rend-spec/rendezvous-protocol.md | per-cell end-to-end layer (header-only) |
 | sources/tormin/protocol/ext-spec/socks.c/h | docs/torspec/spec/socks-extensions.md, docs/torspec/spec/http-connect.md | CONNECT, RESOLVE F0/F1, optimistic data (loose docs, not a book) |
 | sources/tormin-cli/main.c | — | CLI wiring only |
 | sources/tormin/tormin.c | — | public-API facade over the books above (incl. the onion-services family) |
 
-All `docs/torspec/spec/...` paths resolve against this `docs/` directory into the
-read-only vendored clone (docs/torspec/). Online equivalents live at
+All `docs/torspec/spec/...` paths are relative to the repository root and point
+into the read-only vendored clone (docs/torspec/). Online equivalents live at
 https://spec.torproject.org/ .

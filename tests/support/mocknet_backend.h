@@ -7,6 +7,7 @@
 #define MOCKNET_BACKEND_H
 #include <stdint.h>
 #include <stddef.h>
+#include <openssl/evp.h>
 #include <openssl/rsa.h>
 
 /**
@@ -14,9 +15,7 @@
  * policy.
  *
  * Port 53 is included so the ADR-011 learn-path scenario can pass the
- * client-side summary guess while the mesh's explicit reject rule still
- * applies.
- * See tests/support/mocknet_run.c, relay_init().
+ * client-side summary guess while the mesh's explicit reject rule applies.
  */
 #define MOCK_MD_ACCEPT "53,80,443,1024-65535"
 
@@ -60,7 +59,7 @@ typedef struct
     uint8_t rsa_digest[20];
     /**
      * @brief ORPort (onion router port) TCP port in host byte order; 0 until
-     * tests/support/mocknet_run.c fills it.
+     * relay setup fills it.
      */
     uint16_t orport;
 } mock_relay_keys;
@@ -71,8 +70,8 @@ typedef struct
  *
  * The type stores the service identity key and its encoded address. The blinded
  * key that indexes a descriptor, the descriptor bytes, and the periods are test
- * inputs rather than members of this type; the fabricator must stay an
- * independent implementation (see tests/unit/test_onion.c).
+ * inputs rather than members of this type; the descriptor fabricator must stay
+ * independent of the library implementation.
  */
 typedef struct
 {
@@ -101,10 +100,10 @@ typedef struct
      */
     int n;
     /**
-     * @brief OpenSSL RSA objects for the fake authority's identity and signing
+     * @brief OpenSSL EVP keys for the fake authority's identity and signing
      * keys.
      */
-    RSA *auth_id, *auth_sign;
+    EVP_PKEY *auth_id, *auth_sign;
     /**
      * @brief SHA-1 fingerprints of the Distinguished Encoding Rules (DER)
      * identity and signing public keys, each 20 bytes.
@@ -132,19 +131,22 @@ typedef struct
  * @param[in] n_relays Number of relays to initialize; valid values are 1
  *                     through MOCK_MAX_RELAYS.
  * @return 0 when the function completes; allocation and key-generation failures
- *         are not checked by the current implementation.
- * @note The current implementation does not validate n_relays against either
- *       bound: nonpositive values and values above MOCK_MAX_RELAYS are not
- *       rejected.
+ *         are not checked.
+ * @note n_relays is not validated against either bound: nonpositive values and
+ *       values above MOCK_MAX_RELAYS are not rejected.
  */
 int mocknet_build_material (mocknet_material * material, int n_relays);
 
 /**
  * @brief Generate the fixed onion service's identity and address.
+ *
+ * The test fabricates the descriptor and its signing material independently;
+ * this helper generates only the fixed service identity and address.
  * @param[in,out] material Material whose hs member is to be populated; must not
  *                         be NULL.
  * @return 0 on success; -1 when the onion address cannot be encoded. Ed25519
  *         key-generation failures are not checked.
+ * @see docs/torspec/spec/rend-spec/encoding-onion-addresses.md
  */
 int mocknet_hs_material (mocknet_material * material);
 
@@ -181,8 +183,7 @@ size_t mocknet_microdesc (const mock_relay_keys * relay, char * out, size_t cap,
  * docs/torspec/spec/dir-spec/general-use-http-urls.md).
  * @param[in] material Initialized mock key material and relay count; must not
  *                     be NULL.
- * @param[in] md_len Accepted but not read by the current implementation; may be
- *                   NULL.
+ * @param[in] md_len Accepted but not read; may be NULL.
  * @param[in] md_digest Array of 32-byte SHA-256 microdescriptor digests, one
  *                      per relay; must contain material->n entries.
  * @param[in] ports Array of ORPorts in host byte order, one per relay; must
@@ -191,8 +192,7 @@ size_t mocknet_microdesc (const mock_relay_keys * relay, char * out, size_t cap,
  *                     terminating NUL; must not be NULL.
  * @return Newly allocated, NUL-terminated consensus document; the caller frees
  *         it. NULL is returned when RSA signing fails, and out_len is then left
- *         unchanged. The current implementation does not check every allocation
- *         failure.
+ *         unchanged. Not every allocation failure is checked.
  * @see docs/torspec/spec/dir-spec/consensus-formats.md
  */
 char * mocknet_consensus (const mocknet_material * material,

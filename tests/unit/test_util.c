@@ -289,6 +289,16 @@ t_portlist (void)
         T_CHECK(!tm_portlist_allows(range, n, 444));
     }
     free(range);
+
+    WHEN("malformed, overflowing, or reversed port lists are parsed")
+    {
+        T_CHECK(tm_parse_portlist("80junk", &range, &n) == -1);
+        T_CHECK(tm_parse_portlist("65536", &range, &n) == -1);
+        T_CHECK(tm_parse_portlist("700-600", &range, &n) == -1);
+        T_CHECK(tm_parse_portlist("1-2-3", &range, &n) == -1);
+        T_CHECK(tm_parse_portlist("999999999999999999999999", &range, &n) ==
+                -1);
+    }
 }
 
 /**
@@ -339,6 +349,15 @@ t_num (void)
         memset(big, '9', sizeof big - 1);
         big[sizeof big - 1] = 0;
         T_CHECK(tm_parse_num(big, sizeof big - 1, 0, UINT64_MAX, &value) == -1);
+    }
+
+    WHEN("a decimal prefix is parsed with its end pointer")
+    {
+        const char *end;
+        T_CHECK(tm_parse_u64_prefix("123abc", &value, &end) == 0 &&
+                value == 123 && *end == 'a');
+        T_CHECK(tm_parse_u64_prefix("18446744073709551616", &value, &end) ==
+                -1);
     }
 }
 

@@ -4,18 +4,19 @@
  * logging.
  * Implements the growable byte buffer, the hex and base64 codecs, the
  * fail-closed decimal parser (ADR-015), the allocation wrappers (ADR-014), the
- * clock seams (ADR-013) and the netdoc line and object helpers declared in
- * util.h. Normative home for the netdoc framing:
- * docs/torspec/spec/dir-spec/netdoc.md (module map: docs/spec-map.md). Callers
- * must know the three house rules: raw-grow allocation (for nonzero sizes,
- * tm_realloc leaves the old allocation intact on failure), strict numeric
- * parsing, and clock access through the registered interface when available.
- * The documented C99 time()/clock() fallback is confined to this utility.
+ * clock seams (ADR-013) and the netdoc line and object helpers of the shared
+ * utility surface.
+ * @par Spec
+ * - docs/torspec/spec/dir-spec/netdoc.md#netdoc-syntax: line and Object
+ *   framing.
+ * - docs/torspec/spec/dir-spec/server-descriptor-format.md#item:accept: the
+ *   legacy exit-policy port-list grammar.
  * @par Invariants
  * - tm_log_level and tm_trace are the file-scope state: defined here with their
  *   defaults TM_LOG_N and 0, and no teardown ever resets them.
- * - They are written only through the public setters tormin_set_log_level() and
- *   tormin_set_trace(), on the calling thread; the library spawns no threads.
+ * - Library code writes them only through the public setters
+ *   tormin_set_log_level() and tormin_set_trace(), on the calling thread; the
+ *   library spawns no threads.
  * - Reads may happen before any setter ran: tm_log() filters on tm_log_level
  *   and the cell and wire trace sites test tm_trace from the calling thread,
  *   plain int reads taking the defaults above.
@@ -24,11 +25,12 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdarg.h>
-#include <ctype.h>
 #include <time.h>
 #include "util.h"
 #include "proto.h"
 #include "ifaces.h"
+
+#define TM_PORT_RANGE_MAX 4096
 
 /**
  * @brief Verbosity floor in force: tm_log() prints at or below it; default
@@ -59,6 +61,14 @@ tm_realloc (void * ptr, size_t n)
 }
 
 void
+tm_secure_zero (void * ptr, size_t n)
+{
+    volatile uint8_t * p = ptr;
+    while (n--)
+        *p++ = 0;
+}
+
+void
 tm_buf_init (tm_buf * buf)
 {
     buf->bytes = NULL;
@@ -67,6 +77,8 @@ tm_buf_init (tm_buf * buf)
 void
 tm_buf_free (tm_buf * buf)
 {
+    if (buf->bytes)
+        tm_secure_zero(buf->bytes, buf->cap);
     free(buf->bytes);
     tm_buf_init(buf);
 }
@@ -74,11 +86,23 @@ tm_buf_free (tm_buf * buf)
 int
 tm_buf_reserve (tm_buf * buf, size_t extra)
 {
+    if (extra > DIR_BODY_MAX || buf->len > DIR_BODY_MAX - extra ||
+        buf->cap > DIR_BODY_MAX)
+        return -1;
     if (buf->len + extra <= buf->cap)
         return 0;
     size_t cap = buf->cap ? buf->cap * 2 : 256; /* grow geometrically */
     while (cap < buf->len + extra)
+    {
+        if (cap > DIR_BODY_MAX / 2)
+        {
+            cap = DIR_BODY_MAX;
+            break;
+        }
         cap *= 2;
+    }
+    if (cap < buf->len + extra || cap > DIR_BODY_MAX)
+        return -1;
     uint8_t * new_bytes = realloc(buf->bytes, cap);
     if (!new_bytes)
         return -1;
@@ -333,10 +357,6 @@ tm_memmem (const void * hay, size_t haylen, const char * needle,
 int64_t
 tm_now_ms (void)
 {
-    /*
-     * Wall clock through the clock interface (ADR-013); the C clock fallback
-     * keeps seconds resolution when no clock is registered.
-     */
     if (tm_if && tm_if->clock)
         return tm_if->clock->wall_ms();
     return (int64_t) time(NULL) * 1000;
@@ -344,10 +364,6 @@ tm_now_ms (void)
 int64_t
 tm_now_sec (void)
 {
-    /*
-     * Same seam as tm_now_ms (ADR-013): use the registered clock when
-     * available; the C99 fallback is confined to this utility.
-     */
     return tm_now_ms() / 1000;
 }
 int64_t
@@ -403,11 +419,7 @@ tm_line_next (const char * line, const char * end, size_t * llen)
 int
 tm_b64_exact (const char * text, size_t n, void * dst, size_t want)
 {
-    /*
-     * Base64 into a fixed-size wire field: the decoded length is the gate,
-     * matching the hand-rolled sites this helper replaced (a decode error
-     * that still yielded exactly `want` bytes is accepted, as before).
-     */
+    /* The decoder status is ignored: the decoded length is the gate. */
     tm_buf scratch;
     tm_buf_init(&scratch);
     (void) tm_b64_dec(text, n, &scratch);
@@ -422,16 +434,6 @@ int
 tm_netdoc_object (const char * doc, size_t dlen, size_t from, tm_buf * out,
                   size_t * obj_end)
 {
-    /*
-     * One PEM-style base64 Object of a netdoc (or descriptor) block: lines
-     * between BEGIN/END prefixes carry it
-     * (docs/torspec/spec/dir-spec/netdoc.md; see also rend-spec key
-     * certificates). Labels are not compared. `from` is the start offset;
-     * decoded bytes append to out (caller owns init/free). `*obj_end` is the
-     * offset just past the END line. Return 0 for a full pair, or -1 when no
-     * END was reached (truncated). The caller must keep from <= dlen; this
-     * precondition is not validated before pointer arithmetic.
-     */
     const char *cur = doc + from, *end = doc + dlen;
     int         seen = 0;
     while (cur < end)
@@ -461,13 +463,6 @@ int
 tm_pem_block (const uint8_t * doc, size_t dlen, const uint8_t * from,
               const char * label, const uint8_t ** raw, size_t * rawlen)
 {
-    /*
-     * The labeled armor pair of descriptor key-certificates: raw bytes of
-     * the base64 payload between -----BEGIN label----- and
-     * -----END label----- (begin and end name the same keyword:
-     * docs/torspec/spec/dir-spec/netdoc.md). Unifies the
-     * previously duplicated pem_object/pem_block of rend.c/rend_intro.c.
-     */
     char           head[64];
     const uint8_t *end = doc + dlen, *cur, *payload, *armor_end;
     if (from > end)
@@ -505,10 +500,6 @@ tm_find_line (const char * doc, size_t doclen, const char * keyword,
          * lines have no LF to include.
          */
         line_len = (size_t) (next - cur);
-        /*
-         * Keyword matches at line start only with an allowed delimiter:
-         * docs/torspec/spec/dir-spec/netdoc.md
-         */
         if (line_len >= klen && !memcmp(cur, keyword, klen) &&
             (line_len == klen || cur[klen] == ' ' || cur[klen] == '\r' ||
              cur[klen] == '\n'))
@@ -522,55 +513,81 @@ tm_find_line (const char * doc, size_t doclen, const char * keyword,
     return NULL;
 }
 
+static int
+parse_port_value (const char ** cursor, uint16_t * out)
+{
+    const char * end;
+    uint64_t value;
+    if (!cursor || !*cursor || !out ||
+        tm_parse_u64_prefix(*cursor, &value, &end) || value > 65535)
+        return -1;
+    *out = (uint16_t) value;
+    *cursor = end;
+    return 0;
+}
+
 int
 tm_parse_portlist (const char * text, tm_port_range ** ranges, size_t * nout)
 {
     size_t          cap = 8, n = 0;
-    tm_port_range * arr = tm_malloc(cap * sizeof *arr);
+    tm_port_range * arr;
+    const char * cur = text;
+    if (!text || !ranges || !nout)
+        return -1;
+    arr = tm_malloc(cap * sizeof *arr);
     if (!arr)
         return -1;
-    const char * cur = text;
     /* CR/LF can terminate a slice after the final item */
     for (;;)
     {
+        uint16_t lo, hi;
         while (*cur &&
                (*cur == ',' || *cur == ' ' || *cur == '\r' || *cur == '\n'))
             cur++;
         if (!*cur)
             break;
-        if (*cur < '0' || *cur > '9')
+        if (*cur == '*')
         {
-            if (*cur == '*')
-            {
-                cur++;
-                continue;
-            } /* '*' is skipped; it does not create an all-ports range */
-            free(arr);
-            return -1;
+            cur++;
+            continue;
         }
-        char * endp;
-        long   lo = strtol(cur, &endp, 10);
-        if (endp == cur)
+        if (parse_port_value(&cur, &lo))
         {
             free(arr);
             return -1;
         }
-        long hi = lo;
-        cur     = endp;
+        hi = lo;
         if (*cur == '-')
         {
             cur++;
-            hi = strtol(cur, &endp, 10);
-            if (endp == cur)
+            if (parse_port_value(&cur, &hi))
             {
                 free(arr);
                 return -1;
             }
-            cur = endp;
+        }
+        if (lo > hi || (*cur && *cur != ',' && *cur != ' ' && *cur != '\r' &&
+                        *cur != '\n'))
+        {
+            free(arr);
+            return -1;
         }
         if (n == cap)
         {
-            cap *= 2;
+            if (n >= TM_PORT_RANGE_MAX)
+            {
+                free(arr);
+                return -1;
+            }
+            if (cap > TM_PORT_RANGE_MAX / 2)
+                cap = TM_PORT_RANGE_MAX;
+            else
+                cap *= 2;
+            if (cap <= n || cap > TM_PORT_RANGE_MAX)
+            {
+                free(arr);
+                return -1;
+            }
             tm_port_range * new_ranges = realloc(arr, cap * sizeof *new_ranges);
             if (!new_ranges)
             {
@@ -579,8 +596,8 @@ tm_parse_portlist (const char * text, tm_port_range ** ranges, size_t * nout)
             }
             arr = new_ranges;
         }
-        arr[n].lo = (uint16_t) lo;
-        arr[n].hi = (uint16_t) hi;
+        arr[n].lo = lo;
+        arr[n].hi = hi;
         n++;
         if (*cur == 0)
             break;
@@ -631,6 +648,30 @@ tm_parse_num (const char * text, size_t len, uint64_t lo, uint64_t hi,
     return 0;
 }
 
+int
+tm_parse_u64_prefix (const char * text, uint64_t * out, const char ** end)
+{
+    const char * p = text;
+    uint64_t value = 0;
+    int digits = 0;
+    if (!text || !out || !end)
+        return -1;
+    while (*p >= '0' && *p <= '9')
+    {
+        unsigned digit = (unsigned) (*p - '0');
+        if (value > (UINT64_MAX - digit) / 10)
+            return -1;
+        value = value * 10 + digit;
+        digits++;
+        p++;
+    }
+    if (!digits)
+        return -1;
+    *out = value;
+    *end = p;
+    return 0;
+}
+
 /**
  * @brief Convert a civil UTC date to days since 1970-01-01: Howard Hinnant's
  * public-domain algorithm, the pure-C99 half of the timegm/_mkgmtime stand-in
@@ -661,5 +702,37 @@ tm_timegm (const struct tm * parts)
                            parts->tm_mday) *
                86400 +
            (int64_t) parts->tm_hour * 3600 + (int64_t) parts->tm_min * 60 +
-           (int64_t) parts->tm_sec;
+                (int64_t) parts->tm_sec;
+}
+
+int
+tm_http_status_parse (const char * text, char * proto, size_t proto_cap,
+                      int * status)
+{
+  const char * p;
+  const char * end;
+  size_t n;
+  uint64_t value;
+  if (!text || !proto || !status || proto_cap == 0 ||
+      strncmp(text, "HTTP/", 5) != 0)
+    return -1;
+  p = text + 5;
+  end = strpbrk(p, " \t");
+  if (!end || end == p)
+    return -1;
+  n = (size_t) (end - p);
+  if (n >= proto_cap)
+    return -1;
+  memcpy(proto, p, n);
+  proto[n] = 0;
+  p = end + 1;
+  while (*p == ' ' || *p == '\t')
+    p++;
+  end = p;
+  while (*end && *end != ' ' && *end != '\t' && *end != '\r' && *end != '\n')
+    end++;
+  if (tm_parse_num(p, (size_t) (end - p), 100, 999, &value))
+    return -1;
+  *status = (int) value;
+  return 0;
 }

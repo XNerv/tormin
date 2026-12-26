@@ -4,9 +4,10 @@
  * onion service over v3 and read an HTTP page through it.
  * The client connects to the published acceptance service on port 80, sends
  * "GET / HTTP/1.0" and checks for an HTTP response, a header delimiter and a
- * non-empty body containing '<'. The pipeline contract is the onion API in
- * include/tormin/tormin.h. Diagnostics include the engine stage and reason when
- * available. Registered with ctest only under -DTORMIN_LIVE=ON, like lt_live.
+ * non-empty body containing '<'. The pipeline contract is the public onion
+ * API. Diagnostics include the engine stage and reason when available.
+ * Registered with ctest only under -DTORMIN_LIVE=ON, as is the live
+ * Tor-network test.
  *
  * A positive LT_PROBE_MAX cap limits descriptor-fetch attempts and enables
  * ranked-only candidate selection in the engine. This is an engineering
@@ -17,11 +18,7 @@
  * prints the engine's per-stage counters. With any command-line argument it
  * enables debug logging, which emits attempt-stage diagnostics to stderr.
  */
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <winsock2.h>
-#include <windows.h>
+#include "../support/platform_compat.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,55 +27,9 @@
 #include "tormin/tormin.h"
 /* Shared utility declarations. */
 #include "../../sources/tormin/protocol/common/util.h"
-
-/**
- * @brief Arm one monotonic deadline for descriptor-fetch attempts.
- *
- * The definition lives in sources/tormin/protocol/rend-spec/rend_client.c.
- * These fetch diagnostics are library-internal by docs/CODING_STYLE.md rule 11;
- * the prototype is stated here because include/tormin/tormin.h is the public
- * surface.
- * @param ms Deadline in milliseconds from the call; must be greater than zero.
- * @return 0 when the deadline is armed and the probe counter is reset; -1 when
- *         ms is not positive.
- */
-int tm_hs_fetch_set_budget (int ms);
-
-/**
- * @brief Set the internal descriptor-fetch probe cap.
- *
- * A positive value limits attempts per budget window and enables ranked-only
- * candidate selection; zero or a negative value restores the uncapped sweep.
- * See the budget declaration above for why the prototype is stated here.
- * @param n Maximum attempts per budget window (in).
- * @return The cap now in force; 0 means uncapped.
- */
-int tm_hs_fetch_set_probe_cap (int n);
-
-/**
- * @brief Reset the internal fetch statistics and probe counters.
- *
- * Clears every stage count, total and maximum, and resets the probe ordinal
- * and attempt counter. The budget and probe cap are left unchanged.
- * See the budget declaration above for why the prototype is stated here.
- */
-void tm_hs_fetch_stats_reset (void);
-
-/**
- * @brief Read one row of the internal per-stage fetch statistics.
- *
- * See the budget declaration above for why the prototype is stated here;
- * print_stage_table() walks rows until this function returns -1. Output
- * parameters are written only for a valid row.
- * @param idx Zero-based row index (in).
- * @param name Row label (out; may be NULL).
- * @param count Event count (out; may be NULL).
- * @param total_ms Summed milliseconds (out; may be NULL).
- * @param max_ms Worst single-event milliseconds (out; may be NULL).
- * @return 0 when idx is filled; -1 when idx is negative or past the last row.
- */
-int tm_hs_fetch_stats (int idx, const char ** name, long * count,
-                       long long * total_ms, long long * max_ms);
+/* Internal fetch diagnostics exercised by the live probe: budget, probe cap,
+ * and per-stage counters. */
+#include "../../sources/tormin/protocol/rend-spec/rend_client.h"
 
 /* Acceptance v3 onion service address used by the live scenario. */
 #define ONION_ADDR                                                             \

@@ -2,19 +2,14 @@
  * @file
  * @brief tormin command line: SOCKS5 server, page fetch, name resolve and
  * circuit probe.
- * The CLI includes the public tormin/tormin.h interface and registers the
- * reference bundle before creating the client (ADR-013). With no mode flag it
+ * The CLI includes only the public tormin API and registers the reference
+ * bundle before creating the client (ADR-013). With no mode flag it
  * serves SOCKS5 on 127.0.0.1:9150. --fetch and --resolve select their branches;
  * --build-only is used only when neither is set. --socks is independent and
  * runs after a fetch or resolve branch. A successful --build-only loops
  * forever and never frees the client; other paths leaving the dispatch block
  * free it once.
  */
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <winsock2.h>
-#include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,7 +22,8 @@
  * signs, trailing characters and values above max are rejected. The core parser
  * is not visible to a public-API-only consumer (ADR-013), so the CLI keeps its
  * own.
- * @param text Token to read (in; must begin with a digit).
+ * @param text Token to read (in; a first character outside '0'..'9' is
+ *             rejected).
  * @param max Largest value accepted, such as 65535 for a port (in).
  * @param out Parsed value (out; written only on success).
  * @return 0 when out holds an in-range value; -1 on a non-digit first
@@ -159,8 +155,8 @@ usage (void)
  * client allocation, bootstrap, fetch, resolve, circuit or SOCKS5 failure; 2
  * for a bad --timeout or --trace value, an unknown flag, a malformed --fetch
  * URL, or a bad --socks port.
- * @note The onion receive loop currently breaks on a stream read error without
- * setting err, so a partial response can still reach the success assignment.
+ * @note The onion receive loop breaks on a stream read error without setting
+ * err, so a partial response can reach the success assignment.
  */
 int
 main (int argc, char ** argv)
@@ -359,7 +355,7 @@ main (int argc, char ** argv)
             }
             fprintf(stderr, "circuit ready; Ctrl-C to exit\n");
             for (;;)
-                Sleep(1000);
+                tormin_interfaces_reference.clock->sleep_ms(1000);
         }
         if (socks_ep)
         {

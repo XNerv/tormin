@@ -1,20 +1,11 @@
 /**
  * @file
- * @brief Cell framing: reads and writes cell packets on link protocol
- * versions 3 and 4, with fixed-size and variable-size bodies. CircID
- * (circuit identifier) is 2 octets on version 3 and 4 octets on version 4.
- * Initial VERSIONS cells use link protocol version 0 (v0) framing with a
- * 2-octet CircID in the writer. The reader's VERSIONS branch reparses that
- * form after an initial header probe;
- * see sources/tormin/protocol/tor-spec/cell.h for the link4 restriction in
- * the current implementation. Each entry point's contract is documented at
- * its declaration in that file.
+ * @brief Cell framing for link protocol versions 3 and 4.
+ *
  * @par Spec
  * - docs/torspec/spec/tor-spec/cell-packet-format.md#cell-packet-format
  * - docs/torspec/spec/tor-spec/negotiating-channels.md#VERSIONS-cells
  */
-#include <string.h>
-#include <stdlib.h>
 #include "cell.h"
 #include "../common/proto.h"
 

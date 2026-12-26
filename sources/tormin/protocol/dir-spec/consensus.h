@@ -4,13 +4,14 @@
  * relay rows, positional known-flags bits, shared-random preamble values and
  * detached authority signatures.
  *
- * Line items: docs/torspec/spec/dir-spec/consensus-formats.md;
- * microdesc-flavor r and m items:
- * docs/torspec/spec/dir-spec/computing-consensus.md#flavor:microdesc and
- * docs/torspec/spec/dir-spec/computing-consensus.md#item:md:m; document and
- * signature grammar:
- * docs/torspec/spec/dir-spec/netdoc.md; raw-digest signatures:
+ * Raw-digest signatures:
  * docs/decisions/ADR-004-raw-digest-signatures.md.
+ * @par Spec
+ * - docs/torspec/spec/dir-spec/consensus-formats.md: line items.
+ * - docs/torspec/spec/dir-spec/computing-consensus.md#flavor:microdesc:
+ *   microdesc-flavor relay layout.
+ * - docs/torspec/spec/dir-spec/computing-consensus.md#item:md:m: the m item.
+ * - docs/torspec/spec/dir-spec/netdoc.md: document and signature grammar.
  *
  * A caller must know three things before any prototype below: a tm_consensus
  * borrows the document it was parsed from and must not outlive that document;
@@ -113,10 +114,9 @@ typedef struct
      *
      * Unsuffixed consensus values are kilobytes per second, as specified by
      * docs/torspec/spec/dir-spec/consensus-formats.md#item:w. The
-     * implementation parses a decimal prefix with strtoull(); an immediate M
-     * suffix multiplies it by 1000 and a G suffix by 1000000. Those suffixes
-     * and malformed-input handling are local behavior, not the specification's
-     * plain 32-bit decimal grammar.
+     * implementation parses a bounded decimal prefix with overflow checks; an
+     * immediate M suffix multiplies it by 1000 and a G suffix by 1000000.
+     * Trailing junk and overflow are rejected.
      */
     uint64_t bandwidth;
 
@@ -331,7 +331,7 @@ void tm_consensus_free (tm_consensus * cons);
  *             allocations; on failure the new partial state is freed and
  *             zeroed).
  * @param doc Document bytes (in; owned by the caller and referenced by cons
- *            for as long as cons lives. The parser uses sscanf()/strto*() on
+ *            for as long as cons lives. The parser uses bounded token parsing on
  *            slices, so a readable NUL sentinel must follow the document,
  *            normally at doc[len]).
  * @param len Byte count of doc (in).
@@ -403,10 +403,8 @@ int tm_consensus_verify (tm_consensus * cons, const tm_authkeys * auth);
 tm_cons_relay * tm_consensus_find_ed (tm_consensus * cons,
                                       const uint8_t  ed_id[32]);
 /*
- * Exit-policy decisions are made by the policy engine
- * (sources/tormin/protocol/dir-spec/policy.h and
- * docs/decisions/ADR-011-exit-policy.md); no relay-policy helper is declared
- * here.
+ * Exit-policy decisions are made by the policy engine (tm_policy_allow4,
+ * ADR-011); no relay-policy helper is declared here.
  */
 
 #endif

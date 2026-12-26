@@ -4,18 +4,12 @@
  * circuit, and the public address seen through Tor versus the direct one.
  * When both answers are available, the test requires them to differ. The
  * comparison does not by itself prove that the origin is hidden. The directory
- * fetch is docs/torspec/spec/dir-spec/client-operation.md and the circuit and
- * stream shapes are the tor-spec pages cited in it_mocknet.c.
+ * fetch follows docs/torspec/spec/dir-spec/client-operation.md.
  * Directory-authority, consensus-fetch and circuit-setup failures call
  * SKIPPED(); response and assertion failures still fail the test. CTest
  * registers this binary only under -DTORMIN_LIVE=ON.
  */
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <windows.h>
+#include "../support/platform_compat.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -59,7 +53,7 @@ trim (char * text)
 static void
 body_of (char * resp, size_t len, char * out, size_t cap)
 {
-    char * delim = tm_memmem(resp, len, "\r\n\r\n", 4);
+    const char * delim = tm_memmem(resp, len, "\r\n\r\n", 4);
     if (!delim)
     {
         snprintf(out, cap, "%.60s", resp);
@@ -110,12 +104,6 @@ resolve_first (const char * host, char * ip, size_t cap)
 static void
 tm_tests_run (void)
 {
-    /*
-     * Bootstrap and build a live three-hop circuit, then compare the public
-     * address returned through Tor with the direct answer when both exist.
-     * Normative: https://spec.torproject.org/tor-spec/index.html.
-     * Setup failures call SKIPPED(); assertion failures still count.
-     */
     SCENARIO("the public address a live three-hop Tor circuit reveals differs "
              "from this host's direct address");
     WSADATA             wsa_data;

@@ -1,52 +1,42 @@
 /**
  * @file
- * @brief Circuit state and the onion layering of relay cells, client side and
- * relay side.
+ * @brief Circuit hop state and onion-layer implementation.
+ *
  * @par Spec
+ * - docs/torspec/spec/tor-spec/preliminaries.md#ciphers: AES-128-CTR with a
+ *   zero IV.
  * - docs/torspec/spec/tor-spec/setting-circuit-keys.md: the key material every
  *   hop is derived from.
  * - docs/torspec/spec/tor-spec/relay-cells.md#digest-field: the running digest
  *   stamped and checked in each layer.
  * - docs/torspec/spec/tor-spec/routing-relay-cells.md: how a relay forwards
  *   what it recognises.
- * The keystreams are ROLLING: each successful AES in counter mode (CTR) call
- * advances the counter by 509 bytes for a cell crossing a hop and is never
- * reset per cell (docs/decisions/ADR-007-rolling-keystream.md), which is what
- * makes a second hop work.
+ * - docs/torspec/spec/rend-spec/rendezvous-protocol.md#key-expansion:
+ *   onion-service end-to-end keys.
  */
-#include <string.h>
 #include <stdlib.h>
+#include <string.h>
 #include "circuit.h"
 #include "crypto.h"
 #include "ntor.h"
 
 /**
- * @brief One hop's key material: Kf (forward cipher key) and Kb (backward
- * cipher key), their two cipher streams, four digest states derived from Df
- * (forward digest) and Db (backward digest), and the hop's identity digest.
+ * @brief One hop's key material: Kf/Kb cipher keys and streams, four digest
+ * states derived from Df and Db, and the hop's identity digest.
  */
 typedef struct
 {
     uint8_t kf[16]; /* Kf: client->hop */
     uint8_t kb[16]; /* Kb: hop->client */
-    /* AES-128 in counter mode (CTR) per (hop,direction) is a ROLLING
-     * keystream: the IV starts at zero but the counter advances 509 bytes for
-     * every cell CROSSING
-     * this hop; it is NEVER reset per cell
-     * (docs/torspec/spec/tor-spec/preliminaries.md#ciphers and
-     * docs/decisions/ADR-007-rolling-keystream.md). A per-cell reset only
-     * coincides on the first cell of each layer, so it self-tests green and
-     * fails at dest>=2 on the real network. */
+    /* Rolling AES-128-CTR streams: the counter advances 509 bytes per cell and
+       is never reset per cell (ADR-007). */
     tm_aes * fwd_stream; /* stream Kf (forward: client->exit) */
     tm_aes * bwd_stream; /* stream Kb (backward: exit->client) */
     tm_md *  d_send;     /* Df seed: client-side send state for this hop */
-    tm_md *  d_recv;     /* Db seed: backward cells ending at this hop;
-                          * relay forward cells are checked with d_recv_fwd
-                          * (Df) instead; see
-                          * docs/torspec/spec/tor-spec/relay-cells.md */
-    tm_md * d_recv_fwd;  /* relay side: forward check (seeded Df) */
-    tm_md * d_bwd_send;  /* relay side: stamps replies (seeded Db) */
-    uint8_t id20[20];
+    tm_md *  d_recv;     /* Db seed: backward cells ending at this hop */
+    tm_md *  d_recv_fwd; /* relay side: forward check (seeded Df) */
+    tm_md *  d_bwd_send; /* relay side: stamps replies (seeded Db) */
+    uint8_t  id20[20];
 } hopsec;
 
 struct tm_circuit
@@ -61,14 +51,14 @@ struct tm_circuit
  * @brief Derive one hop's state from an ntor keys blob.
  * @param keys The blob (in: Df(20)|Db(20)|Kf(16)|Kb(16)|nonce(20), exactly
  *             TM_NTOR_KEYS_LEN bytes).
- * @param hop Storage for the new hop (in/out: zeroed at entry, then used as the
- *            destination; a NULL return does not denote a valid hop).
+ * @param hop Storage for the new hop (out: zeroed at entry; on success it
+ *            holds the new hop, and on failure it is not a valid hop).
  * @return hop, or NULL when a stream or digest could not be allocated.
  * @note Df (forward digest) seeds both d_send and d_recv_fwd; Db (backward
  * digest) seeds both d_recv and d_bwd_send: the four states are two chains
- * instantiated twice. The tm_md_update() results are ignored. If cipher
- * allocation fails, the digest handles remain allocated in hop even though
- * the function returns NULL; this is an implementation leak.
+ * instantiated twice. The tm_md_update() results are ignored. A cipher
+ * allocation failure leaves the four digest handles allocated in hop after a
+ * NULL return.
  */
 static hopsec *
 hop_from_keys (const uint8_t keys[TM_NTOR_KEYS_LEN], hopsec * hop)
@@ -89,11 +79,10 @@ hop_from_keys (const uint8_t keys[TM_NTOR_KEYS_LEN], hopsec * hop)
         memset(hop, 0, sizeof *hop);
         return NULL;
     }
-    tm_md_update(hop->d_send, keys, 20);     /* Df */
-    tm_md_update(hop->d_recv_fwd, keys, 20); /* Df — relay-side forward check */
-    tm_md_update(hop->d_recv, keys + 20, 20); /* Db */
-    tm_md_update(hop->d_bwd_send, keys + 20,
-                 20); /* Db — relay-side reply stamp */
+    tm_md_update(hop->d_send, keys, 20);          /* Df */
+    tm_md_update(hop->d_recv_fwd, keys, 20);      /* Df: relay forward check */
+    tm_md_update(hop->d_recv, keys + 20, 20);     /* Db */
+    tm_md_update(hop->d_bwd_send, keys + 20, 20); /* Db: reply stamp */
     hop->fwd_stream = tm_aes_ctr_new(hop->kf);
     hop->bwd_stream = tm_aes_ctr_new(hop->kb);
     if (!hop->fwd_stream || !hop->bwd_stream)
@@ -145,6 +134,7 @@ tm_circuit_free (tm_circuit * circ)
         tm_aes_ctr_free(circ->hops[i].bwd_stream);
         circ->hops[i].fwd_stream = circ->hops[i].bwd_stream = NULL;
     }
+    tm_secure_zero(circ, sizeof *circ);
     free(circ);
 }
 
@@ -240,7 +230,7 @@ check_digest (tm_md ** md, const uint8_t * body509)
     uint8_t digest_full[20];
     int     ok = tm_md_update(md_copy, work, TM_RELAY_BODY_LEN) == 0 &&
              tm_md_digest_now(md_copy, digest_full, sizeof digest_full) == 0 &&
-             !memcmp(digest_full, body509 + TM_RELAY_DIGEST_OFF, 4);
+             tm_memeq(digest_full, body509 + TM_RELAY_DIGEST_OFF, 4);
     if (ok)
     {
         tm_md_free(*md);

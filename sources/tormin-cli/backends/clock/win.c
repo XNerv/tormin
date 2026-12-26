@@ -2,9 +2,9 @@
  * @file
  * @brief Reference clock backend: QPC for monotonic time and FILETIME for
  * wall time.
- * Implements the tormin_clock table (include/tormin/tormin.h). now_ms counts
- * from an origin with no meaning, so only differences between calls are
- * contract; wall_ms follows the system clock.
+ * Implements @ref tormin_clock. now_ms counts from an origin with no meaning,
+ * so only differences between calls are contract; wall_ms follows the system
+ * clock.
  * @par Invariants
  * static LARGE_INTEGER freq caches the counter frequency. The first caller
  * initializes it after checking that it is zero; no lock protects it, so
@@ -20,12 +20,8 @@
 #include "tormin/tormin.h"
 
 /**
- * @brief Monotonic milliseconds from an origin with no meaning.
- * Scales QueryPerformanceCounter() by the cached frequency (see clk_now_ms());
+ * @brief Scale QueryPerformanceCounter() by the lazily cached frequency;
  * integer division truncates toward zero.
- * @return Milliseconds from an unspecified origin; only differences between
- * calls are meaningful. There is no error return; Windows query failures are
- * ignored.
  */
 static int64_t
 clk_now_ms (void)
@@ -39,11 +35,8 @@ clk_now_ms (void)
 }
 
 /**
- * @brief Wall clock in milliseconds since the Unix epoch.
- * GetSystemTimeAsFileTime() yields 100 ns ticks since 1601; the conversion
- * subtracts the epoch bias and divides to milliseconds.
- * @return Milliseconds since 1970-01-01T00:00:00Z. The value moves with the
- * system clock and is not monotonic.
+ * @brief Convert GetSystemTimeAsFileTime()'s 100 ns ticks since 1601 to
+ * milliseconds since 1970 by subtracting the epoch bias and dividing.
  */
 static int64_t
 clk_wall_ms (void)
@@ -58,9 +51,8 @@ clk_wall_ms (void)
 }
 
 /**
- * @brief Sleep the calling thread for a positive millisecond count.
- * @param millis Sleep duration in milliseconds (in; zero or negative returns
- * immediately without calling Sleep()).
+ * @brief Call Sleep() only for a positive millisecond count; zero or negative
+ * returns without calling it.
  */
 static void
 clk_sleep_ms (int millis)

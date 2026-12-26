@@ -1,39 +1,40 @@
 /**
  * @file
- * @brief Circuit construction: path-selection drive, guard channel setup and
- * the CREATE2/EXTEND2 state machine with a synchronous retry loop.
- * Implements the client side of
- * docs/torspec/spec/tor-spec/creating-circuits.md#creating-circuits: pick
- * three weighted consensus relays (guard, middle, exit), negotiate a channel
- * to the guard, CREATE2 the guard, then EXTEND2 through the middle and the
- * exit. The loop retries path-selection, channel, CREATED2, hop-append, and
+ * @brief Circuit construction: relay selection, guard channel setup and the
+ * CREATE2/EXTEND2 state machine with a synchronous retry loop.
+ *
+ * Picks three weighted consensus relays (guard, middle, exit), opens a channel
+ * to the guard, CREATE2s the guard, then EXTEND2s through the middle and the
+ * exit. The loop retries path-selection, channel, CREATED2, hop-append and
  * extension failures up to BUILD_MAX_ATTEMPTS; first-hop CREATE2 creation/send
  * failures return immediately. The deadline is checked only after
  * path-selection failures; individual channel and handshake waits use their
- * own fixed budgets.
- * Caller must know: the session/stream machinery lives in
- * sources/tormin/protocol/tor-spec/client.c; this file uses helpers declared
- * in sources/tormin/protocol/tor-spec/client_internal.h and direct channel
- * pumps, so every call runs on the caller thread and pumps the channel while
- * waiting. pump_once() is reached through wait_pred(), not called directly
- * here. Exit selection applies the full exit-policy engine when want_port is
- * nonzero (docs/decisions/ADR-011-exit-policy.md).
+ * own fixed budgets. Every call runs on the caller thread and pumps the
+ * channel while waiting. Exit selection applies the full exit-policy engine
+ * when want_port is nonzero (docs/decisions/ADR-011-exit-policy.md).
+ *
+ * @par Spec
+ * - docs/torspec/spec/tor-spec/creating-circuits.md#creating-circuits
+ * - docs/torspec/spec/tor-spec/create-created-cells.md#EXTEND
+ * - docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3
+ * - docs/torspec/spec/tor-spec/relay-early.md#handling-relay-early-cells
+ * - docs/torspec/spec/tor-spec/flow-control.md#flow-control
  * @note Handshake and link-specifier tm_buf append results are ignored; growth
  * failure is not reported and can produce partial CREATE2/EXTEND2 payloads.
  */
-
 #include <stdlib.h>
 #include <string.h>
-#include <stdio.h>
 #include "client.h"
-#include "../path-spec/pathsel.h"
+#include "client_internal.h"
+#include "crypto.h"
 #include "ntor.h"
 #include "relaymsg.h"
-#include "crypto.h"
-#include "../common/util.h"
 #include "tls.h"
+#include "../path-spec/pathsel.h"
+#include "../common/util.h"
 #include "../common/proto.h"
-#include "client_internal.h"
+
+/* ---------- guard channel ---------- */
 
 /**
  * @brief Connect the guard ORPort (onion router port) and bring up one
@@ -42,8 +43,6 @@
  * connect loop uses CH_CONNECT_TIMEOUT_MS; the setup loop uses
  * CH_SETUP_TIMEOUT_MS as a total elapsed-time budget from the same t0, not a
  * fresh timeout.
- * @note Timeout checks are between polls; a connect or TM_CH_OPEN result that
- * arrives after the budget can still be accepted.
  * @param cli Owns the published channel slot (in/out; cli->chan set only once
  *            the channel reaches TM_CH_OPEN).
  * @param ip Guard address from the consensus (in; dotted IPv4 string).
@@ -53,9 +52,11 @@
  * @return 0 once the channel reaches TM_CH_OPEN; -1 on connect failure, connect
  * or setup timeout, allocation failure, or handshake abort. A channel created
  * for the attempt is freed on failure and cli->chan is left untouched.
- * @note tm_chan_free() does not close the underlying socket; a failure after a
- * channel was created currently leaves cn.fd open. This is an implementation
- * issue.
+ * @note Timeout checks are between polls; a connect or TM_CH_OPEN result that
+ * arrives after the budget can still be accepted.
+ * @note Once tm_tls_new() stores cn.fd, this function never closes it again.
+ * Failures after channel creation and normal channel teardown both leave the
+ * socket open; only failures before or at tm_chan_new_client() close it.
  */
 static int
 open_channel (tm_client * cli, const char * ip, uint16_t port,
@@ -113,6 +114,8 @@ open_channel (tm_client * cli, const char * ip, uint16_t port,
     tm_chan_free(ch);
     return -1;
 }
+
+/* ---------- EXTEND2 ---------- */
 
 /**
  * @brief EXTEND2 the circuit by one hop: pack the link specifiers and ntor
@@ -221,6 +224,8 @@ extend_hop (tm_client * cli, int hop /*1-based*/, tm_cons_relay * target,
     return tm_circuit_append_hop(cli->circ, keys, tmd->rsa_id_digest);
 }
 
+/* ---------- circuit build ---------- */
+
 int
 tm_client_build (tm_client * cli, uint16_t want_port, int timeout_ms)
 {
@@ -269,6 +274,11 @@ tm_client_build (tm_client * cli, uint16_t want_port, int timeout_ms)
                 break;
             }
             tm_microdesc * ms = tm_calloc(sizeof *ms * (size_t) nc);
+            if (!ms)
+            {
+                fail = 1;
+                break;
+            }
             tm_boot_fetch_mds(cli->boot, cand, nc, ms);
             int tc = -1;
             for (int idx = 0; idx < nc && tc < 0; idx++)

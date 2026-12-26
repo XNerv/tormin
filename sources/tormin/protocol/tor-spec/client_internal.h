@@ -1,35 +1,38 @@
 /**
  * @file
- * @brief Internal contract between the session core
- * (sources/tormin/protocol/tor-spec/client.c) and the circuit builder
- * (sources/tormin/protocol/tor-spec/build.c); not public API.
- * Holds the shared struct bodies (tm_stream, tm_client) plus the session-core
+ * @brief Internal contract between the client session core and the circuit
+ * builder; not public API.
+ *
+ * Holds the shared tm_stream and tm_client definitions plus the session-core
  * helpers the builder reuses: pump_once, wait_pred, send_relay, next_stream_id.
  * include/tormin/tormin.h remains the only public surface.
  * Caller must know: helpers run on the caller thread. pump_once and wait_pred
  * pump the guard channel, send_relay queues without pumping, and next_stream_id
  * only advances the counter. The flow-control fields (pack_window,
- * deliv_window, out_data, in_data, trig_fwd, trig_bwd) implement the deprecated
- * legacy circuit-level scheme of
+ * deliv_window, out_data, in_data, trig_fwd, trig_bwd) implement the legacy
+ * circuit-level scheme of
  * docs/torspec/spec/tor-spec/flow-control.md. Windows count DATA-bearing
- * cells only; proposal 289 (authenticated SENDME, a flow-control
- * acknowledgement) trigger snapshots are attempted every 100th DATA cell.
+ * cells only; proposal 289 (authenticated SENDME) trigger snapshots are
+ * attempted every 100th DATA cell.
  * Stream-level SENDME and consensus SENDME version negotiation are not
- * implemented in these files.
+ * implemented in this module.
+ *
+ * @par Spec
+ * - docs/torspec/spec/tor-spec/flow-control.md
+ * - docs/torspec/spec/tor-spec/opening-streams.md#opening
  */
-#include "../common/proto.h"
 #ifndef TORMIN_INTERNAL_CLIENT_H
 #define TORMIN_INTERNAL_CLIENT_H
 #include "client.h"
 #include "channel.h"
 #include "circuit.h"
-#include "../dir-spec/bootstrap.h"
 #include "tls.h"
+#include "../dir-spec/bootstrap.h"
+#include "../common/proto.h"
 
 /**
- * @brief Internal stream layout used by client.c; the public wrapper sees
- * only the opaque tm_stream type.
- * @see sources/tormin/protocol/tor-spec/client.c
+ * @brief Internal stream layout; code outside the client core sees only the
+ * opaque tm_stream type.
  */
 struct tm_stream
 {
@@ -57,8 +60,7 @@ struct tm_stream
 
     /**
      * @brief Buffered inbound DATA awaiting tm_stream_read; nonempty DATA is
-     * appended only while the stream has not seen END. Append failures are
-     * ignored.
+     * appended only while state < 2. Append failures are ignored.
      */
     tm_buf rx;
 
@@ -78,9 +80,7 @@ struct tm_stream
 };
 
 /**
- * @brief Internal client layout shared by client.c and build.c.
- * @see sources/tormin/protocol/tor-spec/client.c
- * @see sources/tormin/protocol/tor-spec/build.c
+ * @brief Internal client layout shared by the client core and circuit builder.
  */
 struct tm_client
 {
@@ -131,8 +131,8 @@ struct tm_client
     /**
      * @brief Circuit liveness flag: set after the first hop is appended so
      * EXTEND2 queueing can proceed, then cleared by teardown, a later extension
-     * failure, or selected protocol violations. Gates send_relay and stream
-     * DATA/END queueing; channel setup and DESTROY are separate.
+     * failure, or selected protocol violations. Gates send_relay, stream open,
+     * DATA/END queueing and lookups; channel setup and DESTROY are separate.
      */
     int up;
 
@@ -323,8 +323,8 @@ int send_relay (tm_client * cli, int cmd, int dest_hop, uint16_t sid,
  *            checking liveness or whether the id is still in use).
  * @return The issued StreamID (never 0 on an initialized client; ids recycle
  * after wraparound).
- * @note Tor requires a StreamID not currently in use; this allocator does not
- * check active streams (docs/torspec/spec/tor-spec/opening-streams.md#opening).
+ * @note Tor requires a StreamID not in use; this allocator does not check
+ * active streams (docs/torspec/spec/tor-spec/opening-streams.md#opening).
  */
 uint16_t next_stream_id (tm_client * cli);
 #endif

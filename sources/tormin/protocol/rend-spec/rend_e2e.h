@@ -14,18 +14,18 @@
  * and #PROCESS_INTRO2), and the rendezvous key expansion
  * (docs/torspec/spec/rend-spec/rendezvous-protocol.md).
  * Nothing here is public API: internal headers sit beside their modules under
- * sources/tormin/protocol/ and are visible to the tormin library and the tests
- * only (docs/CODING_STYLE.md rule 11).
+ * the module tree and are visible to the tormin library and the tests only
+ * (docs/CODING_STYLE.md rule 11).
  * HS means hidden service; e2e means end-to-end; RP means rendezvous point;
  * KDF means key-derivation function; MAC means message authentication code;
  * PROTOID means protocol identifier; INT_8 is an eight-byte big-endian
  * integer. SALT is the hashed-random envelope salt; D_MAC is the envelope
  * authentication tag.
  * Unless noted otherwise, integer-returning crypto helpers use TM_HS_OK or
- * TM_HS_ERR from rend.h; tm_hs_e2e_open() has its own 1/0/-1 result and the
- * free functions return void. A tm_buf output argument is appended to and
- * remains owned by the caller. Wire field widths and local parser limits are
- * identified separately below.
+ * TM_HS_ERR from rend.h; the end-to-end cell helpers use their own 0, 1, or
+ * -1 results and the free functions return void. A tm_buf output argument is
+ * appended to and remains owned by the caller. Wire field widths and local
+ * parser limits are identified separately below.
  */
 #ifndef TORMIN_REND_E2E_H
 #define TORMIN_REND_E2E_H
@@ -664,16 +664,15 @@ int tm_hs_e2e_new (tm_hs_e2e * e2e, const uint8_t k128[128]);
 void tm_hs_e2e_free (tm_hs_e2e * e2e);
 
 /**
- * @brief Put one outbound relay cell on the wire: zero the Digest field,
+ * @brief Prepare one outbound relay cell for the wire: zero the Digest field,
  * update Df over all 509 octets, write the first four digest octets at
  * TOR_RELAY_DIG_OFF, then apply the Kf stream to the whole body
  * (docs/torspec/spec/tor-spec/relay-cells.md#digest-field).
  * @param e2e The layer (in/out; non-NULL; on success df absorbs the body and kf
  *            consumes it).
  * @param body509 The 509-octet relay body (in/out; non-NULL). Its Digest field
- *                is at TOR_RELAY_DIG_OFF (5), defined in
- *                sources/tormin/protocol/common/proto.h; the whole body is
- *                encrypted in place.
+ *                is at TOR_RELAY_DIG_OFF (5); the whole body is encrypted in
+ *                place.
  * @return 0 on success; -1 if a digest or stream operation fails. The body may
  *         be partially written and rolling state may already have advanced, so
  *         it must not be sent after failure.
@@ -682,7 +681,7 @@ void tm_hs_e2e_free (tm_hs_e2e * e2e);
 int tm_hs_e2e_seal (tm_hs_e2e * e2e, uint8_t * body509);
 
 /**
- * @brief Take one inbound relay cell off the wire: decrypt with Kb, hash a
+ * @brief Process one inbound relay cell from the wire: decrypt with Kb, hash a
  * copy of all 509 octets with the Digest field zeroed, and compare the first
  * four digest octets with the decrypted Digest field; commit Db only on a
  * match (docs/torspec/spec/tor-spec/relay-cells.md#digest-field).
@@ -701,8 +700,8 @@ int tm_hs_e2e_seal (tm_hs_e2e * e2e, uint8_t * body509);
 int tm_hs_e2e_open (tm_hs_e2e * e2e, uint8_t * body509);
 
 /**
- * @brief Return the full Db value the next received cell has to carry, taken
- * without consuming anything.
+ * @brief Return the current full Db rolling digest, taken without consuming
+ * anything.
  * @param e2e The layer (in; non-NULL; db is snapshotted, never advanced).
  * @param out32 The current rolling digest (out; non-NULL, 32 bytes; any wire
  *              truncation is the caller's responsibility).

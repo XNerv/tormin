@@ -35,15 +35,15 @@
  */
 #define _CRT_SECURE_NO_WARNINGS
 #endif
-#include <string.h>
-#include <stdlib.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include "rend_e2e.h"
+#include "rend.h"
 #include "../tor-spec/cert.h"
 #include "../tor-spec/crypto.h"
-#include "../common/proto.h"
 #include "../common/net.h" /* tm_ls_find */
-#include "rend.h"
+#include "../common/proto.h"
 
 /**
  * @brief Width of the one hs-ntor KDF (key-derivation function) call: 64
@@ -376,7 +376,7 @@ line_tok (const uint8_t * line, const uint8_t * end, size_t skip,
  * @param len Its size (in).
  * @param raw First payload byte of the object (in: a pointer into doc, as
  *            pem_block returned it).
- * @param rawlen Payload size (in; the END armor search starts at raw + rawlen).
+ * @param rawlen Payload size (in; the scan starts at raw + rawlen).
  * @param fallback Offset to return when no newline remains before doc + len
  *                 (in).
  * @return Offset in doc of the line to parse next.
@@ -689,9 +689,7 @@ tm_hs_desc_decrypt (const tm_hs_desc * desc, const uint8_t blinded[32],
          * (spec/rend-spec/hsdesc-encrypt.md#first-layer-logic)
          */
         if (l1_cipher.len == 0 || l1_cipher.len % TM_HS_L1_PAD_MULTIPLE != 0)
-            break; /* fail closed; no environment switches in the library
-                    * (tools/diag/README.md policy - diagnostics come via
-                    * parameters, 2026-12-11 cleanup) */
+            break; /* invalid layer-1 padding: fail closed */
         l1_content = l1_cipher.len;
         while (l1_content && l1_cipher.bytes[l1_content - 1] == 0)
             l1_content--;
@@ -1159,11 +1157,9 @@ int
 tm_hs_e2e_open (tm_hs_e2e * e2e, uint8_t * body509)
 {
     /* "it decrypts them with Kb, and checks integrity with Db"
-     * (spec/rend-spec/rendezvous-protocol.md#JOIN_REND); the
-     * Db rolling state advances only on an authenticating cell, mirroring the
-     * circuit-side rule in sources/tormin/protocol/tor-spec/circuit.c
-     * (spec/tor-spec/relay-cells.md#digest-field)
-     */
+     * (spec/rend-spec/rendezvous-protocol.md#JOIN_REND); the Db rolling state
+     * advances only on an authenticating cell, mirroring the circuit-side rule
+     * (spec/tor-spec/relay-cells.md#digest-field). */
     tm_md * clone = tm_md_clone(e2e->db);
     uint8_t xor_scratch[TOR_CELL_BODY_LEN], dig[32];
     int     ok;
@@ -1178,7 +1174,7 @@ tm_hs_e2e_open (tm_hs_e2e * e2e, uint8_t * body509)
     memset(xor_scratch + TOR_RELAY_DIG_OFF, 0, 4);
     ok = tm_md_update(clone, xor_scratch, TOR_CELL_BODY_LEN) == 0 &&
          tm_md_digest_now(clone, dig, sizeof dig) == 0 &&
-         !memcmp(dig, body509 + TOR_RELAY_DIG_OFF, 4);
+         tm_memeq(dig, body509 + TOR_RELAY_DIG_OFF, 4);
     if (ok)
     {
         tm_md_free(e2e->db);

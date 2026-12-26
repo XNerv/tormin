@@ -24,12 +24,11 @@
  * - Opaque client, stream, and rendezvous handles must not be dereferenced or
  *   copied.
  * - Handle release follows a pattern: _free on the root handle (tormin),
- * _close on network resources (tormin_stream, tormin_onion), and _destroy
- * on the circuit (tormin_destroy_circuit). The difference is historical:
- * _destroy allows later reconstruction on the same handle, while
- * _close/_free release the handle.
+ *   _close on network resources (tormin_stream, tormin_onion), and _destroy
+ *   on the circuit (tormin_destroy_circuit). _destroy keeps the handle and
+ *   allows later reconstruction, while _close/_free release the handle.
  * - The library does all work on the calling thread and spawns no threads;
- * drive each client from a single thread.
+ *   drive each client from a single thread.
  * - The public client API uses int for lengths (len/cap/n) for compatibility
  *   with Winsock sockets. Section 2 callbacks use the types in their
  *   prototypes; socket send/recv and TLS read capacities are int, while store
@@ -124,9 +123,9 @@ extern "C"
 
     /**
      * @brief No-op teardown hook: there is nothing to release.
-     * @note tormin_init() only calls the transport init. tormin_cleanup()
-     * currently does nothing for every backend; in particular, the reference
-     * transport keeps its Winsock startup state for the life of the process.
+     * @note tormin_init() only calls the transport init. tormin_cleanup() does
+     * nothing for every backend; in particular, the reference transport keeps
+     * its Winsock startup state for the life of the process.
      */
     void tormin_cleanup (void);
 
@@ -180,9 +179,8 @@ extern "C"
      * @brief Turn trace streams on.
      * @param bits A TORMIN_TRACE_* mask (in); ORed into the current selection,
      * never cleared from here.
-     * @note The current API does not expose a way to disable trace streams
-     * that are already enabled without restarting the process. Bits are only
-     * ORed; restart to clear them.
+     * @note There is no API to clear trace bits once set; restart the process
+     * to reset the selection.
      */
     void tormin_set_trace (int bits);
 
@@ -241,7 +239,8 @@ extern "C"
     /**
      * @brief Report whether a live circuit is established.
      *
-     * An already-up circuit is pumped once; pending cells may be consumed.
+     * An already-up circuit is pumped once; pending cells may be consumed,
+     * and a pump failure reads as not ready.
      * @param client Client handle (in/out; NULL reads as not ready).
      * @return 1 if a live circuit is established, else 0.
      */
@@ -397,6 +396,8 @@ extern "C"
      *               circuits this serves).
      * @param addr The dotted-quad bind address (in; NULL returns -1).
      * @param port The listen port (in; 0 = ephemeral).
+     * @return 0 when the serve loop terminates after an accept error; -1 on
+     *         NULL client or addr, bind failure, or allocation failure.
      * @warning Blocks the calling thread until the serving loop reports an
      * error; no SIGINT handler is installed, so a console SIGINT uses the
      * process default action instead of returning. While serving SOCKS, the
@@ -404,8 +405,6 @@ extern "C"
      * creates no threads); use a separate instance for concurrent work.
      * @note Listener readability failures are converted to a retry result by
      *       the serving step; only an accept error terminates the loop.
-     * @return 0 when the serve loop terminates after an accept error; -1 on
-     *         NULL client or addr, bind failure, or allocation failure.
      */
     int tormin_serve_socks (tormin * client, const char * addr, uint16_t port);
 
@@ -717,24 +716,24 @@ extern "C"
     {
         /**
          * @brief CSPRNG.
+         * @param out Destination (out).
+         * @param n Byte count (in).
          * @warning Fail-stop contract: a backend that cannot obtain entropy
          * MUST abort the process; it must never return weak material.
          * There is no return code; failure is fatal by contract.
          * See spec/tor-spec/preliminaries.md#random-values.
-         * @param out Destination (out).
-         * @param n Byte count (in).
          */
         void (*rand)(void * out, size_t n);
 
         /**
          * @brief SHA-1.
-         * @warning SHA-1 is collision-broken. Use it only where the Tor spec
-         * mandates it; prefer SHA-256 or SHA3-256 for security-critical
-         * digests.
          * @param msg Message (in).
          * @param n Its size (in).
          * @param out Destination (out: 20 bytes).
          * @return 0 on success; -1 on failure.
+         * @warning SHA-1 is collision-broken. Use it only where the Tor spec
+         * mandates it; prefer SHA-256 or SHA3-256 for security-critical
+         * digests.
          */
         int (*sha1)(const void * msg, size_t n, uint8_t out[20]);
 
@@ -788,10 +787,10 @@ extern "C"
          * @param ilen Its size (in).
          * @param out The expanded key material (out).
          * @param outlen Its size (in).
+         * @return 0 on success; -1 on failure.
          * @warning Implements only the HKDF Expand step (RFC 5869). The
          * caller must perform Extract first (via hmac_sha256) before calling
          * this function.
-         * @return 0 on success; -1 on failure.
          */
         int (*hkdf_sha256_expand)(const uint8_t * prk, size_t plen,
                                   const uint8_t * info, size_t ilen,
@@ -859,7 +858,8 @@ extern "C"
         /**
          * @brief AES-CTR keystream. keylen 16 or 32; zero initial counter.
          * @param key Key (in: keylen bytes).
-         * @param keylen Key size (in; 16 or 32).
+         * @param keylen Key size (in; 16 or 32). The reference backend selects
+         *               AES-128 for any other value.
          * @return The stream, or NULL on failure. Release a successful stream
          *         with aes_free().
          */
@@ -910,9 +910,10 @@ extern "C"
          * @param out Shared secret (out: 32 bytes).
          * @param priv Private key (in: 32 bytes).
          * @param pub Public key (in: 32 bytes).
-         * @return 0 on success; -1 on failure (out is undefined). An all-zero
-         *         shared secret is not itself a callback error; callers must
-         *         apply the protocol's validation.
+         * @return 0 on success; -1 on failure (out is undefined). The
+         *         reference backend rejects an all-zero shared secret as a
+         *         derive failure; callers must still apply the protocol's
+         *         validation.
          */
         int (*x25519)(uint8_t out[32], const uint8_t priv[32],
                       const uint8_t pub[32]);
@@ -956,7 +957,8 @@ extern "C"
          *
          * Accepts both DigestInfo-wrapped and legacy raw-digest signatures.
          * @param hash_alg Which digest was signed: TORMIN_HASH_SHA1 or
-         *                 TORMIN_HASH_SHA256 (in).
+         *                 TORMIN_HASH_SHA256 (in). The reference backend
+         *                 selects SHA-256 for any other value.
          * @param der DER-encoded PKCS#1 RSAPublicKey (in: dlen bytes).
          * @param dlen Its size (in).
          * @param msg Message (in).
@@ -1050,8 +1052,7 @@ extern "C"
          * @param sni The peer name to advertise (in; NULL or empty sends no
          *            SNI; ignored for a server).
          * @return The session, or NULL when session allocation fails. The
-         *         reference backend does not currently detect an SSL_new
-         *         failure.
+         *         reference backend does not detect an SSL_new failure.
          */
         void * (*session)(void * ctx, tormin_handle sock, int is_server,
                           const char * sni);
@@ -1123,8 +1124,8 @@ extern "C"
          * @param tls The session (in).
          * @param label The NUL-terminated exporter label (in).
          * @param ctx Context bytes (in; may be NULL when clen is 0). The
-         *            reference backend currently does not mix these bytes into
-         *            the export.
+         *            reference backend does not mix these bytes into the
+         *            export.
          * @param clen Context length in bytes (in; ignored by the reference
          *             backend).
          * @param want Bytes wanted (in).
@@ -1186,7 +1187,7 @@ extern "C"
     int tormin_set_interfaces (const tormin_interfaces * backends);
 
     /**
-     * @brief Reference bundle (winsock, files, win clock, OpenSSL crypto+TLS);
+     * @brief Platform reference bundle with OpenSSL crypto+TLS;
      * present when the reference backend objects are linked.
      */
     extern const tormin_interfaces tormin_interfaces_reference;
@@ -1207,6 +1208,18 @@ extern "C"
      * @brief Filesystem-backed key/value store table.
      */
     extern const tormin_store tormin_store_fs;
+    /**
+     * @brief POSIX nonblocking TCP transport table.
+     */
+    extern const tormin_transport tormin_transport_posix;
+    /**
+     * @brief POSIX monotonic/realtime clock table.
+     */
+    extern const tormin_clock tormin_clock_posix;
+    /**
+     * @brief POSIX filesystem-backed key/value store table.
+     */
+    extern const tormin_store tormin_store_posix;
     /**
      * @brief OpenSSL cryptographic primitives table.
      */

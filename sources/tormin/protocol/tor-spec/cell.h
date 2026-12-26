@@ -1,20 +1,20 @@
 /**
  * @file
- * @brief tormin - the cell wire format: command codes, the tm_cell type and the
- * framing entry points.
+ * @brief The Tor cell wire format: command codes, tm_cell, and framing entry
+ * points.
  * Cells are fixed-size with a 509-byte body, except the commands TM_IS_VARLEN
- * accepts, which carry a 2-byte big-endian Length instead. Initial VERSIONS
- * cells use link protocol version 0 (v0) framing with a 2-octet CircID
- * (circuit identifier) in the writer and in the reader's special VERSIONS
- * branch.
+ * accepts, which carry a 2-byte big-endian Length instead. VERSIONS cells use
+ * link protocol version 0 (v0) framing with a 2-octet CircID (circuit
+ * identifier).
+ *
  * @par Spec
  * - docs/torspec/spec/tor-spec/cell-packet-format.md#cell-packet-format
  * - docs/torspec/spec/tor-spec/negotiating-channels.md#VERSIONS-cells
  */
 #ifndef TORMIN_CELL_H
 #define TORMIN_CELL_H
-#include <stdint.h>
 #include <stddef.h>
+#include <stdint.h>
 #include "../common/util.h"
 
 /**
@@ -117,8 +117,8 @@ typedef struct
 {
     /**
      * @brief CircID in host order; on the wire 2 octets big-endian on link
-     * protocol version 3 and 4 octets on version 4. The current VERSIONS
-     * path always uses 2 octets; 0 means no circuit.
+     * protocol version 3 and 4 octets on version 4. VERSIONS always uses 2
+     * octets; 0 means no circuit.
      */
     uint32_t circid;
     /**
@@ -130,7 +130,7 @@ typedef struct
      * @brief Owned body buffer.
      * Fixed cells read all 509 wire bytes, including padding; variable cells
      * read exactly Length bytes. tm_cell_write() pads fixed outgoing bodies
-     * with zeros. tm_buf keeps one NUL terminator byte after the content.
+     * with zeros.
      */
     tm_buf body;
 } tm_cell;
@@ -164,9 +164,7 @@ void tm_cell_free (tm_cell * cell);
  * the 4-octet CircID form for the initial header probe).
  * @param out Destination cell (out). Initialized only when a complete cell
  * is available and untouched when 0 is returned. A returned body is owned by
- * out and must be released with tm_cell_free(); any previously owned body
- * buffer is not freed.
- * @see tm_cell_free()
+ * out and must be released with tm_cell_free().
  * @return 1 when a whole cell was consumed, 0 when more bytes are needed;
  * never blocks and has no framing-error return. Body-buffer allocation
  * failures from tm_buf_put() are not checked, so 1 does not guarantee that
@@ -174,7 +172,10 @@ void tm_cell_free (tm_cell * cell);
  * @note The VERSIONS branch, when reached, reparses the header with 2-octet
  * CircID framing after the initial probe. With link4 nonzero that probe
  * can read a different command octet and prevent the branch from being
- * reached; use link4 == 0 for VERSIONS input in the current implementation.
+ * reached; use link4 == 0 for VERSIONS input.
+ * @warning out must not already own a body: the function calls
+ * tm_cell_init() without freeing it, so an existing allocation is leaked.
+ * @see tm_cell_free()
  */
 int tm_cell_read (tm_buf * stream, int link4, tm_cell * out);
 
@@ -182,9 +183,8 @@ int tm_cell_read (tm_buf * stream, int link4, tm_cell * out);
  * @brief Serialize a cell and append it to the stream; fixed cells are padded
  * with zeros to the 509-byte body.
  * Variable cells carry a 2-byte big-endian Length instead of padding; the
- * current writer emits every VERSIONS cell with link protocol version 0 (v0)
- * framing (2-octet CircID), whatever link4 says. This matches the initial
- * negotiation exchange.
+ * writer emits every VERSIONS cell with link protocol version 0 (v0) framing
+ * (2-octet CircID), whatever link4 says.
  * @param out The stream to append the cell to (in/out; header and body
  *            appended).
  * @param link4 Nonzero when the negotiated link protocol is >= 4 (in; selects
@@ -199,7 +199,7 @@ int tm_cell_read (tm_buf * stream, int link4, tm_cell * out);
  *             for a variable one).
  * @return 0 when the whole cell was appended; -1 when blen exceeds the limit
  * or an append allocation failed - on failure the stream may already hold
- * part of the cell. VERSIONS calls use the 2-octet CircID form.
+ * part of the cell.
  */
 int tm_cell_write (tm_buf * out, int link4, uint32_t circid, uint8_t cmd,
                    const void * body, size_t blen);

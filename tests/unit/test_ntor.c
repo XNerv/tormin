@@ -5,8 +5,7 @@
  * Client and server halves run in one process. The scenarios check wire
  * lengths, shared key material and selected wrong-ID, AUTH, Y and key-ID
  * failures against docs/torspec/spec/tor-spec/create-created-cells.md#ntor.
- * ntor-v3 is covered by test_ntor3.c and fixed vectors by test_ntor3_vec.c. A
- * return code does not prove that output buffers remain untouched: the v2
+ * A return code does not prove that output buffers remain untouched: the v2
  * client finish can derive keys before AUTH verification.
  */
 #include "../test.h"
@@ -200,8 +199,8 @@ t_keys_partition (void)
      * https://spec.torproject.org/tor-spec/create-created-cells.md#ntor
      * (KEY_SEED, then HKDF-SHA256 expansion): a divergent derivation would fail
      * against real routers. */
-    SCENARIO("with fixed clamped keys the ntor key derivation is deterministic "
-             "and both sides agree");
+    SCENARIO("with fixed clamped client and onion keys both sides agree and "
+             "print 184 hex characters");
     tm_ntor_keys   onion;
     uint8_t        base[32] = {9}, id20[20];
     tm_ntor_cstate cs;
@@ -251,7 +250,7 @@ t_keys_partition (void)
         /* Log only: a fresh server Y makes this unsuitable as a cross-run
          * golden value. */
         hex = tm_hex_enc(kc, 92);
-        printf("   deterministic ntor keys: %s\n", hex);
+        printf("   ntor keys for this run: %s\n", hex);
     }
 
     AND("the derived material prints as 184 hex chars, the full 92-byte key "
@@ -261,6 +260,7 @@ t_keys_partition (void)
          * material are not expected to match this run. Check the format only.
          */
         uint8_t ks2[92];
+        (void) ks2;
         tm_buf_init(&resp2);
         T_EQINT(strlen(hex), 184);
         free(hex);

@@ -1,9 +1,9 @@
 /**
  * @file
  * @brief Reference store backend: one plain file per cached document.
- * Implements the tormin_store table (include/tormin/tormin.h): named documents
- * under a cache root, playing the role of the cached-* state files for a Tor
- * client (docs/torspec/spec/dir-spec/client-operation.md).
+ * Implements @ref tormin_store: named documents under a cache root, playing
+ * the role of the cached-* state files for a Tor client
+ * (docs/torspec/spec/dir-spec/client-operation.md).
  * With no root set, cache_dir() uses GetTempPathA() plus TOR_CACHE_SUBDIR and
  * attempts to create that directory. Files are never pruned by this backend.
  * @par Invariants
@@ -26,9 +26,8 @@
 #ifndef TOR_CACHE_SUBDIR
 /**
  * @brief Directory name under the temporary path that holds the documents.
- * Mirrors the protocol-side constant in sources/tormin/protocol/common/proto.h
- * and has no trailing separator because GetTempPathA() normally returns one
- * (see cache_dir()).
+ * Matches the protocol-side TOR_CACHE_SUBDIR and has no trailing separator
+ * because GetTempPathA() normally returns one (see cache_dir()).
  */
 #define TOR_CACHE_SUBDIR "tormin-cache"
 #endif
@@ -39,11 +38,8 @@
 static char g_dir[MAX_PATH * 2];
 
 /**
- * @brief Point the store at a different cache root.
- * NULL and empty strings leave the current root unchanged; a later non-empty
- * value replaces it. Long values are truncated to g_dir capacity.
- * @param dir Directory to use from now on (in; NULL or empty keeps the current
- * root).
+ * @brief Copy a non-empty directory into g_dir, truncating to its capacity.
+ * NULL and empty strings leave the current root unchanged.
  */
 static void
 fs_set_dir (const char * dir)
@@ -97,14 +93,21 @@ cache_file (char * out, size_t cap, const char * name)
 }
 
 /**
- * @brief Store bytes under name, truncating any earlier copy.
- * @param name Document key used as the file name (in).
- * @param bytes Payload to store (in; len bytes).
- * @param len Payload size in bytes (in).
- * @return 0 when fwrite() writes all len bytes; -1 when the file cannot be
- * opened or fwrite() stops short. A short file remains on disk. fclose()
- * errors are not reported.
+ * @brief Create or truncate the cache file and write all len bytes to it.
+ * A short write leaves a truncated file on disk. fclose() errors are not
+ * reported.
  */
+static int
+fs_open_file (const char * path, const char * mode, FILE ** out)
+{
+#ifdef _WIN32
+    return fopen_s(out, path, mode);
+#else
+    *out = fopen(path, mode);
+    return *out ? 0 : -1;
+#endif
+}
+
 static int
 fs_put (const char * name, const void * bytes, size_t len)
 {
@@ -112,8 +115,7 @@ fs_put (const char * name, const void * bytes, size_t len)
     size_t written;
     FILE * file;
     cache_file(path, sizeof path, name);
-    file = fopen(path, "wb");
-    if (!file)
+    if (fs_open_file(path, "wb", &file))
         return -1;
     written = fwrite(bytes, 1, len, file);
     fclose(file);
@@ -121,15 +123,9 @@ fs_put (const char * name, const void * bytes, size_t len)
 }
 
 /**
- * @brief Load a cached document into a buffer owned by the caller.
- * @param name Document key used as the file name (in).
- * @param bytes Payload pointer (out; allocated by malloc and owned by the
- * caller on success; untouched on failure; release with free()).
- * @param len Payload size in bytes (out; the positive file length on success;
- * untouched on failure).
- * @return 0 on success; -1 when the file cannot be opened, sought or sized,
- * is empty, malloc fails, or the read loop cannot fill the buffer. A partial
- * buffer is freed on read failure.
+ * @brief Read the whole cache file into a fresh malloc buffer.
+ * An empty file is refused and the output pointers are untouched. The length
+ * comes from ftell(); a buffer whose read stops short is freed.
  */
 static int
 fs_get (const char * name, void ** bytes, size_t * len)
@@ -140,8 +136,7 @@ fs_get (const char * name, void ** bytes, size_t * len)
     uint8_t * buf;
     size_t    bytes_read, total;
     cache_file(path, sizeof path, name);
-    file = fopen(path, "rb");
-    if (!file)
+    if (fs_open_file(path, "rb", &file))
         return -1;
     if (fseek(file, 0, SEEK_END))
     {

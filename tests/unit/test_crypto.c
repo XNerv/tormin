@@ -10,6 +10,7 @@
  * against an independent vector.
  */
 #include "../test.h"
+#include "../support/rsa_der.h"
 #include "../../sources/tormin/protocol/tor-spec/crypto.h"
 #include "../../sources/tormin/protocol/common/util.h"
 #include <openssl/evp.h>
@@ -32,8 +33,21 @@ unhex (const char * hex, uint8_t * out, size_t cap)
         n = cap;
     for (size_t i = 0; i < n; i++)
     {
-        int hi, lo;
-        sscanf(hex + 2 * i, "%1x%1x", &hi, &lo);
+        int hi = 0, lo = 0;
+        const char *p = hex + 2 * i;
+        if (*p >= '0' && *p <= '9')
+            hi = *p - '0';
+        else if (*p >= 'a' && *p <= 'f')
+            hi = *p - 'a' + 10;
+        else if (*p >= 'A' && *p <= 'F')
+            hi = *p - 'A' + 10;
+        p++;
+        if (*p >= '0' && *p <= '9')
+            lo = *p - '0';
+        else if (*p >= 'a' && *p <= 'f')
+            lo = *p - 'a' + 10;
+        else if (*p >= 'A' && *p <= 'F')
+            lo = *p - 'A' + 10;
         out[i] = (uint8_t) ((hi << 4) | lo);
     }
 }
@@ -101,13 +115,10 @@ t_hashes (void)
 static void
 t_hmac (void)
 {
-    /* ntor uses HMAC-SHA256 for KEY_SEED, verify and MAC operations; KDF_TOR
-     * itself is a different construction. This vector checks RFC 4231 case 2
-     * (key "Jefe", 28-byte message). Normative:
-     * https://spec.torproject.org/tor-spec/setting-circuit-keys.md#kdf-tor;
+    /* ntor uses HMAC-SHA256 for KEY_SEED, verify and MAC operations. This
+     * vector checks RFC 4231 case 2 (key "Jefe", 28-byte message). Normative:
      * RFC 4231. A one-bit-off tag makes both sides derive disjoint keys. */
-    SCENARIO("the HMAC-SHA256 primitive reproduces RFC 4231 test case 2, the "
-             "vector KDF_TOR builds on");
+    SCENARIO("the HMAC-SHA256 primitive reproduces RFC 4231 test case 2");
     uint8_t got[32];
     char *  hex;
 
@@ -138,7 +149,7 @@ t_hmac (void)
  * OpenSSL extracts the PRK from the RFC inputs, and tm_kdf_rfc5869() expands it
  * with the RFC info value to 42 bytes. The expected OKM is compared; the ntor
  * 92-byte partition is not exercised. Normative:
- * docs/torspec/spec/tor-spec/setting-circuit-keys.md#kdf-rfc5869 and #kdf-tor.
+ * docs/torspec/spec/tor-spec/setting-circuit-keys.md#kdf-rfc5869.
  */
 static void
 t_kdf (void)
@@ -364,7 +375,7 @@ t_ed25519 (void)
  * An EVP SHA-1 PKCS#1 signature over the message "test document" is verified
  * using a PKCS#1 RSAPublicKey DER key. A tampered signature is rejected, and
  * tm_sha1_der_rsa() returns 0; the fingerprint bytes are not compared. That
- * fingerprint is the legacy identity digest used in consensus r-lines.
+ * fingerprint is the SHA-1 identity digest used in consensus r-lines.
  * Normative: docs/torspec/spec/tor-spec/preliminaries.md#rsa-digest and
  * ADR-004.
  */
@@ -381,8 +392,7 @@ t_rsa (void)
     EVP_PKEY_CTX *  kc   = NULL;
     EVP_PKEY *      pkey = NULL;
     EVP_MD_CTX *    mdctx;
-    RSA *           rsa = NULL;
-    unsigned char * der = NULL;
+    unsigned char   der[1024];
     int             dl  = 0;
     unsigned char   sig[512];
     size_t          sl  = sizeof sig;
@@ -410,8 +420,7 @@ t_rsa (void)
          "dir-key-certificates")
     {
         /* export DER PKCS#1 RSAPublicKey (the dir-key-certificates format) */
-        rsa = EVP_PKEY_get1_RSA(pkey);
-        dl  = i2d_RSAPublicKey(rsa, &der);
+        dl = tormin_rsa_public_key_der(pkey, der, sizeof der);
         T_CHECK(dl > 0);
         T_CHECK(tm_rsa_p1_sha1_verify(der, (size_t) dl, msg, strlen(msg), sig,
                                       sl) == 0);
@@ -429,8 +438,6 @@ t_rsa (void)
     {
         T_CHECK(tm_sha1_der_rsa(der, (size_t) dl, fingerprint) == 0);
     }
-    OPENSSL_free(der);
-    RSA_free(rsa);
     EVP_PKEY_free(pkey);
 }
 

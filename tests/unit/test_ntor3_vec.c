@@ -2,14 +2,10 @@
  * @file
  * @brief Fixed ntor-v3 known-answer tests.
  *
- * Unverified citation retained for review: src/test/test_ntor_v3.c,
- * "from python implementation, confirmed with rust". The hex below is fixed KAT
- * data: keep it bit-exact and
- * change only comments and step structure. It checks the CREATE_DATA built by
- * the client and the 92 key bytes derived by the client from a recorded server
- * reply, against docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3.
- * The upstream source and the Rust confirmation are not present in this tree;
- * the fixed values are treated as known-answer data.
+ * The hex below is fixed known-answer data: keep it bit-exact and change only
+ * comments and step structure. The CREATE_DATA built by the client and the 92
+ * key bytes derived from a recorded server reply are checked against
+ * docs/torspec/spec/tor-spec/create-created-cells.md#ntor-v3.
  */
 #include <string.h>
 #include "../test.h"
@@ -50,9 +46,9 @@ tm_tests_run (void)
      * Normative:
      * https://spec.torproject.org/tor-spec/create-created-cells.md#ntor-v3.
      * Golden KAT material below - never edit a single hex digit. */
-    SCENARIO("CREATE_DATA built from the official ntor-v3 vector reproduces "
-             "the published onionskin byte for byte");
-    GIVEN("the official vector's fixed keys, identity and handshake material")
+    SCENARIO("CREATE_DATA built from the fixed ntor-v3 vector reproduces the "
+             "expected onionskin byte for byte");
+    GIVEN("the fixed vector's keys, identity and handshake material")
     {
         load_hex(
             "4051daa5921cfa2a1c27b08451324919538e79e788a81b38cbed097a5dff454a",
@@ -83,7 +79,7 @@ tm_tests_run (void)
                                          &hd) == 0);
     }
 
-    THEN("the onionskin has the official length")
+    THEN("the onionskin has the expected length")
     {
         T_EQINT(hd.len, 139); /* 32*4 + 11 + 32 */
     }
@@ -130,8 +126,7 @@ tm_tests_run (void)
                 0);
     }
 
-    THEN(
-        "the derived 92 key bytes equal the official golden KEYSTREAM material")
+    THEN("the derived 92 key bytes equal the fixed golden key material")
     {
         uint8_t want_keys[92];
         load_hex(

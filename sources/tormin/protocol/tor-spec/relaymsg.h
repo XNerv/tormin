@@ -1,16 +1,13 @@
 /**
  * @file
- * @brief tormin - relay-message wire constants and the envelope codec.
+ * @brief Relay-message wire constants and the relay envelope codec.
  *
  * Declares the relay command identifiers, RELAY_END reason codes, RESOLVED
- * answer types, legacy flow-control constants, and tm_relay_encode() and
- * tm_relay_decode(), implemented by
- * sources/tormin/protocol/tor-spec/relaymsg.c. The encoder appends an
- * unencrypted 509-byte relay-cell body: an 11-octet envelope, Length payload
- * octets, and padding. tm_relay_encode() writes Recognized and Digest as zero;
- * the circuit layer stamps Digest before onion encryption. tm_relay_decode()
- * returns a payload pointer into the caller's body, so the body remains
- * borrowed and must outlive that pointer.
+ * answer types, flow-control constants, and tm_relay_encode() and
+ * tm_relay_decode(). The encoder appends an unencrypted 509-byte relay-cell
+ * body: an 11-octet envelope, Length payload octets, and padding. The decoder
+ * returns a payload pointer into the caller's body, so the body must outlive
+ * that pointer.
  *
  * @par Spec
  * - docs/torspec/spec/tor-spec/relay-cells.md#relay-cells: envelope field
@@ -26,17 +23,21 @@
  *   1-byte RELAY_END reason.
  * - docs/torspec/spec/tor-spec/remote-hostname-lookup.md: RESOLVED answer
  *   types and record layout.
+ * - docs/torspec/spec/tor-spec/tearing-down-circuits.md#tearing-down-circuits:
+ *   TRUNCATE and TRUNCATED.
+ * - docs/torspec/spec/tor-spec/create-created-cells.md#EXTEND: EXTEND2 and
+ *   EXTENDED2 bodies.
  */
 #ifndef TORMIN_RELAYMSG_H
 #define TORMIN_RELAYMSG_H
-#include <stdint.h>
 #include <stddef.h>
+#include <stdint.h>
 #include "../common/util.h"
 
 /**
  * @brief Initial circuit-level package (send) and deliver (receive)
- * flow-control windows, in DATA-bearing relay cells; the default when the
- * consensus has no circwindow.
+ * flow-control windows, in DATA-bearing relay cells (1000). This client arms
+ * both directions to this value and does not read a consensus circwindow.
  */
 #define TM_CIRC_WINDOW 1000
 
@@ -64,9 +65,6 @@
  *
  * @note A mismatch tears down the circuit; this client emits version 1 for
  * circuit-level SENDMEs.
- *
- * @par Spec
- * docs/torspec/spec/tor-spec/flow-control.md#sendme-message-format
  */
 #define TM_SENDME_VER1 1
 
@@ -75,6 +73,15 @@
  * Digest(4), Length(2), before Data and Padding.
  */
 #define TM_RELAY_HEADER_LEN 11
+
+/**
+ * @brief Zero-based offset of the 4-octet Digest field in a relay body; the
+ * field occupies offsets 5 through 8.
+ *
+ * The circuit layer zeros this field before hashing and stamps it with the
+ * running digest before onion encryption.
+ */
+#define TM_RELAY_DIGEST_OFF 5
 
 /**
  * @brief Fixed unencrypted relay-cell body size in bytes (509), including the
@@ -130,22 +137,16 @@
  * @brief Relay command 8: request partial circuit teardown at StreamID zero;
  * the relay forwards DESTROY and answers with TM_RELAY_TRUNCATED.
  *
- * Current Tor implementations do not support partial circuit teardown;
- * clients SHOULD NOT send this command.
- *
- * @par Spec
- * docs/torspec/spec/tor-spec/tearing-down-circuits.md#tearing-down-circuits
+ * Tor implementations do not support partial circuit teardown; clients SHOULD
+ * NOT send this command.
  */
 #define TM_RELAY_TRUNCATE 8
 
 /**
  * @brief Relay command 9: backward report of partial circuit truncation.
  *
- * The payload is a one-octet circuit-close reason. The current client marks
- * the circuit down when it receives this command.
- *
- * @par Spec
- * docs/torspec/spec/tor-spec/tearing-down-circuits.md#tearing-down-circuits
+ * The payload is a one-octet circuit-close reason. The client marks the
+ * circuit down when it receives this command.
  */
 #define TM_RELAY_TRUNCATED 9
 
@@ -161,9 +162,6 @@
  *
  * The StreamID must be nonzero and distinct; TM_RELAY_RESOLVED uses the same
  * StreamID.
- *
- * @par Spec
- * docs/torspec/spec/tor-spec/remote-hostname-lookup.md
  */
 #define TM_RELAY_RESOLVE 11
 
@@ -174,9 +172,6 @@
  *
  * An error answer excludes every other answer. If IPv4 answers are present,
  * one must be first.
- *
- * @par Spec
- * docs/torspec/spec/tor-spec/remote-hostname-lookup.md
  */
 #define TM_RELAY_RESOLVED 12
 
@@ -192,9 +187,6 @@
  * The body starts with NSPEC (number of link specifiers), followed by repeated
  * LSTYPE(1) | LSLEN(1) | LSPEC(LSLEN) entries, HTYPE(2), HLEN(2), and HDATA
  * (handshake data) (HLEN octets). It is sent in a RELAY_EARLY cell.
- *
- * @par Spec
- * docs/torspec/spec/tor-spec/create-created-cells.md#EXTEND
  */
 #define TM_RELAY_EXTEND2 14
 
@@ -203,9 +195,6 @@
  *
  * The body is HLEN(2) | HDATA (handshake data) (HLEN octets), matching a
  * CREATED2 cell body.
- *
- * @par Spec
- * docs/torspec/spec/tor-spec/create-created-cells.md#EXTEND
  */
 #define TM_RELAY_EXTENDED2 15
 
@@ -328,10 +317,9 @@
  * @brief RESOLVED Type octet 0x06: IPv6 address answer, exactly 16 octets in
  * network byte order.
  *
- * @note The client's RESOLVED walk currently skips IPv6 records and reads
- * IPv4, hostname, and error records only. An answer set containing only IPv6
- * records therefore ends as a failure in that walk. This is an implementation
- * limitation, not a restriction in the specification.
+ * @note The client's RESOLVED walk skips IPv6 records and reads IPv4,
+ * hostname, and error records only. An answer set containing only IPv6 records
+ * therefore ends as a failure in that walk.
  */
 #define TM_RES_TYPE_IPV6 0x06
 
@@ -390,13 +378,4 @@ int tm_relay_encode (tm_buf * out, uint8_t cmd, uint16_t streamid,
 int tm_relay_decode (const uint8_t * body, size_t len, uint8_t * cmd,
                      uint16_t * streamid, const uint8_t ** data, size_t * dl,
                      int * recognized);
-
-/**
- * @brief Zero-based offset of the 4-octet Digest field in a relay body; the
- * field occupies offsets 5 through 8.
- *
- * The circuit layer zeros this field before hashing and stamps it with the
- * running digest before onion encryption.
- */
-#define TM_RELAY_DIGEST_OFF 5
 #endif

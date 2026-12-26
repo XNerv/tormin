@@ -14,6 +14,7 @@
 #include "../../sources/tormin/protocol/rend-spec/rend.h"
 #include "../../sources/tormin/protocol/common/util.h"
 #include "mocknet_backend.h"
+#include "rsa_der.h"
 
 /**
  * @brief Append the unpadded base64 encoding of a byte sequence to a buffer.
@@ -32,6 +33,7 @@ b64_nopad (tm_buf * buf, const uint8_t * src, size_t n)
     tm_buf_put(buf, b64, len);
     free(b64);
 }
+
 /**
  * @brief Append a labeled "RSA PUBLIC KEY" Privacy-Enhanced Mail (PEM) object
  * to a buffer.
@@ -61,6 +63,7 @@ pem_obj (tm_buf * buf, const char * label, const uint8_t * src, size_t n)
     tm_buf_put(buf, hdr, strlen(hdr));
     free(b64);
 }
+
 /**
  * @brief Append a base64 signature object with the requested PEM marker.
  * @param[in,out] buf Destination buffer.
@@ -88,6 +91,7 @@ sig_obj (tm_buf * buf, const uint8_t * sig, size_t n, const char * marker)
     tm_buf_put(buf, hdr, strlen(hdr));
     free(b64);
 }
+
 /**
  * @brief Format the current UTC time plus an offset as YYYY-MM-DD HH:MM:SS.
  * @param[out] out Destination for the 19-character timestamp and its null
@@ -109,38 +113,60 @@ iso_time (char out[20], int64_t offset)
 }
 
 /**
- * @brief Generate an RSA key using the RSA_F4 public exponent.
+ * @brief Generate an RSA key using the default public exponent.
  * @param[in] bits Requested RSA key size in bits.
- * @return The RSA object allocated by RSA_new(), without a separate generation
- *         status. Allocation and key-generation failures are not checked.
+ * @return An EVP key, or NULL when generation fails.
  */
-static RSA *
+static EVP_PKEY *
 gen_rsa (int bits)
 {
-    RSA *    rsa = RSA_new();
-    BIGNUM * e   = BN_new();
-    BN_set_word(e, RSA_F4);
-    RSA_generate_key_ex(rsa, bits, e, NULL);
-    BN_free(e);
-    return rsa;
+    EVP_PKEY_CTX * ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    EVP_PKEY *     pkey = NULL;
+    if (!ctx)
+        return NULL;
+    if (EVP_PKEY_keygen_init(ctx) <= 0 ||
+        EVP_PKEY_CTX_set_rsa_keygen_bits(ctx, bits) <= 0 ||
+        EVP_PKEY_keygen(ctx, &pkey) <= 0)
+    {
+        EVP_PKEY_free(pkey);
+        pkey = NULL;
+    }
+    EVP_PKEY_CTX_free(ctx);
+    return pkey;
 }
 
 /**
  * @brief Encode an RSA public key as Distinguished Encoding Rules (DER).
- * @param[in] rsa RSA key to encode.
+ * @param[in] pkey EVP key to encode.
  * @param[out] out Destination for the DER bytes.
  * @param[in] cap Capacity of out in bytes.
  * @return DER length in bytes, or 0 when encoding fails or the result exceeds
  *         cap.
- * @note i2d_RSAPublicKey() may write the full DER result before cap is checked;
- *       out must have storage for the entire result even when cap is smaller.
+ * @note The shared test DER encoder checks the destination capacity.
  */
 static size_t
-rsa_pub_der (RSA * rsa, uint8_t * out, size_t cap)
+rsa_pub_der (EVP_PKEY * pkey, uint8_t * out, size_t cap)
 {
-    uint8_t * der = out;
-    int       len = i2d_RSAPublicKey(rsa, &der);
+    int len = tormin_rsa_public_key_der(pkey, out, cap);
     return len > 0 && (size_t) len <= cap ? (size_t) len : 0;
+}
+
+static int
+evp_raw_sign (EVP_PKEY * pkey, const uint8_t * in, size_t in_len,
+              uint8_t * out, size_t out_cap)
+{
+    EVP_PKEY_CTX * ctx = EVP_PKEY_CTX_new(pkey, NULL);
+    size_t         out_len = out_cap;
+    int            rc = -1;
+    if (!ctx)
+        return -1;
+    if (EVP_PKEY_sign_init(ctx) == 1 &&
+        EVP_PKEY_CTX_set_rsa_padding(ctx, RSA_PKCS1_PADDING) > 0 &&
+        EVP_PKEY_sign(ctx, out, &out_len, in, in_len) == 1 &&
+        out_len <= out_cap)
+        rc = (int) out_len;
+    EVP_PKEY_CTX_free(ctx);
+    return rc;
 }
 
 /**
@@ -172,22 +198,11 @@ mocknet_build_material (mocknet_material * material, int n_relays)
         tm_x25519_keygen(priv, relay->onion_pub);
         memcpy(relay->onion_priv, priv, 32);
         tm_rand(relay->rsa_digest, 20);
-        relay->orport = 0; /* filled in by tests/support/mocknet_run.c */
+        relay->orport = 0; /* filled in by relay setup */
     }
     return 0;
 }
 
-/**
- * @brief Generate the fixed onion service identity and base32 address.
- *
- * The test fabricates the descriptor and its signing material independently;
- * this helper generates only the fixed service identity and address.
- * @param[in,out] material Material whose hs member is populated; must not be
- *                         NULL.
- * @return 0 on success; -1 when address encoding fails. Ed25519 key-generation
- *         failures are not checked.
- * @see docs/torspec/spec/rend-spec/encoding-onion-addresses.md
- */
 int
 mocknet_hs_material (mocknet_material * material)
 {
@@ -197,23 +212,6 @@ mocknet_hs_material (mocknet_material * material)
     return 0;
 }
 
-/**
- * @brief Build a microdescriptor and write its SHA-256 digest.
- * @param[in] relay Relay key material to encode; must not be NULL.
- * @param[out] out Destination for the NUL-terminated document; for a successful
- *                 call, must be non-NULL and have room for the document and its
- *                 terminating NUL.
- * @param[in] cap Capacity of out in bytes, including the terminating NUL.
- * @param[out] digest Destination for the 32-byte document digest; must not be
- *                    NULL on a successful call.
- * @return Document length excluding the terminating NUL, or 0 when cap is too
- *         small. On that failure, out and digest are not written.
- * @note Buffer append and allocation failures are not checked; the explicit
- *       size failure is the buf.len + 1 > cap check. The synthetic document
- *       uses an empty onion-key marker and a random rsa_digest placeholder; it
- *       is not a complete consensus-method-38 microdescriptor generator.
- * @see docs/torspec/spec/dir-spec/computing-microdescriptors.md
- */
 size_t
 mocknet_microdesc (const mock_relay_keys * relay, char * out, size_t cap,
                    uint8_t digest[32])
@@ -246,30 +244,13 @@ mocknet_microdesc (const mock_relay_keys * relay, char * out, size_t cap,
     return len;
 }
 
-/**
- * @brief Build the full synthetic consensus document.
- *
- * The returned document is allocated with malloc; *out_len receives its length
- * excluding the terminating NUL.
- * @param[in] material Initialized mock material; must not be NULL.
- * @param[in] md_len Accepted but not read; may be NULL.
- * @param[in] md_digest Array of 32-byte microdescriptor digests, one per relay;
- *                      must contain material->n entries.
- * @param[in] ports Array of ORPorts (onion router ports) in host byte order,
- *                  one per relay; must contain material->n entries.
- * @param[out] out_len Receives the document length in bytes excluding the
- *                     terminating NUL; must not be NULL.
- * @return Newly allocated, NUL-terminated document, or NULL when RSA signing
- *         fails; out_len is then left unchanged. The caller frees a successful
- *         result. Allocation failures are not uniformly checked.
- * @see docs/torspec/spec/dir-spec/consensus-formats.md
- */
 char *
 mocknet_consensus (const mocknet_material * material, const size_t * md_len,
                    const uint8_t (*md_digest)[32], const uint16_t *  ports,
                    size_t * out_len)
 {
     char t_after[20], t_fresh[20], t_until[20];
+    (void) md_len;
     iso_time(t_after, -TOR_SECONDS_PER_HOUR);
     iso_time(t_fresh, TOR_SECONDS_PER_HOUR);
     iso_time(t_until, 2 * TOR_SECONDS_PER_HOUR);
@@ -363,8 +344,8 @@ mocknet_consensus (const mocknet_material * material, const size_t * md_len,
         size_t  signed_len = cons.len;
         PUT(&cons, TOR_ND_ALG_SHA256 " ");
         tm_sha256(cons.bytes, signed_len, dig);
-        int rc = RSA_private_encrypt(32, dig, sig, material->auth_sign,
-                                     RSA_PKCS1_PADDING);
+        int rc = evp_raw_sign(material->auth_sign, dig, sizeof dig, sig,
+                              sizeof sig);
         if (rc <= 0)
         {
             tm_buf_free(&cons);
@@ -391,17 +372,6 @@ mocknet_consensus (const mocknet_material * material, const size_t * md_len,
     return doc;
 }
 
-/**
- * @brief Build a /tor/keys/all key-certificate document.
- * @param[in] material Initialized fake-authority key material; must not be
- *                     NULL.
- * @param[out] out_len Receives the document length in bytes excluding the
- *                     terminating NUL; must not be NULL.
- * @return Newly allocated, NUL-terminated document; the caller frees a
- *         successful result. Allocation and RSA signing failures are not
- *         checked.
- * @see docs/torspec/spec/dir-spec/creating-key-certificates.md
- */
 char *
 mocknet_keys_all (const mocknet_material * material, size_t * out_len)
 {
@@ -433,8 +403,8 @@ mocknet_keys_all (const mocknet_material * material, size_t * out_len)
         uint8_t dig[20], sig[1024];
         len = rsa_pub_der(material->auth_id, der, sizeof der);
         tm_sha1(der, len, dig);
-        int rc = RSA_private_encrypt(20, dig, sig, material->auth_sign,
-                                     RSA_PKCS1_PADDING);
+        int rc = evp_raw_sign(material->auth_sign, dig, sizeof dig, sig,
+                              sizeof sig);
         PUT(&scratch, "dir-key-crosscert\n");
         sig_obj(&scratch, sig, (size_t) rc, "ID SIGNATURE");
     }
@@ -445,8 +415,8 @@ mocknet_keys_all (const mocknet_material * material, size_t * out_len)
         PUT(&scratch, TOR_ND_KEY_CERTIFICATION "\n");
         uint8_t dig[20], sig[1024];
         tm_sha1(scratch.bytes, scratch.len, dig);
-        int rc = RSA_private_encrypt(20, dig, sig, material->auth_id,
-                                     RSA_PKCS1_PADDING);
+        int rc = evp_raw_sign(material->auth_id, dig, sizeof dig, sig,
+                              sizeof sig);
         sig_obj(&scratch, sig, (size_t) rc, "SIGNATURE");
     }
     char * doc = tm_malloc(scratch.len + 1);

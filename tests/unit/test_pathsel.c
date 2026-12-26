@@ -114,9 +114,7 @@ tm_tests_run (void)
     {
         for (int trial = 0; trial < 25; trial++)
         {
-            int already[3] = {
-                -1, -1,
-                -1}; /* one slot per role (0..2) -- role=2 used to overflow */
+            int already[3] = {-1, -1, -1}; /* one slot per role (0..2) */
             for (int role = 0; role < 3; role++)
             {
                 int pick = tm_path_pick_one(&g_cons, role, 80, already, role);

@@ -266,7 +266,7 @@ t_address (void)
 }
 
 /**
- * @brief The worked example of [TIME-PERIODS] is our known-answer test:
+ * @brief Known-answer test of the [TIME-PERIODS] worked example:
  * 2016-04-13 11:15:01 UTC is minute 24342435 and lands in period 16903, which
  * opened at 2016-04-12 12:00 UTC and closed at 2016-04-13 12:00 UTC - the close
  * itself already belongs to the next period.
@@ -565,16 +565,18 @@ build_consensus (tm_consensus * cons, const uint8_t * sr_cur,
      * (docs/torspec/spec/dir-spec/consensus-formats.md) */
     if (sr_prev)
     {
-        char line[128], *b64 = tm_b64_enc(sr_prev, 32);
-        snprintf(line, sizeof line, "shared-rand-previous-value 8 %s\n", b64);
-        putstr(&g_cons_doc, line);
+        char shared_line[128], *b64 = tm_b64_enc(sr_prev, 32);
+        snprintf(shared_line, sizeof shared_line,
+                 "shared-rand-previous-value 8 %s\n", b64);
+        putstr(&g_cons_doc, shared_line);
         free(b64);
     }
     if (sr_cur)
     {
-        char line[128], *b64 = tm_b64_enc(sr_cur, 32);
-        snprintf(line, sizeof line, "shared-rand-current-value 8 %s\n", b64);
-        putstr(&g_cons_doc, line);
+        char shared_line[128], *b64 = tm_b64_enc(sr_cur, 32);
+        snprintf(shared_line, sizeof shared_line,
+                 "shared-rand-current-value 8 %s\n", b64);
+        putstr(&g_cons_doc, shared_line);
         free(b64);
     }
     putstr(&g_cons_doc,
@@ -1005,7 +1007,7 @@ t_desc (void)
  * A string that is not an onion address is refused by tm_hs32_decode, while
  * the well-formed example still decodes. This test does not start a fetcher or
  * use the network; the hsclient pipeline of ADR-012 and the mock fetch failure
- * cases are exercised in test_onion.c.
+ * cases belong to the onion-service tests.
  */
 static void
 t_fetch_degrades (void)
@@ -1013,7 +1015,7 @@ t_fetch_degrades (void)
     /* A garbage address must be refused by the decoder before any lookup
      * ([addr-validation], deriving-keys.md). This test invokes only
      * tm_hs32_decode; the hsclient pipeline (ADR-012) and failure-not-invention
-     * rule are exercised on the engine side by test_onion's mock scenarios. */
+     * rule are exercised on the engine side by the onion-service mock tests. */
     uint8_t pub[32];
     SCENARIO("a non-onion address is refused by validation, without any "
              "network attempt ([addr-validation])");
@@ -1052,6 +1054,7 @@ t_inner (void)
     tm_hs_service svc;
     size_t        offset = 0;
     char *        b64, *b64c;
+    (void) der09;
 
     SCENARIO("the layer-2 parser recovers intro points, keys and the lenient "
              "ports line");

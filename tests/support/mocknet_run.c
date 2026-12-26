@@ -2,19 +2,13 @@
  * @file
  * @brief Mock directory, relay, and echo TCP threads for integration tests.
  *
- * Depends on tests/support/mocknet_backend.h for material and document
- * generation.
+ * Depends on the mock network backend for material and document generation.
  * Specification paths beginning spec/ are relative to docs/torspec/.
  */
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <windows.h>
+#include "platform_compat.h"
 #include <openssl/rsa.h>
 #include <openssl/evp.h>
 #include "mocknet.h"
@@ -36,19 +30,23 @@
  * @brief Number of channel slots in each mock relay.
  */
 #define MR_CHANS 32
+
 /**
  * @brief Number of circuit slots in each mock relay.
  */
 #define MR_CIRCS 48
+
 /**
  * @brief Number of stream slots in each mock relay.
  */
 #define MR_STREAMS 96
+
 /**
  * @brief Number of descriptor slots in the mock hidden-service directory
  * (HSDir).
  */
 #define MOCK_HS_SLOTS 4
+
 /**
  * @brief Descriptor buffer capacity, including headroom above the protocol
  * accept ceiling.
@@ -214,6 +212,7 @@ chan_alloc (m_relay * relay)
         }
     return NULL;
 }
+
 /**
  * @brief Release a channel slot and its owned protocol resources.
  * @param[in,out] chan Channel slot to release; NULL and unused slots are
@@ -233,6 +232,7 @@ chan_free (mchan * chan)
     chan->conn.fd = TM_SOCK_BAD;
     chan->used    = 0;
 }
+
 /**
  * @brief Reserve the first unused circuit slot in a relay.
  * @param[in,out] relay Relay whose circuit table is searched.
@@ -251,6 +251,7 @@ circ_alloc (m_relay * relay)
         }
     return NULL;
 }
+
 /**
  * @brief Release a circuit slot and its relay-side circuit object.
  * @param[in,out] circ Circuit slot to release; NULL and unused slots are
@@ -282,6 +283,7 @@ circ_find (m_relay * relay, mchan * ch, uint32_t cid)
             return &relay->circs[i];
     return NULL;
 }
+
 /**
  * @brief Find a circuit by its downstream channel and circuit ID.
  * @param[in] relay Relay whose circuit table is searched.
@@ -302,8 +304,8 @@ circ_find_down (m_relay * relay, mchan * ch, uint32_t cid)
 /**
  * @brief Find the mesh relay with a given Ed25519 identity public key.
  * @param[in] ed 32-byte Ed25519 identity public key.
- * @return Matching relay, or NULL when no key matches. The global mock must be
- *         active.
+ * @return Matching relay, or NULL when no key matches.
+ * @note The global mock (gp_mock) must be active.
  */
 static m_relay *
 relay_by_ed (const uint8_t ed[32])
@@ -361,8 +363,8 @@ send_down (mcirc * circ, int cmd_cell, const uint8_t * body, size_t len)
 {
     if (!circ->down || !circ->down->ch)
         return -1;
-    return tm_chan_send_cell(circ->down->ch, circ->down_cid, cmd_cell, body,
-                             len);
+    return tm_chan_send_cell(circ->down->ch, circ->down_cid,
+                             (uint8_t) cmd_cell, body, len);
 }
 
 /* ---------- EXTEND2 (relay acts as client of the next hop) ---------- */
@@ -550,6 +552,7 @@ stream_find (m_relay * relay, mcirc * circ, uint16_t sid)
             return &relay->streams[i];
     return NULL;
 }
+
 /**
  * @brief Reserve a stream slot for a circuit and stream ID.
  * @param[in,out] relay Relay whose stream table is searched.
@@ -679,8 +682,7 @@ handle_relay_recognized (mcirc * circ, const uint8_t * body)
             memset(&sa, 0, sizeof sa);
             sa.sin_family      = AF_INET;
             sa.sin_port        = htons(port);
-            sa.sin_addr.s_addr = inet_addr(host);
-            if (sa.sin_addr.s_addr == INADDR_NONE)
+            if (inet_pton(AF_INET, host, &sa.sin_addr) != 1)
             {
                 struct hostent * he = gethostbyname(host);
                 if (!he)
@@ -691,6 +693,7 @@ handle_relay_recognized (mcirc * circ, const uint8_t * body)
                 }
                 memcpy(&sa.sin_addr, he->h_addr, 4);
             }
+
             /* exits enforce their own policy and answer REASON_EXITPOLICY
              * (spec/dir-spec/server-descriptor-format.md#item:accept
              * and spec/tor-spec/closing-streams.md) */
@@ -856,9 +859,9 @@ deliver_channel (m_relay * relay, mchan * chan)
                         tm_buf_init(&out);
                         tm_buf_put_be(&out, rep.len, 2);
                         tm_buf_put(&out, rep.bytes, rep.len);
-                        int xr = tm_chan_send_cell(chan->ch, cell.circid,
-                                                   TM_CMD_CREATED2, out.bytes,
-                                                   out.len);
+                        (void) tm_chan_send_cell(chan->ch, cell.circid,
+                                                 TM_CMD_CREATED2, out.bytes,
+                                                 out.len);
                         tm_buf_free(&out);
                     }
                     else
@@ -1027,13 +1030,11 @@ pump_streams (m_relay * relay)
 /**
  * @brief Look up a descriptor for an HSDir HTTP request path.
  *
- * GET /tor/hs/3/<z> uses z as the base64 of the blinded public key the service
- * was elected to (spec/rend-spec/deriving-keys.md#urls and
- * spec/dir-spec/general-use-http-urls.md). A bound slot answers
- * only its matching z; a wildcard slot answers any path with the HSDir prefix.
- * If neither kind of slot matches, the response is 404, which moves a client on
- * to the next directory
- * (spec/dir-spec/client-operation.md#download-ns).
+ * GET /tor/hs/3/<z> uses z as the base64 of the blinded public key
+ * (spec/rend-spec/deriving-keys.md#urls and
+ * spec/dir-spec/general-use-http-urls.md). A bound slot answers only its
+ * matching z; a wildcard slot answers any path with the HSDir prefix. If
+ * neither kind of slot matches, the lookup returns 404.
  * @param[in] mock Active mock containing the descriptor slots; must not be
  *                 NULL.
  * @param[in] path Null-terminated request path; must not be NULL.
@@ -1130,7 +1131,7 @@ hsdir_thread (void * arg)
             *eop = 0;
         const uint8_t * body = NULL;
         size_t          blen = 0;
-        InterlockedIncrement(&mock->hs_requests);
+        TEST_INTERLOCKED_INCREMENT(&mock->hs_requests);
         int  status = hs_lookup(mock, path, &body, &blen);
         char hdr[256];
         int  hl = snprintf(hdr, sizeof hdr,
@@ -1494,6 +1495,7 @@ tm_mocknet_start (const tm_mockcfg * cfg)
         free(mock);
         return NULL;
     }
+
     /* relay sockets on dynamic ports */
     for (int i = 0; i < mock->n_relays; i++)
     {
@@ -1523,6 +1525,7 @@ tm_mocknet_start (const tm_mockcfg * cfg)
             return NULL;
         }
     }
+
     /* md documents for the final ORPorts */
     for (int i = 0; i < mock->n_relays; i++)
     {
@@ -1628,6 +1631,7 @@ tm_mocknet_dir_ip (tm_mocknet * mock)
     (void) mock;
     return "127.0.0.1";
 }
+
 /* ---------- onion-service role ---------- */
 
 int
@@ -1668,7 +1672,7 @@ tm_mocknet_hs_serve (tm_mocknet * mock, const uint8_t blinded[32],
         memset(hslot->blinded, 0, 32);
     /* initial publication sets ready after the fields; replacement does not
      * clear ready before rewriting an already-published slot */
-    InterlockedExchange((volatile LONG *) &hslot->ready, 1);
+    TEST_INTERLOCKED_EXCHANGE(&hslot->ready, 1);
     return 0;
 }
 

@@ -10,18 +10,21 @@
  * order is fixed:
  * tm_boot_init loads or fetches the authority keys
  * (docs/decisions/ADR-005-keys-all-union.md). tm_boot_load_consensus then
- * gates a document on its validity window
- * (docs/torspec/spec/dir-spec/client-operation.md#download-ns) and a
- * signature-row majority (docs/torspec/spec/dir-spec/computing-consensus.md).
- * Only then may tm_boot_fetch_mds pull microdescriptors. Documents are read
- * from the on-disk cache when present;
- * tm_dir_set_overrides redirects fetches and disables cache use for tests.
+ * gates a document on its validity window and a signature-row majority. Only
+ * then may tm_boot_fetch_mds pull microdescriptors. Documents are read from
+ * the document cache when present; tm_dir_set_overrides() redirects fetches
+ * and disables cache use for tests.
+ * @par Spec
+ * - docs/torspec/spec/dir-spec/client-operation.md#download-ns: bootstrap
+ *   fetch order.
+ * - docs/torspec/spec/dir-spec/computing-consensus.md: signature majority.
  */
 #ifndef TORMIN_BOOTSTRAP_H
 #define TORMIN_BOOTSTRAP_H
 #include "consensus.h"
 #include "authcerts.h"
 #include "microdesc.h"
+#include "cache.h"
 
 /**
  * @brief Caller-owned cold-start state: signed consensus text, its parsed
@@ -71,6 +74,8 @@ typedef struct
  *         tm_authkeys_fetch returns 0; -1 otherwise. With directory overrides
  *         installed, only the fetch path runs and its single-valid-key rule
  *         applies instead of the cached-majority path.
+ * @note If the cache lacks a majority, tm_authkeys_fetch() rebuilds the set
+ *       from the directory and discards the partial cached union first.
  */
 int tm_boot_init (tm_bootstrap * boot);
 
@@ -142,7 +147,5 @@ int tm_boot_fetch_one_md (tm_consensus * cons, int idx, tm_microdesc * out);
  *       lifetime and is not released here.
  */
 void tm_boot_free (tm_bootstrap * boot);
-
-#include "cache.h" /* on-disk directory-document cache */
 
 #endif

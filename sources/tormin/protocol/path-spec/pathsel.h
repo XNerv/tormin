@@ -2,13 +2,11 @@
  * @file
  * @brief Path selection API: weighted guard/middle/exit choice under the
  * consensus-flag constraints.
- * Sampling lives in sources/tormin/protocol/path-spec/pathsel.c; this header
- * declares the hop holders and the two entry points. Relay eligibility in
- * tm_path_pick_one uses consensus FLAGS only: with the microdescriptor flavor
- * the exit port policy is not in the consensus, so want_port is carried for the
- * builder; sources/tormin/protocol/tor-spec/build.c applies exit-port policy
- * under docs/decisions/ADR-011-exit-policy.md. Roles are 0 guard, 1 middle and
- * 2 exit throughout. Nonnegative entries in already are excluded; a drawn relay
+ * Relay eligibility in tm_path_pick_one uses consensus FLAGS only: with the
+ * microdescriptor flavor the exit port policy is not in the consensus, so
+ * want_port is carried for the builder, which applies exit-port policy
+ * (docs/decisions/ADR-011-exit-policy.md). Roles are 0 guard, 1 middle and 2
+ * exit throughout. Nonnegative entries in already are excluded; a drawn relay
  * is banned after a /16 collision when ban-list capacity remains, and the
  * comparison is skipped when both address strings begin with "127.".
  * @par Spec
@@ -77,12 +75,7 @@ typedef struct
  * capacity remains; another draw is attempted, up to 24 attempts. The check is
  * skipped when both address strings begin with "127.". The bandwidth draw and
  * ban-list skip are in pick_weighted.
- * want_port is carried for the builder and is not used here; port policy is
- * left to sources/tormin/protocol/tor-spec/build.c under
- * docs/decisions/ADR-011-exit-policy.md.
- * @par Spec
- * docs/torspec/spec/path-spec/path-selection-constraints.md#weights
- * docs/torspec/spec/path-spec/path-selection-constraints.md
+ * want_port is carried for the builder and is not used here.
  * @param cons Consensus to sample (in; read-only here).
  * @param role Hop role (in; 0 guard, 1 middle, 2 exit; other values fail).
  * @param want_port Requested exit port carried for the builder (in; unused

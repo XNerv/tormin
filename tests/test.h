@@ -8,8 +8,8 @@
  * variables. Assertions use T_CHECK, T_EQBIN, T_EQSTR and the T_EQINT family.
  * A failed assertion prints the file, line and scenario, with
  * assertion-specific details, and increments the failure count without aborting
- * the run. T_MAIN() selects the reference interfaces, calls tm_tests_run() and
- * prints the verdict through T_REPORT().
+ * the run. T_MAIN() registers the selected test interfaces, calls
+ * tm_tests_run() and prints the verdict through T_REPORT().
  * SKIPPED() marks the test binary as skipped and returns from the enclosing
  * function. The skip flag is not reset by SCENARIO(), so T_REPORT() reports
  * PASSED(skipped) for the whole run if no failures were recorded.
@@ -22,6 +22,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "tormin/tormin.h"
+#include "support/platform_compat.h"
 
 /* Per-binary state shared by the scenario and assertion macros. The skip flag
  * is binary-wide and is not reset by SCENARIO(). */
@@ -44,7 +45,7 @@ static int          tm_t_skipped = 0;
     } while (0)
 
 /**
- * @brief Legacy alias for SCENARIO().
+ * @brief Alias for SCENARIO().
  * @param[in] name Scenario name passed to SCENARIO().
  */
 #define T_CASE(name) SCENARIO(name)
@@ -64,6 +65,7 @@ tm_step (const char * kind, const char * text)
     tm_t_checks++;
     printf("   %s: %s\n", kind, text);
 }
+
 /**
  * @brief Paste two preprocessing tokens without expanding them first.
  *
@@ -72,12 +74,14 @@ tm_step (const char * kind, const char * text)
  * @param[in] b Right token.
  */
 #define TM_CAT2(a, b) a##b
+
 /**
  * @brief Paste two preprocessing tokens after expanding them.
  * @param[in] a Left token.
  * @param[in] b Right token.
  */
 #define TM_CAT(a, b) TM_CAT2(a, b)
+
 /**
  * @brief Run one BDD step body once and emit its narrative label.
  *
@@ -115,6 +119,7 @@ tm_step (const char * kind, const char * text)
             tm_t_fails++;                                                      \
         }                                                                      \
     } while (0)
+
 /**
  * @brief Compare n bytes and print every offset and byte value on mismatch.
  *
@@ -135,12 +140,14 @@ tm_step (const char * kind, const char * text)
         {                                                                      \
             printf("   FAILED %s:%d in [%s]: bytes differ\n", __FILE__,        \
                    __LINE__, tm_t_case);                                       \
-            const unsigned char *_a = (a), *_b = (b);                          \
+            const unsigned char *_a = (const unsigned char *) (a),               \
+                                *_b = (const unsigned char *) (b);              \
             for (size_t _i = 0; _i < (size_t) (n); _i++)                       \
                 printf("   %02zx: %02x != %02x\n", _i, _a[_i], _b[_i]);        \
             tm_t_fails++;                                                      \
         }                                                                      \
     } while (0)
+
 /**
  * @brief Compare two integer expressions as long long values.
  *
@@ -161,6 +168,7 @@ tm_step (const char * kind, const char * text)
             tm_t_fails++;                                                      \
         }                                                                      \
     } while (0)
+
 /**
  * @brief Compare two NUL-terminated strings.
  *
@@ -219,6 +227,7 @@ tm_step (const char * kind, const char * text)
     } while (0)
 
 #if defined(_MSC_VER)
+
 /**
  * @brief Exclude rarely used Windows headers and APIs from windows.h.
  */
@@ -271,27 +280,40 @@ tm_fixture_dir (void)
         return dir;
     if (tm_argc > 1)
     {
-        strncpy(dir, tm_argv[1], sizeof dir - 1);
-        dir[sizeof dir - 1] = 0;
+        snprintf(dir, sizeof dir, "%s", tm_argv[1]);
     }
     else
         snprintf(dir, sizeof dir, "%s", "tests/fixtures");
     return dir;
 }
+
+#ifndef TORMIN_TEST_NO_INTERFACES
+#ifndef TORMIN_TEST_INTERFACES
+#define TORMIN_TEST_INTERFACES tormin_interfaces_reference
+#endif
+extern const tormin_interfaces TORMIN_TEST_INTERFACES;
+#define TORMIN_TEST_REGISTER()                                                \
+  do                                                                          \
+  {                                                                           \
+    if (tormin_set_interfaces(&TORMIN_TEST_INTERFACES) != 0)                  \
+      return 2;                                                               \
+  } while (0)
+#else
+#define TORMIN_TEST_REGISTER() ((void) 0)
+#endif
+
 /**
  * @brief Define main() for a test binary.
  *
- * Select the reference interfaces, apply platform crash-UI suppression, save
- * argc/argv for fixture lookup, invoke tm_tests_run() and report through
- * T_REPORT().
- *
- * The return value from tormin_set_interfaces() is ignored. The including
- * translation unit must declare tm_tests_run(void) before this macro is used.
+ * Register the selected test interfaces unless pure mode was requested, apply
+ * platform crash-UI suppression, save argc/argv for fixture lookup, invoke
+ * tm_tests_run() and report through T_REPORT(). The including translation unit
+ * must declare tm_tests_run(void) before this macro is used.
  */
 #define T_MAIN()                                                               \
     int main(int argc, char ** argv)                                           \
     {                                                                          \
-        tormin_set_interfaces(&tormin_interfaces_reference);                   \
+        TORMIN_TEST_REGISTER();                                                \
         TM_NOCRASHUI();                                                        \
         tm_argc = argc;                                                        \
         tm_argv = argv;                                                        \

@@ -4,17 +4,14 @@
  * table from the r, s, p, pr, w, m and id items, the shared-random preamble
  * values, and detached-signature verification and counting.
  *
- * Normative home (read-only torspec clone; module map: docs/spec-map.md):
- * docs/torspec/spec/dir-spec/consensus-formats.md for the common line items,
- * docs/torspec/spec/dir-spec/computing-consensus.md#flavor:microdesc for the
- * microdesc-flavor r and m layouts, and
- * docs/torspec/spec/dir-spec/netdoc.md for Object and signature grammar.
- * Raw-digest signatures: docs/decisions/ADR-004-raw-digest-signatures.md.
- *
- * A parsed consensus keeps a borrowed pointer to the document rather than a
- * copy, so the document buffer must outlive the tm_consensus. Verification
- * merely counts the signatures that verify; deciding whether that count is
- * enough is left to the caller.
+ * Raw-digest signatures:
+ * docs/decisions/ADR-004-raw-digest-signatures.md.
+ * @par Spec
+ * - docs/torspec/spec/dir-spec/consensus-formats.md: common line items.
+ * - docs/torspec/spec/dir-spec/computing-consensus.md#flavor:microdesc:
+ *   microdesc-flavor relay layout.
+ * - docs/torspec/spec/dir-spec/computing-consensus.md#item:md:m: the m item.
+ * - docs/torspec/spec/dir-spec/netdoc.md: Object and signature grammar.
  */
 #include <string.h>
 #include <stdlib.h>
@@ -27,29 +24,32 @@
 
 /**
  * @brief Convert a netdoc YYYY-MM-DD hh:mm:ss timestamp into epoch seconds.
- * @param line Timestamp text (in; NUL-terminated string parsed with sscanf();
- *             trailing text after the six fields is ignored).
- * @param out Epoch seconds on success (out; untouched when fewer than six
- *            numeric fields are parsed).
- * @return 0 after six numeric conversions and tm_timegm, -1 otherwise. The
- *         values go straight to tm_timegm, so out-of-range month, day or hour
- *         values are not rejected here.
+ * @param line Timestamp text (in; the first 19 characters are parsed).
+ * @param out Epoch seconds on success (out; untouched on failure).
+ * @return 0 on success; -1 for malformed or out-of-range fields.
  */
 static int
 parse_netdoc_datetime (const char * line, int64_t * out)
 {
-    int year, month, day, hour, minute, sec;
-    if (sscanf(line, "%d-%d-%d %d:%d:%d", &year, &month, &day, &hour, &minute,
-               &sec) != 6)
-        return -1;
+    uint64_t year, month, day, hour, minute, sec;
     struct tm parts;
+    if (!line || strlen(line) < 19 || line[4] != '-' || line[7] != '-' ||
+        line[10] != ' ' || line[13] != ':' || line[16] != ':')
+        return -1;
+    if (tm_parse_num(line, 4, 0, 9999, &year) ||
+        tm_parse_num(line + 5, 2, 1, 12, &month) ||
+        tm_parse_num(line + 8, 2, 1, 31, &day) ||
+        tm_parse_num(line + 11, 2, 0, 23, &hour) ||
+        tm_parse_num(line + 14, 2, 0, 59, &minute) ||
+        tm_parse_num(line + 17, 2, 0, 60, &sec))
+        return -1;
     memset(&parts, 0, sizeof parts);
-    parts.tm_year = year - 1900;
-    parts.tm_mon  = month - 1;
-    parts.tm_mday = day;
-    parts.tm_hour = hour;
-    parts.tm_min  = minute;
-    parts.tm_sec  = sec;
+    parts.tm_year = (int) year - 1900;
+    parts.tm_mon  = (int) month - 1;
+    parts.tm_mday = (int) day;
+    parts.tm_hour = (int) hour;
+    parts.tm_min  = (int) minute;
+    parts.tm_sec  = (int) sec;
     *out          = tm_timegm(&parts);
     return 0;
 }
@@ -230,34 +230,42 @@ split_flags (tm_consensus * cons, const char * line, size_t llen)
     }
 }
 
+static char *
+next_field (char ** cursor)
+{
+    char * p = *cursor;
+    char * start;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+        p++;
+    if (!*p)
+    {
+        *cursor = p;
+        return NULL;
+    }
+    start = p;
+    while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n')
+        p++;
+    if (*p)
+    {
+        *p = 0;
+        p++;
+    }
+    *cursor = p;
+    return start;
+}
+
 /**
  * @brief Line-walk a consensus netdoc into the preamble fields, the
  * known-flags vocabulary, the relay table and the signature rows.
- * @param cons Table to fill (out; zeroed at entry without releasing prior
- *             allocations; tm_consensus_parse frees the new partial state
- *             back to empty when this returns -1).
- * @param doc Document bytes (in; owned by the caller and retained through
- *            cons->doc for the life of the table. A readable NUL sentinel must
- *            follow the document, normally at doc[len], for sscanf()/strto*()).
+ * @param cons Table to fill (out; zeroed at entry).
+ * @param doc Document bytes (in; borrowed through cons->doc).
  * @param len Byte count of doc (in).
- * @return 0 when the walk reaches the end without a fatal error; -1 for
- *         missing required preamble lines, a version/vote-status prefix
- *         mismatch, a present consensus-method/valid-after/valid-until value
- *         that fails its parser, a signature fingerprint hex decode failure,
- *         or relay port-policy array growth failure. The r parser expects the
- *         microdesc-flavor layout; rows with fewer than six conversions are
- *         skipped. A bad r identity, relay-table exhaustion, or relay-array
- *         growth failure ends relay processing but still returns 0. fresh-until
- *         and port-list parse errors are ignored.
- *         A truncated signature object is not itself a parse error; its decoded
- *         bytes may be partial.
- * @note The version and vote-status checks are prefix checks and do not enforce
- *       token boundaries or validate a microdesc flavor token. Fingerprint
- *       fields are limited to 40 hexadecimal digits in a NUL-filled staging
- *       buffer; overlong fields are truncated and short fields fail decoding.
- *       Signature algorithms other than exact sha256 are not skipped as
- *       required by docs/torspec/spec/dir-spec/consensus-formats.md
- *       (#item:directory-signature).
+ * @return 0 when the walk reaches the end; -1 on a fatal parse error, after
+ *         which tm_consensus_parse() frees the partial state.
+ * @note The line parsers require a readable NUL sentinel after the
+ *       document, normally at doc[len]. A bad r identity, relay-table
+ *       exhaustion, or relay-array growth failure ends relay processing but
+ *       still returns 0; fresh-until and port-list errors are ignored.
  */
 static int
 consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
@@ -336,25 +344,35 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
              * Microdesc-flavor r layout: r nickname identity publication-date
              * publication-time IP ORPort [DirPort]. The plain consensus
              * descriptor digest is not a field in this layout; no IPv6 fields
-             * are parsed. The sscanf format reads seven conversions and extra
-             * fields are ignored. See
+             * are parsed. The tokenizer reads seven fields and ignores extra
+             * fields. See
              * docs/torspec/spec/dir-spec/computing-consensus.md#item:md:r.
              */
             char   lbuf[160];
             size_t copy_len = llen < sizeof lbuf - 1 ? llen : sizeof lbuf - 1;
             memcpy(lbuf, line, copy_len);
             lbuf[copy_len] =
-                0; /* sscanf class includes \n: parse a line copy */
-            char name[24], idb64[64], date_txt[16], time_txt[16], ip[64];
-            int  orp = 0, dirp = 0;
-            int  got = sscanf(lbuf + 2, "%23s %63s %15s %15s %63s %d %d", name,
-                              idb64, date_txt, time_txt, ip, &orp, &dirp);
-            if (got >= 6)
+                 0; /* terminate the line copy before tokenization */
+            char * cursor = lbuf + 2;
+            char * name = next_field(&cursor);
+            char * idb64 = next_field(&cursor);
+            char * date_txt = next_field(&cursor);
+            char * time_txt = next_field(&cursor);
+            char * ip = next_field(&cursor);
+            char * orp_text = next_field(&cursor);
+            char * dirp_text = next_field(&cursor);
+            uint64_t orp = 0, dirp = 0;
+            if (name && idb64 && date_txt && time_txt && ip && orp_text &&
+                tm_parse_num(orp_text, strlen(orp_text), 0, TOR_PORT_MAX,
+                             &orp) == 0 &&
+                (!dirp_text ||
+                 tm_parse_num(dirp_text, strlen(dirp_text), 0, TOR_PORT_MAX,
+                              &dirp) == 0))
             {
                 tm_cons_relay * relay = push_relay(cons);
                 if (!relay)
                     break;
-                strncpy(relay->nick, name, sizeof relay->nick - 1);
+                snprintf(relay->nick, sizeof relay->nick, "%s", name);
                 int digest_ok = (tm_b64_exact(idb64, strlen(idb64),
                                               relay->digest, TM_SHA1_LEN) == 0);
                 if (!digest_ok)
@@ -362,7 +380,7 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
                     cons->n--;
                     break;
                 }
-                strncpy(relay->address, ip, sizeof relay->address - 1);
+                snprintf(relay->address, sizeof relay->address, "%s", ip);
                 relay->orport = (uint16_t) orp;
                 /*
                  * DirPort is the directory port; 0 means no directory port.
@@ -412,12 +430,18 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
                          : NULL;
             if (hsdir)
             {
-                long         value = strtol(hsdir + 6, NULL, 10);
-                const char * cur   = hsdir + 6;
-                while (*cur && *cur >= '0' && *cur <= '9')
-                    cur++;
-                if (*cur == '-')
-                    value = strtol(cur + 1, NULL, 10); /* range upper bound */
+                const char * cur = hsdir + 6, * token_end;
+                uint64_t value;
+                if (tm_parse_u64_prefix(cur, &value, &token_end))
+                    return -1;
+                if (*token_end == '-')
+                {
+                    if (tm_parse_u64_prefix(token_end + 1, &value, &token_end))
+                        return -1;
+                }
+                if (*token_end && *token_end != ' ' && *token_end != '\r' &&
+                    *token_end != '\n')
+                    return -1;
                 if (value > 0 && value < 256)
                     relay->hsdir_proto = (uint8_t) value;
             }
@@ -431,14 +455,27 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
             {
                 const char * text = bandwidth_kw + sizeof(TOR_ND_BANDWIDTH) -
                                     1; /* after "Bandwidth=" */
-                unsigned long long value = strtoull(text, NULL, 10);
-                const char *       unit  = text;
-                while (*unit && *unit >= '0' && *unit <= '9')
-                    unit++;
-                if (*unit == 'G')
+                const char * token_end;
+                uint64_t value;
+                if (tm_parse_u64_prefix(text, &value, &token_end))
+                    return -1;
+                if (*token_end == 'G')
+                {
+                    if (value > UINT64_MAX / 1000000)
+                        return -1;
                     value *= 1000000;
-                else if (*unit == 'M')
+                    token_end++;
+                }
+                else if (*token_end == 'M')
+                {
+                    if (value > UINT64_MAX / 1000)
+                        return -1;
                     value *= 1000;
+                    token_end++;
+                }
+                if (*token_end && *token_end != ' ' && *token_end != '\r' &&
+                    *token_end != '\n')
+                    return -1;
                 relay->bandwidth = value;
             }
         }
@@ -615,6 +652,11 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
                     next_line = end;
                 cons->sigs[cons->nsig].sig =
                     tm_malloc((size_t) (sig.len ? sig.len : 1));
+                if (!cons->sigs[cons->nsig].sig)
+                {
+                    tm_buf_free(&sig);
+                    return -1;
+                }
                 memcpy((void *) cons->sigs[cons->nsig].sig, sig.bytes, sig.len);
                 cons->sigs[cons->nsig].sig_len = sig.len;
                 tm_buf_free(&sig);
@@ -625,13 +667,6 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
         }
         line += llen + 1;
     }
-    /*
-     * Exit-policy decisions live in the policy engine
-     * (sources/tormin/protocol/dir-spec/policy.h and
-     * docs/decisions/ADR-011-exit-policy.md), applied at path selection
-     * (build.c) and stream open (client.c). The former per-relay 80/443
-     * "exitsite" cache and tm_exit_allows were removed on 2026-12-09.
-     */
     return 0;
 }
 
@@ -655,16 +690,6 @@ tm_consensus_find_ed (tm_consensus * cons, const uint8_t ed_id[32])
     return NULL;
 }
 
-/**
- * @brief Verify consensus signature rows against the authority key set.
- *
- * Unknown identities, digest mismatches and invalid signatures are not counted;
- * the caller applies the majority gate
- * (docs/decisions/ADR-005-keys-all-union.md and
- * docs/decisions/ADR-010-scope.md). The count is per row, not per distinct
- * authority. Full contract in consensus.h;
- * docs/torspec/spec/dir-spec/consensus-formats.md.
- */
 int
 tm_consensus_verify (tm_consensus * cons, const tm_authkeys * auth)
 {

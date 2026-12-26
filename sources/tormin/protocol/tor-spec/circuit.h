@@ -1,53 +1,50 @@
 /**
  * @file
  * @brief Onion-layer circuits: the client side and a mock relay side.
+ *
  * Cell-body interfaces use TM_RELAY_BODY_LEN (509) bytes. tm_circuit_wrap()
- * is the exception at its input: it accepts a payload of at most 498 bytes
- * and appends an encoded 509-byte body to body_out. Hop numbers are 1-based:
- * hop 1 is the first appended hop, hop n is the last, and 0 is invalid.
- * The relay envelope is Command(1)|Recognized(2)|StreamID(2)|Digest(4)|
- * Length(2)|Data|Padding. Digest starts at TM_RELAY_DIGEST_OFF (5), Data starts
- * at TM_RELAY_HEADER_LEN (11); StreamID and Length use big-endian wire order.
+ * accepts a payload of at most 498 bytes and appends an encoded 509-byte body
+ * to body_out. Hop numbers are 1-based: hop 1 is the first appended hop, hop n
+ * is the last, and 0 is invalid. The relay envelope is Command(1)|
+ * Recognized(2)|StreamID(2)|Digest(4)|Length(2)|Data|Padding; Digest starts at
+ * TM_RELAY_DIGEST_OFF (5), Data starts at TM_RELAY_HEADER_LEN (11), and
+ * StreamID and Length use big-endian wire order.
  *
  * For ordinary circuit hops, each hop carries two rolling streams using
- * AES-128-CTR (AES-128 in counter mode): Kf (forward cipher key, client to
- * hop) and Kb (backward cipher key, hop to client). It also carries four
- * SHA-1 digest chains: d_send (Df, forward digest, client to hop), d_recv
- * (Db, backward digest, hop to client), d_recv_fwd (Df again, for a relay
- * reading forward cells), and d_bwd_send (Db again, for a relay stamping its
- * own replies). The cipher counter
- * advances by 509 bytes after each successful 509-byte cipher call and is
- * never reset per cell (docs/torspec/spec/tor-spec/preliminaries.md#ciphers
- * and docs/decisions/ADR-007-rolling-keystream.md). A digest chain advances
- * only for a cell that starts or ends at that hop; an unrecognized forwarded
- * cell leaves it untouched
- * (docs/torspec/spec/tor-spec/relay-cells.md#digest-field). Tor specifies
- * SHA3-256 for onion-service end-to-end relay digests; hop_from_keys()
- * always allocates SHA-1 states for circuit-hop chains.
+ * AES-128-CTR: Kf (forward cipher key, client to hop) and Kb (backward cipher
+ * key, hop to client). It also carries four SHA-1 digest chains: d_send (Df,
+ * client to hop), d_recv (Db, hop to client), d_recv_fwd (Df again, for a
+ * relay reading forward cells), and d_bwd_send (Db again, for a relay stamping
+ * its own replies). The cipher counter advances by 509 bytes after each
+ * successful 509-byte cipher call and is never reset per cell (ADR-007 rolling
+ * keystream policy). A digest chain advances only for a cell that starts or
+ * ends at that hop; an unrecognized forwarded cell leaves it untouched. Tor
+ * specifies SHA3-256 for onion-service end-to-end relay digests;
+ * hop_from_keys() always allocates SHA-1 states for circuit-hop chains.
  *
  * Ownership: no function here keeps a pointer passed by the caller. The hop
- * copies the cipher keys and identity digest it needs and reads the remaining
- * key-blob bytes only for the duration of the call; caller buffers remain
+ * copies the cipher keys and identity digest it needs; caller buffers remain
  * caller-owned. Unless a parameter explicitly permits NULL, pointer arguments
  * must be valid and output arrays must have the stated capacity; the
  * implementation does not NULL-check them.
  *
- * @note Implementation caveat: check_digest() returns -1 when cloning fails,
- * but its callers use a nonzero test. A clone failure is therefore currently
- * reported as recognition by tm_circuit_unwrap_back(),
- * tm_circuit_unwrap_back_ex() and tm_circuit_relay_recv_fwd(); this is not a
- * successful digest match and
- * remains an implementation issue.
- * @note Implementation caveat: hop_from_keys() ignores tm_md_update()
- * failures, and a cipher-allocation failure after digest allocation leaves
- * those digest states in an uncounted hop that tm_circuit_free() does not
- * release. A counted hop therefore does not prove that every digest update
- * succeeded.
  * @par Spec
+ * - docs/torspec/spec/tor-spec/preliminaries.md#ciphers: AES-128-CTR with a
+ *   zero IV.
+ * - docs/torspec/spec/tor-spec/setting-circuit-keys.md: key material.
+ * - docs/torspec/spec/tor-spec/relay-cells.md#digest-field: the running digest.
  * - docs/torspec/spec/tor-spec/routing-relay-cells.md: which keys each layer
  *   uses, in which order, in both directions.
- * - docs/torspec/spec/tor-spec/setting-circuit-keys.md: where Df, Db, Kf and
- *   Kb come from.
+ * - docs/torspec/spec/rend-spec/rendezvous-protocol.md#key-expansion:
+ *   onion-service end-to-end keys.
+ * @warning check_digest() returns -1 when cloning fails, but its callers use a
+ * nonzero test. A clone failure is therefore reported as recognition by
+ * tm_circuit_unwrap_back(), tm_circuit_unwrap_back_ex() and
+ * tm_circuit_relay_recv_fwd(); it is not a successful digest match.
+ * @warning hop_from_keys() ignores tm_md_update() failures, and a cipher
+ * allocation failure after digest allocation leaves those digest states in an
+ * uncounted hop that tm_circuit_free() does not release. A counted hop
+ * therefore does not prove that every digest update succeeded.
  */
 #ifndef TORMIN_CIRCUIT_H
 #define TORMIN_CIRCUIT_H
@@ -63,12 +60,12 @@
 
 /**
  * @brief One circuit's onion layers; a client side stacks zero or more hops.
- * The representation is private to circuit.c: a role flag, an array of
- * TM_MAX_HOPS hop states, the number of active hops, and a downstream pointer.
- * The downstream pointer is zero-initialized but is not used by this module.
- * A client circuit starts with 0 layers and grows one at a time with
- * tm_circuit_append_hop(); a relay-side instance is built with exactly 1,
- * its own layer against the client.
+ * The representation is private: a role flag, an array of TM_MAX_HOPS hop
+ * states, a hop count, and a downstream pointer. The downstream pointer is
+ * zero-initialized but is not used by this module. A client circuit starts
+ * with 0 layers and grows one at a time with tm_circuit_append_hop(); a
+ * relay-side instance is built with exactly 1, its own layer against the
+ * client.
  */
 typedef struct tm_circuit tm_circuit;
 
@@ -106,8 +103,8 @@ void tm_circuit_free (tm_circuit * circ);
  * @param id20 The hop's identity digest (in: 20 bytes; may be NULL, which
  *             leaves the field zeroed; copied into the hop when non-NULL).
  * @return 0 when the hop was added; -1 when the circuit already holds
- * TM_MAX_HOPS hops, or -1 when a cipher stream or digest state could not be
- * allocated (then the hop is not counted).
+ * TM_MAX_HOPS hops or a cipher stream or digest state could not be allocated
+ * (the hop is then not counted).
  */
 int tm_circuit_append_hop (tm_circuit *  circ,
                            const uint8_t keys[TM_NTOR_KEYS_LEN],
@@ -150,14 +147,10 @@ int tm_circuit_digest_at (const tm_circuit * circ, int hop, int dir,
 /**
  * @brief Seal a relay cell for a destination hop: build the envelope, stamp it
  * with the destination hop's forward digest, then apply the forward layers.
- * @par Pipeline
- * 1. Envelope - the 509-byte body is appended with the Recognized field and the
- * Digest field zeroed (docs/torspec/spec/tor-spec/relay-cells.md).
- * 2. Stamp - the Digest field is filled from Df_dest, which advances by the
- * whole body (docs/torspec/spec/tor-spec/relay-cells.md).
- * 3. Layers - the body is ciphered with Kf_dest down to Kf_1, the order the
- * spec gives for a cell leaving the client
- * (docs/torspec/spec/tor-spec/routing-relay-cells.md).
+ * The 509-byte body is appended with the Recognized and Digest fields zeroed.
+ * The Digest field is then filled from Df_dest, which advances by the whole
+ * body, and the body is ciphered with Kf_dest down to Kf_1, the order the spec
+ * gives for a cell leaving the client.
  * @param circ The circuit (in/out: on success the Kf stream of every hop
  *             1..dest_hop and the Df chain of dest_hop advance. There is no
  *             rollback: earlier successful steps remain, and a failing step
@@ -175,14 +168,11 @@ int tm_circuit_digest_at (const tm_circuit * circ, int hop, int dir,
  *                 bytes is rejected before anything is appended. A later stamp
  *                 or cipher failure can leave the appended body modified).
  * @return 0 on success; -1 when dest_hop falls outside 1..tm_circuit_nops(),
- * when dl exceeds 498, or when a stamp or cipher step fails. There is no
- * rollback: earlier successful operations remain applied to the circuit and
- * body_out, while a failing operation may have modified its output or state.
+ * when dl exceeds 498, or when a stamp or cipher step fails.
  * @note tm_relay_encode() ignores individual tm_buf append failures. A growth
  * failure can leave body_out short while tm_circuit_wrap() continues into
- * stamp_digest() and the cipher loop, which assume 509 readable/writable
- * bytes. The allocation failure is not reported as such; this is an
- * implementation issue.
+ * stamp_digest() and the cipher loop, which assume 509 readable or writable
+ * bytes; the allocation failure is not reported as such.
  */
 int tm_circuit_wrap (tm_circuit * circ, int dest_hop /*1-based*/, uint8_t cmd,
                      uint16_t streamid, const void * data, size_t dl,
@@ -191,15 +181,11 @@ int tm_circuit_wrap (tm_circuit * circ, int dest_hop /*1-based*/, uint8_t cmd,
 /**
  * @brief Peel a received backward cell hop by hop until the digest check
  * accepts it.
- * @par Pipeline
- * 1. For I = 1..n, decrypt the body with Kb_I, the order the spec sets for a
- * cell arriving at the origin
- * (docs/torspec/spec/tor-spec/routing-relay-cells.md).
- * 2. Only a layer whose Recognized field reads zero is tested against the
- * Digest at all - the field is a cheap filter on cells that are still encrypted
- * (docs/torspec/spec/tor-spec/relay-cells.md).
- * 3. The first hop whose digest check accepts the cell is treated as the
- * sender, and peeling stops there.
+ * For hop I = 1..n, the body is decrypted with Kb_I, the order the spec sets
+ * for a cell arriving at the origin. Only a layer whose Recognized field reads
+ * zero is tested against the Digest; the field is a cheap filter on cells that
+ * are still encrypted. The first hop whose digest check accepts the cell is
+ * treated as the sender, and peeling stops there.
  * @param circ The circuit (in/out: Kb streams advance after successful cipher
  *             steps; a d_recv chain advances only after a digest match. There
  *             is no rollback after an error; see the clone-failure caveat).

@@ -10,14 +10,18 @@
  *
  * Declares the read-only tables tm_authorities and tm_fallback_dirs, the
  * tm_authkey and tm_authkeys types, and their lifecycle: init, parse, find,
- * merge, fetch. Normative home: docs/spec-map.md maps this module to
- * docs/torspec/spec/dir-spec/creating-key-certificates.md (certificate
- * grammar) and docs/torspec/spec/dir-spec/general-use-http-urls.md (the
- * /tor/keys/all form); decision docs/decisions/ADR-005-keys-all-union.md.
- * A caller must know before any prototype below that tm_authkeys_parse admits
- * a key only after RSA verification of its dir-key-certification signature
- * over the parser's signed prefix succeeds, while tm_authkeys_merge copies
- * existing rows without re-verification. No code here consults dir-key-expires.
+ * merge, fetch. A caller must know before any prototype below that
+ * tm_authkeys_parse admits a key only after RSA verification of its
+ * dir-key-certification signature over the parser's signed prefix succeeds,
+ * while tm_authkeys_merge copies existing rows without re-verification. No
+ * code here checks dir-key-published and dir-key-expires presence and syntax;
+ * expiry policy remains with the caller. Key-union policy:
+ * docs/decisions/ADR-005-keys-all-union.md.
+ * @par Spec
+ * - docs/torspec/spec/dir-spec/creating-key-certificates.md: certificate
+ *   grammar.
+ * - docs/torspec/spec/dir-spec/general-use-http-urls.md: the /tor/keys/all
+ *   form.
  */
 #ifndef TORMIN_AUTHCERTS_H
 #define TORMIN_AUTHCERTS_H
@@ -211,10 +215,10 @@ void tm_authkeys_free (tm_authkeys * auth);
  *         a fingerprint line cannot be decoded to 20 bytes, certification is
  *         absent or invalid, or a certificate is encountered when 24 keys are
  *         already held. The failed key is not counted.
- * @note The parser does not enforce certificate version, required-item
- *       multiplicity, published/expires, cross-certificate, or
- *       fingerprint/digest consistency. Object armor and base64 errors are
- *       not independently rejected.
+ * @note The parser enforces certificate version 3, required-item presence and
+ *       multiplicity, cross-certificate verification, and fingerprint/digest
+ *       consistency. Object armor and base64 errors are not independently
+ *       rejected.
  *
  * @note Implementation caveat: verification covers the bytes from the
  *       certificate start through one byte after the 21-byte
@@ -257,8 +261,9 @@ int tm_authkeys_find (const tm_authkeys * auth, const uint8_t identity[20]);
  *         the set reaches or exceeds tm_n_authorities keys, rather than
  *         stopping at the majority threshold. Override responses use the
  *         tm_http_get 0 (2xx) result rather than a status == 200 check.
- * @note In production, every HTTP 200 response is cached as keysall_<i>.txt
- *       before parsing; cache failures do not affect the fetch result.
+ * @note In production, every HTTP 200 response is cached under its
+ *       TOR_DOC_KEYSALL_FMT key before parsing; cache failures do not affect
+ *       the fetch result.
  */
 int tm_authkeys_fetch (tm_authkeys * auth);
 

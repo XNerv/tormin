@@ -1,26 +1,21 @@
 /**
  * @file
- * @brief Public API implementation: the only bridge from
- * include/tormin/tormin.h to the internal protocol modules.
+ * @brief Public API implementation: the only bridge from the public tormin
+ * API to the internal protocol modules.
  * Adapts the public int/size_t conventions to the internal calls and owns the
  * 'on demand' convenience behaviors documented in the public header; the
  * product libraries ship no backend implementations -- the embedder must
- * register them (ADR-013).
+ * register them with tormin_set_interfaces() (ADR-013).
  * @par Invariants
  * tm_if holds the registered backend tables. Its only writer is
  * tormin_set_interfaces(), which stores the table only after all five subtables
  * (transport, clock, store, crypto, tls) are present. Each accepted call
  * replaces tm_if with the supplied bundle; there is no reset hook.
  * Several protocol modules use NULL-safe dispatch helpers, but each entry
- * point defines its own missing-backend behavior. The public header still
- * requires registration before backend-using calls. The library spawns no
- * threads: read and write tm_if from the single thread that drives the client.
+ * point defines its own missing-backend behavior. The public header requires
+ * registration before backend-using calls. The library spawns no threads:
+ * read and write tm_if from the single thread that drives the client.
  */
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <winsock2.h>
-#include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,11 +37,6 @@ struct tormin
     char         err[200];
 };
 
-/**
- * @brief The registered backend tables bundle: NULL until registration;
- * written only by tormin_set_interfaces() and read through NULL-safe dispatch
- * macros across the protocol modules. The bundle and its tables are borrowed.
- */
 const tormin_interfaces * tm_if;
 
 int
@@ -68,7 +58,7 @@ tormin_init (void)
 void
 tormin_cleanup (void)
 {
-    /* winsock reference counting ends with the process; nothing to do */
+    /* Backend cleanup is owned by the embedder. */
 }
 
 const char *
@@ -98,10 +88,9 @@ tormin_set_trace (int bits)
 static void
 fail (tormin * client, const char * msg)
 {
-    if (!client)
+    if (!client || !msg)
         return;
-    strncpy(client->err, msg, sizeof client->err - 1);
-    client->err[sizeof client->err - 1] = 0;
+    snprintf(client->err, sizeof client->err, "%s", msg);
 }
 
 const char *
@@ -268,10 +257,9 @@ tormin_resolve (tormin * client, const char * host, char * out, int out_cap,
     uint32_t ip4_be = ((uint32_t) ip4[0] << 24) | ((uint32_t) ip4[1] << 16) |
                       ((uint32_t) ip4[2] << 8) | ip4[3];
     /*
-     * tm_ip4_format returns the snprintf length that would have been written,
-     * not a 0-ok code: only a negative is failure (bug found by the 2026-12-11
-     * params pass - tormin_resolve used to read >0 as error and always failed;
-     * live --resolve is now the guard)
+     * tm_ip4_format uses the snprintf return convention: a negative value is
+     * an error, while a non-negative value is the length that would have been
+     * written (possibly more than the capacity). Only a negative is a failure.
      */
     if (tm_ip4_format(ip4_be, out, (size_t) out_cap) < 0)
         return -1;
@@ -383,11 +371,12 @@ tormin_http_get (tormin * client, const char * url, char * buf, int buf_cap,
     tormin_stream_close(stream);
     buf[total]      = 0;
     int status_code = 0;
-    /* HTTP lines end CRLF (docs/torspec/spec/dir-spec/standards-compliance.md:
-     * requests/replies use CRLF terminators; RFC 9112 2.2): the header block
-     * ends at the first CR LF CR LF. A bare LF LF terminator is tolerated
-     * too (some servers/echoes send LF-only); whichever comes first wins.
-     * Scanning for only "\n\n" here silently dropped whole CRLF responses. */
+    /*
+     * HTTP header lines end in CRLF (RFC 9112 section 2.2), so the header
+     * block ends at the first CRLF CRLF. Some servers send LF-only, so a bare
+     * LF LF terminator is accepted as well; the first terminator found ends
+     * the block.
+     */
     int body_pos = -1;
     for (int k = 0; body_pos < 0 && k + 1 < total; k++)
     {
@@ -420,7 +409,7 @@ tormin_http_get (tormin * client, const char * url, char * buf, int buf_cap,
         buf[0] = 0;
     }
     /* body < 0: no delimiter seen - keep the buffer as-is (statusless/raw
-     * responses); the status rule below still decides success */
+     * responses); the status rule below decides success */
     if (status_code < 200 || status_code >= 300)
         fail(client, "non-2xx HTTP status");
     return (status_code >= 200 && status_code < 300) ? 0 : -1;
@@ -459,9 +448,8 @@ tormin_serve_socks (tormin * client, const char * addr, uint16_t port)
 }
 
 /* --- onion services (public API family) ------------------------------------
- * Adapts the internal v3 engine to the opaque surface; the pipeline and its
- * citations live in sources/tormin/protocol/rend-spec/rend_client.c /
- * rend_intro.c / rend.c. (Formerly src/app/onion.c.) */
+ * Adapts the internal v3 engine to the opaque surface; the pipeline stages and
+ * their citations live in the internal rend-spec modules. */
 struct tormin_onion
 {
     tormin *      client;

@@ -3,18 +3,19 @@
  * @brief Tor binary certificate parsing, signature checks and CERTS cell
  * framing.
  * @par Spec
- * - docs/torspec/spec/cert-spec.md#binary-certificate-formats: the
- *   DER (Distinguished Encoding Rules) layout parsed here.
+ * - docs/torspec/spec/cert-spec.md#binary-certificate-formats: the DER layout
+ *   parsed here.
+ * - docs/torspec/spec/cert-spec.md#ed-certs: the Ed25519 certificate layout.
  * - docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells: the cell
  *   that carries the certificates.
- * The parser checks buffer lengths before reading fixed fields and extension
- * data. It does not validate every normative certificate rule: signature
- * verification is a separate operation, and ExtFlags are currently ignored
- * (ADR-015).
+ * - docs/torspec/spec/tor-spec/negotiating-channels.md#auth-responder: the
+ *   relay authentication chain.
+ *
+ * Bounds are checked before fixed fields and extension data are read.
+ * Signature verification is a separate operation; ExtFlags are enforced for
+ * unrecognized extensions.
  */
 #include <string.h>
-#include <stdlib.h>
-#include <time.h>
 #include "cert.h"
 #include "crypto.h"
 #include "../common/util.h"
@@ -35,13 +36,6 @@
     (((uint32_t) (p)[0] << 24) | ((uint32_t) (p)[1] << 16) |                   \
      ((uint32_t) (p)[2] << 8) | (p)[3])
 
-/* Parse a Tor Ed25519 certificate (docs/torspec/spec/cert-spec.md#ed-certs):
- * VERSION(1) CERT_TYPE(1) EXPIRATION_DATE(4) CERT_KEY_TYPE(1)
- * CERTIFIED_KEY(32) <extension list> SIGNATURE(64 last bytes).
- * Only the ext-signed-with-ed25519 extension is retained.
- * The final 64 bytes are retained as SIGNATURE; the parser does not require
- * the extension list to end immediately before them.
- */
 int
 tm_torcert_parse (const uint8_t * der, size_t n, tm_torcert * cert)
 {
@@ -69,14 +63,14 @@ tm_torcert_parse (const uint8_t * der, size_t n, tm_torcert * cert)
         uint8_t ext_flags = der[pos++];
         if (pos + ext_len > n)
             return -1;
-        (void) ext_flags;
+        if ((ext_flags & 1) && ext_type != TM_CERTEXT_SIGNED_WITH_ED25519_KEY)
+            return -1;
         if (ext_type == TM_CERTEXT_SIGNED_WITH_ED25519_KEY)
         {
-            if (ext_len == 32)
-            {
-                memcpy(cert->ext_ed_key, der + pos, 32);
-                cert->has_ext_ed_key = 1;
-            }
+            if (ext_len != 32)
+                return -1;
+            memcpy(cert->ext_ed_key, der + pos, 32);
+            cert->has_ext_ed_key = 1;
         }
         pos += ext_len;
         if (i + 1 < n_extensions)
@@ -145,7 +139,7 @@ tm_torcert_build (tm_buf * out, uint8_t cert_type, uint8_t key_type,
  * @brief Undo a partial CERTS parse: release the items already built and reset
  * the count.
  * @param items The array to clean (in/out: entries 0 through *count - 1 are
- * freed).
+ *              freed).
  * @param count How many were built (in/out: read, then set to 0).
  */
 static void
@@ -167,10 +161,9 @@ tm_certs_cell_parse (const uint8_t * body, size_t n, tm_cert_item * items,
     *count         = 0;
     for (size_t i = 0; i < n_certs; i++)
     {
-        /* CERTS cell entry header: Type(1) Len(2);
-           docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells */
+        /* CERTS cell entry header: Type(1), Len(2). */
         if (pos + 3 > n)
-        { /* Type(1) Len(2) */
+        {
             certs_fail(items, count);
             return -1;
         }
@@ -207,8 +200,7 @@ int
 tm_certs_cell_build (tm_buf * out, const tm_cert_wire_item * items, int n)
 {
     if (tm_buf_putc(out, (uint8_t) n))
-        return -1; /* OOM: a truncated CERTS cell must never ship
-                    * (ADR-014 discipline, ADR-015 fail-closed) */
+        return -1; /* fail closed: never report a truncated cell */
     for (int i = 0; i < n; i++)
     {
         if (tm_buf_putc(out, (uint8_t) items[i].wire_type) ||
@@ -220,22 +212,21 @@ tm_certs_cell_build (tm_buf * out, const tm_cert_wire_item * items, int n)
 }
 
 /**
- * @brief Run certificate chain checks on an already parsed CERTS array.
+ * @brief Run the implemented chain checks on a parsed CERTS array.
  * @param items The parsed entries (in: n_certs of them, owned by the caller).
  * @param n_certs How many entries (in).
  * @param tls_der The DER-encoded TLS certificate (in: tls_len bytes).
  * @param tls_len Its size (in).
  * @param expected_id_ed The consensus identity (in: 32 bytes).
- * @param out_signing_pub The 32-byte signing key on success (out; may be
- *                        NULL; untouched on failure).
- * @return 0 when all implemented checks pass; -1 when a check rejects the
- * chain.
- * @note Checks, in order: scan for wire types 04 and 05 (repeated entries are
- * rejected only while the first DER pointer is non-NULL); parse and check
- * cert4's type, key type and Ed25519 extension; verify cert4 with that
- * extension key and compare it with expected_id_ed; parse and check cert5's
- * type and key type; check both expiry times; verify cert5 with cert4's
- * certified key; and compare SHA-256(tls_der) with cert5's certified key.
+ * @param out_signing_pub The 32-byte signing key on success (out; may be NULL;
+ *                        untouched on failure).
+ * @return 0 when every implemented check passes; -1 when a check rejects the
+ *         chain.
+ * @note A repeated type is rejected only while the first DER pointer found for
+ * that type is non-NULL. Type 04 must be Ed25519, carry an extension key equal
+ * to expected_id_ed, and verify with that extension key. Type 05 must use the
+ * SHA-256 X.509 key type; both must be unexpired; type 05 is verified with
+ * type 04's certified key, which must equal SHA-256(tls_der).
  */
 static int
 chain_validate (tm_cert_item * items, int n_certs, const uint8_t * tls_der,
@@ -247,8 +238,7 @@ chain_validate (tm_cert_item * items, int n_certs, const uint8_t * tls_der,
     size_t         len4 = 0, len5 = 0;
     for (int i = 0; i < n_certs; i++)
     {
-        /* docs/torspec/spec/tor-spec/negotiating-channels.md: at most ONE cert
-         * per type */
+        /* At most one certificate of each type. */
         if (items[i].cert_wire_type == TM_CERTTYPE_IDENTITY_V_SIGNING)
         {
             if (der4)
@@ -271,12 +261,11 @@ chain_validate (tm_cert_item * items, int n_certs, const uint8_t * tls_der,
     if (cert4.cert_type != TM_CERTTYPE_IDENTITY_V_SIGNING)
         return -1;
     if (cert4.key_type != TM_KEYTYPE_ED25519)
-        return -1; /* docs/torspec/spec/cert-spec.md */
+        return -1;
     if (!cert4.has_ext_ed_key)
         return -1;
-    /* type-4 must be signed by the identity in its extension, and that
-     * identity must match the identity from the consensus:
-     * docs/torspec/spec/tor-spec/negotiating-channels.md */
+    /* Type 4 is signed by its extension key, which must be the consensus
+     * identity. */
     if (tm_ed25519_verify(cert4.ext_ed_key, der4, len4 - TOR_CERT_SIG_LEN,
                           cert4.sig))
         return -1;
@@ -288,8 +277,7 @@ chain_validate (tm_cert_item * items, int n_certs, const uint8_t * tls_der,
         return -1;
     if (cert5.key_type != TM_KEYTYPE_SHA256_X509)
         return -1;
-    /* docs/torspec/spec/cert-spec.md: expires_hours is hours since the epoch;
-     * an expired certificate MUST NOT be accepted */
+    /* Expiry is in hours since the epoch; an expired certificate is refused. */
     {
         uint32_t now_hours =
             (uint32_t) (tm_now_sec() / TOR_SECONDS_PER_HOUR); /* ADR-013 seam */
@@ -300,8 +288,7 @@ chain_validate (tm_cert_item * items, int n_certs, const uint8_t * tls_der,
     if (tm_ed25519_verify(cert4.certified, der5, len5 - TOR_CERT_SIG_LEN,
                           cert5.sig))
         return -1;
-    /* type-5 certifies SHA-256 of the TLS certificate DER (cert binding):
-     * docs/torspec/spec/tor-spec/negotiating-channels.md#CERTS-cells */
+    /* Type 5 certifies SHA-256 of the TLS certificate DER. */
     uint8_t dig[32];
     if (tm_sha256(tls_der, tls_len, dig))
         return -1;

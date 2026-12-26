@@ -1,0 +1,62 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "windows-x64-msvc-debug",
+      "displayName": "Windows x64 MSVC Debug (Ninja)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/windows-x64-msvc-debug/projects/ninja",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_INSTALL_PREFIX": "${sourceDir}/build/windows-x64-msvc-debug/artifact/ninja",
+        "TORMIN_BUILD_CLI": "ON",
+        "TORMIN_BUILD_TESTS": "ON",
+        "TORMIN_HARDEN": "OFF",
+        "TORMIN_LIVE": "OFF"
+      }
+    },
+    {
+      "name": "windows-x64-msvc-audit",
+      "displayName": "Windows x64 MSVC Audit (Ninja)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/windows-x64-msvc-audit/projects/ninja",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_INSTALL_PREFIX": "${sourceDir}/build/windows-x64-msvc-audit/artifact/ninja",
+        "TORMIN_BUILD_CLI": "ON",
+        "TORMIN_BUILD_TESTS": "ON",
+        "TORMIN_HARDEN": "ON",
+        "TORMIN_LIVE": "OFF"
+      }
+    },
+    {
+      "name": "windows-x64-msvc-vs2022-debug",
+      "displayName": "Windows x64 MSVC Debug (Visual Studio 2022)",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/build/windows-x64-msvc-vs2022-debug/projects/vs2022",
+      "cacheVariables": {
+        "CMAKE_INSTALL_PREFIX": "${sourceDir}/build/windows-x64-msvc-vs2022-debug/artifact/vs2022",
+        "TORMIN_BUILD_CLI": "ON",
+        "TORMIN_BUILD_TESTS": "ON",
+        "TORMIN_HARDEN": "OFF",
+        "TORMIN_LIVE": "OFF"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "windows-x64-msvc-debug",
+      "configurePreset": "windows-x64-msvc-debug"
+    },
+    {
+      "name": "windows-x64-msvc-audit",
+      "configurePreset": "windows-x64-msvc-audit"
+    },
+    {
+      "name": "windows-x64-msvc-vs2022-debug",
+      "configurePreset": "windows-x64-msvc-vs2022-debug",
+      "configuration": "Debug"
+    }
+  ]
+}

@@ -3,24 +3,25 @@
  * @brief Exit-policy engine: exitpattern (exit-policy pattern) parsing,
  * ordered first-match rules, and compact-summary defaults.
  *
- * Implements the IPv4 (Internet Protocol version 4) subset used by the p
- * summary
- * (docs/torspec/spec/dir-spec/computing-microdescriptors.md#item:p) and the
- * descriptor-form accept/reject exitpatterns
- * (docs/torspec/spec/dir-spec/server-descriptor-format.md#item:accept). IPv6
- * addrspecs and dotted IPv4 masks are not parsed. Malformed or unsupported
- * patterns and allocation failures are reported with -1; callers must treat
- * the policy as deny-all on error because rules and summary flags may already
- * have changed - choosing another exit beats sending a stream to a relay that
- * will reject it.
+ * Implements the IPv4 (Internet Protocol version 4) subset of the p summary
+ * and the descriptor-form accept/reject exitpatterns. IPv6 addrspecs and
+ * dotted IPv4 masks are not parsed. Malformed or unsupported patterns and
+ * allocation failures return -1; because rules and summary flags may already
+ * have changed, callers must treat the policy as deny-all on error.
+ * @par Spec
+ * - docs/torspec/spec/dir-spec/computing-microdescriptors.md: p summary
+ *   (#item:p) and private ranges (#item:p:public-ipv4).
+ * - docs/torspec/spec/dir-spec/server-descriptor-format.md: exitpattern
+ *   grammar (#item:accept).
  */
 
 #include <stdlib.h>
 #include <string.h>
-#include <stdio.h>
 #include "policy.h"
 #include "../common/util.h"
 #include "../common/proto.h"
+
+#define TM_POLICY_RULE_MAX 4096
 
 void
 tm_policy_init (tm_policy * pol)
@@ -49,9 +50,18 @@ tm_policy_free (tm_policy * pol)
 static int
 rule_push (tm_policy * pol, tm_pol_rule * rule)
 {
+    if (pol->n >= TM_POLICY_RULE_MAX)
+        return -1;
     if (pol->n == pol->cap)
     {
-        int           new_cap = pol->cap ? pol->cap * 2 : 16;
+        int new_cap;
+        if (pol->cap > TM_POLICY_RULE_MAX / 2)
+            new_cap = TM_POLICY_RULE_MAX;
+        else
+            new_cap = pol->cap ? pol->cap * 2 : 16;
+        if (new_cap <= pol->cap || new_cap > TM_POLICY_RULE_MAX ||
+            (size_t) new_cap > ((size_t) -1) / sizeof *pol->rules)
+            return -1;
         tm_pol_rule * new_rules =
             tm_realloc(pol->rules, (size_t) new_cap * sizeof *new_rules);
         if (!new_rules)
@@ -104,31 +114,12 @@ parse_ip4 (const char * text, size_t len, uint32_t * out)
 }
 
 /**
- * @brief Test that a byte slice is non-empty ASCII digits only.
- * @param text Text (in; first n bytes inspected; no NUL required).
- * @param n Byte count (in; 0 is not digits).
- * @return 1 when n is positive and every byte is 0-9; 0 otherwise - strict
- *         digits, so a /bits suffix cannot be silently misread.
- */
-static int
-all_digits (const char * text, size_t n)
-{
-    if (!n)
-        return 0;
-    for (size_t i = 0; i < n; i++)
-        if (text[i] < '0' || text[i] > '9')
-            return 0;
-    return 1;
-}
-
-/**
  * @brief Parse one supported IPv4 exitpattern or port-only item into a rule.
  *
  * The accepted address forms are ipv4, ipv4/num_ip4_bits, and * before a
  * colon; without a colon, pattern is a portspec. IPv6 addrspecs and dotted
- * IPv4 masks are rejected. A numeric port 0 is accepted for grammar
- * compatibility, but port_hi == 0 is the wildcard sentinel and port 0 must
- * not be used for connections.
+ * IPv4 masks are rejected. Numeric ports use 0..65535; port 0 is tolerated
+ * for grammar compatibility and port_hi == 0 is the wildcard sentinel.
  * @param pattern Pattern text (in; pattern_len-byte slice of one comma-split
  *                list item from a NUL-terminated list).
  * @param pattern_len Byte count (in).
@@ -221,33 +212,24 @@ parse_pattern (const char * pattern, size_t pattern_len, int allow,
             dash = ports_text + i;
             break;
         }
-    long lo, hi;
+    uint64_t lo, hi;
     if (dash)
     {
         size_t lo_len = (size_t) (dash - ports_text),
                hi_len = ports_len - lo_len - 1;
-        char tmp[8];
-        if (lo_len == 0 || lo_len > 5 || hi_len == 0 || hi_len > 5)
+        if (lo_len == 0 || hi_len == 0 ||
+            tm_parse_num(ports_text, lo_len, 0, 65535, &lo) ||
+            tm_parse_num(dash + 1, hi_len, 0, 65535, &hi))
             return -1;
-        if (!all_digits(ports_text, lo_len) || !all_digits(dash + 1, hi_len))
-            return -1;
-        memcpy(tmp, ports_text, lo_len);
-        tmp[lo_len] = 0;
-        lo          = strtol(tmp, NULL, 10);
-        hi          = strtol(dash + 1, NULL, 10);
     }
     else
     {
-        char tmp[8];
-        if (ports_len == 0 || ports_len > 5)
+        if (ports_len == 0 ||
+            tm_parse_num(ports_text, ports_len, 0, 65535, &lo))
             return -1;
-        if (!all_digits(ports_text, ports_len))
-            return -1;
-        memcpy(tmp, ports_text, ports_len);
-        tmp[ports_len] = 0;
-        lo = hi = strtol(tmp, NULL, 10);
+        hi = lo;
     }
-    if (lo < 0 || hi > 65535 || lo > hi)
+    if (lo > hi)
         return -1;
     rule->port_lo = (uint16_t) lo;
     rule->port_hi = (uint16_t) hi;

@@ -15,12 +15,7 @@
  * proxy. A caller must know first that the scenarios share one circuit: they
  * run in order and each depends on the state the previous one built.
  */
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <windows.h>
+#include "../support/platform_compat.h"
 #include <stdlib.h>
 #include <string.h>
 #include "../test.h"
@@ -38,11 +33,11 @@
 typedef struct
 {
     /**
-     * @brief Request text buffer; currently unused by this scenario.
+     * @brief Request text buffer; unused by this scenario.
      */
     char req[64];
     /**
-     * @brief Expected-response buffer; currently unused by this scenario.
+     * @brief Expected-response buffer; unused by this scenario.
      */
     char expect[64];
     /**
@@ -263,7 +258,7 @@ tm_tests_run (void)
             printf("   localhost -> %u.%u.%u.%u\n", ip4[0], ip4[1], ip4[2],
                    ip4[3]);
     }
-    /* the mock's RESOLVED now carries a synthetic IPv6 record (type 0x06,
+    /* the mock's RESOLVED carries a synthetic IPv6 record (type 0x06,
      * len 16 + TTL) BEFORE the IPv4 answer: the success asserted above is
      * also the ADR-009 walk test over Type|Len|Value|TTL skipping entries
      * it does not consume (remote-hostname-lookup.md answer list). */

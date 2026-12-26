@@ -15,8 +15,8 @@
  * docs/torspec/spec/rend-spec/introduction-protocol.md), the rendezvous
  * completion and the end-to-end stream layer
  * (docs/torspec/spec/rend-spec/managing-streams.md).
- * Library-internal (docs/CODING_STYLE.md rule 11): the public surface is
- * include/tormin/tormin.h. Drive one engine from one thread;
+ * Library-internal (docs/CODING_STYLE.md rule 11): the public surface is the
+ * tormin API. Drive one engine from one thread;
  * tm_hsclient_open runs the whole pipeline; tm_hsclient_stage and
  * tm_hsclient_stage_msg report the recorded stage and failure message.
  */
@@ -159,14 +159,14 @@ tm_hsstream * tm_hsclient_connect (tm_hsclient * cli, uint16_t port,
  * @param buf Destination (out; non-NULL and at least cap bytes).
  * @param cap Size of buf in bytes (in).
  * @param n Bytes delivered (out; non-NULL; set to 0 on entry).
- * @param timeout_ms Maximum time to pump and wait in ms (in); expiration
- *                   returns -1.
+ * @param timeout_ms Maximum time to pump and wait in ms (in); a timeout with no
+ *                   data available returns -1.
  * @return 0 with *n set to the number of bytes copied. When no bytes are
  *         available, *n remains 0 on remote END (state 2, EOF,
  *         docs/torspec/spec/tor-spec/closing-streams.md) or a stream marked
  *         dead (state 3); a zero-capacity read with buffered data also returns
- *         0 with *n == 0. Returns -1 on timeout or a missing/dead circuit
- *         while the stream is still active.
+ *         0 with *n == 0. Returns -1 on timeout with no data available, or a
+ *         missing/dead circuit while the stream is still active.
  * @note st and n are dereferenced without NULL checks.
  */
 int tm_hsstream_read (tm_hsstream * st, void * buf, size_t cap, size_t * n,
@@ -242,4 +242,45 @@ int tm_hsclient_stage (const tm_hsclient * cli);
  *         or succeeding does not clear the message.
  */
 const char * tm_hsclient_stage_msg (const tm_hsclient * cli);
+
+/* --- descriptor-fetch diagnostics ---------------------------------------- */
+
+/**
+ * @brief Put one deadline over every descriptor-fetch attempt left in this
+ * process, counted from now: an engineering budget, not a protocol value.
+ * @param ms The milliseconds from now (in; 0 or less rejected).
+ * @return 0 when the budget is armed and the probe counter reset; -1 for a
+ *         nonsensical budget.
+ */
+int tm_hs_fetch_set_budget (int ms);
+
+/**
+ * @brief Stop the sweep after n attempts and restrict it to ranked candidates
+ * while the cap is set.
+ * @param n The attempts allowed per budget window (in; 0 or less restores the
+ *          uncapped sweep).
+ * @return The cap now in force (0 = uncapped); the ranked-only flag follows
+ *         it.
+ */
+int tm_hs_fetch_set_probe_cap (int n);
+
+/**
+ * @brief Zero the fetch scoreboard: every row counter, total and maximum, the
+ * probe sequence, and the in-window probe count. The budget and cap are
+ * unchanged.
+ */
+void tm_hs_fetch_stats_reset (void);
+
+/**
+ * @brief Read one row of the per-stage fetch scoreboard.
+ * @param idx The zero-based row index (in).
+ * @param name The row label (out; may be NULL).
+ * @param count The number of events of the row (out; may be NULL).
+ * @param total_ms The summed milliseconds of the row (out; may be NULL).
+ * @param max_ms The worst single event milliseconds (out; may be NULL).
+ * @return 0 when the row is filled; -1 when idx is negative or past the last
+ *         row.
+ */
+int tm_hs_fetch_stats (int idx, const char ** name, long * count,
+                       long long * total_ms, long long * max_ms);
 #endif /* TORMIN_REND_CLIENT_H */

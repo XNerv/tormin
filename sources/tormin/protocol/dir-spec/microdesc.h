@@ -2,18 +2,19 @@
  * @file
  * @brief Declares microdescriptor records, parsing, and batched fetching.
  *
- * One tm_microdesc represents one relay netdoc from
- * docs/torspec/spec/dir-spec/computing-microdescriptors.md: the ntor
- * circuit-extension key KP_ntor, the ed25519 identity, the RSA identity digest,
- * and exit-policy views. The RSA digest prevents microdescriptor collisions and
- * is also passed to ntor key derivation and circuit hop state; see
- * docs/torspec/spec/dir-spec/computing-microdescriptors.md#item:id:rsa1024.
+ * One tm_microdesc represents one relay netdoc: the ntor circuit-extension
+ * key KP_ntor, the ed25519 identity, the RSA identity digest, and exit-policy
+ * views. The RSA digest prevents microdescriptor collisions and is also passed
+ * to ntor key derivation and circuit hop state.
  *
  * tm_microdesc_parse() adopts its document buffer unchanged. Fetch and cache
  * paths remove trailing LF (line feed) bytes, add one LF, and then verify
- * SHA-256 (Secure Hash Algorithm 256-bit), as described in
- * docs/decisions/ADR-008-md-batching.md. Release every out slot from fetch
+ * SHA-256 (Secure Hash Algorithm 256-bit). Release every out slot from fetch
  * individually with tm_microdesc_free(), including after a partial failure.
+ * Batch and LF rules: docs/decisions/ADR-008-md-batching.md.
+ * @par Spec
+ * - docs/torspec/spec/dir-spec/computing-microdescriptors.md:
+ *   microdescriptor items.
  */
 #ifndef TORMIN_MICRODESC_H
 #define TORMIN_MICRODESC_H
@@ -84,9 +85,9 @@ typedef struct
     tm_policy pol;
 
     /**
-     * @brief Port ranges parsed from p accept lines - the compact
-     * path-selection view. Heap-owned by md, released by tm_microdesc_free(),
-     * and NULL when no ranges have been appended.
+     * @brief Port ranges parsed from p accept lines - the compact port-range
+     * view. Heap-owned by md, released by tm_microdesc_free(), and NULL when
+     * no ranges have been appended.
      */
     tm_port_range * accept;
 
@@ -96,9 +97,9 @@ typedef struct
     size_t n_accept;
 
     /**
-     * @brief Port ranges parsed from p reject lines - the compact
-     * path-selection view. Heap-owned by md, released by tm_microdesc_free(),
-     * and NULL when no ranges have been appended.
+     * @brief Port ranges parsed from p reject lines - the compact port-range
+     * view. Heap-owned by md, released by tm_microdesc_free(), and NULL when
+     * no ranges have been appended.
      */
     tm_port_range * reject;
 
@@ -108,9 +109,9 @@ typedef struct
     size_t n_reject;
 
     /**
-     * @brief Owned document bytes, kept so the record can be re-digested to
-     * verify; freed with the record. Parse adopts rather than copies the
-     * buffer; fetch and cache paths store the normalized document.
+     * @brief Owned document bytes, freed with the record. Parse adopts rather
+     * than copies the buffer; fetch and cache paths store the normalized
+     * document.
      */
     char * raw;
 
@@ -135,10 +136,10 @@ void tm_microdesc_free (tm_microdesc * md);
  * @param md Microdescriptor (out; must not own prior allocations; zeroed first,
  *           then filled from recognized items; unknown lines are ignored).
  * @param doc Document bytes (in; ownership adopted - md->raw aliases this
- *            malloc-allocated, NUL-terminated buffer and tm_microdesc_free()
- *            releases it; do not free it separately. The buffer is not copied
- *            or normalized here).
- * @param len Byte count (in; spans doc before its NUL sentinel).
+ *            malloc-allocated buffer and tm_microdesc_free() releases it; do
+ *            not free it separately. The buffer is not copied or normalized
+ *            here).
+ * @param len Byte count (in; the first len bytes of doc are scanned).
  * @return 0 after scanning the document. Malformed key lines and port lists are
  *         ignored; presence flags are set only by the fixed-length decoder. A
  *         failed tm_policy_add() for a reject line resets the policy to

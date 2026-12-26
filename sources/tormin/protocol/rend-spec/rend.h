@@ -4,15 +4,15 @@
  * HSDir (hidden service directory) selection, descriptor fetch planning and
  * outer-descriptor parsing (PHASE A).
  * Implements [ONIONADDRESS], [SUBCRED], [TIME-PERIODS], [WHERE-HSDESC],
- * [CLIENTFETCH], [urls],
- * [addr-validation], [PUB-SHAREDRANDOM], [KEYBLIND] and [DESC-OUTER]
- * (docs/spec-map.md).
+ * [CLIENTFETCH], [urls], [addr-validation], [PUB-SHAREDRANDOM], [KEYBLIND]
+ * and [DESC-OUTER] (docs/spec-map.md).
  * The outer descriptor is parsed and its cleartext layer validated; encrypted
  * layers are handled in PHASE B. Signature verification is separate from
- * parsing. Status-returning functions use TM_HS_OK,
- * TM_HS_ERR or TM_HS_ERR_NOBLIND; other functions have the return contracts
- * documented below. Every doc passed to tm_hs_desc_parse_outer must outlive
- * the tm_hs_desc it fills, whose only owned field is cert_der.
+ * parsing. Functions returning a result code use TM_HS_OK, TM_HS_ERR or
+ * TM_HS_ERR_NOBLIND unless their block says otherwise; tm_hs_no_torsion() and
+ * the period helpers have separate contracts below. Every doc passed to
+ * tm_hs_desc_parse_outer must outlive the tm_hs_desc it fills, whose only
+ * owned field is cert_der.
  */
 #ifndef TORMIN_REND_H
 #define TORMIN_REND_H
@@ -71,28 +71,25 @@
 #define TM_HS_CHECKSUM_PREFIX ".onion checksum"
 
 /**
- * @brief Fixed time-period length used by HSDir ranking and fetch-phase
- * helpers, in minutes; the consensus hsdir-interval parameter is not read.
+ * @brief Fixed time-period length, in minutes; the consensus hsdir-interval
+ * parameter is not read.
  */
 #define TM_HS_PERIOD_MINUTES 1440
 
 /**
- * @brief Fixed rotation time offset subtracted before period division, in
- * minutes: 720 (12 hours). The implementation does not derive this offset
- * from a consensus voting period.
+ * @brief Fixed rotation offset subtracted before period division, in minutes
+ * (720 = 12 hours); not derived from consensus voting periods.
  */
 #define TM_HS_ROTATION_OFFSET_MINUTES 720
 
 /**
- * @brief Default hsdir_n_replicas value used by the ranking implementation:
- * 2. It is fixed here rather than read from the consensus.
+ * @brief Fixed hsdir_n_replicas value used by ranking: 2.
  */
 #define TM_HS_N_REPLICAS 2
 
 /**
- * @brief Default hsdir_spread_fetch value used by the replica picker: at most
- * 3 candidates per replica. It is fixed here rather than read from the
- * consensus; this function performs fetch planning, not network fetches.
+ * @brief Fixed hsdir_spread_fetch value used by the replica picker: at most 3
+ * candidates per replica.
  */
 #define TM_HS_SPREAD_FETCH 3
 
@@ -334,8 +331,7 @@ int tm_hs_credential (const uint8_t pubkey32[32], uint8_t out32[32]);
  * @param period Time period index (in).
  * @param blinded_pub Blinded public key k*A (out: 32 bytes; must be
  *                    non-NULL).
- * @param subcred_out N_hs_subcred, SHA3-256 of subcredential and credential
- *                    (out: 32 bytes; may be NULL).
+ * @param subcred_out N_hs_subcred (out: 32 bytes; may be NULL).
  * @return TM_HS_OK on success; TM_HS_ERR on a required NULL argument or a
  *         later subcredential failure; TM_HS_ERR_NOBLIND when blinding
  *         cannot be performed, including when the crypto backend is
@@ -476,6 +472,26 @@ int tm_hs_hsdirs_fetch_anon (const tm_consensus * cons, uint64_t period,
                              tm_hs_hsdirs * out);
 
 /**
+ * @brief Build the ranked HSDir set for the anonymous BEGIN_DIR route with an
+ * explicit ed25519 identity table.
+ * @param cons Parsed consensus (in; must be non-NULL).
+ * @param period Time period to rank for (in).
+ * @param blinded Blinded service key (in: 32 bytes; must be non-NULL).
+ * @param sr32 Shared-random value (in: 32 bytes; may be NULL for the
+ *             [client-disaster] value).
+ * @param eds Consensus-indexed KP_relayid_ed rows (in; may be NULL; an
+ *            all-zero row means unknown, NULL uses the consensus has_ed rule).
+ * @param out Ranked candidate set (out: must be non-NULL).
+ * @return TM_HS_OK when the set was built (out->n may be 0); TM_HS_ERR on
+ *         NULL required arguments, digest failure, or allocation failure.
+ * @note After argument validation, out is zeroed and a later failure can leave
+ *       partial idx/replica entries; out->n is meaningful only on success.
+ */
+int tm_hs_hsdirs_fetch_anon_ed (const tm_consensus * cons, uint64_t period,
+                                const uint8_t blinded[32], const uint8_t * sr32,
+                                const uint8_t (*eds)[32], tm_hs_hsdirs *   out);
+
+/**
  * @brief Run one [CLIENTFETCH] fetch-planning phase of the rend_client
  * engine.
  * Phase 0 is the current period with the paired SRV, 1 the same period with the
@@ -503,6 +519,32 @@ int tm_hs_fetch_phase (tm_bootstrap * boot, const char * onion_address,
                        int phase, uint64_t * period_out, uint8_t blinded[32],
                        uint8_t subcred[32], tm_hs_hsdirs * out);
 
+/**
+ * @brief tm_hs_fetch_phase with an explicit ed25519 identity table.
+ * @param boot Bootstrap state carrying the consensus (in: must be loaded with
+ *             a non-empty consensus and non-NULL).
+ * @param onion_address NUL-terminated service address, 56 base32 characters
+ *                      with optional exact ".onion" suffix (in; must be
+ *                      non-NULL).
+ * @param phase Phase number (in: 0..3).
+ * @param period_out Period used (out: written only on success; may be NULL).
+ * @param blinded Blinded key (out: 32 bytes; must be non-NULL).
+ * @param subcred Subcredential (out: 32 bytes; must be non-NULL).
+ * @param eds Consensus-indexed identity rows (in: 32 bytes per row; may be
+ *            NULL, in which case the consensus has_ed rule is used; an
+ *            all-zero row means unknown).
+ * @param out Ranked set (out: must be non-NULL).
+ * @return TM_HS_OK on success; TM_HS_ERR_NOBLIND when blinding cannot be
+ *         performed; TM_HS_ERR for other blinding, argument, address,
+ *         bootstrap, phase, period, or candidate-selection failures.
+ * @note blinded, subcred, and out can be modified before a later failure;
+ *       period_out is written only on success.
+ */
+int tm_hs_fetch_phase_ed (tm_bootstrap * boot, const char * onion_address,
+                          int phase, uint64_t * period_out, uint8_t blinded[32],
+                          uint8_t        subcred[32], const uint8_t (*eds)[32],
+                          tm_hs_hsdirs * out);
+
 /* --- URL ---------------------------------------------------------------- */
 
 /**
@@ -521,11 +563,6 @@ int tm_hs_fetch_phase (tm_bootstrap * boot, const char * onion_address,
  *       NULL only when cap is zero; otherwise it must have cap writable bytes.
  */
 int tm_hs_url (const uint8_t blinded[32], char * url, size_t cap);
-/* The Phase-A plain-DirPort fetch (tm_hs_fetch) was removed 2026-12-11:
- * [urls] requires the anonymous BEGIN_DIR route, which is the
- * tm_hsclient_open pipeline (ADR-012); a test-local pump in
- * tests/unit/test_onion.c keeps the parse-chain scenarios on the mock
- * directory. */
 
 /* --- outer descriptor -------------------------------------------------- */
 
@@ -533,12 +570,12 @@ int tm_hs_url (const uint8_t blinded[32], char * url, size_t cap);
  * @brief Parse and validate the [DESC-OUTER] cleartext layer of a served
  * descriptor.
  * Version must be 3 and a lifetime inside 30..720 is required. The cert,
- * superencrypted and signature items must each appear exactly once. A
- * revision-counter may repeat, and the last one wins. A repeated
- * descriptor-lifetime line is also accepted, with the last value winning. The
- * superencrypted blob is extracted, not decrypted. Unknown items are ignored.
- * Certificate structure is parsed, but neither certificate nor descriptor
- * signature verification is performed here.
+ * superencrypted and signature items must each appear exactly once. At least
+ * one revision-counter is required; it may repeat, with the last one winning.
+ * A repeated descriptor-lifetime line is also accepted, with the last value
+ * winning. The superencrypted blob is extracted, not decrypted. Unknown items
+ * are ignored. Certificate structure is parsed, but neither certificate nor
+ * descriptor signature verification is performed here.
  * @param doc Whole served document (in: must be non-NULL and outlive out).
  * @param len Document length in bytes (in).
  * @param out Parsed cleartext layer (out: must be non-NULL; zeroed when doc is
@@ -548,9 +585,9 @@ int tm_hs_url (const uint8_t blinded[32], char * url, size_t cap);
  *            Release any previous descriptor before reusing out.
  * @return TM_HS_OK when the layer validates; TM_HS_ERR on NULL arguments,
  *         detected malformed or missing items, or parse/allocation failure.
- * @note Numeric fields use strtoull(..., NULL, 10); trailing junk and overflow
- *       are not reliably diagnosed. Keyword delimiters and item ordering are
- *       only partially checked.
+ * @note Numeric fields use full-token bounded parsing with overflow and range
+ *       checks. Required items and repeated revision/lifetime fields are
+ *       rejected; the signing-key certificate extension is required.
  */
 int tm_hs_desc_parse_outer (const uint8_t * doc, size_t len, tm_hs_desc * out);
 

@@ -1,19 +1,21 @@
 /**
  * @file
- * @brief Internal header - a Tor TLS channel and the in-protocol handshake of
- * link 3 and link 4.
- * Implements docs/torspec/spec/tor-spec/negotiating-channels.md#negotiating
- * and frames its cells with
- * docs/torspec/spec/tor-spec/cell-packet-format.md#cell-packet-format
- * (sources/tormin/protocol/tor-spec/cell.h). The machine runs TLS (Transport
- * Layer Security) -> VERSIONS (link protocol negotiation) -> CERTS
- * (certificates) -> AUTH_CHALLENGE (authentication challenge) -> NETINFO
- * (network information) -> OPEN. The client and responder take different paths
- * through the middle states. The caller decides when the socket is ready and
- * calls tm_chan_pump(), which returns the state it reached. Parameter
- * directions, ownership, and lifetimes are stated in each block. On successful
- * construction, a channel owns the TLS session it is handed: tm_chan_free()
- * releases that session with the channel.
+ * @brief Internal header for a Tor TLS channel and the link 3/4 handshake.
+ *
+ * The channel runs TLS (Transport Layer Security) -> VERSIONS (link protocol
+ * negotiation) -> CERTS (certificates) -> AUTH_CHALLENGE (authentication
+ * challenge) -> NETINFO (network information) -> OPEN. The client and
+ * responder take different paths through the middle states. The caller decides
+ * when the socket is ready and calls tm_chan_pump(), which returns the state
+ * it reached. On successful construction, a channel owns the TLS session it is
+ * handed; tm_chan_free() releases that session with the channel.
+ *
+ * @par Spec
+ * - docs/torspec/spec/tor-spec/negotiating-channels.md#negotiating
+ * - docs/torspec/spec/tor-spec/cell-packet-format.md#cell-packet-format
+ * - docs/torspec/spec/tor-spec/negotiating-channels.md#NETINFO-cells
+ * - docs/torspec/spec/tor-spec/create-created-cells.md#choosing-circid
+ * - docs/torspec/spec/tor-spec/cell-packet-format.md#circid
  */
 #ifndef TORMIN_CHANNEL_H
 #define TORMIN_CHANNEL_H
@@ -25,9 +27,8 @@
  * @brief An opaque TLS channel: one session, its handshake state and its byte
  * and cell queues.
  * Created by tm_chan_new_client() or tm_chan_new_responder() and released by
- * tm_chan_free(). The fields live only in
- * sources/tormin/protocol/tor-spec/channel.c - do not dereference this type
- * outside that file.
+ * tm_chan_free(). The type is opaque; its fields are private to the channel
+ * implementation.
  * Its state member holds one of the values of the enum below. The constructors
  * initialize it, and the pump and its helpers update it.
  */
@@ -48,7 +49,7 @@ enum
     /**
      * @brief TLS handshake in progress - no cells are exchanged yet.
      */
-    TM_CH_TLS = 0, /* TLS handshake */
+    TM_CH_TLS = 0,
     /**
      * @brief TLS is up and the first VERSIONS exchange is in progress; the
      * peer VERSIONS cell is awaited. The client queues its VERSIONS on entry,
@@ -59,16 +60,15 @@ enum
      * @brief Client only - the responder CERTS cell is awaited and then
      * verified.
      */
-    TM_CH_CERTS_WAIT, /* client: awaiting the responder CERTS */
+    TM_CH_CERTS_WAIT,
     /**
      * @brief Client only - awaiting AUTH_CHALLENGE, or NETINFO if the peer
      * sends no challenge.
      */
     TM_CH_CHALLENGE_WAIT,
     /**
-     * @brief Our NETINFO send has been attempted and the peer NETINFO is
-     * awaited, in either role. The client also enters this state after
-     * attempting its own NETINFO.
+     * @brief The peer NETINFO is awaited in either role; this side has already
+     * attempted its own NETINFO send.
      */
     TM_CH_NETINFO_WAIT,
     /**
@@ -124,8 +124,8 @@ tm_chan * tm_chan_new_responder (tm_tls * tls, const uint8_t * certs_body,
  * zero-write or watchdog failure there need not set TM_CH_ERR. Handshake
  * queue-helper failures are also ignored.
  * @note In TM_CH_CHALLENGE_WAIT, a NETINFO received without a preceding
- * AUTH_CHALLENGE is consumed, but the current pump still enters
- * TM_CH_NETINFO_WAIT and waits for another NETINFO before TM_CH_OPEN.
+ * AUTH_CHALLENGE is consumed, but the pump still enters TM_CH_NETINFO_WAIT and
+ * waits for another NETINFO before TM_CH_OPEN.
  */
 int tm_chan_pump (tm_chan * ch);
 
@@ -154,15 +154,11 @@ void tm_chan_set_peer_ipv4 (tm_chan * ch,
  * @brief Build a NETINFO payload in an 11-byte buffer.
  * The buffer is zeroed first, then TIME(4) | OTHERADDR(ATYPE(1) | ALEN(1) |
  * AVAL(ALEN)) | NMYADDR(1) is laid out, so the unused tail is already 0.
- * NMYADDR (number of this party's addresses) is zero; the function reads no
- * channel state.
- * @par Spec
- * - TIME is the server's clock, big-endian. A client sends it zeroed to avoid
- *   fingerprinting
- *   (docs/torspec/spec/tor-spec/negotiating-channels.md#NETINFO-cells).
- * - ATYPE 4 with ALEN 4 carries the peer address when peer_addr is nonzero;
- *   ADR-001 requires the client to advertise that observed address
- *   (docs/decisions/ADR-001-netinfo-other-addr.md).
+ * NMYADDR (number of this party's addresses) is zero and the function reads no
+ * channel state. A server writes its clock as big-endian TIME; a client sends
+ * TIME zeroed to avoid fingerprinting. When peer_addr is nonzero, ATYPE 4 and
+ * ALEN 4 carry its four object bytes as the address (ADR-001; see
+ * docs/decisions/ADR-001-netinfo-other-addr.md).
  * @param out Destination (out; 11 bytes; zeroed first, so the tail past the
  *            returned length is 0, not untouched).
  * @param is_server Role (in; nonzero writes now_sec into TIME, zero leaves
@@ -249,18 +245,14 @@ void tm_chan_free (tm_chan * ch);
  * above 0xffff can produce a 32-bit value, while tm_cell_write() emits only
  * the low 16 bits for 2-byte framing.
  *
- * The link-3 specification instead chooses the MSB by comparing public
- * identity keys (a client without a public key may choose any value); this
- * function does not perform that comparison or inspect the channel role.
- * Link 4 requires the initiator's MSB to be 1.
  * @param ch The channel (in; link4 selects the branch; the random draw is
  *           generated inside the function).
  * @return A nonzero id with bit 31 set in the 32-bit branch or bit 15 set in
- * the 16-bit branch. The loop's zero check is redundant after either branch.
- *
- * @par Spec
- * - docs/torspec/spec/tor-spec/create-created-cells.md#choosing-circid
- * - docs/torspec/spec/tor-spec/cell-packet-format.md#circid
+ * the 16-bit branch.
+ * @note The link-3 specification instead chooses the MSB by comparing public
+ * identity keys (a client without a public key may choose any value); this
+ * function does not perform that comparison or inspect the channel role.
+ * Link 4 requires the initiator's MSB to be 1.
  */
 uint32_t tm_chan_new_circid (tm_chan * ch);
 #endif

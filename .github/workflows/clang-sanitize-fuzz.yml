@@ -1,0 +1,45 @@
+# Clang sanitizer and parser-fuzzing gates.
+name: clang-sanitize-fuzz
+on: [push, pull_request]
+jobs:
+  sanitizer:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Clang sanitizer runtime and build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-19 libclang-rt-19-dev libssl-dev ninja-build cmake
+      - name: Configure ASan/UBSan build
+        run: >-
+          cmake -S . -B build/clang-sanitize -G Ninja
+          -DCMAKE_C_COMPILER=clang-19
+          -DTORMIN_SANITIZE=ON
+          -DTORMIN_BUILD_TESTS=ON
+          -DTORMIN_BUILD_CLI=ON
+      - name: Build sanitizer targets
+        run: cmake --build build/clang-sanitize --parallel 2
+      - name: Run sanitizer unit tests
+        run: ctest --test-dir build/clang-sanitize -L unit --output-on-failure
+  fuzz:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Clang libFuzzer runtime and build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-19 libfuzzer-19-dev libssl-dev ninja-build cmake
+      - name: Configure parser fuzz build
+        run: >-
+          cmake -S . -B build/clang-fuzz -G Ninja
+          -DCMAKE_C_COMPILER=clang-19
+          -DTORMIN_BUILD_FUZZ=ON
+          -DTORMIN_BUILD_TESTS=OFF
+          -DTORMIN_BUILD_CLI=OFF
+      - name: Build parser harnesses
+        run: cmake --build build/clang-fuzz --parallel 2
+      - name: Smoke-test parser harnesses
+        run: |
+          for target in fuzz_util fuzz_consensus fuzz_authkeys fuzz_torcert fuzz_hs_desc fuzz_microdesc; do
+            "build/clang-fuzz/$target" -max_len=4096 -runs=1 tests/fuzz/corpus
+          done

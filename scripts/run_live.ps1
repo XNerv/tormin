@@ -2,11 +2,15 @@
 # or onion. Verbose narration: add -DebugTrace (passes -v to lt_onion).
 param(
     [ValidateSet('live', 'onion')] [string]$Scenario = 'live',
-    [switch]$DebugTrace
+    [switch]$DebugTrace,
+    [string]$BuildDir
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
-$build = Join-Path $root 'build'
+if (-not $BuildDir) {
+    $BuildDir = Join-Path $root 'build\windows-x64-msvc-debug\projects\ninja'
+}
+$build = $BuildDir
 $exe = Join-Path $build ("lt_$Scenario.exe")
 if (-not (Test-Path $exe)) {
     & (Join-Path $root 'scripts\build.cmd')

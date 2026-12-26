@@ -18,9 +18,7 @@
 #include "../../sources/tormin/protocol/common/net.h"
 #include "../../sources/tormin/protocol/tor-spec/tls.h"
 #include <openssl/crypto.h> /* OPENSSL_free, a macro over CRYPTO_free */
-#ifdef _WIN32
-#include <winsock2.h>
-#endif
+#include "../support/platform_compat.h"
 
 /**
  * @brief Drive an in-process channel to OPEN and exchange cells.
@@ -52,7 +50,7 @@ t_channel_handshake (void)
     tm_cert_wire_item items[2];
     tm_sock           listener;
     tm_conn           cli, srv;
-    tm_cell           cell;
+    tm_cell           cell = {0};
     tm_chan *         cchan, *schan;
     uint16_t          port  = 0;
     uint32_t          cid   = 0;
