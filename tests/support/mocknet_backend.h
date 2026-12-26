@@ -126,6 +126,12 @@ typedef struct
 } mocknet_material;
 
 /**
+ * @brief Release OpenSSL key material owned by a mocknet material record.
+ * @param material Material record (in/out; may be NULL).
+ */
+void mocknet_material_free (mocknet_material * material);
+
+/**
  * @brief Generate relay keys and fake-authority key material.
  * @param[out] material Material to zero and populate; must not be NULL.
  * @param[in] n_relays Number of relays to initialize; valid values are 1

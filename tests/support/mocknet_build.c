@@ -135,6 +135,19 @@ gen_rsa (int bits)
     return pkey;
 }
 
+void
+mocknet_material_free (mocknet_material * material)
+{
+    if (!material)
+        return;
+    if (material->auth_id)
+        EVP_PKEY_free(material->auth_id);
+    if (material->auth_sign)
+        EVP_PKEY_free(material->auth_sign);
+    material->auth_id   = NULL;
+    material->auth_sign = NULL;
+}
+
 /**
  * @brief Encode an RSA public key as Distinguished Encoding Rules (DER).
  * @param[in] pkey EVP key to encode.
@@ -183,6 +196,11 @@ mocknet_build_material (mocknet_material * material, int n_relays)
     material->n         = n_relays;
     material->auth_id   = gen_rsa(2048);
     material->auth_sign = gen_rsa(2048);
+    if (!material->auth_id || !material->auth_sign)
+    {
+        mocknet_material_free(material);
+        return -1;
+    }
     uint8_t der[2048];
     size_t  len;
     len = rsa_pub_der(material->auth_id, der, sizeof der);

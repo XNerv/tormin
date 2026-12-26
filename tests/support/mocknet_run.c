@@ -1489,9 +1489,14 @@ tm_mocknet_start (const tm_mockcfg * cfg)
     mock->n_relays = cfg && cfg->n_relays > 0 ? cfg->n_relays : 3;
     mock->hsdir =
         cfg && cfg->hsdir > 0 && cfg->hsdir <= cfg->n_relays ? cfg->hsdir : 0;
-    mocknet_build_material(&mock->material, mock->n_relays);
+    if (mocknet_build_material(&mock->material, mock->n_relays) != 0)
+    {
+        free(mock);
+        return NULL;
+    }
     if (mock->hsdir && mocknet_hs_material(&mock->material) != 0)
     {
+        mocknet_material_free(&mock->material);
         free(mock);
         return NULL;
     }
@@ -1520,6 +1525,7 @@ tm_mocknet_start (const tm_mockcfg * cfg)
         {
             for (int i = 0; i < MOCK_HS_SLOTS; i++)
                 free(mock->hs_slots[i].desc_buf);
+            mocknet_material_free(&mock->material);
             free(mock);
             gp_mock = NULL;
             return NULL;
@@ -1536,7 +1542,17 @@ tm_mocknet_start (const tm_mockcfg * cfg)
             mocknet_microdesc(&mock->material.relays[i], md, sizeof md, dg);
         mock->mds[i] = tm_malloc(len + 1);
         if (!mock->mds[i])
+        {
+            for (int j = 0; j < i; j++)
+                free(mock->mds[j]);
+            if (mock->hsdir)
+                for (int j = 0; j < MOCK_HS_SLOTS; j++)
+                    free(mock->hs_slots[j].desc_buf);
+            mocknet_material_free(&mock->material);
+            free(mock);
+            gp_mock = NULL;
             return NULL;
+        }
         memcpy(mock->mds[i], md, len + 1);
         mock->mdl[i] = len;
         memcpy(mock->mdd[i], dg, 32);
@@ -1546,7 +1562,16 @@ tm_mocknet_start (const tm_mockcfg * cfg)
     mock->keys_doc = mocknet_keys_all(&mock->material, &mock->keys_len);
     if (!mock->cons || !mock->keys_doc)
     {
+        free(mock->cons);
+        free(mock->keys_doc);
+        for (int i = 0; i < mock->n_relays; i++)
+            free(mock->mds[i]);
+        if (mock->hsdir)
+            for (int i = 0; i < MOCK_HS_SLOTS; i++)
+                free(mock->hs_slots[i].desc_buf);
+        mocknet_material_free(&mock->material);
         free(mock);
+        gp_mock = NULL;
         return NULL;
     }
     uint16_t dp      = 0;
@@ -1611,6 +1636,7 @@ tm_mocknet_stop (tm_mocknet * mock)
     free(mock->keys_doc);
     tm_sock_close((tm_sock) mock->echo_listen);
     tm_sock_close(mock->dir_listen);
+    mocknet_material_free(&mock->material);
     free(mock);
     gp_mock = NULL;
 }
