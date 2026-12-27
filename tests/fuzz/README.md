@@ -34,12 +34,17 @@ outer-descriptor documents remain borrowed until their parsed state is freed;
 microdescriptor documents are adopted and released only by
 `tm_microdesc_free`.
 
-## CI smoke lane
+## CI fuzz lane
 
 `.github/workflows/clang-sanitize-fuzz.yml` defines an Ubuntu Clang 19 job for
 ASan/UBSan and a second job for libFuzzer. The fuzz job configures
 `TORMIN_BUILD_FUZZ=ON` with tests and CLI disabled, builds all six harnesses,
-and runs each once with `-max_len=4096 -runs=1 tests/fuzz/corpus`. The seed is
-deliberately small; the workflow is the place to add corpus files and longer
-soak runs. Local validation used MSVC compilation and backend-free link/smoke
-checks; the Clang jobs still require runner execution.
+and runs each target for a bounded five-second libFuzzer session against its
+focused corpus in `tests/fuzz/corpus/<target>`. The per-target seeds exercise
+valid document structure as well as malformed inputs; `-runs=1` is only a corpus
+smoke check and is not used for fuzzing. For a longer local run, use
+`-max_total_time=60` instead of `5`.
+
+The `fuzz_authkeys` seed is structurally complete, but without a registered
+crypto backend it still stops at RSA/SHA-1 verification. A backend-enabled
+authority-key lane remains a separate coverage improvement.

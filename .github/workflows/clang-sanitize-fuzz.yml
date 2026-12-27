@@ -38,8 +38,11 @@ jobs:
           -DTORMIN_BUILD_CLI=OFF
       - name: Build parser harnesses
         run: cmake --build build/clang-fuzz --parallel 2
-      - name: Smoke-test parser harnesses
+      - name: Fuzz parser harnesses (bounded)
         run: |
           for target in fuzz_util fuzz_consensus fuzz_authkeys fuzz_torcert fuzz_hs_desc fuzz_microdesc; do
-            "build/clang-fuzz/$target" -max_len=4096 -runs=1 tests/fuzz/corpus
+            "build/clang-fuzz/$target" \
+              -max_len=4096 \
+              -max_total_time=5 \
+              "tests/fuzz/corpus/$target"
           done

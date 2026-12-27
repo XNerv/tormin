@@ -1,0 +1,16 @@
+network-status-version 3 microdesc
+vote-status consensus
+consensus-method 38
+valid-after 2026-01-01 00:00:00
+fresh-until 2026-01-01 01:00:00
+valid-until 2026-01-01 02:00:00
+known-flags Exit Fast Guard Running Valid
+r M01 AAECAwQFBgcICQoLDA0ODxAREhM= 2026-01-01 00:00:00 127.0.0.1 9001 0
+id ed25519 AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8
+s Exit Fast Guard Running Valid
+pr HSDir=2
+p accept 80,443,1024-65535
+p reject 22
+w Bandwidth=1000000
+m AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8
+directory-footer

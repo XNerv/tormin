@@ -1,0 +1,6 @@
+onion-key
+ntor-onion-key AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8
+id ed25519 AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8
+id rsa1024 AAECAwQFBgcICQoLDA0ODxAREhM
+p accept 80,443,1024-65535
+p reject 22

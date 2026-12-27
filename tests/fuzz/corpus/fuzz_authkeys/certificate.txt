@@ -1,0 +1,20 @@
+dir-key-certificate-version 3
+fingerprint 0000000000000000000000000000000000000000
+dir-key-published 2026-01-01 00:00:00
+dir-key-expires 2027-01-01 00:00:00
+dir-identity-key
+-----BEGIN RSA PUBLIC KEY-----
+AA==
+-----END RSA PUBLIC KEY-----
+dir-signing-key
+-----BEGIN RSA PUBLIC KEY-----
+AA==
+-----END RSA PUBLIC KEY-----
+dir-key-crosscert
+-----BEGIN ID SIGNATURE-----
+AA==
+-----END ID SIGNATURE-----
+dir-key-certification
+-----BEGIN SIGNATURE-----
+AA==
+-----END SIGNATURE-----
