@@ -1,0 +1,7 @@
+# Microdescriptor grammar tokens
+"onion-key"
+"ntor-onion-key"
+"id ed25519"
+"id rsa1024"
+"p accept"
+"p reject"

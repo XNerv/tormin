@@ -211,7 +211,7 @@ For v3 onion services, use `tormin_onion_open`, `tormin_onion_connect`, `tormin_
 | Live | `scripts\run_live.ps1 -Scenario live -BuildDir <live-build-directory>` | real Tor |
 | Onion live | `scripts\run_live.ps1 -Scenario onion -BuildDir <live-build-directory>` | real Tor |
 
-Live tests require a profile with `TORMIN_LIVE=ON` and network access. They are not enabled in the default development profile. Fuzz and ASan/UBSan harnesses are optional: use `TORMIN_BUILD_FUZZ=ON` and `TORMIN_SANITIZE=ON` with Clang/GNU. The CI workflow is [`.github/workflows/clang-sanitize-fuzz.yml`](.github/workflows/clang-sanitize-fuzz.yml).
+Live tests require a profile with `TORMIN_LIVE=ON` and network access. They are not enabled in the default development profile. Fuzz and ASan/UBSan harnesses are optional: use `TORMIN_BUILD_FUZZ=ON` and `TORMIN_FUZZ_SANITIZE=ON` with Clang and libFuzzer. The CI workflow is [`.github/workflows/clang-sanitize-fuzz.yml`](.github/workflows/clang-sanitize-fuzz.yml).
 
 ## Security and limitations
 

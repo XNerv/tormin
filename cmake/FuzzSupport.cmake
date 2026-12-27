@@ -1,8 +1,19 @@
 include_guard(GLOBAL)
 
 option(TORMIN_BUILD_FUZZ "build libFuzzer parser harnesses" OFF)
+option(TORMIN_FUZZ_SANITIZE "enable ASan/UBSan in libFuzzer harnesses" ON)
 
 if(TORMIN_BUILD_FUZZ)
+  if(TORMIN_FUZZ_SANITIZE)
+    set(TORMIN_FUZZ_SANITIZER_FLAGS
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+  else()
+    set(TORMIN_FUZZ_SANITIZER_FLAGS "")
+    message(WARNING
+      "TORMIN_FUZZ_SANITIZE=OFF provides coverage guidance only; "
+      "ASan/UBSan findings will not be detected")
+  endif()
+
   if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
     message(FATAL_ERROR
       "TORMIN_BUILD_FUZZ requires Clang or GNU with libFuzzer "
@@ -37,14 +48,17 @@ int LLVMFuzzerTestOneInput (const uint8_t * data, size_t size)
   build_support_set_c99(tormin_fuzz)
   target_include_directories(tormin_fuzz PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
-  target_compile_options(tormin_fuzz PRIVATE -fsanitize=fuzzer-no-link)
+  target_compile_options(tormin_fuzz PRIVATE
+    -fsanitize=fuzzer-no-link ${TORMIN_FUZZ_SANITIZER_FLAGS})
 
   function(tormin_add_fuzzer target source)
     add_executable(${target} ${source} tests/fuzz/fuzz_support.c)
     build_support_set_c99(${target})
     target_link_libraries(${target} PRIVATE tormin_fuzz)
-    target_compile_options(${target} PRIVATE -fsanitize=fuzzer-no-link)
-    target_link_options(${target} PRIVATE -fsanitize=fuzzer)
+    target_compile_options(${target} PRIVATE
+      -fsanitize=fuzzer-no-link ${TORMIN_FUZZ_SANITIZER_FLAGS})
+    target_link_options(${target} PRIVATE
+      -fsanitize=fuzzer ${TORMIN_FUZZ_SANITIZER_FLAGS})
   endfunction()
 
   tormin_add_fuzzer(fuzz_util tests/fuzz/fuzz_util.c)

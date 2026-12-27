@@ -1,6 +1,22 @@
 # Clang sanitizer and parser-fuzzing gates.
 name: clang-sanitize-fuzz
-on: [push, pull_request]
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Fuzzing execution profile
+        required: true
+        default: ci
+        type: choice
+        options:
+          - ci
+          - extended
+          - scheduled
+  schedule:
+    - cron: "37 4 * * 1"
 jobs:
   sanitizer:
     runs-on: ubuntu-24.04
@@ -25,24 +41,70 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install Clang libFuzzer runtime and build tools
+      - name: Install Clang libFuzzer and sanitizer runtime
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-19 libfuzzer-19-dev libssl-dev ninja-build cmake
+          sudo apt-get install -y clang-19 libclang-rt-19-dev libfuzzer-19-dev libssl-dev ninja-build cmake python3
       - name: Configure parser fuzz build
         run: >-
           cmake -S . -B build/clang-fuzz -G Ninja
           -DCMAKE_C_COMPILER=clang-19
+          -DCMAKE_BUILD_TYPE=Debug
           -DTORMIN_BUILD_FUZZ=ON
+          -DTORMIN_FUZZ_SANITIZE=ON
           -DTORMIN_BUILD_TESTS=OFF
           -DTORMIN_BUILD_CLI=OFF
       - name: Build parser harnesses
-        run: cmake --build build/clang-fuzz --parallel 2
-      - name: Fuzz parser harnesses (bounded)
+        run: >-
+          cmake --build build/clang-fuzz --parallel 2 --target
+          fuzz_util fuzz_consensus fuzz_authkeys fuzz_torcert fuzz_hs_desc
+          fuzz_microdesc
+      - name: Select execution profile
+        id: profile
+        shell: bash
         run: |
-          for target in fuzz_util fuzz_consensus fuzz_authkeys fuzz_torcert fuzz_hs_desc fuzz_microdesc; do
-            "build/clang-fuzz/$target" \
-              -max_len=4096 \
-              -max_total_time=5 \
-              "tests/fuzz/corpus/$target"
-          done
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            echo "profile=scheduled" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "profile=${{ inputs.profile }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "profile=ci" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Restore scheduled corpus
+        if: steps.profile.outputs.profile == 'scheduled'
+        uses: actions/cache/restore@v4
+        with:
+          path: build/fuzz-corpus
+          key: fuzz-corpus-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            fuzz-corpus-
+      - name: Run parser fuzzers
+        shell: bash
+        env:
+          FUZZ_PROFILE: ${{ steps.profile.outputs.profile }}
+          FUZZ_CORPUS_ROOT: ${{ steps.profile.outputs.profile == 'scheduled' && 'build/fuzz-corpus' || '' }}
+        run: |
+          args=(
+            --build-dir build/clang-fuzz
+            --profile "$FUZZ_PROFILE"
+            --jobs 2
+            --artifact-dir "build/fuzz-artifacts/${{ github.run_id }}-${{ github.run_attempt }}"
+          )
+          if [ -n "$FUZZ_CORPUS_ROOT" ]; then
+            args+=(--corpus-root "$FUZZ_CORPUS_ROOT")
+          fi
+          python3 tests/fuzz/run_fuzz.py "${args[@]}"
+      - name: Save scheduled corpus
+        if: always() && steps.profile.outputs.profile == 'scheduled'
+        uses: actions/cache/save@v4
+        with:
+          path: build/fuzz-corpus
+          key: fuzz-corpus-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Upload fuzz logs and crash artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/fuzz-artifacts/**
+          if-no-files-found: ignore
+          retention-days: 14

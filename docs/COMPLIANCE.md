@@ -68,13 +68,13 @@ These stay >~100-line or table-less by decision, not by drift.
 ## 5. Hardening status
 
 - Fuzzing lane: `TORMIN_BUILD_FUZZ=ON` builds parser harnesses with
-  Clang/libFuzzer. Harness compile/link/smoke checks pass locally; a real
-  Clang CI execution remains pending because no Clang/libFuzzer toolchain is
-  installed in the current Windows/WSL environments.
-- Sanitizer lane: `TORMIN_SANITIZE=ON` enables ASan/UBSan on Clang/GNU. A CI
-  workflow is now defined in `.github/workflows/clang-sanitize-fuzz.yml`;
-  runner execution remains for GitHub Actions because no Clang toolchain is
-  installed locally.
+  Clang/libFuzzer; `TORMIN_FUZZ_SANITIZE=ON` (default) adds ASan/UBSan only to
+  fuzz objects. `tests/fuzz/run_fuzz.py` provides ci, extended, and scheduled
+  profiles with isolated artifacts. Local Clang/WSL smoke and injected-failure
+  checks pass; hosted GitHub Actions execution remains for CI.
+- Sanitizer lane: `TORMIN_SANITIZE=ON` enables ASan/UBSan on Clang/GNU. The
+  `.github/workflows/clang-sanitize-fuzz.yml` workflow runs unit tests and the
+  fuzz profiles; hosted runner execution remains for GitHub Actions.
 - Coverage gate on protocol/ parsers (Power of 10 #9/#10).
 - Allocator interface in section 2 (phase 2 of ADR-014; needs a consumer).
 - Guard-state persistence and replay of known paths (ADR-010 scope note).
