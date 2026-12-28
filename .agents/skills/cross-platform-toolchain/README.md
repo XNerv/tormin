@@ -91,10 +91,11 @@ and resolved tool placeholders such as `{cmake}`, `{ninja}`,
 
 ## Project-local installation
 
-Installation is never a side effect of verification or profile execution. It
-requires all of the following:
+Installation is never a side effect of verification or profile execution unless
+`install_missing` is explicitly enabled. It requires all of the following:
 
-1. `--install TOOL` (repeatable or comma-separated) as an explicit opt-in.
+1. `--install TOOL` (repeatable or comma-separated), or `--install-missing`, as
+   an explicit opt-in.
 2. `--manifest FILE`, where `FILE` is inside `project_root`.
 3. An exact numeric `version` and a 64-character hexadecimal `sha256` for every
    selected tool.
@@ -102,9 +103,14 @@ requires all of the following:
 5. An `executable` relative path inside the extracted payload.
 
 Only `cmake`, `ninja`, `clang-format`, `clang-tidy`, `doxygen`, and `ctest` are
-installation targets. Compilers are rejected. The installer does not invoke a
-package manager, `sudo`, a Windows elevation verb, or a shell, and it does not
-request administrator privileges.
+installation targets. Compilers are never installed: explicit installation
+rejects them, while bootstrap skips them and leaves them as verification
+blockers. The installer does not invoke a package manager, `sudo`, a Windows
+elevation verb, or a shell, and it does not request administrator privileges.
+
+`--install-missing` checks only the project-local directory, even when a tool
+exists on `PATH`, and downloads just the missing non-compiler artifacts from the
+manifest into `.tools`. A repeated bootstrap reports that no download is needed.
 
 A manifest has this shape (the checksum and payload are illustrative and must
 be replaced with real pinned values):
@@ -145,9 +151,9 @@ python scripts/install_tools.py --project-root . --manifest tools.json \
   --install cmake,ninja --confirm-overwrite
 ```
 
-Omitting `--install` always fails closed. A repeated install without confirmation
-therefore refuses to overwrite; a repeated profile run is read-only apart from
-the project commands it was explicitly given.
+Omitting both installation flags always fails closed. A repeated install without
+confirmation therefore refuses to overwrite; a repeated profile run is read-only
+apart from the project commands it was explicitly given.
 
 ## Execution and JSON reports
 
@@ -165,11 +171,25 @@ reason to silently select a different tool. If no local tool exists, the system
 lookup is used. `tool_paths` records the selected path or `null` for every
 checked tool.
 
+### CMake presets and bootstrap
+
+The input may contain `configure_preset` and `build_preset` together. The runner
+then uses `cmake --preset <name>` and `cmake --build --preset <name>` instead of
+the profile's configure/build commands. Set `build_dir` to the preset's binary
+directory when artifacts or CTest results are checked. Custom `commands` cannot
+be combined with presets.
+
+Set `install_missing` to `true` and `install_manifest` to the manifest path to
+bootstrap missing local tools before verification. The equivalent CLI flags are
+`--install-missing`, `--manifest`, `--configure-preset`, and `--build-preset`.
+These options are opt-in; without them, execution never downloads tools.
+
 Every report contains `commands`, `artifacts`, `tests`, `blockers`,
 `installed_tools`, and `tool_paths`, as well as `status`, `project_root`,
 `profile`, `tool_versions`, `tool_checks`, and `warnings`. Verification and
-profile execution leave `installed_tools` empty; a successful installation
-reports the installed tool records. The machine-readable contracts are
+profile execution leave `installed_tools` empty unless bootstrap explicitly
+installed tools; a successful installation reports the installed tool records.
+The machine-readable contracts are
 [schema/input.schema.json](schema/input.schema.json) and
 [schema/output.schema.json](schema/output.schema.json).
 
@@ -182,6 +202,8 @@ JSON Schema validator. Check every relative Markdown link against the files in
 this directory. The requested scenario tests are missing-tool verification,
 successful pinned installation, repeated execution/install behavior, and failed
 installation cleanup.
+Bootstrap, repeated bootstrap, compiler exclusion, and CMake preset scenarios
+are also covered.
 
 See [common tools](references/common-tools.md) for tool-specific notes,
 [library consumption](references/library-consumption.md) for dependency-

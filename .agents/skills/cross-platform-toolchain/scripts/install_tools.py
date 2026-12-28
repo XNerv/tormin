@@ -345,12 +345,82 @@ def install_selected(
         shutil.rmtree(str(temporary), ignore_errors=True)
 
 
+def _empty_install_report(root: Path, entries: Dict[str, Any]) -> Dict[str, Any]:
+    paths: Dict[str, Optional[str]] = {}
+    versions: Dict[str, str] = {}
+    for tool, entry in entries.items():
+        if not isinstance(entry, dict) or not isinstance(entry.get("version"), str):
+            raise ToolError("manifest entry for %s must contain an exact version" % tool)
+        versions[tool] = entry["version"]
+        path = find_local_tool(root, tool)
+        paths[tool] = str(path) if path else None
+    return {
+        "schema_version": "1.0",
+        "status": "passed",
+        "project_root": str(root),
+        "profile": None,
+        "tool_versions": versions,
+        "commands": [],
+        "artifacts": [],
+        "tests": [],
+        "blockers": [],
+        "installed_tools": [],
+        "tool_paths": paths,
+        "tool_checks": [],
+        "warnings": ["No additional non-compiler tools need to be downloaded"],
+    }
+
+
+def install_missing(
+    root: Path, manifest_value: Any, confirm_overwrite: bool = False
+) -> Dict[str, Any]:
+    """Install only manifest tools missing from the project-local directory."""
+    _manifest_path, entries = _manifest(root, manifest_value)
+    unknown = [
+        tool
+        for tool in entries
+        if tool not in INSTALLABLE_TOOLS and tool not in COMPILER_TOOLS
+    ]
+    if unknown:
+        raise ToolError("manifest contains non-installable tools: %s" % ", ".join(unknown))
+    compilers = [tool for tool in entries if tool in COMPILER_TOOLS]
+    for tool, entry in entries.items():
+        if not isinstance(entry, dict):
+            raise ToolError("manifest entry for %s must be an object" % tool)
+    selected = [
+        tool
+        for tool in entries
+        if tool in INSTALLABLE_TOOLS and find_local_tool(root, tool) is None
+    ]
+    if not selected:
+        report = _empty_install_report(root, entries)
+    else:
+        report = install_selected(root, selected, manifest_value, confirm_overwrite)
+    if compilers:
+        report["warnings"].append(
+            "Compilers are not installed by this skill: %s" % ", ".join(compilers)
+        )
+    if not selected:
+        return report
+    for tool, entry in entries.items():
+        if tool not in report["tool_paths"]:
+            path = find_local_tool(root, tool)
+            report["tool_paths"][tool] = str(path) if path else None
+        report["tool_versions"][tool] = entry["version"]
+    return report
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", help="JSON input file")
     parser.add_argument("--project-root", help="project directory")
     parser.add_argument("--manifest", help="pinned manifest inside project_root")
     parser.add_argument("--install", action="append", metavar="TOOL[,TOOL...]", help="explicit opt-in")
+    parser.add_argument(
+        "--install-missing",
+        action="store_true",
+        help="download only manifest tools missing from .tools (explicit opt-in)",
+    )
     parser.add_argument("--confirm-overwrite", action="store_true", help="confirm replacing a local tool")
     parser.add_argument("--output", help="optional report path inside project_root")
     args = parser.parse_args(argv)
@@ -359,17 +429,29 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         data = input_from_args(args)
         root = validate_root(data.get("project_root"))
         validate_constraints(data.get("tool_versions"))
-        if not args.install:
-            raise ToolError("installation is opt-in; pass --install TOOL and --manifest FILE")
-        selected: List[str] = []
-        for value in args.install:
-            selected.extend(part.strip() for part in value.split(",") if part.strip())
-        if len(selected) != len(set(selected)):
-            raise ToolError("each tool may be selected only once")
         manifest = args.manifest or data.get("install_manifest")
         if not manifest:
             raise ToolError("--manifest is required for installation")
-        report = install_selected(root, selected, manifest, args.confirm_overwrite)
+        input_missing = data.get("install_missing", False)
+        if not isinstance(input_missing, bool):
+            raise ToolError("install_missing must be a boolean")
+        confirm = args.confirm_overwrite or data.get("confirm_overwrite", False)
+        if not isinstance(confirm, bool):
+            raise ToolError("confirm_overwrite must be a boolean")
+        bootstrap = args.install_missing or input_missing
+        if args.install and bootstrap:
+            raise ToolError("--install and --install-missing are mutually exclusive")
+        if not args.install and not bootstrap:
+            raise ToolError("installation is opt-in; pass --install TOOL or --install-missing")
+        if bootstrap:
+            report = install_missing(root, manifest, confirm)
+        else:
+            selected: List[str] = []
+            for value in args.install or []:
+                selected.extend(part.strip() for part in value.split(",") if part.strip())
+            if len(selected) != len(set(selected)):
+                raise ToolError("each tool may be selected only once")
+            report = install_selected(root, selected, manifest, confirm)
         emit_report(report, root, data.get("output"))
         return 0
     except (ToolError, OSError, ValueError) as exc:

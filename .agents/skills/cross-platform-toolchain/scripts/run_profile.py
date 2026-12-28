@@ -27,6 +27,7 @@ from verify_tools import (  # noqa: E402
     validate_root,
     verification_report,
 )
+from install_tools import install_missing as bootstrap_missing  # noqa: E402
 
 _PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_-]*)\}")
 _MAX_OUTPUT = 12000
@@ -236,11 +237,75 @@ def _test_record(name: str, command: str, result: Optional[Dict[str, Any]], expe
     }
 
 
+def _preset_commands(data: Dict[str, Any], commands: List[Any]) -> List[Any]:
+    configure = data.get("configure_preset")
+    build = data.get("build_preset")
+    if configure is None and build is None:
+        return commands
+    if not isinstance(configure, str) or not configure or not isinstance(build, str) or not build:
+        raise ToolError("configure_preset and build_preset must be supplied together as non-empty strings")
+    if "commands" in data:
+        raise ToolError("commands cannot be combined with configure_preset/build_preset")
+    configure_command = {
+        "name": "configure",
+        "argv": ["{cmake}", "--preset", configure],
+        "cwd": "{project_root}",
+        "required": True,
+    }
+    build_command = {
+        "name": "build",
+        "argv": ["{cmake}", "--build", "--preset", build],
+        "cwd": "{project_root}",
+        "required": True,
+    }
+    result: List[Any] = []
+    has_configure = False
+    has_build = False
+    for command in commands:
+        if not isinstance(command, dict):
+            result.append(command)
+            continue
+        name = command.get("name")
+        if name == "configure":
+            result.append(configure_command)
+            has_configure = True
+        elif name == "build":
+            result.append(build_command)
+            has_build = True
+        else:
+            result.append(command)
+    if not has_configure:
+        result.insert(0, configure_command)
+    if not has_build:
+        index = next(
+            (index for index, command in enumerate(result) if isinstance(command, dict) and command.get("name") == "test"),
+            len(result),
+        )
+        result.insert(index, build_command)
+    return result
+
+
 def execute_profile(root: Path, profile_name: str, data: Dict[str, Any]) -> Dict[str, Any]:
     constraints = validate_constraints(data.get("tool_versions"))
     profile = load_profile(profile_name)
+    installed_tools: List[Dict[str, str]] = []
+    installation_warnings: List[str] = []
+    install_requested = data.get("install_missing", False)
+    if not isinstance(install_requested, bool):
+        raise ToolError("install_missing must be a boolean")
+    if install_requested:
+        manifest = data.get("install_manifest")
+        if not manifest:
+            raise ToolError("install_manifest is required when install_missing is enabled")
+        confirm = data.get("confirm_overwrite", False)
+        if not isinstance(confirm, bool):
+            raise ToolError("confirm_overwrite must be a boolean")
+        installation = bootstrap_missing(root, manifest, confirm)
+        installed_tools = installation["installed_tools"]
+        installation_warnings = installation["warnings"]
     report = verification_report(root, profile_name, constraints)
-    report["warnings"] = [
+    report["installed_tools"] = installed_tools
+    report["warnings"] = installation_warnings + [
         "Optional tool not found: %s" % check["tool"]
         for check in report["tool_checks"]
         if check["status"] == "missing" and not check["required"]
@@ -252,6 +317,7 @@ def execute_profile(root: Path, profile_name: str, data: Dict[str, Any]) -> Dict
     try:
         mapping, unavailable, _source, _build = _command_mapping(root, data, report)
         command_definitions = _definitions(data, profile, "commands", "commands")
+        command_definitions = _preset_commands(data, command_definitions)
         artifact_definitions = _definitions(data, profile, "artifacts", "artifacts")
         test_definitions = _definitions(data, profile, "tests", "expected_tests")
     except ToolError as exc:
@@ -340,11 +406,28 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--project-root", help="project directory")
     parser.add_argument("--profile", choices=PROFILE_NAMES, help="profile to execute")
     parser.add_argument("--tool-version", action="append", metavar="TOOL=CONSTRAINT")
+    parser.add_argument("--configure-preset", help="CMake configure preset")
+    parser.add_argument("--build-preset", help="CMake build preset")
+    parser.add_argument("--install-missing", action="store_true", help="bootstrap missing local tools from the manifest")
+    parser.add_argument("--manifest", help="pinned manifest inside project_root")
+    parser.add_argument("--confirm-overwrite", action="store_true", help="confirm replacing a local tool")
     parser.add_argument("--output", help="optional report path inside project_root")
     args = parser.parse_args(argv)
     root: Optional[Path] = None
     try:
         data = input_from_args(args)
+        for attribute, key in (
+            ("configure_preset", "configure_preset"),
+            ("build_preset", "build_preset"),
+            ("manifest", "install_manifest"),
+        ):
+            value = getattr(args, attribute, None)
+            if value is not None:
+                data[key] = value
+        if args.install_missing:
+            data["install_missing"] = True
+        if args.confirm_overwrite:
+            data["confirm_overwrite"] = True
         root = validate_root(data.get("project_root"))
         profile_name = data.get("profile")
         if profile_name not in PROFILE_NAMES:

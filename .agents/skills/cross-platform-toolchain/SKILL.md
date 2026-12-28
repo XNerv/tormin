@@ -25,10 +25,14 @@ CMake target, or build setting.
   comma-separated `>=`, `<=`, `>`, `<`, `=`, `==`, and `!=` comparisons.
 - `run_profile.py` uses argv arrays and `shell=False`. It records commands,
   artifacts, tests, blockers, `installed_tools`, and `tool_paths` as JSON.
+  It accepts `configure_preset` and `build_preset` for CMake preset workflows.
 - `install_tools.py` is opt-in. It accepts only non-compiler tools, requires an
   exact version and SHA-256 in a manifest, writes only below `.tools`, and does
   not elevate privileges. Existing local tools require `--confirm-overwrite`.
   Failed installations remove staging files and roll back committed changes.
+- `--install-missing` is an explicit bootstrap opt-in: it downloads only
+  non-compiler tools absent from `.tools`, even when they exist on `PATH`.
+  Compilers are skipped and remain blockers during verification.
 
 ## Quick start
 
@@ -90,9 +94,9 @@ for the complete manifest example and rollback behavior.
 python scripts/install_tools.py --input input.json --manifest tools.json --install ninja
 ```
 
-Omitting `--install` is an error. Compilers are never valid installation
-targets. Use `--confirm-overwrite` only after explicitly confirming replacement
-of an existing project-local tool.
+Omitting both `--install` and `--install-missing` is an error. Compilers are
+never valid installation targets. Use `--confirm-overwrite` only after explicitly
+confirming replacement of an existing project-local tool.
 
 ## Validation
 
