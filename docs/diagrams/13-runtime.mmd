@@ -1,0 +1,34 @@
+%% Runtime view, product sources/ create no worker threads, tests/support/mocknet does.
+%% Evidence: README.md, dirhttp.h, client_internal.h, TorminBackends.cmake.
+flowchart LR
+    subgraph "OS process: tormin-cli.exe or embedder"
+        MAIN["main thread / caller thread<br/>synchronous public calls"]
+        FACADE["public facade"]
+        CORE["protocol core<br/>poll-driven pumps"]
+        STORE["byte-store backend<br/>filesystem reference"]
+    end
+    subgraph "Operating system and libraries"
+        SOCKET["Winsock or POSIX sockets<br/>nonblocking handles + poll"]
+        CLOCK["system clock"]
+        SSL["OpenSSL TLS / crypto"]
+    end
+    subgraph "External network"
+        DIR["directory authorities / fallback mirrors"]
+        RELAY["Tor relays"]
+        ONION["onion service"]
+    end
+    MAIN --> FACADE --> CORE
+    CORE -->|"transport vtable"| SOCKET
+    CORE -->|"clock vtable"| CLOCK
+    CORE -->|"store vtable"| STORE
+    CORE -->|"crypto/TLS vtables"| SSL
+    SOCKET --> DIR
+    SOCKET --> RELAY
+    SOCKET --> ONION
+    note["Product: synchronous caller thread, mocknet tests create workers.<br/>POSIX Threads::Threads is a link dependency, not proof of product threads."]
+    classDef process fill:#e0f2fe,stroke:#0369a1,color:#0c4a6e
+    classDef platform fill:#fff7ed,stroke:#c2410c,color:#7c2d12
+    classDef network fill:#f3e8ff,stroke:#7e22ce,color:#581c87
+    class MAIN,FACADE,CORE,STORE process
+    class SOCKET,CLOCK,SSL platform
+    class DIR,RELAY,ONION network

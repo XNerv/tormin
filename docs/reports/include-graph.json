@@ -1,0 +1,4668 @@
+{
+  "root": "D:\\temp\\torspec\\projeto-02",
+  "file_count": 98,
+  "files": {
+    "include/tormin/tormin.h": {
+      "includes": [
+        {
+          "include": "stddef.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        }
+      ]
+    },
+    "sources/tormin-cli/backends/clock/posix.c": {
+      "includes": [
+        {
+          "include": "errno.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "time.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "tormin/tormin.h",
+          "kind": "quoted",
+          "resolved": "include/tormin/tormin.h"
+        }
+      ]
+    },
+    "sources/tormin-cli/backends/clock/win.c": {
+      "includes": [
+        {
+          "include": "windows.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "tormin/tormin.h",
+          "kind": "quoted",
+          "resolved": "include/tormin/tormin.h"
+        }
+      ]
+    },
+    "sources/tormin-cli/backends/crypto/openssl.c": {
+      "includes": [
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/evp.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/hmac.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/rand.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/core_names.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/params.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/kdf.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/rsa.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/bn.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/err.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "tormin/tormin.h",
+          "kind": "quoted",
+          "resolved": "include/tormin/tormin.h"
+        }
+      ]
+    },
+    "sources/tormin-cli/backends/reference.c": {
+      "includes": [
+        {
+          "include": "tormin/tormin.h",
+          "kind": "quoted",
+          "resolved": "include/tormin/tormin.h"
+        }
+      ]
+    },
+    "sources/tormin-cli/backends/reference_posix.c": {
+      "includes": [
+        {
+          "include": "tormin/tormin.h",
+          "kind": "quoted",
+          "resolved": "include/tormin/tormin.h"
+        }
+      ]
+    },
+    "sources/tormin-cli/backends/store/fs.c": {
+      "includes": [
+        {
+          "include": "windows.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "direct.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdio.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "tormin/tormin.h",
+          "kind": "quoted",
+          "resolved": "include/tormin/tormin.h"
+        }
+      ]
+    },
+    "sources/tormin-cli/backends/store/posix.c": {
+      "includes": [
+        {
+          "include": "errno.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdio.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "sys/stat.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "sys/types.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "tormin/tormin.h",
+          "kind": "quoted",
+          "resolved": "include/tormin/tormin.h"
+        }
+      ]
+    },
+    "sources/tormin-cli/backends/tls/openssl.c": {
+      "includes": [
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/ssl.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/err.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/x509.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/x509v3.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/evp.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "tormin/tormin.h",
+          "kind": "quoted",
+          "resolved": "include/tormin/tormin.h"
+        }
+      ]
+    },
+    "sources/tormin-cli/backends/transport/posix.c": {
+      "includes": [
+        {
+          "include": "arpa/inet.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "errno.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "fcntl.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "netinet/in.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "poll.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "sys/socket.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "sys/types.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "unistd.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "tormin/tormin.h",
+          "kind": "quoted",
+          "resolved": "include/tormin/tormin.h"
+        }
+      ]
+    },
+    "sources/tormin-cli/backends/transport/winsock.c": {
+      "includes": [
+        {
+          "include": "winsock2.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "ws2tcpip.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "windows.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "tormin/tormin.h",
+          "kind": "quoted",
+          "resolved": "include/tormin/tormin.h"
+        }
+      ]
+    },
+    "sources/tormin-cli/main.c": {
+      "includes": [
+        {
+          "include": "stdio.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "errno.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "tormin/tormin.h",
+          "kind": "quoted",
+          "resolved": "include/tormin/tormin.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/common/ifaces.h": {
+      "includes": [
+        {
+          "include": "tormin/tormin.h",
+          "kind": "quoted",
+          "resolved": "include/tormin/tormin.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/common/net.c": {
+      "includes": [
+        {
+          "include": "stdio.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "net.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/net.h"
+        },
+        {
+          "include": "util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "ifaces.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/ifaces.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/common/net.h": {
+      "includes": [
+        {
+          "include": "stddef.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        }
+      ]
+    },
+    "sources/tormin/protocol/common/proto.h": {
+      "includes": [
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        }
+      ]
+    },
+    "sources/tormin/protocol/common/util.c": {
+      "includes": [
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdio.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdarg.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "time.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "proto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/proto.h"
+        },
+        {
+          "include": "ifaces.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/ifaces.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/common/util.h": {
+      "includes": [
+        {
+          "include": "stddef.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "time.h",
+          "kind": "angle",
+          "resolved": null
+        }
+      ]
+    },
+    "sources/tormin/protocol/dir-spec/authcerts.c": {
+      "includes": [
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdio.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "authcerts.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/authcerts.h"
+        },
+        {
+          "include": "cache.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/cache.h"
+        },
+        {
+          "include": "dirhttp.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/dirhttp.h"
+        },
+        {
+          "include": "../tor-spec/crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        },
+        {
+          "include": "../common/proto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/proto.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/dir-spec/authcerts.h": {
+      "includes": [
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/dir-spec/bootstrap.c": {
+      "includes": [
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdio.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "bootstrap.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/bootstrap.h"
+        },
+        {
+          "include": "dirhttp.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/dirhttp.h"
+        },
+        {
+          "include": "../common/proto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/proto.h"
+        },
+        {
+          "include": "../common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "../tor-spec/crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/dir-spec/bootstrap.h": {
+      "includes": [
+        {
+          "include": "consensus.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/consensus.h"
+        },
+        {
+          "include": "authcerts.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/authcerts.h"
+        },
+        {
+          "include": "microdesc.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/microdesc.h"
+        },
+        {
+          "include": "cache.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/cache.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/dir-spec/cache.c": {
+      "includes": [
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "cache.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/cache.h"
+        },
+        {
+          "include": "../common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "../common/ifaces.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/ifaces.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/dir-spec/cache.h": {
+      "includes": [
+        {
+          "include": "stddef.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/dir-spec/consensus.c": {
+      "includes": [
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdio.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "time.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "consensus.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/consensus.h"
+        },
+        {
+          "include": "../tor-spec/crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        },
+        {
+          "include": "../common/proto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/proto.h"
+        },
+        {
+          "include": "../common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/dir-spec/consensus.h": {
+      "includes": [
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "authcerts.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/authcerts.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/dir-spec/dirhttp.c": {
+      "includes": [
+        {
+          "include": "stdio.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "dirhttp.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/dirhttp.h"
+        },
+        {
+          "include": "../common/net.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/net.h"
+        },
+        {
+          "include": "../tor-spec/tls.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/tls.h"
+        },
+        {
+          "include": "../common/proto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/proto.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/dir-spec/dirhttp.h": {
+      "includes": [
+        {
+          "include": "../common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/dir-spec/fallback_dirs.c": {
+      "includes": [
+        {
+          "include": "authcerts.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/authcerts.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/dir-spec/microdesc.c": {
+      "includes": [
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdio.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "microdesc.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/microdesc.h"
+        },
+        {
+          "include": "dirhttp.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/dirhttp.h"
+        },
+        {
+          "include": "authcerts.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/authcerts.h"
+        },
+        {
+          "include": "cache.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/cache.h"
+        },
+        {
+          "include": "../tor-spec/crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        },
+        {
+          "include": "../common/proto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/proto.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/dir-spec/microdesc.h": {
+      "includes": [
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "policy.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/policy.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/dir-spec/policy.c": {
+      "includes": [
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "policy.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/policy.h"
+        },
+        {
+          "include": "../common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "../common/proto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/proto.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/dir-spec/policy.h": {
+      "includes": [
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        }
+      ]
+    },
+    "sources/tormin/protocol/ext-spec/socks.c": {
+      "includes": [
+        {
+          "include": "stdio.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "socks.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/ext-spec/socks.h"
+        },
+        {
+          "include": "../common/proto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/proto.h"
+        },
+        {
+          "include": "../common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/ext-spec/socks.h": {
+      "includes": [
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../tor-spec/client.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/client.h"
+        },
+        {
+          "include": "../common/net.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/net.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/path-spec/pathsel.c": {
+      "includes": [
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "pathsel.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/path-spec/pathsel.h"
+        },
+        {
+          "include": "../tor-spec/crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/path-spec/pathsel.h": {
+      "includes": [
+        {
+          "include": "../dir-spec/consensus.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/consensus.h"
+        },
+        {
+          "include": "../dir-spec/microdesc.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/microdesc.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/rend-spec/rend.c": {
+      "includes": [
+        {
+          "include": "stdio.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "rend.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/rend-spec/rend.h"
+        },
+        {
+          "include": "../dir-spec/bootstrap.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/bootstrap.h"
+        },
+        {
+          "include": "../dir-spec/dirhttp.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/dirhttp.h"
+        },
+        {
+          "include": "../tor-spec/cert.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/cert.h"
+        },
+        {
+          "include": "../tor-spec/crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        },
+        {
+          "include": "../common/ifaces.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/ifaces.h"
+        },
+        {
+          "include": "../common/proto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/proto.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/rend-spec/rend.h": {
+      "includes": [
+        {
+          "include": "stddef.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "../dir-spec/consensus.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/consensus.h"
+        },
+        {
+          "include": "../dir-spec/bootstrap.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/bootstrap.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/rend-spec/rend_client.c": {
+      "includes": [
+        {
+          "include": "stdarg.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdio.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "rend_client.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/rend-spec/rend_client.h"
+        },
+        {
+          "include": "rend.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/rend-spec/rend.h"
+        },
+        {
+          "include": "../path-spec/pathsel.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/path-spec/pathsel.h"
+        },
+        {
+          "include": "../tor-spec/channel.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/channel.h"
+        },
+        {
+          "include": "../tor-spec/circuit.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/circuit.h"
+        },
+        {
+          "include": "../tor-spec/crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        },
+        {
+          "include": "../tor-spec/ntor.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/ntor.h"
+        },
+        {
+          "include": "../tor-spec/relaymsg.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/relaymsg.h"
+        },
+        {
+          "include": "../tor-spec/tls.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/tls.h"
+        },
+        {
+          "include": "../dir-spec/cache.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/cache.h"
+        },
+        {
+          "include": "../dir-spec/microdesc.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/microdesc.h"
+        },
+        {
+          "include": "../common/net.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/net.h"
+        },
+        {
+          "include": "../common/proto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/proto.h"
+        },
+        {
+          "include": "../common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/rend-spec/rend_client.h": {
+      "includes": [
+        {
+          "include": "../dir-spec/bootstrap.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/bootstrap.h"
+        },
+        {
+          "include": "rend.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/rend-spec/rend.h"
+        },
+        {
+          "include": "rend_e2e.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/rend-spec/rend_e2e.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/rend-spec/rend_e2e.h": {
+      "includes": [
+        {
+          "include": "stddef.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "../tor-spec/crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        },
+        {
+          "include": "rend.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/rend-spec/rend.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/rend-spec/rend_intro.c": {
+      "includes": [
+        {
+          "include": "stdio.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "rend_e2e.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/rend-spec/rend_e2e.h"
+        },
+        {
+          "include": "rend.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/rend-spec/rend.h"
+        },
+        {
+          "include": "../tor-spec/cert.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/cert.h"
+        },
+        {
+          "include": "../tor-spec/crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        },
+        {
+          "include": "../common/net.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/net.h"
+        },
+        {
+          "include": "../common/proto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/proto.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/tor-spec/build.c": {
+      "includes": [
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "client.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/client.h"
+        },
+        {
+          "include": "client_internal.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/client_internal.h"
+        },
+        {
+          "include": "crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        },
+        {
+          "include": "ntor.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/ntor.h"
+        },
+        {
+          "include": "relaymsg.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/relaymsg.h"
+        },
+        {
+          "include": "tls.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/tls.h"
+        },
+        {
+          "include": "../path-spec/pathsel.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/path-spec/pathsel.h"
+        },
+        {
+          "include": "../common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "../common/proto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/proto.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/tor-spec/cell.c": {
+      "includes": [
+        {
+          "include": "cell.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/cell.h"
+        },
+        {
+          "include": "../common/proto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/proto.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/tor-spec/cell.h": {
+      "includes": [
+        {
+          "include": "stddef.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/tor-spec/cert.c": {
+      "includes": [
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "cert.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/cert.h"
+        },
+        {
+          "include": "crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        },
+        {
+          "include": "../common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "../common/proto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/proto.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/tor-spec/cert.h": {
+      "includes": [
+        {
+          "include": "stddef.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/tor-spec/channel.c": {
+      "includes": [
+        {
+          "include": "stdio.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "channel.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/channel.h"
+        },
+        {
+          "include": "cert.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/cert.h"
+        },
+        {
+          "include": "crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        },
+        {
+          "include": "tls.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/tls.h"
+        },
+        {
+          "include": "../common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "../common/proto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/proto.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/tor-spec/channel.h": {
+      "includes": [
+        {
+          "include": "tls.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/tls.h"
+        },
+        {
+          "include": "cell.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/cell.h"
+        },
+        {
+          "include": "../common/net.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/net.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/tor-spec/circuit.c": {
+      "includes": [
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "circuit.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/circuit.h"
+        },
+        {
+          "include": "crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        },
+        {
+          "include": "ntor.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/ntor.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/tor-spec/circuit.h": {
+      "includes": [
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "relaymsg.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/relaymsg.h"
+        },
+        {
+          "include": "ntor.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/ntor.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/tor-spec/client.c": {
+      "includes": [
+        {
+          "include": "stdio.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "client.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/client.h"
+        },
+        {
+          "include": "client_internal.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/client_internal.h"
+        },
+        {
+          "include": "channel.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/channel.h"
+        },
+        {
+          "include": "circuit.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/circuit.h"
+        },
+        {
+          "include": "crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        },
+        {
+          "include": "ntor.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/ntor.h"
+        },
+        {
+          "include": "relaymsg.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/relaymsg.h"
+        },
+        {
+          "include": "tls.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/tls.h"
+        },
+        {
+          "include": "../path-spec/pathsel.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/path-spec/pathsel.h"
+        },
+        {
+          "include": "../common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "../common/proto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/proto.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/tor-spec/client.h": {
+      "includes": [
+        {
+          "include": "../dir-spec/bootstrap.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/bootstrap.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/tor-spec/client_internal.h": {
+      "includes": [
+        {
+          "include": "client.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/client.h"
+        },
+        {
+          "include": "channel.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/channel.h"
+        },
+        {
+          "include": "circuit.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/circuit.h"
+        },
+        {
+          "include": "tls.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/tls.h"
+        },
+        {
+          "include": "../dir-spec/bootstrap.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/bootstrap.h"
+        },
+        {
+          "include": "../common/proto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/proto.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/tor-spec/crypto.c": {
+      "includes": [
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        },
+        {
+          "include": "../common/ifaces.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/ifaces.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/tor-spec/crypto.h": {
+      "includes": [
+        {
+          "include": "stddef.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        }
+      ]
+    },
+    "sources/tormin/protocol/tor-spec/ntor.c": {
+      "includes": [
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "ntor.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/ntor.h"
+        },
+        {
+          "include": "crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        },
+        {
+          "include": "../common/proto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/proto.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/tor-spec/ntor.h": {
+      "includes": [
+        {
+          "include": "stddef.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/tor-spec/relaymsg.c": {
+      "includes": [
+        {
+          "include": "relaymsg.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/relaymsg.h"
+        },
+        {
+          "include": "crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        },
+        {
+          "include": "../common/proto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/proto.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/tor-spec/relaymsg.h": {
+      "includes": [
+        {
+          "include": "stddef.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/tor-spec/tls.c": {
+      "includes": [
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "tls.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/tls.h"
+        },
+        {
+          "include": "../common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "../common/ifaces.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/ifaces.h"
+        }
+      ]
+    },
+    "sources/tormin/protocol/tor-spec/tls.h": {
+      "includes": [
+        {
+          "include": "stddef.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../common/net.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/net.h"
+        },
+        {
+          "include": "../common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        }
+      ]
+    },
+    "sources/tormin/tormin.c": {
+      "includes": [
+        {
+          "include": "stdio.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "tormin/tormin.h",
+          "kind": "quoted",
+          "resolved": "include/tormin/tormin.h"
+        },
+        {
+          "include": "protocol/common/ifaces.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/ifaces.h"
+        },
+        {
+          "include": "protocol/tor-spec/client.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/client.h"
+        },
+        {
+          "include": "protocol/dir-spec/bootstrap.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/bootstrap.h"
+        },
+        {
+          "include": "protocol/ext-spec/socks.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/ext-spec/socks.h"
+        },
+        {
+          "include": "protocol/rend-spec/rend_client.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/rend-spec/rend_client.h"
+        },
+        {
+          "include": "protocol/common/net.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/net.h"
+        },
+        {
+          "include": "protocol/common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "protocol/common/proto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/proto.h"
+        }
+      ]
+    },
+    "tests/api_proof/api_proof.c": {
+      "includes": [
+        {
+          "include": "stdio.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "tormin/tormin.h",
+          "kind": "quoted",
+          "resolved": "include/tormin/tormin.h"
+        }
+      ]
+    },
+    "tests/fuzz/fuzz_authkeys.c": {
+      "includes": [
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../../sources/tormin/protocol/dir-spec/authcerts.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/authcerts.h"
+        },
+        {
+          "include": "fuzz_support.h",
+          "kind": "quoted",
+          "resolved": "tests/fuzz/fuzz_support.h"
+        }
+      ]
+    },
+    "tests/fuzz/fuzz_consensus.c": {
+      "includes": [
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../../sources/tormin/protocol/dir-spec/consensus.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/consensus.h"
+        },
+        {
+          "include": "fuzz_support.h",
+          "kind": "quoted",
+          "resolved": "tests/fuzz/fuzz_support.h"
+        }
+      ]
+    },
+    "tests/fuzz/fuzz_hs_desc.c": {
+      "includes": [
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../../sources/tormin/protocol/rend-spec/rend.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/rend-spec/rend.h"
+        },
+        {
+          "include": "fuzz_support.h",
+          "kind": "quoted",
+          "resolved": "tests/fuzz/fuzz_support.h"
+        }
+      ]
+    },
+    "tests/fuzz/fuzz_microdesc.c": {
+      "includes": [
+        {
+          "include": "../../sources/tormin/protocol/dir-spec/microdesc.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/microdesc.h"
+        },
+        {
+          "include": "fuzz_support.h",
+          "kind": "quoted",
+          "resolved": "tests/fuzz/fuzz_support.h"
+        }
+      ]
+    },
+    "tests/fuzz/fuzz_support.c": {
+      "includes": [
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "fuzz_support.h",
+          "kind": "quoted",
+          "resolved": "tests/fuzz/fuzz_support.h"
+        }
+      ]
+    },
+    "tests/fuzz/fuzz_support.h": {
+      "includes": [
+        {
+          "include": "stddef.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        }
+      ]
+    },
+    "tests/fuzz/fuzz_torcert.c": {
+      "includes": [
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/cert.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/cert.h"
+        }
+      ]
+    },
+    "tests/fuzz/fuzz_util.c": {
+      "includes": [
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../../sources/tormin/protocol/common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "fuzz_support.h",
+          "kind": "quoted",
+          "resolved": "tests/fuzz/fuzz_support.h"
+        }
+      ]
+    },
+    "tests/integ/it_mocknet.c": {
+      "includes": [
+        {
+          "include": "../support/platform_compat.h",
+          "kind": "quoted",
+          "resolved": "tests/support/platform_compat.h"
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../test.h",
+          "kind": "quoted",
+          "resolved": "tests/test.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "../support/mocknet.h",
+          "kind": "quoted",
+          "resolved": "tests/support/mocknet.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/dir-spec/bootstrap.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/bootstrap.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/dir-spec/dirhttp.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/dirhttp.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/client.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/client.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/ext-spec/socks.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/ext-spec/socks.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/common/net.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/net.h"
+        }
+      ]
+    },
+    "tests/live/lt_live.c": {
+      "includes": [
+        {
+          "include": "../support/platform_compat.h",
+          "kind": "quoted",
+          "resolved": "tests/support/platform_compat.h"
+        },
+        {
+          "include": "stdio.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../test.h",
+          "kind": "quoted",
+          "resolved": "tests/test.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/dir-spec/bootstrap.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/bootstrap.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/client.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/client.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/dir-spec/dirhttp.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/dirhttp.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/common/net.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/net.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        }
+      ]
+    },
+    "tests/live/lt_onion.c": {
+      "includes": [
+        {
+          "include": "../support/platform_compat.h",
+          "kind": "quoted",
+          "resolved": "tests/support/platform_compat.h"
+        },
+        {
+          "include": "stdio.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../test.h",
+          "kind": "quoted",
+          "resolved": "tests/test.h"
+        },
+        {
+          "include": "tormin/tormin.h",
+          "kind": "quoted",
+          "resolved": "include/tormin/tormin.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/rend-spec/rend_client.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/rend-spec/rend_client.h"
+        }
+      ]
+    },
+    "tests/support/mocknet.h": {
+      "includes": [
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stddef.h",
+          "kind": "angle",
+          "resolved": null
+        }
+      ]
+    },
+    "tests/support/mocknet_backend.h": {
+      "includes": [
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stddef.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/evp.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/rsa.h",
+          "kind": "angle",
+          "resolved": null
+        }
+      ]
+    },
+    "tests/support/mocknet_build.c": {
+      "includes": [
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdio.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "time.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/rsa.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/evp.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "mocknet.h",
+          "kind": "quoted",
+          "resolved": "tests/support/mocknet.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/common/proto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/proto.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/rend-spec/rend.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/rend-spec/rend.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "mocknet_backend.h",
+          "kind": "quoted",
+          "resolved": "tests/support/mocknet_backend.h"
+        },
+        {
+          "include": "rsa_der.h",
+          "kind": "quoted",
+          "resolved": "tests/support/rsa_der.h"
+        }
+      ]
+    },
+    "tests/support/mocknet_run.c": {
+      "includes": [
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdio.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "platform_compat.h",
+          "kind": "quoted",
+          "resolved": "tests/support/platform_compat.h"
+        },
+        {
+          "include": "openssl/rsa.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/evp.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "mocknet.h",
+          "kind": "quoted",
+          "resolved": "tests/support/mocknet.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/channel.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/channel.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/circuit.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/circuit.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/relaymsg.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/relaymsg.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/dir-spec/policy.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/policy.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/ntor.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/ntor.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/cert.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/cert.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/common/net.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/net.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/tls.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/tls.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/common/proto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/proto.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/rend-spec/rend.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/rend-spec/rend.h"
+        },
+        {
+          "include": "mocknet_backend.h",
+          "kind": "quoted",
+          "resolved": "tests/support/mocknet_backend.h"
+        }
+      ]
+    },
+    "tests/support/platform_compat.h": {
+      "includes": [
+        {
+          "include": "winsock2.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "ws2tcpip.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "windows.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "arpa/inet.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "errno.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "fcntl.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "netdb.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "netinet/in.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "pthread.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "sched.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "sys/ioctl.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "sys/select.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "sys/socket.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "sys/types.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "time.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "unistd.h",
+          "kind": "angle",
+          "resolved": null
+        }
+      ]
+    },
+    "tests/support/rsa_der.h": {
+      "includes": [
+        {
+          "include": "stddef.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdint.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/bn.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/core_names.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/evp.h",
+          "kind": "angle",
+          "resolved": null
+        }
+      ]
+    },
+    "tests/support/test_interfaces.c": {
+      "includes": [
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "time.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "tormin/tormin.h",
+          "kind": "quoted",
+          "resolved": "include/tormin/tormin.h"
+        }
+      ]
+    },
+    "tests/test.h": {
+      "includes": [
+        {
+          "include": "stdio.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "tormin/tormin.h",
+          "kind": "quoted",
+          "resolved": "include/tormin/tormin.h"
+        },
+        {
+          "include": "support/platform_compat.h",
+          "kind": "quoted",
+          "resolved": "tests/support/platform_compat.h"
+        },
+        {
+          "include": "windows.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "crtdbg.h",
+          "kind": "angle",
+          "resolved": null
+        }
+      ]
+    },
+    "tests/unit/test_cell.c": {
+      "includes": [
+        {
+          "include": "../test.h",
+          "kind": "quoted",
+          "resolved": "tests/test.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/cell.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/cell.h"
+        }
+      ]
+    },
+    "tests/unit/test_cert.c": {
+      "includes": [
+        {
+          "include": "../test.h",
+          "kind": "quoted",
+          "resolved": "tests/test.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/cert.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/cert.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        }
+      ]
+    },
+    "tests/unit/test_channel.c": {
+      "includes": [
+        {
+          "include": "../test.h",
+          "kind": "quoted",
+          "resolved": "tests/test.h"
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/channel.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/channel.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/cert.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/cert.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/common/net.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/net.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/tls.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/tls.h"
+        },
+        {
+          "include": "openssl/crypto.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../support/platform_compat.h",
+          "kind": "quoted",
+          "resolved": "tests/support/platform_compat.h"
+        }
+      ]
+    },
+    "tests/unit/test_circuit.c": {
+      "includes": [
+        {
+          "include": "../test.h",
+          "kind": "quoted",
+          "resolved": "tests/test.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/circuit.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/circuit.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/relaymsg.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/relaymsg.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        }
+      ]
+    },
+    "tests/unit/test_consensus.c": {
+      "includes": [
+        {
+          "include": "../test.h",
+          "kind": "quoted",
+          "resolved": "tests/test.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/dir-spec/consensus.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/consensus.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/dir-spec/authcerts.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/authcerts.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        }
+      ]
+    },
+    "tests/unit/test_crypto.c": {
+      "includes": [
+        {
+          "include": "../test.h",
+          "kind": "quoted",
+          "resolved": "tests/test.h"
+        },
+        {
+          "include": "../support/rsa_der.h",
+          "kind": "quoted",
+          "resolved": "tests/support/rsa_der.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "openssl/evp.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/kdf.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/params.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/rsa.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/core_names.h",
+          "kind": "angle",
+          "resolved": null
+        }
+      ]
+    },
+    "tests/unit/test_ntor.c": {
+      "includes": [
+        {
+          "include": "../test.h",
+          "kind": "quoted",
+          "resolved": "tests/test.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/ntor.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/ntor.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        }
+      ]
+    },
+    "tests/unit/test_ntor3.c": {
+      "includes": [
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../test.h",
+          "kind": "quoted",
+          "resolved": "tests/test.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/ntor.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/ntor.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        }
+      ]
+    },
+    "tests/unit/test_ntor3_vec.c": {
+      "includes": [
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../test.h",
+          "kind": "quoted",
+          "resolved": "tests/test.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/ntor.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/ntor.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        }
+      ]
+    },
+    "tests/unit/test_onion.c": {
+      "includes": [
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "time.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/bn.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "openssl/evp.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../test.h",
+          "kind": "quoted",
+          "resolved": "tests/test.h"
+        },
+        {
+          "include": "tormin/tormin.h",
+          "kind": "quoted",
+          "resolved": "include/tormin/tormin.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/rend-spec/rend.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/rend-spec/rend.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/rend-spec/rend_client.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/rend-spec/rend_client.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/rend-spec/rend_e2e.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/rend-spec/rend_e2e.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/cert.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/cert.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/relaymsg.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/relaymsg.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/common/proto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/proto.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/ntor.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/ntor.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/dir-spec/bootstrap.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/bootstrap.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/dir-spec/dirhttp.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/dirhttp.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/dir-spec/consensus.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/consensus.h"
+        },
+        {
+          "include": "../support/mocknet.h",
+          "kind": "quoted",
+          "resolved": "tests/support/mocknet.h"
+        }
+      ]
+    },
+    "tests/unit/test_pathsel.c": {
+      "includes": [
+        {
+          "include": "../test.h",
+          "kind": "quoted",
+          "resolved": "tests/test.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/path-spec/pathsel.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/path-spec/pathsel.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        }
+      ]
+    },
+    "tests/unit/test_policy.c": {
+      "includes": [
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../test.h",
+          "kind": "quoted",
+          "resolved": "tests/test.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/dir-spec/policy.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/dir-spec/policy.h"
+        }
+      ]
+    },
+    "tests/unit/test_rend.c": {
+      "includes": [
+        {
+          "include": "string.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "stdlib.h",
+          "kind": "angle",
+          "resolved": null
+        },
+        {
+          "include": "../test.h",
+          "kind": "quoted",
+          "resolved": "tests/test.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/rend-spec/rend.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/rend-spec/rend.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/crypto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/crypto.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/cert.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/cert.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/tor-spec/ntor.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/tor-spec/ntor.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/rend-spec/rend_e2e.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/rend-spec/rend_e2e.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/common/proto.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/proto.h"
+        }
+      ]
+    },
+    "tests/unit/test_util.c": {
+      "includes": [
+        {
+          "include": "../test.h",
+          "kind": "quoted",
+          "resolved": "tests/test.h"
+        },
+        {
+          "include": "../../sources/tormin/protocol/common/util.h",
+          "kind": "quoted",
+          "resolved": "sources/tormin/protocol/common/util.h"
+        }
+      ]
+    }
+  },
+  "edges": [
+    {
+      "from": "sources/tormin-cli/backends/clock/posix.c",
+      "to": "include/tormin/tormin.h",
+      "include": "tormin/tormin.h"
+    },
+    {
+      "from": "sources/tormin-cli/backends/clock/win.c",
+      "to": "include/tormin/tormin.h",
+      "include": "tormin/tormin.h"
+    },
+    {
+      "from": "sources/tormin-cli/backends/crypto/openssl.c",
+      "to": "include/tormin/tormin.h",
+      "include": "tormin/tormin.h"
+    },
+    {
+      "from": "sources/tormin-cli/backends/reference.c",
+      "to": "include/tormin/tormin.h",
+      "include": "tormin/tormin.h"
+    },
+    {
+      "from": "sources/tormin-cli/backends/reference_posix.c",
+      "to": "include/tormin/tormin.h",
+      "include": "tormin/tormin.h"
+    },
+    {
+      "from": "sources/tormin-cli/backends/store/fs.c",
+      "to": "include/tormin/tormin.h",
+      "include": "tormin/tormin.h"
+    },
+    {
+      "from": "sources/tormin-cli/backends/store/posix.c",
+      "to": "include/tormin/tormin.h",
+      "include": "tormin/tormin.h"
+    },
+    {
+      "from": "sources/tormin-cli/backends/tls/openssl.c",
+      "to": "include/tormin/tormin.h",
+      "include": "tormin/tormin.h"
+    },
+    {
+      "from": "sources/tormin-cli/backends/transport/posix.c",
+      "to": "include/tormin/tormin.h",
+      "include": "tormin/tormin.h"
+    },
+    {
+      "from": "sources/tormin-cli/backends/transport/winsock.c",
+      "to": "include/tormin/tormin.h",
+      "include": "tormin/tormin.h"
+    },
+    {
+      "from": "sources/tormin-cli/main.c",
+      "to": "include/tormin/tormin.h",
+      "include": "tormin/tormin.h"
+    },
+    {
+      "from": "sources/tormin/protocol/common/ifaces.h",
+      "to": "include/tormin/tormin.h",
+      "include": "tormin/tormin.h"
+    },
+    {
+      "from": "sources/tormin/protocol/common/net.c",
+      "to": "sources/tormin/protocol/common/net.h",
+      "include": "net.h"
+    },
+    {
+      "from": "sources/tormin/protocol/common/net.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/common/net.c",
+      "to": "sources/tormin/protocol/common/ifaces.h",
+      "include": "ifaces.h"
+    },
+    {
+      "from": "sources/tormin/protocol/common/util.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/common/util.c",
+      "to": "sources/tormin/protocol/common/proto.h",
+      "include": "proto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/common/util.c",
+      "to": "sources/tormin/protocol/common/ifaces.h",
+      "include": "ifaces.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/authcerts.c",
+      "to": "sources/tormin/protocol/dir-spec/authcerts.h",
+      "include": "authcerts.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/authcerts.c",
+      "to": "sources/tormin/protocol/dir-spec/cache.h",
+      "include": "cache.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/authcerts.c",
+      "to": "sources/tormin/protocol/dir-spec/dirhttp.h",
+      "include": "dirhttp.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/authcerts.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "../tor-spec/crypto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/authcerts.c",
+      "to": "sources/tormin/protocol/common/proto.h",
+      "include": "../common/proto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/authcerts.h",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../common/util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/bootstrap.c",
+      "to": "sources/tormin/protocol/dir-spec/bootstrap.h",
+      "include": "bootstrap.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/bootstrap.c",
+      "to": "sources/tormin/protocol/dir-spec/dirhttp.h",
+      "include": "dirhttp.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/bootstrap.c",
+      "to": "sources/tormin/protocol/common/proto.h",
+      "include": "../common/proto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/bootstrap.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../common/util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/bootstrap.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "../tor-spec/crypto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/bootstrap.h",
+      "to": "sources/tormin/protocol/dir-spec/consensus.h",
+      "include": "consensus.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/bootstrap.h",
+      "to": "sources/tormin/protocol/dir-spec/authcerts.h",
+      "include": "authcerts.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/bootstrap.h",
+      "to": "sources/tormin/protocol/dir-spec/microdesc.h",
+      "include": "microdesc.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/bootstrap.h",
+      "to": "sources/tormin/protocol/dir-spec/cache.h",
+      "include": "cache.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/cache.c",
+      "to": "sources/tormin/protocol/dir-spec/cache.h",
+      "include": "cache.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/cache.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../common/util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/cache.c",
+      "to": "sources/tormin/protocol/common/ifaces.h",
+      "include": "../common/ifaces.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/cache.h",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../common/util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/consensus.c",
+      "to": "sources/tormin/protocol/dir-spec/consensus.h",
+      "include": "consensus.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/consensus.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "../tor-spec/crypto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/consensus.c",
+      "to": "sources/tormin/protocol/common/proto.h",
+      "include": "../common/proto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/consensus.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../common/util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/consensus.h",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../common/util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/consensus.h",
+      "to": "sources/tormin/protocol/dir-spec/authcerts.h",
+      "include": "authcerts.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/dirhttp.c",
+      "to": "sources/tormin/protocol/dir-spec/dirhttp.h",
+      "include": "dirhttp.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/dirhttp.c",
+      "to": "sources/tormin/protocol/common/net.h",
+      "include": "../common/net.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/dirhttp.c",
+      "to": "sources/tormin/protocol/tor-spec/tls.h",
+      "include": "../tor-spec/tls.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/dirhttp.c",
+      "to": "sources/tormin/protocol/common/proto.h",
+      "include": "../common/proto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/dirhttp.h",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../common/util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/fallback_dirs.c",
+      "to": "sources/tormin/protocol/dir-spec/authcerts.h",
+      "include": "authcerts.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/microdesc.c",
+      "to": "sources/tormin/protocol/dir-spec/microdesc.h",
+      "include": "microdesc.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/microdesc.c",
+      "to": "sources/tormin/protocol/dir-spec/dirhttp.h",
+      "include": "dirhttp.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/microdesc.c",
+      "to": "sources/tormin/protocol/dir-spec/authcerts.h",
+      "include": "authcerts.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/microdesc.c",
+      "to": "sources/tormin/protocol/dir-spec/cache.h",
+      "include": "cache.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/microdesc.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "../tor-spec/crypto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/microdesc.c",
+      "to": "sources/tormin/protocol/common/proto.h",
+      "include": "../common/proto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/microdesc.h",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../common/util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/microdesc.h",
+      "to": "sources/tormin/protocol/dir-spec/policy.h",
+      "include": "policy.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/policy.c",
+      "to": "sources/tormin/protocol/dir-spec/policy.h",
+      "include": "policy.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/policy.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../common/util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/dir-spec/policy.c",
+      "to": "sources/tormin/protocol/common/proto.h",
+      "include": "../common/proto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/ext-spec/socks.c",
+      "to": "sources/tormin/protocol/ext-spec/socks.h",
+      "include": "socks.h"
+    },
+    {
+      "from": "sources/tormin/protocol/ext-spec/socks.c",
+      "to": "sources/tormin/protocol/common/proto.h",
+      "include": "../common/proto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/ext-spec/socks.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../common/util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/ext-spec/socks.h",
+      "to": "sources/tormin/protocol/tor-spec/client.h",
+      "include": "../tor-spec/client.h"
+    },
+    {
+      "from": "sources/tormin/protocol/ext-spec/socks.h",
+      "to": "sources/tormin/protocol/common/net.h",
+      "include": "../common/net.h"
+    },
+    {
+      "from": "sources/tormin/protocol/path-spec/pathsel.c",
+      "to": "sources/tormin/protocol/path-spec/pathsel.h",
+      "include": "pathsel.h"
+    },
+    {
+      "from": "sources/tormin/protocol/path-spec/pathsel.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "../tor-spec/crypto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/path-spec/pathsel.h",
+      "to": "sources/tormin/protocol/dir-spec/consensus.h",
+      "include": "../dir-spec/consensus.h"
+    },
+    {
+      "from": "sources/tormin/protocol/path-spec/pathsel.h",
+      "to": "sources/tormin/protocol/dir-spec/microdesc.h",
+      "include": "../dir-spec/microdesc.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend.c",
+      "to": "sources/tormin/protocol/rend-spec/rend.h",
+      "include": "rend.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend.c",
+      "to": "sources/tormin/protocol/dir-spec/bootstrap.h",
+      "include": "../dir-spec/bootstrap.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend.c",
+      "to": "sources/tormin/protocol/dir-spec/dirhttp.h",
+      "include": "../dir-spec/dirhttp.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend.c",
+      "to": "sources/tormin/protocol/tor-spec/cert.h",
+      "include": "../tor-spec/cert.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "../tor-spec/crypto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend.c",
+      "to": "sources/tormin/protocol/common/ifaces.h",
+      "include": "../common/ifaces.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend.c",
+      "to": "sources/tormin/protocol/common/proto.h",
+      "include": "../common/proto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend.h",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../common/util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend.h",
+      "to": "sources/tormin/protocol/dir-spec/consensus.h",
+      "include": "../dir-spec/consensus.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend.h",
+      "to": "sources/tormin/protocol/dir-spec/bootstrap.h",
+      "include": "../dir-spec/bootstrap.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_client.c",
+      "to": "sources/tormin/protocol/rend-spec/rend_client.h",
+      "include": "rend_client.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_client.c",
+      "to": "sources/tormin/protocol/rend-spec/rend.h",
+      "include": "rend.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_client.c",
+      "to": "sources/tormin/protocol/path-spec/pathsel.h",
+      "include": "../path-spec/pathsel.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_client.c",
+      "to": "sources/tormin/protocol/tor-spec/channel.h",
+      "include": "../tor-spec/channel.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_client.c",
+      "to": "sources/tormin/protocol/tor-spec/circuit.h",
+      "include": "../tor-spec/circuit.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_client.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "../tor-spec/crypto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_client.c",
+      "to": "sources/tormin/protocol/tor-spec/ntor.h",
+      "include": "../tor-spec/ntor.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_client.c",
+      "to": "sources/tormin/protocol/tor-spec/relaymsg.h",
+      "include": "../tor-spec/relaymsg.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_client.c",
+      "to": "sources/tormin/protocol/tor-spec/tls.h",
+      "include": "../tor-spec/tls.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_client.c",
+      "to": "sources/tormin/protocol/dir-spec/cache.h",
+      "include": "../dir-spec/cache.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_client.c",
+      "to": "sources/tormin/protocol/dir-spec/microdesc.h",
+      "include": "../dir-spec/microdesc.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_client.c",
+      "to": "sources/tormin/protocol/common/net.h",
+      "include": "../common/net.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_client.c",
+      "to": "sources/tormin/protocol/common/proto.h",
+      "include": "../common/proto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_client.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../common/util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_client.h",
+      "to": "sources/tormin/protocol/dir-spec/bootstrap.h",
+      "include": "../dir-spec/bootstrap.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_client.h",
+      "to": "sources/tormin/protocol/rend-spec/rend.h",
+      "include": "rend.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_client.h",
+      "to": "sources/tormin/protocol/rend-spec/rend_e2e.h",
+      "include": "rend_e2e.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_e2e.h",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../common/util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_e2e.h",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "../tor-spec/crypto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_e2e.h",
+      "to": "sources/tormin/protocol/rend-spec/rend.h",
+      "include": "rend.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_intro.c",
+      "to": "sources/tormin/protocol/rend-spec/rend_e2e.h",
+      "include": "rend_e2e.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_intro.c",
+      "to": "sources/tormin/protocol/rend-spec/rend.h",
+      "include": "rend.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_intro.c",
+      "to": "sources/tormin/protocol/tor-spec/cert.h",
+      "include": "../tor-spec/cert.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_intro.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "../tor-spec/crypto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_intro.c",
+      "to": "sources/tormin/protocol/common/net.h",
+      "include": "../common/net.h"
+    },
+    {
+      "from": "sources/tormin/protocol/rend-spec/rend_intro.c",
+      "to": "sources/tormin/protocol/common/proto.h",
+      "include": "../common/proto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/build.c",
+      "to": "sources/tormin/protocol/tor-spec/client.h",
+      "include": "client.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/build.c",
+      "to": "sources/tormin/protocol/tor-spec/client_internal.h",
+      "include": "client_internal.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/build.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "crypto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/build.c",
+      "to": "sources/tormin/protocol/tor-spec/ntor.h",
+      "include": "ntor.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/build.c",
+      "to": "sources/tormin/protocol/tor-spec/relaymsg.h",
+      "include": "relaymsg.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/build.c",
+      "to": "sources/tormin/protocol/tor-spec/tls.h",
+      "include": "tls.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/build.c",
+      "to": "sources/tormin/protocol/path-spec/pathsel.h",
+      "include": "../path-spec/pathsel.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/build.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../common/util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/build.c",
+      "to": "sources/tormin/protocol/common/proto.h",
+      "include": "../common/proto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/cell.c",
+      "to": "sources/tormin/protocol/tor-spec/cell.h",
+      "include": "cell.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/cell.c",
+      "to": "sources/tormin/protocol/common/proto.h",
+      "include": "../common/proto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/cell.h",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../common/util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/cert.c",
+      "to": "sources/tormin/protocol/tor-spec/cert.h",
+      "include": "cert.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/cert.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "crypto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/cert.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../common/util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/cert.c",
+      "to": "sources/tormin/protocol/common/proto.h",
+      "include": "../common/proto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/cert.h",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../common/util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/channel.c",
+      "to": "sources/tormin/protocol/tor-spec/channel.h",
+      "include": "channel.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/channel.c",
+      "to": "sources/tormin/protocol/tor-spec/cert.h",
+      "include": "cert.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/channel.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "crypto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/channel.c",
+      "to": "sources/tormin/protocol/tor-spec/tls.h",
+      "include": "tls.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/channel.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../common/util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/channel.c",
+      "to": "sources/tormin/protocol/common/proto.h",
+      "include": "../common/proto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/channel.h",
+      "to": "sources/tormin/protocol/tor-spec/tls.h",
+      "include": "tls.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/channel.h",
+      "to": "sources/tormin/protocol/tor-spec/cell.h",
+      "include": "cell.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/channel.h",
+      "to": "sources/tormin/protocol/common/net.h",
+      "include": "../common/net.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/circuit.c",
+      "to": "sources/tormin/protocol/tor-spec/circuit.h",
+      "include": "circuit.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/circuit.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "crypto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/circuit.c",
+      "to": "sources/tormin/protocol/tor-spec/ntor.h",
+      "include": "ntor.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/circuit.h",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../common/util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/circuit.h",
+      "to": "sources/tormin/protocol/tor-spec/relaymsg.h",
+      "include": "relaymsg.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/circuit.h",
+      "to": "sources/tormin/protocol/tor-spec/ntor.h",
+      "include": "ntor.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/client.c",
+      "to": "sources/tormin/protocol/tor-spec/client.h",
+      "include": "client.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/client.c",
+      "to": "sources/tormin/protocol/tor-spec/client_internal.h",
+      "include": "client_internal.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/client.c",
+      "to": "sources/tormin/protocol/tor-spec/channel.h",
+      "include": "channel.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/client.c",
+      "to": "sources/tormin/protocol/tor-spec/circuit.h",
+      "include": "circuit.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/client.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "crypto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/client.c",
+      "to": "sources/tormin/protocol/tor-spec/ntor.h",
+      "include": "ntor.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/client.c",
+      "to": "sources/tormin/protocol/tor-spec/relaymsg.h",
+      "include": "relaymsg.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/client.c",
+      "to": "sources/tormin/protocol/tor-spec/tls.h",
+      "include": "tls.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/client.c",
+      "to": "sources/tormin/protocol/path-spec/pathsel.h",
+      "include": "../path-spec/pathsel.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/client.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../common/util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/client.c",
+      "to": "sources/tormin/protocol/common/proto.h",
+      "include": "../common/proto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/client.h",
+      "to": "sources/tormin/protocol/dir-spec/bootstrap.h",
+      "include": "../dir-spec/bootstrap.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/client_internal.h",
+      "to": "sources/tormin/protocol/tor-spec/client.h",
+      "include": "client.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/client_internal.h",
+      "to": "sources/tormin/protocol/tor-spec/channel.h",
+      "include": "channel.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/client_internal.h",
+      "to": "sources/tormin/protocol/tor-spec/circuit.h",
+      "include": "circuit.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/client_internal.h",
+      "to": "sources/tormin/protocol/tor-spec/tls.h",
+      "include": "tls.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/client_internal.h",
+      "to": "sources/tormin/protocol/dir-spec/bootstrap.h",
+      "include": "../dir-spec/bootstrap.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/client_internal.h",
+      "to": "sources/tormin/protocol/common/proto.h",
+      "include": "../common/proto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/crypto.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "crypto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/crypto.c",
+      "to": "sources/tormin/protocol/common/ifaces.h",
+      "include": "../common/ifaces.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/ntor.c",
+      "to": "sources/tormin/protocol/tor-spec/ntor.h",
+      "include": "ntor.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/ntor.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "crypto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/ntor.c",
+      "to": "sources/tormin/protocol/common/proto.h",
+      "include": "../common/proto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/ntor.h",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../common/util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/relaymsg.c",
+      "to": "sources/tormin/protocol/tor-spec/relaymsg.h",
+      "include": "relaymsg.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/relaymsg.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "crypto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/relaymsg.c",
+      "to": "sources/tormin/protocol/common/proto.h",
+      "include": "../common/proto.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/relaymsg.h",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../common/util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/tls.c",
+      "to": "sources/tormin/protocol/tor-spec/tls.h",
+      "include": "tls.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/tls.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../common/util.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/tls.c",
+      "to": "sources/tormin/protocol/common/ifaces.h",
+      "include": "../common/ifaces.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/tls.h",
+      "to": "sources/tormin/protocol/common/net.h",
+      "include": "../common/net.h"
+    },
+    {
+      "from": "sources/tormin/protocol/tor-spec/tls.h",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../common/util.h"
+    },
+    {
+      "from": "sources/tormin/tormin.c",
+      "to": "include/tormin/tormin.h",
+      "include": "tormin/tormin.h"
+    },
+    {
+      "from": "sources/tormin/tormin.c",
+      "to": "sources/tormin/protocol/common/ifaces.h",
+      "include": "protocol/common/ifaces.h"
+    },
+    {
+      "from": "sources/tormin/tormin.c",
+      "to": "sources/tormin/protocol/tor-spec/client.h",
+      "include": "protocol/tor-spec/client.h"
+    },
+    {
+      "from": "sources/tormin/tormin.c",
+      "to": "sources/tormin/protocol/dir-spec/bootstrap.h",
+      "include": "protocol/dir-spec/bootstrap.h"
+    },
+    {
+      "from": "sources/tormin/tormin.c",
+      "to": "sources/tormin/protocol/ext-spec/socks.h",
+      "include": "protocol/ext-spec/socks.h"
+    },
+    {
+      "from": "sources/tormin/tormin.c",
+      "to": "sources/tormin/protocol/rend-spec/rend_client.h",
+      "include": "protocol/rend-spec/rend_client.h"
+    },
+    {
+      "from": "sources/tormin/tormin.c",
+      "to": "sources/tormin/protocol/common/net.h",
+      "include": "protocol/common/net.h"
+    },
+    {
+      "from": "sources/tormin/tormin.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "protocol/common/util.h"
+    },
+    {
+      "from": "sources/tormin/tormin.c",
+      "to": "sources/tormin/protocol/common/proto.h",
+      "include": "protocol/common/proto.h"
+    },
+    {
+      "from": "tests/api_proof/api_proof.c",
+      "to": "include/tormin/tormin.h",
+      "include": "tormin/tormin.h"
+    },
+    {
+      "from": "tests/fuzz/fuzz_authkeys.c",
+      "to": "sources/tormin/protocol/dir-spec/authcerts.h",
+      "include": "../../sources/tormin/protocol/dir-spec/authcerts.h"
+    },
+    {
+      "from": "tests/fuzz/fuzz_authkeys.c",
+      "to": "tests/fuzz/fuzz_support.h",
+      "include": "fuzz_support.h"
+    },
+    {
+      "from": "tests/fuzz/fuzz_consensus.c",
+      "to": "sources/tormin/protocol/dir-spec/consensus.h",
+      "include": "../../sources/tormin/protocol/dir-spec/consensus.h"
+    },
+    {
+      "from": "tests/fuzz/fuzz_consensus.c",
+      "to": "tests/fuzz/fuzz_support.h",
+      "include": "fuzz_support.h"
+    },
+    {
+      "from": "tests/fuzz/fuzz_hs_desc.c",
+      "to": "sources/tormin/protocol/rend-spec/rend.h",
+      "include": "../../sources/tormin/protocol/rend-spec/rend.h"
+    },
+    {
+      "from": "tests/fuzz/fuzz_hs_desc.c",
+      "to": "tests/fuzz/fuzz_support.h",
+      "include": "fuzz_support.h"
+    },
+    {
+      "from": "tests/fuzz/fuzz_microdesc.c",
+      "to": "sources/tormin/protocol/dir-spec/microdesc.h",
+      "include": "../../sources/tormin/protocol/dir-spec/microdesc.h"
+    },
+    {
+      "from": "tests/fuzz/fuzz_microdesc.c",
+      "to": "tests/fuzz/fuzz_support.h",
+      "include": "fuzz_support.h"
+    },
+    {
+      "from": "tests/fuzz/fuzz_support.c",
+      "to": "tests/fuzz/fuzz_support.h",
+      "include": "fuzz_support.h"
+    },
+    {
+      "from": "tests/fuzz/fuzz_torcert.c",
+      "to": "sources/tormin/protocol/tor-spec/cert.h",
+      "include": "../../sources/tormin/protocol/tor-spec/cert.h"
+    },
+    {
+      "from": "tests/fuzz/fuzz_util.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../../sources/tormin/protocol/common/util.h"
+    },
+    {
+      "from": "tests/fuzz/fuzz_util.c",
+      "to": "tests/fuzz/fuzz_support.h",
+      "include": "fuzz_support.h"
+    },
+    {
+      "from": "tests/integ/it_mocknet.c",
+      "to": "tests/support/platform_compat.h",
+      "include": "../support/platform_compat.h"
+    },
+    {
+      "from": "tests/integ/it_mocknet.c",
+      "to": "tests/test.h",
+      "include": "../test.h"
+    },
+    {
+      "from": "tests/integ/it_mocknet.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../../sources/tormin/protocol/common/util.h"
+    },
+    {
+      "from": "tests/integ/it_mocknet.c",
+      "to": "tests/support/mocknet.h",
+      "include": "../support/mocknet.h"
+    },
+    {
+      "from": "tests/integ/it_mocknet.c",
+      "to": "sources/tormin/protocol/dir-spec/bootstrap.h",
+      "include": "../../sources/tormin/protocol/dir-spec/bootstrap.h"
+    },
+    {
+      "from": "tests/integ/it_mocknet.c",
+      "to": "sources/tormin/protocol/dir-spec/dirhttp.h",
+      "include": "../../sources/tormin/protocol/dir-spec/dirhttp.h"
+    },
+    {
+      "from": "tests/integ/it_mocknet.c",
+      "to": "sources/tormin/protocol/tor-spec/client.h",
+      "include": "../../sources/tormin/protocol/tor-spec/client.h"
+    },
+    {
+      "from": "tests/integ/it_mocknet.c",
+      "to": "sources/tormin/protocol/ext-spec/socks.h",
+      "include": "../../sources/tormin/protocol/ext-spec/socks.h"
+    },
+    {
+      "from": "tests/integ/it_mocknet.c",
+      "to": "sources/tormin/protocol/common/net.h",
+      "include": "../../sources/tormin/protocol/common/net.h"
+    },
+    {
+      "from": "tests/live/lt_live.c",
+      "to": "tests/support/platform_compat.h",
+      "include": "../support/platform_compat.h"
+    },
+    {
+      "from": "tests/live/lt_live.c",
+      "to": "tests/test.h",
+      "include": "../test.h"
+    },
+    {
+      "from": "tests/live/lt_live.c",
+      "to": "sources/tormin/protocol/dir-spec/bootstrap.h",
+      "include": "../../sources/tormin/protocol/dir-spec/bootstrap.h"
+    },
+    {
+      "from": "tests/live/lt_live.c",
+      "to": "sources/tormin/protocol/tor-spec/client.h",
+      "include": "../../sources/tormin/protocol/tor-spec/client.h"
+    },
+    {
+      "from": "tests/live/lt_live.c",
+      "to": "sources/tormin/protocol/dir-spec/dirhttp.h",
+      "include": "../../sources/tormin/protocol/dir-spec/dirhttp.h"
+    },
+    {
+      "from": "tests/live/lt_live.c",
+      "to": "sources/tormin/protocol/common/net.h",
+      "include": "../../sources/tormin/protocol/common/net.h"
+    },
+    {
+      "from": "tests/live/lt_live.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../../sources/tormin/protocol/common/util.h"
+    },
+    {
+      "from": "tests/live/lt_onion.c",
+      "to": "tests/support/platform_compat.h",
+      "include": "../support/platform_compat.h"
+    },
+    {
+      "from": "tests/live/lt_onion.c",
+      "to": "tests/test.h",
+      "include": "../test.h"
+    },
+    {
+      "from": "tests/live/lt_onion.c",
+      "to": "include/tormin/tormin.h",
+      "include": "tormin/tormin.h"
+    },
+    {
+      "from": "tests/live/lt_onion.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../../sources/tormin/protocol/common/util.h"
+    },
+    {
+      "from": "tests/live/lt_onion.c",
+      "to": "sources/tormin/protocol/rend-spec/rend_client.h",
+      "include": "../../sources/tormin/protocol/rend-spec/rend_client.h"
+    },
+    {
+      "from": "tests/support/mocknet_build.c",
+      "to": "tests/support/mocknet.h",
+      "include": "mocknet.h"
+    },
+    {
+      "from": "tests/support/mocknet_build.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "../../sources/tormin/protocol/tor-spec/crypto.h"
+    },
+    {
+      "from": "tests/support/mocknet_build.c",
+      "to": "sources/tormin/protocol/common/proto.h",
+      "include": "../../sources/tormin/protocol/common/proto.h"
+    },
+    {
+      "from": "tests/support/mocknet_build.c",
+      "to": "sources/tormin/protocol/rend-spec/rend.h",
+      "include": "../../sources/tormin/protocol/rend-spec/rend.h"
+    },
+    {
+      "from": "tests/support/mocknet_build.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../../sources/tormin/protocol/common/util.h"
+    },
+    {
+      "from": "tests/support/mocknet_build.c",
+      "to": "tests/support/mocknet_backend.h",
+      "include": "mocknet_backend.h"
+    },
+    {
+      "from": "tests/support/mocknet_build.c",
+      "to": "tests/support/rsa_der.h",
+      "include": "rsa_der.h"
+    },
+    {
+      "from": "tests/support/mocknet_run.c",
+      "to": "tests/support/platform_compat.h",
+      "include": "platform_compat.h"
+    },
+    {
+      "from": "tests/support/mocknet_run.c",
+      "to": "tests/support/mocknet.h",
+      "include": "mocknet.h"
+    },
+    {
+      "from": "tests/support/mocknet_run.c",
+      "to": "sources/tormin/protocol/tor-spec/channel.h",
+      "include": "../../sources/tormin/protocol/tor-spec/channel.h"
+    },
+    {
+      "from": "tests/support/mocknet_run.c",
+      "to": "sources/tormin/protocol/tor-spec/circuit.h",
+      "include": "../../sources/tormin/protocol/tor-spec/circuit.h"
+    },
+    {
+      "from": "tests/support/mocknet_run.c",
+      "to": "sources/tormin/protocol/tor-spec/relaymsg.h",
+      "include": "../../sources/tormin/protocol/tor-spec/relaymsg.h"
+    },
+    {
+      "from": "tests/support/mocknet_run.c",
+      "to": "sources/tormin/protocol/dir-spec/policy.h",
+      "include": "../../sources/tormin/protocol/dir-spec/policy.h"
+    },
+    {
+      "from": "tests/support/mocknet_run.c",
+      "to": "sources/tormin/protocol/tor-spec/ntor.h",
+      "include": "../../sources/tormin/protocol/tor-spec/ntor.h"
+    },
+    {
+      "from": "tests/support/mocknet_run.c",
+      "to": "sources/tormin/protocol/tor-spec/cert.h",
+      "include": "../../sources/tormin/protocol/tor-spec/cert.h"
+    },
+    {
+      "from": "tests/support/mocknet_run.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "../../sources/tormin/protocol/tor-spec/crypto.h"
+    },
+    {
+      "from": "tests/support/mocknet_run.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../../sources/tormin/protocol/common/util.h"
+    },
+    {
+      "from": "tests/support/mocknet_run.c",
+      "to": "sources/tormin/protocol/common/net.h",
+      "include": "../../sources/tormin/protocol/common/net.h"
+    },
+    {
+      "from": "tests/support/mocknet_run.c",
+      "to": "sources/tormin/protocol/tor-spec/tls.h",
+      "include": "../../sources/tormin/protocol/tor-spec/tls.h"
+    },
+    {
+      "from": "tests/support/mocknet_run.c",
+      "to": "sources/tormin/protocol/common/proto.h",
+      "include": "../../sources/tormin/protocol/common/proto.h"
+    },
+    {
+      "from": "tests/support/mocknet_run.c",
+      "to": "sources/tormin/protocol/rend-spec/rend.h",
+      "include": "../../sources/tormin/protocol/rend-spec/rend.h"
+    },
+    {
+      "from": "tests/support/mocknet_run.c",
+      "to": "tests/support/mocknet_backend.h",
+      "include": "mocknet_backend.h"
+    },
+    {
+      "from": "tests/support/test_interfaces.c",
+      "to": "include/tormin/tormin.h",
+      "include": "tormin/tormin.h"
+    },
+    {
+      "from": "tests/test.h",
+      "to": "include/tormin/tormin.h",
+      "include": "tormin/tormin.h"
+    },
+    {
+      "from": "tests/test.h",
+      "to": "tests/support/platform_compat.h",
+      "include": "support/platform_compat.h"
+    },
+    {
+      "from": "tests/unit/test_cell.c",
+      "to": "tests/test.h",
+      "include": "../test.h"
+    },
+    {
+      "from": "tests/unit/test_cell.c",
+      "to": "sources/tormin/protocol/tor-spec/cell.h",
+      "include": "../../sources/tormin/protocol/tor-spec/cell.h"
+    },
+    {
+      "from": "tests/unit/test_cert.c",
+      "to": "tests/test.h",
+      "include": "../test.h"
+    },
+    {
+      "from": "tests/unit/test_cert.c",
+      "to": "sources/tormin/protocol/tor-spec/cert.h",
+      "include": "../../sources/tormin/protocol/tor-spec/cert.h"
+    },
+    {
+      "from": "tests/unit/test_cert.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "../../sources/tormin/protocol/tor-spec/crypto.h"
+    },
+    {
+      "from": "tests/unit/test_channel.c",
+      "to": "tests/test.h",
+      "include": "../test.h"
+    },
+    {
+      "from": "tests/unit/test_channel.c",
+      "to": "sources/tormin/protocol/tor-spec/channel.h",
+      "include": "../../sources/tormin/protocol/tor-spec/channel.h"
+    },
+    {
+      "from": "tests/unit/test_channel.c",
+      "to": "sources/tormin/protocol/tor-spec/cert.h",
+      "include": "../../sources/tormin/protocol/tor-spec/cert.h"
+    },
+    {
+      "from": "tests/unit/test_channel.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "../../sources/tormin/protocol/tor-spec/crypto.h"
+    },
+    {
+      "from": "tests/unit/test_channel.c",
+      "to": "sources/tormin/protocol/common/net.h",
+      "include": "../../sources/tormin/protocol/common/net.h"
+    },
+    {
+      "from": "tests/unit/test_channel.c",
+      "to": "sources/tormin/protocol/tor-spec/tls.h",
+      "include": "../../sources/tormin/protocol/tor-spec/tls.h"
+    },
+    {
+      "from": "tests/unit/test_channel.c",
+      "to": "tests/support/platform_compat.h",
+      "include": "../support/platform_compat.h"
+    },
+    {
+      "from": "tests/unit/test_circuit.c",
+      "to": "tests/test.h",
+      "include": "../test.h"
+    },
+    {
+      "from": "tests/unit/test_circuit.c",
+      "to": "sources/tormin/protocol/tor-spec/circuit.h",
+      "include": "../../sources/tormin/protocol/tor-spec/circuit.h"
+    },
+    {
+      "from": "tests/unit/test_circuit.c",
+      "to": "sources/tormin/protocol/tor-spec/relaymsg.h",
+      "include": "../../sources/tormin/protocol/tor-spec/relaymsg.h"
+    },
+    {
+      "from": "tests/unit/test_circuit.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "../../sources/tormin/protocol/tor-spec/crypto.h"
+    },
+    {
+      "from": "tests/unit/test_consensus.c",
+      "to": "tests/test.h",
+      "include": "../test.h"
+    },
+    {
+      "from": "tests/unit/test_consensus.c",
+      "to": "sources/tormin/protocol/dir-spec/consensus.h",
+      "include": "../../sources/tormin/protocol/dir-spec/consensus.h"
+    },
+    {
+      "from": "tests/unit/test_consensus.c",
+      "to": "sources/tormin/protocol/dir-spec/authcerts.h",
+      "include": "../../sources/tormin/protocol/dir-spec/authcerts.h"
+    },
+    {
+      "from": "tests/unit/test_consensus.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "../../sources/tormin/protocol/tor-spec/crypto.h"
+    },
+    {
+      "from": "tests/unit/test_crypto.c",
+      "to": "tests/test.h",
+      "include": "../test.h"
+    },
+    {
+      "from": "tests/unit/test_crypto.c",
+      "to": "tests/support/rsa_der.h",
+      "include": "../support/rsa_der.h"
+    },
+    {
+      "from": "tests/unit/test_crypto.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "../../sources/tormin/protocol/tor-spec/crypto.h"
+    },
+    {
+      "from": "tests/unit/test_crypto.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../../sources/tormin/protocol/common/util.h"
+    },
+    {
+      "from": "tests/unit/test_ntor.c",
+      "to": "tests/test.h",
+      "include": "../test.h"
+    },
+    {
+      "from": "tests/unit/test_ntor.c",
+      "to": "sources/tormin/protocol/tor-spec/ntor.h",
+      "include": "../../sources/tormin/protocol/tor-spec/ntor.h"
+    },
+    {
+      "from": "tests/unit/test_ntor.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "../../sources/tormin/protocol/tor-spec/crypto.h"
+    },
+    {
+      "from": "tests/unit/test_ntor3.c",
+      "to": "tests/test.h",
+      "include": "../test.h"
+    },
+    {
+      "from": "tests/unit/test_ntor3.c",
+      "to": "sources/tormin/protocol/tor-spec/ntor.h",
+      "include": "../../sources/tormin/protocol/tor-spec/ntor.h"
+    },
+    {
+      "from": "tests/unit/test_ntor3.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "../../sources/tormin/protocol/tor-spec/crypto.h"
+    },
+    {
+      "from": "tests/unit/test_ntor3_vec.c",
+      "to": "tests/test.h",
+      "include": "../test.h"
+    },
+    {
+      "from": "tests/unit/test_ntor3_vec.c",
+      "to": "sources/tormin/protocol/tor-spec/ntor.h",
+      "include": "../../sources/tormin/protocol/tor-spec/ntor.h"
+    },
+    {
+      "from": "tests/unit/test_ntor3_vec.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "../../sources/tormin/protocol/tor-spec/crypto.h"
+    },
+    {
+      "from": "tests/unit/test_ntor3_vec.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../../sources/tormin/protocol/common/util.h"
+    },
+    {
+      "from": "tests/unit/test_onion.c",
+      "to": "tests/test.h",
+      "include": "../test.h"
+    },
+    {
+      "from": "tests/unit/test_onion.c",
+      "to": "include/tormin/tormin.h",
+      "include": "tormin/tormin.h"
+    },
+    {
+      "from": "tests/unit/test_onion.c",
+      "to": "sources/tormin/protocol/rend-spec/rend.h",
+      "include": "../../sources/tormin/protocol/rend-spec/rend.h"
+    },
+    {
+      "from": "tests/unit/test_onion.c",
+      "to": "sources/tormin/protocol/rend-spec/rend_client.h",
+      "include": "../../sources/tormin/protocol/rend-spec/rend_client.h"
+    },
+    {
+      "from": "tests/unit/test_onion.c",
+      "to": "sources/tormin/protocol/rend-spec/rend_e2e.h",
+      "include": "../../sources/tormin/protocol/rend-spec/rend_e2e.h"
+    },
+    {
+      "from": "tests/unit/test_onion.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "../../sources/tormin/protocol/tor-spec/crypto.h"
+    },
+    {
+      "from": "tests/unit/test_onion.c",
+      "to": "sources/tormin/protocol/tor-spec/cert.h",
+      "include": "../../sources/tormin/protocol/tor-spec/cert.h"
+    },
+    {
+      "from": "tests/unit/test_onion.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../../sources/tormin/protocol/common/util.h"
+    },
+    {
+      "from": "tests/unit/test_onion.c",
+      "to": "sources/tormin/protocol/tor-spec/relaymsg.h",
+      "include": "../../sources/tormin/protocol/tor-spec/relaymsg.h"
+    },
+    {
+      "from": "tests/unit/test_onion.c",
+      "to": "sources/tormin/protocol/common/proto.h",
+      "include": "../../sources/tormin/protocol/common/proto.h"
+    },
+    {
+      "from": "tests/unit/test_onion.c",
+      "to": "sources/tormin/protocol/tor-spec/ntor.h",
+      "include": "../../sources/tormin/protocol/tor-spec/ntor.h"
+    },
+    {
+      "from": "tests/unit/test_onion.c",
+      "to": "sources/tormin/protocol/dir-spec/bootstrap.h",
+      "include": "../../sources/tormin/protocol/dir-spec/bootstrap.h"
+    },
+    {
+      "from": "tests/unit/test_onion.c",
+      "to": "sources/tormin/protocol/dir-spec/dirhttp.h",
+      "include": "../../sources/tormin/protocol/dir-spec/dirhttp.h"
+    },
+    {
+      "from": "tests/unit/test_onion.c",
+      "to": "sources/tormin/protocol/dir-spec/consensus.h",
+      "include": "../../sources/tormin/protocol/dir-spec/consensus.h"
+    },
+    {
+      "from": "tests/unit/test_onion.c",
+      "to": "tests/support/mocknet.h",
+      "include": "../support/mocknet.h"
+    },
+    {
+      "from": "tests/unit/test_pathsel.c",
+      "to": "tests/test.h",
+      "include": "../test.h"
+    },
+    {
+      "from": "tests/unit/test_pathsel.c",
+      "to": "sources/tormin/protocol/path-spec/pathsel.h",
+      "include": "../../sources/tormin/protocol/path-spec/pathsel.h"
+    },
+    {
+      "from": "tests/unit/test_pathsel.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../../sources/tormin/protocol/common/util.h"
+    },
+    {
+      "from": "tests/unit/test_policy.c",
+      "to": "tests/test.h",
+      "include": "../test.h"
+    },
+    {
+      "from": "tests/unit/test_policy.c",
+      "to": "sources/tormin/protocol/dir-spec/policy.h",
+      "include": "../../sources/tormin/protocol/dir-spec/policy.h"
+    },
+    {
+      "from": "tests/unit/test_rend.c",
+      "to": "tests/test.h",
+      "include": "../test.h"
+    },
+    {
+      "from": "tests/unit/test_rend.c",
+      "to": "sources/tormin/protocol/rend-spec/rend.h",
+      "include": "../../sources/tormin/protocol/rend-spec/rend.h"
+    },
+    {
+      "from": "tests/unit/test_rend.c",
+      "to": "sources/tormin/protocol/tor-spec/crypto.h",
+      "include": "../../sources/tormin/protocol/tor-spec/crypto.h"
+    },
+    {
+      "from": "tests/unit/test_rend.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../../sources/tormin/protocol/common/util.h"
+    },
+    {
+      "from": "tests/unit/test_rend.c",
+      "to": "sources/tormin/protocol/tor-spec/cert.h",
+      "include": "../../sources/tormin/protocol/tor-spec/cert.h"
+    },
+    {
+      "from": "tests/unit/test_rend.c",
+      "to": "sources/tormin/protocol/tor-spec/ntor.h",
+      "include": "../../sources/tormin/protocol/tor-spec/ntor.h"
+    },
+    {
+      "from": "tests/unit/test_rend.c",
+      "to": "sources/tormin/protocol/rend-spec/rend_e2e.h",
+      "include": "../../sources/tormin/protocol/rend-spec/rend_e2e.h"
+    },
+    {
+      "from": "tests/unit/test_rend.c",
+      "to": "sources/tormin/protocol/common/proto.h",
+      "include": "../../sources/tormin/protocol/common/proto.h"
+    },
+    {
+      "from": "tests/unit/test_util.c",
+      "to": "tests/test.h",
+      "include": "../test.h"
+    },
+    {
+      "from": "tests/unit/test_util.c",
+      "to": "sources/tormin/protocol/common/util.h",
+      "include": "../../sources/tormin/protocol/common/util.h"
+    }
+  ],
+  "unresolved_quoted_includes": [],
+  "module_edges": {
+    "sources/tormin": [
+      "include/tormin",
+      "sources/tormin/protocol/common",
+      "sources/tormin/protocol/dir-spec",
+      "sources/tormin/protocol/ext-spec",
+      "sources/tormin/protocol/rend-spec",
+      "sources/tormin/protocol/tor-spec"
+    ],
+    "sources/tormin-cli": [
+      "include/tormin"
+    ],
+    "sources/tormin-cli/backends/clock": [
+      "include/tormin"
+    ],
+    "sources/tormin-cli/backends/crypto": [
+      "include/tormin"
+    ],
+    "sources/tormin-cli/backends/reference.c": [
+      "include/tormin"
+    ],
+    "sources/tormin-cli/backends/reference_posix.c": [
+      "include/tormin"
+    ],
+    "sources/tormin-cli/backends/store": [
+      "include/tormin"
+    ],
+    "sources/tormin-cli/backends/tls": [
+      "include/tormin"
+    ],
+    "sources/tormin-cli/backends/transport": [
+      "include/tormin"
+    ],
+    "sources/tormin/protocol/common": [
+      "include/tormin"
+    ],
+    "sources/tormin/protocol/dir-spec": [
+      "sources/tormin/protocol/common",
+      "sources/tormin/protocol/tor-spec"
+    ],
+    "sources/tormin/protocol/ext-spec": [
+      "sources/tormin/protocol/common",
+      "sources/tormin/protocol/tor-spec"
+    ],
+    "sources/tormin/protocol/path-spec": [
+      "sources/tormin/protocol/dir-spec",
+      "sources/tormin/protocol/tor-spec"
+    ],
+    "sources/tormin/protocol/rend-spec": [
+      "sources/tormin/protocol/common",
+      "sources/tormin/protocol/dir-spec",
+      "sources/tormin/protocol/path-spec",
+      "sources/tormin/protocol/tor-spec"
+    ],
+    "sources/tormin/protocol/tor-spec": [
+      "sources/tormin/protocol/common",
+      "sources/tormin/protocol/dir-spec",
+      "sources/tormin/protocol/path-spec"
+    ],
+    "tests/api_proof": [
+      "include/tormin"
+    ],
+    "tests/fuzz": [
+      "sources/tormin/protocol/common",
+      "sources/tormin/protocol/dir-spec",
+      "sources/tormin/protocol/rend-spec",
+      "sources/tormin/protocol/tor-spec"
+    ],
+    "tests/integ": [
+      "sources/tormin/protocol/common",
+      "sources/tormin/protocol/dir-spec",
+      "sources/tormin/protocol/ext-spec",
+      "sources/tormin/protocol/tor-spec",
+      "tests/support",
+      "tests/test.h"
+    ],
+    "tests/live": [
+      "include/tormin",
+      "sources/tormin/protocol/common",
+      "sources/tormin/protocol/dir-spec",
+      "sources/tormin/protocol/rend-spec",
+      "sources/tormin/protocol/tor-spec",
+      "tests/support",
+      "tests/test.h"
+    ],
+    "tests/support": [
+      "include/tormin",
+      "sources/tormin/protocol/common",
+      "sources/tormin/protocol/dir-spec",
+      "sources/tormin/protocol/rend-spec",
+      "sources/tormin/protocol/tor-spec"
+    ],
+    "tests/test.h": [
+      "include/tormin",
+      "tests/support"
+    ],
+    "tests/unit": [
+      "include/tormin",
+      "sources/tormin/protocol/common",
+      "sources/tormin/protocol/dir-spec",
+      "sources/tormin/protocol/path-spec",
+      "sources/tormin/protocol/rend-spec",
+      "sources/tormin/protocol/tor-spec",
+      "tests/support",
+      "tests/test.h"
+    ]
+  }
+}

@@ -1,0 +1,29 @@
+%% v3 onion client pipeline, stages are diagnostic progress labels, not a claim of a separate formal state machine.
+sequenceDiagram
+    participant F as public facade
+    participant E as onion engine
+    participant D as directory / HSDir relays
+    participant I as introduction point
+    participant R as rendezvous point
+    participant S as onion service
+    F->>E: tm_hsclient_open(address, timeout)
+    E->>E: validate and normalize .onion address
+    loop descriptor fetch phases 0..3 and attempts
+        E->>D: dedicated BEGIN_DIR circuit and descriptor GET
+        D-->>E: outer descriptor / encrypted envelope
+    end
+    E->>E: decrypt envelope and parse service data
+    E->>I: build introduction circuit and send INTRODUCE1
+    I-->>E: INTRODUCE_ACK
+    E->>R: establish rendezvous circuit
+    R-->>E: RENDEZVOUS_ESTABLISHED
+    E->>S: RENDEZVOUS2 / hs-ntor / end-to-end keys
+    alt joined circuit ready
+        F->>E: tm_hsclient_connect(port, timeout)
+        E->>S: BEGIN over joined end-to-end stream
+        S-->>E: CONNECTED
+        F->>E: read/write DATA, close with END
+    else any pipeline failure
+        E->>E: record TM_HSSTAGE_* and stage_msg
+        F-->>F: NULL / -1, release engine resources
+    end

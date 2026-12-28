@@ -1,0 +1,46 @@
+%% Regular public-API lifecycle, evidence: include/tormin/tormin.h and sources/tormin/tormin.c.
+sequenceDiagram
+    actor U as CLI user / embedder
+    participant C as CLI main
+    participant F as public facade
+    participant B as directory bootstrap
+    participant P as client / circuit builder
+    participant K as backend vtables
+    U->>C: parse options
+    C->>F: tormin_set_interfaces(reference)
+    F->>F: validate five backend tables
+    C->>F: tormin_init()
+    F->>K: transport.init()
+    C->>F: tormin_new()
+    F->>F: allocate client and bootstrap state
+    C->>F: tormin_bootstrap(client, timeout)
+    F->>B: load authority keys and consensus
+    B->>K: store.get / transport / clock
+    B->>B: verify validity window and signature quorum
+    F->>B: fetch required microdescriptors
+    C->>F: tormin_build_circuit(client, port, timeout)
+    F->>P: tm_client_build()
+    P->>P: select guard, middle, exit
+    P->>K: open guard channel and negotiate TLS/CERTS
+    P->>P: CREATE2, append first hop, set cli.up=1
+    alt circuit becomes up
+        P-->>F: success
+    else failure or timeout
+        P-->>F: error, facade records last error
+    end
+    C->>F: tormin_connect(client, host, port, timeout)
+    F->>P: tm_stream_open()
+    P->>P: BEGIN(addr:port NUL) -> wait CONNECTED
+    alt connected
+        C->>F: tormin_stream_write()
+        C->>F: tormin_stream_read()
+        F->>P: DATA / SENDME / receive buffer
+        C->>F: tormin_stream_close(stream)
+        P->>P: queue END when applicable, unlink and free
+    else no CONNECTED
+        P-->>C: NULL / error
+        C->>F: tormin_free(client)
+    end
+    C->>F: tormin_free(client)
+    F->>P: destroy circuit and remaining streams
+    note over C,F: CLI does not call tormin_cleanup, the public hook is a no-op.

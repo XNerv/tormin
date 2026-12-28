@@ -1,0 +1,29 @@
+%% Main regular workflows and decision branches, evidence: README.md, public API, client.c, socks.c.
+flowchart TD
+    A["Parse CLI options / call public API"] --> B{"Requested operation?"}
+    B -->|"--fetch URL"| C["Bootstrap and build circuit"]
+    B -->|"--resolve HOST"| D["Bootstrap, circuit, RESOLVE A/PTR"]
+    B -->|"--build-only"| E["Bootstrap and build circuit, stay alive"]
+    B -->|"--socks IP:PORT"| F["Listen and accept SOCKS5 connections"]
+    C --> G{"Directory documents valid and circuit up?"}
+    D --> G
+    E --> G
+    F --> H["Accept, parse SOCKS5 handshake"]
+    H --> I{"CONNECT or RESOLVE?"}
+    I -->|"CONNECT"| J["Ensure circuit, BEGIN and wait CONNECTED"]
+    I -->|"RESOLVE"| K["Send RESOLVE, capture A or PTR answer"]
+    J --> L{"Connected?"}
+    L -->|"yes"| M["Pump DATA both directions, honor windows"]
+    L -->|"no / timeout / policy rejection"| N["Close stream, report error"]
+    M --> O{"Remote END or local close?"}
+    O -->|"yes"| P["Queue END when applicable, free stream"]
+    O -->|"no"| M
+    K --> Q{"Answer captured?"}
+    Q -->|"yes"| R["Return answer / continue SOCKS exchange"]
+    Q -->|"no"| N
+    G -->|"no"| S["Record last_error, free client, cleanup hook"]
+    G -->|"yes"| T["Return ready state"]
+    T --> U["Release streams, circuit, client"]
+    P --> U
+    N --> U
+    S --> U

@@ -1,0 +1,30 @@
+%% Container/component view, evidence: CMakeLists.txt and cmake/TorminBackends.cmake.
+flowchart TB
+    subgraph "Consumers"
+        CLI["tormin-cli executable"]
+        API["Embedder / tests"]
+    end
+    subgraph "Project targets"
+        CORE["tormin STATIC<br/>protocol core + public facade"]
+        BACKEND["tormin_backends OBJECT<br/>selected reference backends"]
+        BACKENDLIB["tormin_backends_lib STATIC<br/>output name tormin_backends"]
+        TESTBACKEND["tormin_test_backends OBJECT<br/>test interfaces + crypto"]
+    end
+    subgraph "External runtime dependencies"
+        OS["Winsock or POSIX<br/>clock and store"]
+        SSL["OpenSSL SSL / Crypto"]
+        NET["Tor network and directories"]
+    end
+    CLI -->|"main.c + backend objects"| CORE
+    CLI --> BACKEND
+    API --> CORE
+    API --> BACKENDLIB
+    CORE -.->|"five backend vtables"| BACKEND
+    BACKEND --> OS
+    BACKEND --> SSL
+    CORE --> NET
+    TESTBACKEND -.->|"crypto unit tests"| CORE
+    classDef target fill:#e0f2fe,stroke:#0369a1,color:#0c4a6e
+    classDef external fill:#fff7ed,stroke:#c2410c,color:#7c2d12
+    class CLI,API,CORE,BACKEND,BACKENDLIB,TESTBACKEND target
+    class OS,SSL,NET external

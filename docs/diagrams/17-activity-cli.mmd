@@ -1,0 +1,20 @@
+%% Actual CLI mode precedence from sources/tormin-cli/main.c.
+flowchart TD
+    A["Parse options, unknown/invalid values return 2"] --> B["Set reference interfaces, init, allocate client"]
+    B --> C{"fetch_url or resolve_host supplied?"}
+    C -->|"yes"| D["Bootstrap once"]
+    D --> E{"fetch_url non-NULL?"}
+    E -->|"yes"| F["Fetch clearnet or onion URL"]
+    E -->|"no"| G["Resolve host through exit"]
+    F --> H{"socks_ep non-NULL?"}
+    G --> H
+    C -->|"no"| I{"build_only set?"}
+    I -->|"yes"| J["Build circuit, print ready, sleep forever"]
+    I -->|"no"| K{"socks_ep non-NULL?"}
+    H -->|"yes"| L["Serve SOCKS, then shared cleanup"]
+    H -->|"no"| M["Free client, return status"]
+    K -->|"yes"| L
+    K -->|"no"| M
+    J -.->|"never reaches SOCKS or tormin_free"| N["Infinite build-only path"]
+    classDef branch fill:#fff7ed,stroke:#c2410c,color:#7c2d12
+    class C,E,H,I,K branch

@@ -1,0 +1,249 @@
+projeto-02/
+  First-party tracked source tree; vendored and generated trees are summarized below.
+
+├── .github/
+│   └── workflows/
+│       ├── barr-c-2018.yml
+│       ├── build-test.yml
+│       └── clang-sanitize-fuzz.yml
+├── cmake/
+│   ├── modules/
+│   │   ├── BuildSupport.cmake
+│   │   ├── OpenSSLSupport.cmake
+│   │   └── PlatformSupport.cmake
+│   ├── FuzzSupport.cmake
+│   ├── TorminBackends.cmake
+│   └── TorminBuild.cmake
+├── docs/
+│   ├── decisions/
+│   │   ├── ADR-001-netinfo-other-addr.md
+│   │   ├── ADR-002-microdesc-policy.md
+│   │   ├── ADR-003-ntor-v3-mandatory.md
+│   │   ├── ADR-004-raw-digest-signatures.md
+│   │   ├── ADR-005-keys-all-union.md
+│   │   ├── ADR-006-extend2-link-specifiers.md
+│   │   ├── ADR-007-rolling-keystream.md
+│   │   ├── ADR-008-md-batching.md
+│   │   ├── ADR-009-stream-formats.md
+│   │   ├── ADR-010-scope.md
+│   │   ├── ADR-011-exit-policy.md
+│   │   ├── ADR-012-onion-v3-client.md
+│   │   ├── ADR-013-backend-interfaces.md
+│   │   ├── ADR-014-allocation-discipline.md
+│   │   ├── ADR-015-fail-closed-parsing.md
+│   │   ├── ADR-016-torspec-vendoring.md
+│   │   ├── ADR-017-symbol-naming.md
+│   │   ├── index.md
+│   │   └── README.md
+│   ├── doxygen/
+│   │   └── Doxyfile
+│   ├── screens/
+│   │   ├── raw/
+│   │   │   ├── circuit.png
+│   │   │   ├── http.png
+│   │   │   ├── onion.png
+│   │   │   ├── socks.png
+│   │   │   └── suite.png
+│   │   ├── circuit.png
+│   │   ├── http.png
+│   │   ├── onion.png
+│   │   ├── socks.png
+│   │   └── suite.png
+│   ├── CODING_STYLE.md
+│   ├── COMPLIANCE.md
+│   ├── DESIGN.md
+│   ├── GLOSSARY.md
+│   ├── RUNNING-PROOF.md
+│   └── spec-map.md
+├── include/
+│   └── tormin/
+│       ├── .clang-tidy
+│       └── tormin.h
+├── scripts/
+│   ├── api_proof.ps1
+│   ├── build.cmd
+│   ├── build_audit.cmd
+│   ├── ci.ps1
+│   ├── README.md
+│   └── run_live.ps1
+├── sources/
+│   ├── tormin/
+│   │   ├── protocol/
+│   │   │   ├── common/
+│   │   │   │   ├── ifaces.h
+│   │   │   │   ├── net.c
+│   │   │   │   ├── net.h
+│   │   │   │   ├── proto.h
+│   │   │   │   ├── util.c
+│   │   │   │   └── util.h
+│   │   │   ├── dir-spec/
+│   │   │   │   ├── authcerts.c
+│   │   │   │   ├── authcerts.h
+│   │   │   │   ├── bootstrap.c
+│   │   │   │   ├── bootstrap.h
+│   │   │   │   ├── cache.c
+│   │   │   │   ├── cache.h
+│   │   │   │   ├── consensus.c
+│   │   │   │   ├── consensus.h
+│   │   │   │   ├── dirhttp.c
+│   │   │   │   ├── dirhttp.h
+│   │   │   │   ├── fallback_dirs.c
+│   │   │   │   ├── microdesc.c
+│   │   │   │   ├── microdesc.h
+│   │   │   │   ├── policy.c
+│   │   │   │   └── policy.h
+│   │   │   ├── ext-spec/
+│   │   │   │   ├── socks.c
+│   │   │   │   └── socks.h
+│   │   │   ├── path-spec/
+│   │   │   │   ├── pathsel.c
+│   │   │   │   └── pathsel.h
+│   │   │   ├── rend-spec/
+│   │   │   │   ├── rend.c
+│   │   │   │   ├── rend.h
+│   │   │   │   ├── rend_client.c
+│   │   │   │   ├── rend_client.h
+│   │   │   │   ├── rend_e2e.h
+│   │   │   │   └── rend_intro.c
+│   │   │   ├── tor-spec/
+│   │   │   │   ├── build.c
+│   │   │   │   ├── cell.c
+│   │   │   │   ├── cell.h
+│   │   │   │   ├── cert.c
+│   │   │   │   ├── cert.h
+│   │   │   │   ├── channel.c
+│   │   │   │   ├── channel.h
+│   │   │   │   ├── circuit.c
+│   │   │   │   ├── circuit.h
+│   │   │   │   ├── client.c
+│   │   │   │   ├── client.h
+│   │   │   │   ├── client_internal.h
+│   │   │   │   ├── crypto.c
+│   │   │   │   ├── crypto.h
+│   │   │   │   ├── ntor.c
+│   │   │   │   ├── ntor.h
+│   │   │   │   ├── relaymsg.c
+│   │   │   │   ├── relaymsg.h
+│   │   │   │   ├── tls.c
+│   │   │   │   └── tls.h
+│   │   │   └── README.md
+│   │   └── tormin.c
+│   └── tormin-cli/
+│       ├── backends/
+│       │   ├── clock/
+│       │   │   ├── posix.c
+│       │   │   └── win.c
+│       │   ├── crypto/
+│       │   │   └── openssl.c
+│       │   ├── store/
+│       │   │   ├── fs.c
+│       │   │   └── posix.c
+│       │   ├── tls/
+│       │   │   └── openssl.c
+│       │   ├── transport/
+│       │   │   ├── posix.c
+│       │   │   └── winsock.c
+│       │   ├── reference.c
+│       │   └── reference_posix.c
+│       └── main.c
+├── tests/
+│   ├── api_proof/
+│   │   └── api_proof.c
+│   ├── fixtures/
+│   │   ├── consensus_live.txt
+│   │   └── keys_all.txt
+│   ├── fuzz/
+│   │   ├── corpus/
+│   │   │   ├── fuzz_authkeys/
+│   │   │   │   └── certificate.txt
+│   │   │   ├── fuzz_consensus/
+│   │   │   │   └── minimal.txt
+│   │   │   ├── fuzz_hs_desc/
+│   │   │   │   └── descriptor.txt
+│   │   │   ├── fuzz_microdesc/
+│   │   │   │   └── minimal.txt
+│   │   │   ├── fuzz_torcert/
+│   │   │   │   ├── cert-ext.der
+│   │   │   │   ├── cert-no-ext.der
+│   │   │   │   ├── missing-signature.der
+│   │   │   │   ├── truncated-extension-data.der
+│   │   │   │   └── truncated-extension-header.der
+│   │   │   ├── fuzz_util/
+│   │   │   │   ├── numeric.txt
+│   │   │   │   └── ports.txt
+│   │   │   └── seed.txt
+│   │   ├── dictionaries/
+│   │   │   ├── fuzz_authkeys.dict
+│   │   │   ├── fuzz_consensus.dict
+│   │   │   ├── fuzz_hs_desc.dict
+│   │   │   └── fuzz_microdesc.dict
+│   │   ├── fuzz_authkeys.c
+│   │   ├── fuzz_consensus.c
+│   │   ├── fuzz_hs_desc.c
+│   │   ├── fuzz_microdesc.c
+│   │   ├── fuzz_support.c
+│   │   ├── fuzz_support.h
+│   │   ├── fuzz_torcert.c
+│   │   ├── fuzz_util.c
+│   │   ├── README.md
+│   │   └── run_fuzz.py
+│   ├── integ/
+│   │   └── it_mocknet.c
+│   ├── live/
+│   │   ├── lt_live.c
+│   │   └── lt_onion.c
+│   ├── support/
+│   │   ├── mocknet.h
+│   │   ├── mocknet_backend.h
+│   │   ├── mocknet_build.c
+│   │   ├── mocknet_run.c
+│   │   ├── platform_compat.h
+│   │   ├── rsa_der.h
+│   │   └── test_interfaces.c
+│   ├── unit/
+│   │   ├── test_cell.c
+│   │   ├── test_cert.c
+│   │   ├── test_channel.c
+│   │   ├── test_circuit.c
+│   │   ├── test_consensus.c
+│   │   ├── test_crypto.c
+│   │   ├── test_ntor.c
+│   │   ├── test_ntor3.c
+│   │   ├── test_ntor3_vec.c
+│   │   ├── test_onion.c
+│   │   ├── test_pathsel.c
+│   │   ├── test_policy.c
+│   │   ├── test_rend.c
+│   │   └── test_util.c
+│   └── test.h
+├── tools/
+│   ├── diag/
+│   │   ├── hsdump.c
+│   │   ├── proof_annotate.ps1
+│   │   ├── proof_capture.ps1
+│   │   └── README.md
+│   ├── smoke/
+│   │   ├── edprobe.c
+│   │   ├── hkdfprobe.c
+│   │   ├── README.md
+│   │   └── smoke.c
+│   └── gen_headers.pl
+├── .clang-format
+├── .clang-tidy
+├── .editorconfig
+├── .gitattributes
+├── .gitignore
+├── AGENTS.md
+├── CMakeLists.txt
+├── CMakePresets.json
+├── LICENSE
+└── README.md
+
+Summarized trees (not application source):
+  third_party/       vendored OpenSSL 3.2.3 sources, headers, libraries and Windows DLLs
+  docs/torspec/      read-only vendored Tor specifications
+  build/             generated CMake profiles, objects, logs and install artifacts
+  .agents/           repository audit skill/tooling, not product runtime code
+  doc/temp/          this generated architecture/visualization deliverable
+
+Root generated/untracked observations: smoke.obj and vc140.pdb were present in the initial directory listing; they are not tracked first-party source files.

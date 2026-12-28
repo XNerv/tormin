@@ -1,0 +1,47 @@
+%% Compile-time include edges are mechanically extracted, link/runtime edges are labeled separately.
+%% Evidence: docs/reports/include-graph.json and CMakeLists.txt.
+flowchart TB
+    PUB["include/tormin/tormin.h<br/>sole public surface"]
+    COMMON["protocol/common<br/>constants, buffers, net, ifaces"]
+    TOR["protocol/tor-spec<br/>cells, channel, circuit, client"]
+    DIR["protocol/dir-spec<br/>bootstrap and directory documents"]
+    PATH["protocol/path-spec<br/>path selection"]
+    REND["protocol/rend-spec<br/>v3 onion client"]
+    EXT["protocol/ext-spec<br/>SOCKS5"]
+    FACADE["sources/tormin/tormin.c"]
+    CORE["tormin STATIC<br/>all core objects"]
+    CLI["sources/tormin-cli/main.c"]
+    BACKENDS["selected reference backends"]
+    TESTS["tests / mocknet / fuzz"]
+    OSX["OS + OpenSSL"]
+    COMMON -->|"compile: ifaces.h"| PUB
+    TOR -->|"compile: common"| COMMON
+    TOR -->|"compile: client.h -> bootstrap.h"| DIR
+    TOR -->|"compile: client.c -> pathsel.h"| PATH
+    DIR -->|"compile: common"| COMMON
+    DIR -->|"compile: crypto.h"| TOR
+    PATH -->|"compile: consensus/microdesc"| DIR
+    PATH -->|"compile: crypto.h"| TOR
+    REND -->|"compile: common"| COMMON
+    REND -->|"compile: bootstrap/dirhttp"| DIR
+    REND -->|"compile: pathsel"| PATH
+    REND -->|"compile: tor-spec"| TOR
+    EXT -->|"compile: client.h"| TOR
+    EXT -->|"compile: net.h"| COMMON
+    FACADE -->|"compile + runtime"| PUB
+    FACADE -->|"compile + runtime"| COMMON
+    FACADE -->|"compile + runtime"| TOR
+    FACADE -->|"compile + runtime"| DIR
+    FACADE -->|"compile + runtime"| REND
+    FACADE -->|"compile + runtime"| EXT
+    FACADE -.->|"link: tormin STATIC"| CORE
+    CLI -->|"compile: public header only"| PUB
+    CLI -->|"link: tormin + backend objects"| CORE
+    CLI -->|"link: backend objects"| BACKENDS
+    BACKENDS -->|"compile: public header"| PUB
+    BACKENDS -.->|"runtime: OS / OpenSSL via vtables"| OSX
+    TESTS -->|"compile/link: selected targets"| CORE
+    classDef compile fill:#e0f2fe,stroke:#0369a1,color:#0c4a6e
+    classDef runtime fill:#dcfce7,stroke:#15803d,color:#14532d
+    class PUB,COMMON,TOR,DIR,PATH,REND,EXT,FACADE,CORE,CLI,BACKENDS,TESTS compile
+    class OSX runtime

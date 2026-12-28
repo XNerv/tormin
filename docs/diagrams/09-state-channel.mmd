@@ -1,0 +1,26 @@
+%% Channel states are declared in channel.h, transitions are implemented in channel.c.
+stateDiagram-v2
+    [*] --> TLS : tm_chan_new_client/responder
+    state "TM_CH_TLS<br/>TLS handshake in progress" as TLS
+    state "TM_CH_VERSIONS_WAIT" as VERSIONS_WAIT
+    state "TM_CH_CERTS_WAIT" as CERTS_WAIT
+    state "TM_CH_CHALLENGE_WAIT" as CHALLENGE_WAIT
+    state "TM_CH_NETINFO_WAIT" as NETINFO_WAIT
+    TLS --> VERSIONS_WAIT : TLS handshake OK
+    VERSIONS_WAIT --> CERTS_WAIT : client receives VERSIONS
+    VERSIONS_WAIT --> NETINFO_WAIT : responder receives VERSIONS
+    CERTS_WAIT --> CHALLENGE_WAIT : CERTS accepted
+    CHALLENGE_WAIT --> NETINFO_WAIT : challenge/NETINFO handling
+    NETINFO_WAIT --> OPEN : NETINFO received
+    TLS --> ERR : TLS/socket failure
+    VERSIONS_WAIT --> ERR : protocol/socket failure
+    CERTS_WAIT --> ERR : certificate/protocol failure
+    CHALLENGE_WAIT --> ERR : protocol/socket failure
+    NETINFO_WAIT --> ERR : protocol/socket failure
+    OPEN --> ERR : later socket/protocol failure
+    state "TM_CH_OPEN<br/>cells may be sent/read" as OPEN
+    state "TM_CH_ERR<br/>terminal fault state" as ERR
+    note right of OPEN
+        Client path includes CERTS_WAIT and CHALLENGE_WAIT.
+        Responder path goes from VERSIONS_WAIT to NETINFO_WAIT.
+    end note

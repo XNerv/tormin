@@ -1,0 +1,28 @@
+%% Onion pipeline activity with retries and failure exits, evidence: rend_client.h/rend_client.c.
+flowchart TD
+    A["Validate .onion address"] --> B["Bootstrap consensus"]
+    B --> C{"Consensus ready?"}
+    C -->|"no"| Z["Record FETCH failure, free engine"]
+    C -->|"yes"| D["For fetch phases 0..3"]
+    D --> E{"Attempt descriptor fetch within budget?"}
+    E -->|"no / exhausted"| Z
+    E -->|"yes"| F["Dedicated BEGIN_DIR circuit and GET"]
+    F --> G{"HTTP and descriptor valid?"}
+    G -->|"no"| D
+    G -->|"yes"| H["Decrypt envelope, parse service descriptor"]
+    H --> I["Build introduction circuit"]
+    I --> J{"INTRODUCE1 / ACK succeeds?"}
+    J -->|"no"| K["Record INTRO failure"]
+    J -->|"yes"| L["Establish rendezvous circuit"]
+    L --> M{"RENDEZVOUS / hs-ntor succeeds?"}
+    M -->|"no"| N["Record RENDEZVOUS/HANDSHAKE failure"]
+    M -->|"yes"| O["Joined circuit ready"]
+    O --> P["Open stream, wait CONNECTED"]
+    P --> Q{"Connected?"}
+    Q -->|"no"| R["Record STREAM failure, close resources"]
+    Q -->|"yes"| S["Read/write DATA, END and free stream"]
+    K --> Z
+    N --> Z
+    R --> Z
+    S --> T["Destroy remaining circuits and engine"]
+    Z --> T

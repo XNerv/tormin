@@ -1,0 +1,13 @@
+%% Circuit liveness is a flag, not a full formal state machine, transitions are collected from build/client teardown.
+stateDiagram-v2
+    [*] --> DOWN : client allocated / no circuit
+    DOWN --> BUILDING : tm_client_build starts
+    BUILDING --> UP : first hop appended, cli.up = 1
+    BUILDING --> DOWN : build failure / channel TM_CH_ERR
+    UP --> DOWN : protocol violation, teardown, or destroy
+    DOWN --> [*] : client free
+    note right of BUILDING
+        up is set before EXTEND2 completes and does not prove three-hop completion.
+        It gates send_relay, stream open, DATA/END, and lookups.
+        Channel setup and DESTROY are separate from this gate.
+    end note

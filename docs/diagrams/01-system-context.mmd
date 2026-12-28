@@ -1,0 +1,31 @@
+%% C4 system context, evidence: README.md, include/tormin/tormin.h, cmake/TorminBackends.cmake.
+flowchart LR
+    subgraph "People and consuming applications"
+        USER["CLI user / operator"]
+        EMBED["Embedding application"]
+        SOCKS["Local SOCKS5 consumer"]
+    end
+    subgraph "tormin system"
+        TOR["tormin C99 client<br/>public facade + protocol core"]
+    end
+    subgraph "External systems and services"
+        DIR["Tor directory authorities<br/>and fallback directories"]
+        RELAY["Tor relays / exit relays"]
+        ONION["v3 onion service"]
+        OS["Operating system<br/>sockets, clock, filesystem"]
+        SSL["OpenSSL 3.x<br/>crypto and TLS backend"]
+    end
+    USER -->|"options / commands"| TOR
+    EMBED -->|"public C API"| TOR
+    SOCKS -->|"localhost SOCKS5"| TOR
+    TOR -->|"HTTP/HTTPS directory GET"| DIR
+    TOR -->|"TLS cells, circuits, streams"| RELAY
+    TOR -->|"descriptor, introduction, rendezvous"| ONION
+    TOR -.->|"backend tables"| OS
+    TOR -.->|"backend tables"| SSL
+    classDef actor fill:#e8f1ff,stroke:#2563eb,color:#172554
+    classDef system fill:#dcfce7,stroke:#15803d,color:#14532d
+    classDef external fill:#fff7ed,stroke:#c2410c,color:#7c2d12
+    class USER,EMBED,SOCKS actor
+    class TOR system
+    class DIR,RELAY,ONION,OS,SSL external

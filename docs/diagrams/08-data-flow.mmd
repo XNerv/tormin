@@ -1,0 +1,44 @@
+%% Data sources, transformations, storage seam, and outputs.
+flowchart LR
+    subgraph "Inputs"
+        CLIIN["CLI arguments / URL / hostname"]
+        NETIN["directory documents and Tor cells"]
+        KEYIN["authority keys / consensus identities"]
+    end
+    subgraph "Protocol transformations"
+        PARSE["parse and validate netdocs"]
+        VERIFY["signature quorum + validity + SHA-256 binding"]
+        SELECT["weighted path selection"]
+        HANDSHAKE["TOR/TLS + ntor-v3 + EXTEND2"]
+        RELAY["relay wrap / unwrap + rolling keys"]
+        STREAM["BEGIN / DATA / END + buffering"]
+    end
+    subgraph "Owned state and storage seam"
+        BOOT["tm_bootstrap<br/>document + parsed consensus + keys"]
+        CIRC["tm_client / tm_circuit<br/>hops, keys, windows, stream list"]
+        CACHE["byte-store vtable<br/>filesystem reference, no guard persistence"]
+    end
+    subgraph "Outputs"
+        HTTP["HTTP response / fetched body"]
+        DNS["A or PTR answer"]
+        SOCKS["SOCKS5 replies and relayed bytes"]
+        ERR["last_error / logs / failure status"]
+    end
+    CLIIN --> PARSE
+    NETIN --> PARSE
+    KEYIN --> VERIFY
+    PARSE --> BOOT
+    BOOT --> VERIFY
+    VERIFY --> SELECT
+    SELECT --> CIRC
+    CIRC --> HANDSHAKE
+    HANDSHAKE --> RELAY
+    RELAY --> STREAM
+    STREAM --> HTTP
+    STREAM --> DNS
+    STREAM --> SOCKS
+    PARSE -->|"failure"| ERR
+    VERIFY -->|"failure"| ERR
+    HANDSHAKE -->|"failure"| ERR
+    NETIN -->|"directory documents"| CACHE
+    CACHE -.->|"store get/put"| BOOT

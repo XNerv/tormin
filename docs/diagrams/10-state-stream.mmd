@@ -1,0 +1,20 @@
+%% Regular stream states and onion-only dead state, close frees the handle rather than assigning a closed state.
+stateDiagram-v2
+    [*] --> NEW : tm_stream_open / tm_hsclient_connect
+    state "0: new" as NEW
+    state "1: after CONNECTED" as CONNECTED
+    state "2: remote END / EOF" as ENDED
+    state "3: dead (onion engine only)" as DEAD
+    NEW --> CONNECTED : CONNECTED received
+    CONNECTED --> ENDED : END received
+    NEW --> ENDED : END before CONNECTED
+    CONNECTED --> DEAD : onion circuit marked dead
+    ENDED --> DEAD : onion circuit marked dead
+    NEW --> [*] : close / failed open, free
+    CONNECTED --> [*] : close, free
+    ENDED --> [*] : close, free
+    DEAD --> [*] : close, free
+    note right of NEW
+        Regular tm_stream has states 0, 1, and 2 only.
+        tm_stream_close unlinks and frees, it does not assign a closed state.
+    end note

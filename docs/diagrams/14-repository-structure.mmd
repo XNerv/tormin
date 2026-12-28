@@ -1,0 +1,18 @@
+%% Relevant source/build/documentation trees, generated and vendored trees are summarized in docs/architecture/repository-and-cmake.md.
+flowchart TB
+    ROOT["repository root"]
+    ROOT --> CMAKE["CMakeLists.txt<br/>CMakePresets.json<br/>cmake/"]
+    ROOT --> INC["include/tormin/<br/>tormin.h (public API)"]
+    ROOT --> SRC["sources/"]
+    SRC --> FACADE["tormin/tormin.c<br/>public facade"]
+    SRC --> PROTO["tormin/protocol/<br/>common, tor-spec, dir-spec,<br/>path-spec, rend-spec, ext-spec"]
+    SRC --> CLI["tormin-cli/<br/>main.c + backends/"]
+    ROOT --> TEST["tests/"]
+    TEST --> UNIT["unit / api_proof"]
+    TEST --> INTEG["integ / live / support"]
+    TEST --> FUZZ["fuzz / corpus / dictionaries"]
+    ROOT --> DOCS["docs/<br/>DESIGN, spec-map, ADRs,<br/>compliance, torspec/ (vendored)"]
+    ROOT --> SCRIPTS["scripts/<br/>build, CI, live tests"]
+    ROOT --> THIRD["third_party/<br/>vendored OpenSSL 3.2.3"]
+    ROOT --> BUILD["build/<br/>generated profiles and artifacts"]
+    ROOT --> OUT["docs/<br/>Mermaid diagrams and analysis"]

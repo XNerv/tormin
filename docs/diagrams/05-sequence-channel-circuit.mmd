@@ -1,0 +1,38 @@
+%% Channel negotiation and circuit construction, evidence: channel.h/channel.c, build.c, client_internal.h.
+sequenceDiagram
+    participant B as circuit builder
+    participant T as TLS backend
+    participant H as channel state machine
+    participant R as Tor relay
+    B->>T: create client context and session
+    B->>H: tm_chan_new_client(TLS session)
+    H->>T: tm_tls_handshake()
+    alt TLS handshake pending
+        T-->>H: TM_TLS_AGAIN, poll again
+    else TLS established
+        T-->>H: TM_TLS_OK
+        H->>R: VERSIONS
+        H->>H: TM_CH_VERSIONS_WAIT
+        R-->>H: VERSIONS
+        H->>H: TM_CH_CERTS_WAIT (client)
+        R-->>H: CERTS
+        H->>H: verify certificate chain and expiry
+        H->>H: TM_CH_CHALLENGE_WAIT
+        alt AUTH_CHALLENGE received
+            R-->>H: AUTH_CHALLENGE
+        else no challenge
+            R-->>H: NETINFO
+        end
+        H->>H: TM_CH_NETINFO_WAIT
+        R-->>H: NETINFO
+        H->>H: TM_CH_OPEN
+        B->>R: CREATE2 (ntor-v3)
+        B->>B: append first hop keys
+        B->>B: set cli.up = 1 and arm flow windows
+        B->>R: RELAY_EARLY EXTEND2 -> middle
+        B->>R: RELAY_EARLY EXTEND2 -> exit
+        B->>B: three-hop build completes
+    else TLS/protocol/socket failure
+        H->>H: TM_CH_ERR
+        B-->>B: abort build, do not mark circuit up
+    end

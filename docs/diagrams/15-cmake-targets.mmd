@@ -1,0 +1,39 @@
+%% Actual project targets from current CMakeLists.txt and cmake/FuzzSupport.cmake.
+%% Generator utility targets (ALL_BUILD, ZERO_CHECK, RUN_TESTS, INSTALL) are excluded.
+flowchart TB
+    subgraph "Libraries"
+        CORE["tormin STATIC"]
+        BACK["tormin_backends OBJECT"]
+        BACKLIB["tormin_backends_lib STATIC"]
+        TESTBACK["tormin_test_backends OBJECT"]
+        FUZZLIB["tormin_fuzz STATIC<br/>only TORMIN_BUILD_FUZZ=ON"]
+    end
+    subgraph "Applications"
+        CLI["tormin-cli<br/>TORMIN_BUILD_CLI=ON"]
+        PURE["test_cell / test_util / test_policy"]
+        CRYPTO["crypto unit tests<br/>test_cert ... test_rend"]
+        REF["test_channel / test_onion"]
+        APIPROOF["api_proof"]
+        MOCK["it_mocknet"]
+        LIVE["lt_live / lt_onion<br/>compiled, CTest only if TORMIN_LIVE=ON"]
+        FIZZ["six fuzz_* executables<br/>only TORMIN_BUILD_FUZZ=ON"]
+    end
+    BACK --> BACKLIB
+    CORE --> CLI
+    BACK --> CLI
+    CORE --> PURE
+    CORE --> CRYPTO
+    TESTBACK --> CRYPTO
+    CORE --> REF
+    BACK --> REF
+    CORE --> APIPROOF
+    BACKLIB --> APIPROOF
+    CORE --> MOCK
+    BACK --> MOCK
+    CORE --> LIVE
+    BACK --> LIVE
+    FUZZLIB --> FIZZ
+    classDef lib fill:#e0f2fe,stroke:#0369a1,color:#0c4a6e
+    classDef app fill:#dcfce7,stroke:#15803d,color:#14532d
+    class CORE,BACK,BACKLIB,TESTBACK,FUZZLIB lib
+    class CLI,PURE,CRYPTO,REF,APIPROOF,MOCK,LIVE,FIZZ app

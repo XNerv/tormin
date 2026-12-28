@@ -1,0 +1,32 @@
+%% Directory bootstrap and trust derivation, evidence: bootstrap.h/bootstrap.c, dirhttp.h, consensus.h, microdesc.h.
+sequenceDiagram
+    participant F as facade
+    participant B as bootstrap
+    participant S as byte-store backend
+    participant D as directory authority / fallback
+    participant C as consensus / microdesc parsers
+    F->>B: tm_boot_init()
+    B->>S: cached /tor/keys/all views
+    alt cached keys lack majority
+        B->>D: GET /tor/keys/all
+        D-->>B: signed authority key documents
+        B->>C: parse and merge valid views
+    end
+    B->>B: tm_boot_load_consensus()
+    B->>S: cached consensus (production length gate)
+    alt no usable cached consensus
+        B->>D: GET /tor/status-vote/current/consensus-microdesc
+        D-->>B: consensus document
+        B->>S: cache document
+    end
+    B->>C: parse consensus
+    B->>C: verify raw-digest signatures
+    alt valid window and strict signature majority
+        B->>B: boot.loaded = 1
+    else fetch/parse/window/quorum failure
+        B-->>F: -1, bootstrap fails closed
+    end
+    B->>D: GET /tor/micro/d/<b64>-... (batches)
+    D-->>B: microdescriptor documents
+    B->>C: verify SHA-256 digest and parse policy/keys
+    B-->>F: ready consensus and microdescriptors

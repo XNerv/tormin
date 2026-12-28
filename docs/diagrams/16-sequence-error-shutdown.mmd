@@ -1,0 +1,26 @@
+%% Error propagation and teardown, selected failures record last_error, not every failure does.
+sequenceDiagram
+    participant C as CLI / embedder
+    participant F as public facade
+    participant P as client / circuit
+    participant H as channel
+    participant K as backend
+    C->>F: API operation
+    F->>P: build / stream / pump
+    alt backend, TLS, protocol or timeout failure
+        K-->>H: error / TM_TLS_ERR / socket failure
+        H->>H: TM_CH_ERR
+        P->>P: clear up or fail operation
+        P-->>F: -1 or NULL
+        F-->>C: selected last_error text
+    else onion pipeline failure
+        P->>P: record TM_HSSTAGE_* and stage_msg
+        P-->>F: -1 or NULL
+        F-->>C: selected stage/reason
+    end
+    C->>F: close stream / free onion or client
+    F->>P: destroy owned circuit and streams
+    P->>P: free owned queues, keys and handles
+    note over P,H: channel/TLS free does not close the underlying socket, see static observation table.
+    C->>C: return status
+    note over C,F: main does not call tormin_cleanup, public cleanup hook is a no-op.
