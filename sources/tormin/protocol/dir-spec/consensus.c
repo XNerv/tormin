@@ -40,8 +40,8 @@ parse_netdoc_datetime (const char * line, size_t line_len, int64_t * out)
     while (line_len > 0 &&
            (line[line_len - 1] == '\n' || line[line_len - 1] == '\r'))
         line_len--;
-    if (line_len < 19 || line[4] != '-' || line[7] != '-' ||
-        line[10] != ' ' || line[13] != ':' || line[16] != ':')
+    if (line_len < 19 || line[4] != '-' || line[7] != '-' || line[10] != ' ' ||
+        line[13] != ':' || line[16] != ':')
         return -1;
     if (tm_parse_num(line, 4, 0, 9999, &year) ||
         tm_parse_num(line + 5, 2, 1, 12, &month) ||
@@ -447,7 +447,7 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
             tm_cons_relay * relay = cur_relay(cons);
             const char *    hsdir =
                 relay ? (const char *) tm_memmem(line, llen, "HSDir=", 6)
-                         : NULL;
+                      : NULL;
             if (hsdir)
             {
                 const char *cur = hsdir + 6, *token_end;

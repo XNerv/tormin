@@ -355,12 +355,11 @@ t_datetime_bounds (void)
     check_datetime_case("fresh-until", " 2026-01-01 00:00:00\n", 0);
     check_datetime_case("valid-until", " 2026-01-01 00:00:00\r\n", 0);
     {
-        static const char doc[] =
-            "network-status-version 3 microdesc\n"
-            "vote-status consensus\n"
-            "valid-after\n"
-            "known-flags Exit\n";
-        tm_consensus cons;
+        static const char doc[] = "network-status-version 3 microdesc\n"
+                                  "vote-status consensus\n"
+                                  "valid-after\n"
+                                  "known-flags Exit\n";
+        tm_consensus      cons;
         tm_consensus_init(&cons);
         T_CHECK(tm_consensus_parse(&cons, doc, sizeof doc - 1) == -1);
         tm_consensus_free(&cons);
@@ -372,15 +371,14 @@ t_datetime_bounds (void)
         tm_consensus cons;
         int          written;
 
-        written = snprintf(corpus_dir, sizeof corpus_dir,
-                           "%s/../fuzz/corpus/fuzz_consensus",
-                           tm_fixture_dir());
+        written =
+            snprintf(corpus_dir, sizeof corpus_dir,
+                     "%s/../fuzz/corpus/fuzz_consensus", tm_fixture_dir());
         T_CHECK(written > 0 && (size_t) written < sizeof corpus_dir);
         if (written <= 0 || (size_t) written >= sizeof corpus_dir)
             return;
-        doc = tm_load_file(corpus_dir,
-                           "crash-587b48f129772e44f8ec9f53aa8f2e22b1a23730",
-                           &len);
+        doc = tm_load_file(
+            corpus_dir, "crash-587b48f129772e44f8ec9f53aa8f2e22b1a23730", &len);
         T_CHECK(doc != NULL);
         if (!doc)
             return;
