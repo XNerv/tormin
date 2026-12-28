@@ -13,10 +13,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install clang-format 23.1.8 (pinned)
+      - name: Install LLVM tools 23.1.8 (pinned)
         run: |
           python3 -m pip install --no-deps --target .tools/clang-format-23.1.8 \
             "https://files.pythonhosted.org/packages/1f/59/7b2f54f5ea4a46f6b89d9d514070202b5b75a7f7ca4c3da29376c1545bc3/clang_format-23.1.8-py2.py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl#sha256=c19d177badee30701cdfc7d943102a806bf8455bd5061efda2082f68752ef843"
+          python3 -m pip install --no-deps --target .tools/clang-tidy-23.1.8 \
+            "https://files.pythonhosted.org/packages/a8/9e/6fd835380ad84182b1c45c5dda71138625093523697940fbe3f9bd1cad14/clang_tidy-23.1.8-py2.py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl#sha256=d16f6fce21253a8794c0a4b9ac60eb79b60ede5c4386d5b5f853c9fb2ebab61f"
       - name: BARR-C blocking gates (audit.sh)
         # Third-party and build trees are vendored/derived, not project
         # code; audit.sh excludes third_party/, build/, .git/, .agents/
