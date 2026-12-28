@@ -716,11 +716,11 @@ hs_blinded_sign (const hs_service * svc, const uint8_t * m, size_t n,
     int      rc  = -1;
     BN_CTX * ctx = BN_CTX_new();
     BIGNUM * l = BN_new(), *a = BN_new(), *h = BN_new(), *aprime = BN_new(),
-           *e   = BN_new();
-    BIGNUM *rho = BN_new(), *S = BN_new();
-    uint8_t sh[64], rh[32], id_sig[64], hash[64], *probe = NULL,
-                                                  *scratch = NULL;
-    static const char PROBE_HDR[]                          = "tormin-hs-probe!";
+           *e             = BN_new();
+    BIGNUM *          rho = BN_new(), *S = BN_new();
+    uint8_t           sh[64], rh[32], id_sig[64], hash[64], *probe = NULL,
+                                                            *scratch = NULL;
+    static const char PROBE_HDR[] = "tormin-hs-probe!";
     do
     {
         if (!ctx || !l || !a || !h || !aprime || !e || !rho || !S)

@@ -101,8 +101,8 @@ main (void)
     EVP_PKEY_CTX * sc     = EVP_PKEY_CTX_new(key, NULL);
     int            ok =
         EVP_DigestSignInit(sc, NULL, NULL, NULL, NULL) > 0
-                       ? EVP_DigestSign(sc, sig, &siglen, (const unsigned char *) "oi", 2)
-                       : -1;
+            ? EVP_DigestSign(sc, sig, &siglen, (const unsigned char *) "oi", 2)
+            : -1;
     EVP_PKEY_CTX_free(sc);
     EVP_PKEY_CTX * vc = EVP_PKEY_CTX_new(key, NULL);
     EVP_DigestVerifyInit(vc, NULL, NULL, NULL, NULL);
