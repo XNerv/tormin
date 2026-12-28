@@ -314,16 +314,95 @@ t_authkeys_trunc (void)
     free(keys);
 }
 
+static void
+check_datetime_case (const char * keyword, const char * suffix, int expected)
+{
+    char         doc[512];
+    tm_consensus cons;
+    int          written;
+
+    written = snprintf(doc, sizeof doc,
+                       "network-status-version 3 microdesc\n"
+                       "vote-status consensus\n"
+                       "known-flags Exit\n%s%s",
+                       keyword, suffix);
+    T_CHECK(written > 0 && (size_t) written < sizeof doc);
+    if (written <= 0 || (size_t) written >= sizeof doc)
+        return;
+    tm_consensus_init(&cons);
+    T_CHECK(tm_consensus_parse(&cons, doc, (size_t) written) == expected);
+    tm_consensus_free(&cons);
+}
+
+static void
+t_datetime_bounds (void)
+{
+    SCENARIO("datetime fields reject truncated input without reading past "
+             "lines");
+    check_datetime_case("fresh-until", "", 0);
+    check_datetime_case("fresh-until ", "", 0);
+    check_datetime_case("fresh-until\n", "", 0);
+    check_datetime_case("fresh-until\r\n", "", 0);
+    check_datetime_case("fresh-until 2026", "", 0);
+    check_datetime_case("valid-after", "", -1);
+    check_datetime_case("valid-after ", "", -1);
+    check_datetime_case("valid-after\n", "", -1);
+    check_datetime_case("valid-until", "", -1);
+    check_datetime_case("valid-after", " 2026-01-01 00:00:0\n", -1);
+    check_datetime_case("valid-after", " 2026-01-01 00:00:0\r\n", -1);
+    check_datetime_case("valid-after", " 2026-01-01 00:00:00\n", 0);
+    check_datetime_case("valid-after", " 2026-01-01 00:00:00\r\n", 0);
+    check_datetime_case("fresh-until", " 2026-01-01 00:00:00\n", 0);
+    check_datetime_case("valid-until", " 2026-01-01 00:00:00\r\n", 0);
+    {
+        static const char doc[] =
+            "network-status-version 3 microdesc\n"
+            "vote-status consensus\n"
+            "valid-after\n"
+            "known-flags Exit\n";
+        tm_consensus cons;
+        tm_consensus_init(&cons);
+        T_CHECK(tm_consensus_parse(&cons, doc, sizeof doc - 1) == -1);
+        tm_consensus_free(&cons);
+    }
+    {
+        char         corpus_dir[1024];
+        char *       doc = NULL;
+        size_t       len = 0;
+        tm_consensus cons;
+        int          written;
+
+        written = snprintf(corpus_dir, sizeof corpus_dir,
+                           "%s/../fuzz/corpus/fuzz_consensus",
+                           tm_fixture_dir());
+        T_CHECK(written > 0 && (size_t) written < sizeof corpus_dir);
+        if (written <= 0 || (size_t) written >= sizeof corpus_dir)
+            return;
+        doc = tm_load_file(corpus_dir,
+                           "crash-587b48f129772e44f8ec9f53aa8f2e22b1a23730",
+                           &len);
+        T_CHECK(doc != NULL);
+        if (!doc)
+            return;
+        T_CHECK(len == 162);
+        tm_consensus_init(&cons);
+        (void) tm_consensus_parse(&cons, doc, len);
+        tm_consensus_free(&cons);
+        free(doc);
+    }
+}
+
 /**
  * @brief Run the consensus scenarios in order.
  *
- * The scenarios cover parsing, keys/all coverage, signature quorum, tamper
- * rejection and truncated-certification refusal.
+ * The scenarios cover parsing, datetime boundaries, keys/all coverage,
+ * signature quorum, tamper rejection and truncated-certification refusal.
  */
 static void
 tm_tests_run (void)
 {
     t_parse();
+    t_datetime_bounds();
     t_authkeys();
     t_verify();
     t_verify_tamper();

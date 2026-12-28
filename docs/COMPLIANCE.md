@@ -43,6 +43,7 @@ Documented deviations (stricter or looser than the letter of the standard):
 | G4 | `tormin_build_circuit` computes and discards a local deadline (`(void) deadline` in `sources/tormin/tormin.c`); the timeout is passed on to `tm_client_build` | Power of 10 / API contract | OPEN: enforce the deadline or remove the dead value |
 | G5 | Numeric parsing outside `tm_parse_num`: `strtol`/`strtoull(..., NULL, 10)` and `sscanf` remain in legacy field parsers (port lists, consensus `HSDir=` and `Bandwidth=`, onion descriptor numeric fields, HTTP status lines) | CERT INT32-C / INT36-C | CLOSED for protocol parsers: bounded full-token/prefix parsers and regression cases are in place. The CLI `cli_num` retains checked `strtol` with errno, full-consumption, and range validation |
 | G6 | Two unchecked `tm_malloc` results in `sources/tormin/protocol/dir-spec/microdesc.c`: `md_from_cache` (lines 177-178: `char * dup = tm_malloc(doc.len + 2); memcpy(dup, ...)`) and the batch split loop (lines 347-348: `char * dup = tm_malloc(doc_len + 2); memcpy(dup, ...)`) | CERT-MEM35-C / CWE-476 (high) | CLOSED: allocation results are checked and failures propagate before copies or writes; Windows and POSIX suites pass |
+| G7 | `parse_netdoc_datetime` called `strlen` on borrowed netdoc line pointers, allowing out-of-bounds reads for bare datetime keywords at EOF | HARDEN-NO-UB / CWE-125 (high) | CLOSED: all three datetime call sites use bounded slices derived from `tm_find_line` lengths; unit boundary cases and the exact 162-byte crash corpus seed provide regression coverage |
 
 ## 3. Accepted complexity
 
@@ -75,6 +76,9 @@ These stay >~100-line or table-less by decision, not by drift.
 - Sanitizer lane: `TORMIN_SANITIZE=ON` enables ASan/UBSan on Clang/GNU. The
   `.github/workflows/clang-sanitize-fuzz.yml` workflow runs unit tests and the
   fuzz profiles; hosted runner execution remains for GitHub Actions.
+- Consensus datetime regression: the exact 162-byte crash input is retained in
+  `tests/fuzz/corpus/fuzz_consensus/`; unit boundary cases cover bare keywords,
+  missing values, LF/CRLF, short timestamps, and all three datetime fields.
 - Coverage gate on protocol/ parsers (Power of 10 #9/#10).
 - Allocator interface in section 2 (phase 2 of ADR-014; needs a consumer).
 - Guard-state persistence and replay of known paths (ADR-010 scope note).

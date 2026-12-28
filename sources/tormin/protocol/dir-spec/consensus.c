@@ -24,16 +24,23 @@
 
 /**
  * @brief Convert a netdoc YYYY-MM-DD hh:mm:ss timestamp into epoch seconds.
- * @param line Timestamp text (in; the first 19 characters are parsed).
+ * @param line Timestamp payload (in; bounded slice, first 19 characters
+ * parsed).
+ * @param line_len Payload length including optional CR/LF (in).
  * @param out Epoch seconds on success (out; untouched on failure).
  * @return 0 on success; -1 for malformed or out-of-range fields.
  */
 static int
-parse_netdoc_datetime (const char * line, int64_t * out)
+parse_netdoc_datetime (const char * line, size_t line_len, int64_t * out)
 {
     uint64_t  year, month, day, hour, minute, sec;
     struct tm parts;
-    if (!line || strlen(line) < 19 || line[4] != '-' || line[7] != '-' ||
+    if (!line || !out)
+        return -1;
+    while (line_len > 0 &&
+           (line[line_len - 1] == '\n' || line[line_len - 1] == '\r'))
+        line_len--;
+    if (line_len < 19 || line[4] != '-' || line[7] != '-' ||
         line[10] != ' ' || line[13] != ':' || line[16] != ':')
         return -1;
     if (tm_parse_num(line, 4, 0, 9999, &year) ||
@@ -298,16 +305,30 @@ consensus_parse_inner (tm_consensus * cons, const char * doc, size_t len)
         cons->method = (int) value;
     }
     if ((pos = tm_find_line(doc, len, TOR_ND_VALID_AFTER, &linelen)))
+    {
+        if (linelen <= sizeof TOR_ND_VALID_AFTER)
+            return -1;
         if (parse_netdoc_datetime(pos + sizeof TOR_ND_VALID_AFTER,
+                                  linelen - sizeof TOR_ND_VALID_AFTER,
                                   &cons->valid_after))
             return -1;
+    }
     if ((pos = tm_find_line(doc, len, TOR_ND_FRESH_UNTIL, &linelen)))
-        parse_netdoc_datetime(pos + sizeof TOR_ND_FRESH_UNTIL,
-                              &cons->fresh_until);
+    {
+        if (linelen > sizeof TOR_ND_FRESH_UNTIL)
+            (void) parse_netdoc_datetime(pos + sizeof TOR_ND_FRESH_UNTIL,
+                                         linelen - sizeof TOR_ND_FRESH_UNTIL,
+                                         &cons->fresh_until);
+    }
     if ((pos = tm_find_line(doc, len, TOR_ND_VALID_UNTIL, &linelen)))
+    {
+        if (linelen <= sizeof TOR_ND_VALID_UNTIL)
+            return -1;
         if (parse_netdoc_datetime(pos + sizeof TOR_ND_VALID_UNTIL,
+                                  linelen - sizeof TOR_ND_VALID_UNTIL,
                                   &cons->valid_until))
             return -1;
+    }
     /*
      * Shared-random values are preamble items of a consensus
      * (docs/torspec/spec/dir-spec/consensus-formats.md). Each value is decoded

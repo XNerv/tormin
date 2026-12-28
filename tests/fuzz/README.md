@@ -32,6 +32,16 @@ crypto dispatcher rejects RSA/SHA-1 verification, so parsing stops at that
 verification step. A backend-enabled authority-key lane is still needed for
 successful certificate admission. The other parsers do not require a backend.
 
+## Regression seeds
+
+The consensus corpus includes `crash-587b48f129772e44f8ec9f53aa8f2e22b1a23730`
+as a permanent regression seed for bounded datetime parsing. The 162-byte input
+ends with a bare `fresh-until` keyword and previously triggered an ASan
+heap-buffer-overflow in `strlen`. Keep this seed in the corpus: every fresh fuzz
+run copies it into the temporary corpus, and ASan/UBSan must not report a memory
+error. The unit scenario in `tests/unit/test_consensus.c` covers the same boundary
+conditions for `valid-after`, `fresh-until`, and `valid-until`.
+
 Notable parser entry points without a dedicated harness are `tm_ip4_parse`,
 `tm_http_status_parse`, `tm_certs_cell_parse`, and `tm_hs_desc_parse_inner`.
 Network and cryptographic verification paths also remain outside this pure-parser
