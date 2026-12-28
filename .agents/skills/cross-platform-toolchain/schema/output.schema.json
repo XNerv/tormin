@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "cross-platform-toolchain-output.schema.json",
+  "title": "cross-platform-toolchain JSON report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "status",
+    "project_root",
+    "profile",
+    "tool_versions",
+    "commands",
+    "artifacts",
+    "tests",
+    "blockers",
+    "installed_tools",
+    "tool_paths"
+  ],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "status": {"enum": ["passed", "failed", "blocked", "error", "installed"]},
+    "project_root": {"type": "string"},
+    "profile": {"enum": ["windows-msvc", "linux-gcc", "linux-clang", "macos-clang", null]},
+    "tool_versions": {"type": "object", "additionalProperties": {"type": "string"}},
+    "commands": {"type": "array", "items": {"$ref": "#/$defs/commandResult"}},
+    "artifacts": {"type": "array", "items": {"$ref": "#/$defs/artifactResult"}},
+    "tests": {"type": "array", "items": {"$ref": "#/$defs/testResult"}},
+    "blockers": {"type": "array", "items": {"type": "string"}},
+    "installed_tools": {"type": "array", "items": {"$ref": "#/$defs/installedTool"}},
+    "tool_paths": {"type": "object", "additionalProperties": {"type": ["string", "null"]}},
+    "tool_checks": {"type": "array", "items": {"$ref": "#/$defs/toolCheck"}},
+    "warnings": {"type": "array", "items": {"type": "string"}}
+  },
+  "$defs": {
+    "commandResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "argv", "cwd", "status", "returncode", "expected_returncode", "stdout", "stderr", "duration_seconds"],
+      "properties": {
+        "name": {"type": "string"},
+        "argv": {"type": "array", "items": {"type": "string"}},
+        "cwd": {"type": "string"},
+        "status": {"enum": ["passed", "failed"]},
+        "returncode": {"type": ["integer", "null"]},
+        "expected_returncode": {"type": "integer"},
+        "stdout": {"type": "string"},
+        "stderr": {"type": "string"},
+        "duration_seconds": {"type": "number", "minimum": 0}
+      }
+    },
+    "artifactResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "path", "exists", "required"],
+      "properties": {
+        "name": {"type": "string"},
+        "path": {"type": "string"},
+        "exists": {"type": "boolean"},
+        "required": {"type": "boolean"}
+      }
+    },
+    "testResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "command", "status", "returncode", "expected_returncode"],
+      "properties": {
+        "name": {"type": "string"},
+        "command": {"type": "string"},
+        "status": {"enum": ["passed", "failed", "blocked"]},
+        "returncode": {"type": ["integer", "null"]},
+        "expected_returncode": {"type": "integer"}
+      }
+    },
+    "installedTool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "version", "path"],
+      "properties": {
+        "tool": {"type": "string"},
+        "version": {"type": "string"},
+        "path": {"type": "string"}
+      }
+    },
+    "toolCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "path", "source", "required", "status", "version", "constraint"],
+      "properties": {
+        "tool": {"type": "string"},
+        "path": {"type": ["string", "null"]},
+        "source": {"enum": ["project", "path", "missing"]},
+        "required": {"type": "boolean"},
+        "status": {"enum": ["missing", "present", "invalid"]},
+        "version": {"type": ["string", "null"]},
+        "constraint": {"type": ["string", "null"]}
+      }
+    }
+  }
+}
