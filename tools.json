@@ -2,16 +2,16 @@
   "platform": "windows-x86_64",
   "tools": {
     "cmake": {
-      "version": "4.5.2",
-      "source": "https://github.com/Kitware/CMake/releases/download/v4.5.2/cmake-4.5.2-windows-x86_64.zip",
-      "sha256": "146cb18047db605762c0ac1297fc52236d6d03ac0b866a40bbd680534d96d01d",
+      "version": "3.30.5",
+      "source": "https://github.com/Kitware/CMake/releases/download/v3.30.5/cmake-3.30.5-windows-x86_64.zip",
+      "sha256": "5ab6e1faf20256ee4f04886597e8b6c3b1bd1297b58a68a58511af013710004b",
       "archive": "zip",
-      "executable": "cmake-4.5.2-windows-x86_64/bin/cmake.exe"
+      "executable": "cmake-3.30.5-windows-x86_64/bin/cmake.exe"
     },
     "ninja": {
-      "version": "1.13.2",
-      "source": "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip",
-      "sha256": "07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65",
+      "version": "1.12.1",
+      "source": "https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-win.zip",
+      "sha256": "f550fec705b6d6ff58f2db3c374c2277a37691678d6aba463adcbb129108467a",
       "archive": "zip",
       "executable": "ninja.exe"
     },
