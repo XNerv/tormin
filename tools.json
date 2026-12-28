@@ -1,0 +1,40 @@
+{
+  "platform": "windows-x86_64",
+  "tools": {
+    "cmake": {
+      "version": "4.5.2",
+      "source": "https://github.com/Kitware/CMake/releases/download/v4.5.2/cmake-4.5.2-windows-x86_64.zip",
+      "sha256": "146cb18047db605762c0ac1297fc52236d6d03ac0b866a40bbd680534d96d01d",
+      "archive": "zip",
+      "executable": "cmake-4.5.2-windows-x86_64/bin/cmake.exe"
+    },
+    "ninja": {
+      "version": "1.13.2",
+      "source": "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip",
+      "sha256": "07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65",
+      "archive": "zip",
+      "executable": "ninja.exe"
+    },
+    "clang-format": {
+      "version": "23.1.8",
+      "source": "https://files.pythonhosted.org/packages/8a/e1/810fcf95de967f8c47a9bdbc0f40193da8f18682d330a4f808f9e6d7c177/clang_format-23.1.8-py2.py3-none-win_amd64.whl",
+      "sha256": "3d78c191de383c77c5e43d7405e15a2851220a1e2b99fb8626033612556d35f7",
+      "archive": "zip",
+      "executable": "clang_format/data/bin/clang-format.exe"
+    },
+    "clang-tidy": {
+      "version": "23.1.8",
+      "source": "https://files.pythonhosted.org/packages/5d/23/1547aca28cd69b18ef503070f16e35ded67bfb0c30452f34332b7bbefd08/clang_tidy-23.1.8-py2.py3-none-win_amd64.whl",
+      "sha256": "ff0670e43cca7ef4d8314442e9907ff494ea23916d90fff78c354d320c86fdd3",
+      "archive": "zip",
+      "executable": "clang_tidy/data/bin/clang-tidy.exe"
+    },
+    "doxygen": {
+      "version": "1.18.0",
+      "source": "https://github.com/doxygen/doxygen/releases/download/Release_1_18_0/doxygen-1.18.0.windows.x64.bin.zip",
+      "sha256": "e84f54cfd49ef06b0b16536056dbec0c496323de28abcce53a4269463de35eaf",
+      "archive": "zip",
+      "executable": "doxygen.exe"
+    }
+  }
+}
