@@ -10,3 +10,4 @@ __pycache__/
 reldump.txt
 celldump.txt
 docs/api/
+/.tools/
